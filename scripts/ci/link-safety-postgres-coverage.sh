@@ -485,9 +485,11 @@ if [ -n "${required_glob:-}" ]; then
       sed 's/^func //' | LC_ALL=C sort -u
   )"
   missing=""
+  # Checking a here-string avoids a false missing test from SIGPIPE under pipefail.
+  measured="$(printf '%s\n' "${tests[@]}")"
   while IFS= read -r test_name; do
     [ -n "$test_name" ] || continue
-    printf '%s\n' "${tests[@]}" | grep -Fxq -- "$test_name" || missing="$missing $test_name"
+    grep -Fxq -- "$test_name" <<<"$measured" || missing="$missing $test_name"
   done <<<"$declared"
   if [ -n "$missing" ]; then
     echo "PostgreSQL tests in $required_glob are not measured by $MODULE:$missing" >&2

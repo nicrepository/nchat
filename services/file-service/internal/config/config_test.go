@@ -902,3 +902,79 @@ func TestScanConcurrencyReservesPoolCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLoadGuardianIdentity(t *testing.T) {
+	t.Setenv("FILE_MALWARE_GUARDIAN_TLS_DIR", "/test/guardian-identity")
+	t.Setenv("FILE_MALWARE_GUARDIAN_TLS_PEER_DNS", "guardian.test")
+	cfg := Load()
+	if cfg.MalwareGuardianIdentity.Directory != "/test/guardian-identity" ||
+		cfg.MalwareGuardianIdentity.PeerDNS != "guardian.test" {
+		t.Fatal("Guardian identity configuration was not loaded")
+	}
+}
+
+func TestReceiptConfigurationFailsClosed(t *testing.T) {
+	for _, test := range []struct {
+		flag, mode  string
+		scan, valid bool
+	}{
+		{"typo", "api", true, false},
+		{"true", "api", true, true},
+		{"true", "scan-worker", true, true},
+		{"true", "combined", true, false},
+		{"true", "preview-worker", true, false},
+		{"true", "api", false, false},
+	} {
+		t.Run(test.flag+"/"+test.mode+"/"+strconv.FormatBool(test.scan), func(t *testing.T) {
+			t.Setenv("FILE_MALWARE_SCAN_RECEIPTS_REQUIRED", test.flag)
+			cfg := Load()
+			cfg.BootMode = test.mode
+			cfg.MalwareScanRequired = test.scan
+			if valid := cfg.validateScanPolicy() == nil; valid != test.valid {
+				t.Fatalf("scan receipt policy valid=%v, want %v", valid, test.valid)
+			}
+		})
+	}
+}
+
+func TestProtectedFilerRequiresAnExplicitTLSIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, authDir, url, serverName, caFile string
+		valid                                  bool
+	}{
+		{"complete protected identity", "/filer-auth", "https://seaweedfs.nchat-dev.svc:8888", "seaweedfs.nchat-dev.k3s.nic-labs.com", "/filer-trust/ca.crt", true},
+		{"unprotected legacy filer", "", "http://seaweedfs:8888", "", "", true},
+		{"protected without server name", "/filer-auth", "https://seaweedfs.nchat-dev.svc:8888", "", "/filer-trust/ca.crt", false},
+		{"protected without CA bundle", "/filer-auth", "https://seaweedfs.nchat-dev.svc:8888", "seaweedfs.nchat-dev.k3s.nic-labs.com", "", false},
+		{"protected over cleartext", "/filer-auth", "http://seaweedfs:8888", "seaweedfs.nchat-dev.k3s.nic-labs.com", "/filer-trust/ca.crt", false},
+		{"server name without protected HTTPS", "", "http://seaweedfs:8888", "seaweedfs.nchat-dev.k3s.nic-labs.com", "", false},
+		{"server name with HTTPS but no JWT mount", "", "https://seaweedfs.nchat-dev.svc:8888", "seaweedfs.nchat-dev.k3s.nic-labs.com", "/filer-trust/ca.crt", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enableUploads(t)
+			t.Setenv("SEAWEEDFS_FILER_AUTH_DIR", tc.authDir)
+			t.Setenv("SEAWEEDFS_FILER_URL", tc.url)
+			t.Setenv("SEAWEEDFS_FILER_TLS_SERVER_NAME", "  "+tc.serverName+" ")
+			t.Setenv("SSL_CERT_FILE", tc.caFile)
+			cfg := Load()
+			if cfg.SeaweedFSFilerTLSServerName != tc.serverName || cfg.SeaweedFSFilerCAFile != tc.caFile {
+				t.Fatal("Filer TLS identity was not loaded from the operator environment")
+			}
+			if err := cfg.Validate(); (err == nil) != tc.valid {
+				t.Fatalf("Validate() = %v, want valid=%v", err, tc.valid)
+			}
+		})
+	}
+}
+
+func TestFilerTLSIdentityCoversReceiptModeAndUnparseableURLs(t *testing.T) {
+	receipts := Config{MalwareScanReceipts: true, SeaweedFSFilerURL: "https://seaweedfs.nchat-dev.svc:8888"}
+	if receipts.validateFilerTLS() == nil {
+		t.Fatal("scan receipts accepted a Filer without a TLS identity")
+	}
+	broken := Config{SeaweedFSFilerAuthDir: "/filer-auth", SeaweedFSFilerURL: "https://[::1",
+		SeaweedFSFilerTLSServerName: "seaweedfs.nchat-dev.k3s.nic-labs.com", SeaweedFSFilerCAFile: "/filer-trust/ca.crt"}
+	if broken.validateFilerTLS() == nil {
+		t.Fatal("unparseable protected Filer URL accepted")
+	}
+}

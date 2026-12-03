@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local self-test only; does not qualify RWX or a Kubernetes backend."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -61,6 +62,16 @@ class LocalQualificationTest(unittest.TestCase):
         (root / "generation-2").symlink_to(external, target_is_directory=True)
         self.invoke("prune", expected=1)
         self.assertEqual(sentinel.read_text(), "preserve")
+
+    def test_identity_reports_uid_gid_and_write_access(self):
+        event = json.loads(self.invoke("identity").stdout.splitlines()[0])
+        self.assertEqual((event["event"], event["uid"], event["gid"], event["writable"]),
+                         ("identity", os.getuid(), os.getgid(), True))
+        root = Path(self.temp.name) / (".nchat-rwx-" + self.command[-1])
+        root.chmod(0o550)
+        self.addCleanup(root.chmod, 0o770)
+        self.assertFalse(json.loads(self.invoke("identity").stdout.splitlines()[0])["writable"])
+        self.assertEqual(sorted(p.name for p in root.iterdir()), [".publisher.lock"])
 
 
 if __name__ == "__main__":

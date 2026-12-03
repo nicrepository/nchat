@@ -25,10 +25,16 @@
 #     on a session advisory lock, and its `internal/service` suites additionally
 #     need SeaweedFS. See docs/testing/taxonomy.md; fixing them is its own issue.
 #
+# CI runs this against PostgreSQL 16.10 (nchat-dev) and 18.6 (production), with
+# the images pinned in scripts/testing/postgres-images.sh. Over production-like TLS
+# (verify-full, TLS 1.3, scram-sha-256) it runs from
+# scripts/testing/postgres-release-matrix.sh.
+#
 # Local run (Docker):
 #   docker run -d --name nchat-int-valkey -p 56379:6379 valkey/valkey:8.1.3-alpine
 #   docker run -d --name nchat-int-pg -e POSTGRES_USER=nchat \
-#     -e POSTGRES_PASSWORD=REPLACE_ME -e POSTGRES_DB=nchat_test -p 55432:5432 postgres:16
+#     -e POSTGRES_PASSWORD=REPLACE_ME -e POSTGRES_DB=nchat_test -p 55432:5432 \
+#     postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
 #   for db in admin_test auth_test media_test search_test channel_creation_test; do
 #     docker exec nchat-int-pg createdb -U nchat "$db"
 #   done
@@ -80,6 +86,7 @@ SUITES=(
   "services/chat-service|CHAT_TEST_VALKEY_URL|./internal/ws|-race -run ^TestSyncRecoveryValkey_"
 )
 
+failed=()
 for suite in "${SUITES[@]}"; do
   IFS='|' read -r module dsn_variable package flags <<<"$suite"
 
@@ -107,7 +114,14 @@ for suite in "${SUITES[@]}"; do
   fi
 
   echo "==> go test integration $module $package"
-  (cd "$ROOT/$module" && go test "${go_test_flags[@]}" -count=1 "$package")
+  # Every suite runs, so one failure does not hide the next one's result.
+  if ! (cd "$ROOT/$module" && go test "${go_test_flags[@]}" -count=1 "$package"); then
+    failed+=("$module $package ${flags}")
+  fi
 done
 
+if [ "${#failed[@]}" -gt 0 ]; then
+  printf 'Go integration suite failed: %s\n' "${failed[@]}" >&2
+  exit 1
+fi
 echo "Go integration suites passed."

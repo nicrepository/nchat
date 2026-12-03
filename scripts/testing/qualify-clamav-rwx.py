@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Opt-in filesystem qualification. Run on approved mounts on two distinct nodes.
+"""Opt-in filesystem qualification of the signature store.
+
+RWX: run on approved mounts on two distinct nodes. RWO (local-path): run from the writer
+(updater) and reader (Guardian, registrar) Pods pinned to the same node; `identity` records
+UID/GID and whether the mount is writable from that Pod. Operation 1 turns the transcript into
+the qualification record the preparer requires (schema in scripts/ci/test_clamav_guardian_contract.py).
 
 Never discovers clusters or operates on the signature store. All writes are in a
 new .nchat-rwx-<run> directory; no cleanup action or recursive deletion exists.
@@ -83,6 +88,12 @@ def prune(root):
     sync_directory(root)
 
 
+def identity(root):
+    # access(2) reports EROFS for a read-only mount as well as missing permissions.
+    emit("identity", uid=os.getuid(), gid=os.getgid(), groups=sorted(os.getgroups()),
+         writable=os.access(root, os.W_OK))
+
+
 def run(args):
     root = args.root / (".nchat-rwx-" + args.run)
     if args.action == "init":
@@ -93,6 +104,9 @@ def run(args):
         return
     if root.is_symlink() or not root.is_dir():
         raise ValueError("unknown qualification directory")
+    if args.action == "identity":
+        identity(root)
+        return
     with locked(root, args.shared):
         emit("lock_acquired", shared=args.shared)
         if args.action == "hold":
@@ -110,7 +124,7 @@ def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--run", required=True)
-    parser.add_argument("--action", choices=("init", "hold", "probe", "publish", "snapshot", "prune"), required=True)
+    parser.add_argument("--action", choices=("init", "hold", "probe", "publish", "snapshot", "prune", "identity"), required=True)
     parser.add_argument("--shared", action="store_true")
     parser.add_argument("--seconds", type=float, default=0)
     parser.add_argument("--sequence", type=int, default=1)

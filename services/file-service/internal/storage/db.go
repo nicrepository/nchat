@@ -3,6 +3,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -28,6 +29,33 @@ func OpenDBWithMaxConns(
 	if err != nil {
 		return nil, fmt.Errorf("parse db config: %w", err)
 	}
+	return openConfiguredDB(ctx, cfg, connectTimeoutSeconds, maxConns)
+}
+
+// OpenReceiptDB protects public-key lookup and state changes from an unverified SQL peer.
+func OpenReceiptDB(ctx context.Context, dsn string, connectTimeoutSeconds, maxConns int) (Pool, error) {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil || !receiptDBTransport(cfg) {
+		return nil, errors.New("receipt workloads require an authenticated PostgreSQL transport")
+	}
+	return openConfiguredDB(ctx, cfg, connectTimeoutSeconds, maxConns)
+}
+
+func receiptDBTransport(cfg *pgxpool.Config) bool {
+	connection := cfg.ConnConfig
+	if len(connection.Fallbacks) != 0 {
+		return false
+	}
+	if connection.Host == "/pgsocket" {
+		// Used by the network-none PostgreSQL integration fixture.
+		return connection.TLSConfig == nil
+	}
+	tls := connection.TLSConfig
+	return tls != nil && !tls.InsecureSkipVerify && tls.ServerName == connection.Host &&
+		tls.ServerName != "" && tls.RootCAs != nil
+}
+
+func openConfiguredDB(ctx context.Context, cfg *pgxpool.Config, connectTimeoutSeconds, maxConns int) (Pool, error) {
 	cfg.ConnConfig.ConnectTimeout = time.Duration(connectTimeoutSeconds) * time.Second
 	if maxConns > 0 {
 		cfg.MaxConns = int32(maxConns) //nolint:gosec // Bounded by config validation.

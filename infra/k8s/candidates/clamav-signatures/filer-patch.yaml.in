@@ -1,0 +1,42 @@
+# Apply to the separately managed stateful unit after its Secrets are approved.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: seaweedfs
+spec:
+  template:
+    spec:
+      containers:
+      - name: seaweedfs
+        # Filer /healthz needs no JWT on 4.29 or 4.55 (`/` answers 401 on 4.55)
+        # and turns 200 with the read path; a TCP listener check, or master
+        # /readyz, goes ready before data is served (#1244).
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: filer
+            scheme: HTTPS
+        volumeMounts:
+        - name: filer-security
+          mountPath: /etc/seaweedfs
+          readOnly: true
+        - name: filer-tls
+          mountPath: /filer-tls
+          readOnly: true
+      volumes:
+      - name: filer-security
+        secret:
+          secretName: nchat-seaweed-filer-security
+          defaultMode: 288
+          items:
+          - key: security.toml
+            path: security.toml
+      - name: filer-tls
+        secret:
+          secretName: nchat-seaweed-filer-tls
+          defaultMode: 288
+          items:
+          - key: tls.crt
+            path: tls.crt
+          - key: tls.key
+            path: tls.key

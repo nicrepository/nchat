@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/nicrepository/nchat/services/file-service/internal/config"
 	"github.com/nicrepository/nchat/services/file-service/internal/storage"
 )
@@ -215,4 +216,66 @@ func TestShutdownDiagnosticForUnfinishedScanWorker(t *testing.T) {
 	if pool.closed || record.PoolClosed {
 		t.Fatal("incomplete shutdown must retain the pool")
 	}
+}
+
+func TestReceiptModeRequiresDatabaseRoleBeforeWiring(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, required, excluded string
+		authorized                     bool
+		roleErr                        error
+	}{
+		{"ingest", "api", "nchat_file_ingest", "nchat_scan_worker", true, nil},
+		{"scanner", "scan-worker", "nchat_scan_worker", "nchat_app", true, nil},
+		{"shared credentials", "scan-worker", "nchat_scan_worker", "nchat_app", false, nil},
+		{"role missing", "api", "nchat_file_ingest", "nchat_scan_worker", false, errors.New("role missing")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Config{UploadsEnabled: true, BootMode: tc.mode, MalwareScanReceipts: true, DBConnectTimeoutSeconds: 1}
+			pool := &receiptLoginPool{query: func(ctx context.Context, sql string) pgx.Row {
+				assertReceiptRoleQuery(t, ctx, sql, tc.required, tc.excluded)
+				return receiptLoginResult{authorized: tc.authorized, err: tc.roleErr}
+			}}
+			deps := appDependencies{openDB: func(context.Context, string, int, int) (storage.Pool, error) { return pool, nil }}
+			var application App
+			expected := errDependenciesUnavailable
+			if tc.authorized {
+				expected = nil
+			}
+			if err := application.openPool(cfg, deps); !errors.Is(err, expected) {
+				t.Fatalf("startup error = %v, want %v", err, expected)
+			}
+			if (application.pool == pool) != tc.authorized || pool.closed == tc.authorized {
+				t.Fatal("unexpected pool ownership after identity check")
+			}
+		})
+	}
+}
+
+func assertReceiptRoleQuery(t *testing.T, ctx context.Context, sql, required, excluded string) {
+	t.Helper()
+	if _, ok := ctx.Deadline(); !ok {
+		t.Fatal("role membership check lacked a deadline")
+	}
+	if !strings.Contains(sql, "'"+required+"','USAGE'") || !strings.Contains(sql, "'"+excluded+"','MEMBER'") {
+		t.Fatal("role membership check lacked expected identities")
+	}
+}
+
+type receiptLoginPool struct {
+	stubPool
+	query func(context.Context, string) pgx.Row
+}
+
+func (p *receiptLoginPool) QueryRow(ctx context.Context, sql string, _ ...any) pgx.Row {
+	return p.query(ctx, sql)
+}
+
+type receiptLoginResult struct {
+	authorized bool
+	err        error
+}
+
+func (r receiptLoginResult) Scan(columns ...any) error {
+	*columns[0].(*bool) = r.authorized
+	return r.err
 }

@@ -3,8 +3,6 @@ package service_test
 import (
 	"context"
 	"errors"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -13,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nicrepository/nchat/services/file-service/internal/domain"
+	"github.com/nicrepository/nchat/services/file-service/internal/guardiantest"
 	"github.com/nicrepository/nchat/services/file-service/internal/scanner"
 	"github.com/nicrepository/nchat/services/file-service/internal/service"
 	"github.com/nicrepository/nchat/services/file-service/internal/signatureguard"
@@ -73,11 +72,14 @@ func realSignatureGuardian(t *testing.T, ctx context.Context) (scanner.Scanner, 
 	chainOK(t, store.WithLock(func() error { return store.Promote(candidate, m, time.Now().UTC()) }))
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
-	go func() { done <- signatureguard.Serve(runCtx, store, "/test/clamd.conf", "127.0.0.1:3310", age) }()
+	serverIdentity, clientIdentity := guardiantest.Pair(t)
+	go func() {
+		done <- signatureguard.ServeAuthenticated(runCtx, store, "/test/clamd.conf", "127.0.0.1:3310", age, serverIdentity)
+	}()
 	cleanup := sync.OnceFunc(func() { cancelSignatureGuardian(t, cancel, done) })
 	t.Cleanup(cleanup)
-	waitSignatureGuardian(t, ctx)
-	client, err := scanner.NewGuarded("127.0.0.1:3310", 10*time.Second, age)
+	guardiantest.WaitReady(t, ctx, "127.0.0.1:3310", clientIdentity)
+	client, err := scanner.NewGuarded("127.0.0.1:3310", 10*time.Second, age, clientIdentity)
 	chainOK(t, err)
 	return client, m.ID(), cleanup
 }
@@ -121,28 +123,6 @@ func assertSignatureRow(t *testing.T, ctx context.Context, pool *pgxpool.Pool, i
 	chainOK(t, err)
 	if status != wantStatus || generation != wantGeneration {
 		t.Fatalf("untrusted persistence: status=%s generation_matches=%v", status, generation == wantGeneration)
-	}
-}
-
-func waitSignatureGuardian(t *testing.T, ctx context.Context) {
-	t.Helper()
-	client := &http.Client{Timeout: time.Second}
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		response, err := client.Get("http://127.0.0.1:3310/readyz")
-		if err == nil {
-			_, _ = io.Copy(io.Discard, response.Body)
-			_ = response.Body.Close()
-			if response.StatusCode == 200 {
-				return
-			}
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("guardian failed startup")
-		case <-tick.C:
-		}
 	}
 }
 

@@ -68,7 +68,7 @@ spec:
           # Identical image and identical digest to the daemon below: the
           # database that gets copied must come from the build that will scan
           # with it.
-          image: clamav/clamav:1.4@sha256:d97f5ef70fbe9f1f8e5490278082067f16f5824eca2eb4176f4df3748a45a4c2
+          image: clamav/clamav:1.4.7@sha256:ac15046e610610347c459afabea6683a52cd041c7a10adf5f050ebb05525d62d
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
@@ -125,7 +125,7 @@ spec:
               mountPath: /signatures
       containers:
         - name: clamav
-          image: clamav/clamav:1.4@sha256:d97f5ef70fbe9f1f8e5490278082067f16f5824eca2eb4176f4df3748a45a4c2
+          image: clamav/clamav:1.4.7@sha256:ac15046e610610347c459afabea6683a52cd041c7a10adf5f050ebb05525d62d
           imagePullPolicy: IfNotPresent
           # The image's entrypoint, but told exactly what to run.
           #

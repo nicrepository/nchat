@@ -45,11 +45,12 @@ import (
 // the open stream closes the old one first: a leaked body is a connection this
 // process keeps until it dies.
 type rangeReader struct {
-	ctx     context.Context //nolint:containedctx // io.Reader has no ctx parameter; this is the request's.
-	objects ObjectStore
-	logger  *slog.Logger
-	object  encryptedObject
-	dataKey []byte
+	ctx      context.Context //nolint:containedctx // io.Reader has no ctx parameter; this is the request's.
+	objects  encryptedObjectReader
+	snapshot *verifiedSnapshot
+	logger   *slog.Logger
+	object   encryptedObject
+	dataKey  []byte
 	// objectID is the parsed identity every chunk is authenticated against.
 	objectID uuid.UUID
 
@@ -114,7 +115,13 @@ func (r *rangeReader) Seek(offset int64, whence int) (int64, error) {
 
 // Close releases the storage stream. It is safe to call more than once.
 func (r *rangeReader) Close() error {
-	return r.closeStream()
+	streamErr := r.closeStream()
+	if r.snapshot == nil {
+		return streamErr
+	}
+	snapshot := r.snapshot
+	r.snapshot = nil
+	return errors.Join(streamErr, snapshot.Close())
 }
 
 func (r *rangeReader) closeStream() error {

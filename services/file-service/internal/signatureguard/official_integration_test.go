@@ -3,8 +3,6 @@ package signatureguard
 import (
 	"context"
 	"errors"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nicrepository/nchat/services/file-service/internal/guardiantest"
+	"github.com/nicrepository/nchat/services/file-service/internal/guardiantls"
 	"github.com/nicrepository/nchat/services/file-service/internal/scanner"
 	"github.com/nicrepository/nchat/services/file-service/internal/signatures"
 )
@@ -31,11 +31,14 @@ func TestIsolatedGuardianRealEngine(t *testing.T) {
 	requireSuccess(t, store.WithLock(func() error { return store.Promote(candidate, manifest, time.Now().UTC()) }))
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
-	go func() { done <- Serve(runCtx, store, "/test/clamd.conf", "127.0.0.1:3310", age) }()
+	serverIdentity, clientIdentity := guardiantest.Pair(t)
+	go func() {
+		done <- ServeAuthenticated(runCtx, store, "/test/clamd.conf", "127.0.0.1:3310", age, serverIdentity)
+	}()
 	finished := false
 	t.Cleanup(sync.OnceFunc(func() { stopRealGuardian(t, stop, done, &finished) }))
-	waitReady(t, ctx)
-	client, err := scanner.NewGuarded("127.0.0.1:3310", 10*time.Second, age)
+	guardiantest.WaitReady(t, ctx, "127.0.0.1:3310", clientIdentity)
+	client, err := scanner.NewGuarded("127.0.0.1:3310", 10*time.Second, age, clientIdentity)
 	requireSuccess(t, err)
 	for _, test := range []struct {
 		body    string
@@ -82,33 +85,21 @@ func stopRealGuardian(t *testing.T, stop context.CancelFunc, done <-chan error, 
 	}
 }
 
-func waitReady(t *testing.T, ctx context.Context) {
-	t.Helper()
-	client := &http.Client{Timeout: time.Second}
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		response, err := client.Get("http://127.0.0.1:3310/readyz")
-		if err == nil {
-			_, _ = io.Copy(io.Discard, response.Body)
-			_ = response.Body.Close()
-			if response.StatusCode == 200 {
-				return
-			}
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("real engine failed startup")
-		case <-tick.C:
-		}
-	}
-}
-
 func assertRealScan(t *testing.T, ctx context.Context, client *scanner.Guarded, body string, want scanner.Verdict, generation string) {
 	t.Helper()
 	verdict, proof, err := client.ScanWithEvidence(ctx, strings.NewReader(body))
 	requireSuccess(t, err)
 	if verdict != want || proof.Generation != generation {
 		t.Fatal("real scan lost verdict or generation")
+	}
+}
+
+func TestGuardianRefusesUnsafeListenerBeforeReadingStore(t *testing.T) {
+	store := signatures.Store{}
+	if err := Serve(t.Context(), store, "", ":3310", time.Hour); !errors.Is(err, guardiantls.ErrIdentity) {
+		t.Fatalf("isolated listener accepted wildcard bind: %v", err)
+	}
+	if err := ServeAuthenticated(t.Context(), store, "", "127.0.0.1:3310", time.Hour, guardiantls.Identity{}); !errors.Is(err, guardiantls.ErrIdentity) {
+		t.Fatalf("authenticated listener accepted incomplete identity: %v", err)
 	}
 }

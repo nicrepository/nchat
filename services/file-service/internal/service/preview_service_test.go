@@ -3,6 +3,7 @@ package service_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -2644,5 +2645,45 @@ func assertUnsupportedPreview(t *testing.T, f *previewFixture) {
 	}
 	if f.objects.openCount() != 0 {
 		t.Fatal("disabled preview opened storage")
+	}
+}
+
+func TestPreviewNeverRendersAnOriginalDifferentFromItsSeal(t *testing.T) {
+	f := newPreviewFixture(t)
+	job := f.storeAttachment(t, []byte("fixture bytes B"), "image/png")
+	digest := sha256.Sum256([]byte("fixture bytes A"))
+	job.ContentDigest = digest[:]
+	job.IntegrityRequired = true
+	f.store.enqueue(job)
+	if _, err := f.service.ProcessDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ready, _ := f.store.recorded()
+	if len(f.renderer.source()) != 0 || len(ready) != 0 {
+		t.Fatal("replacement reached the preview pipeline")
+	}
+}
+
+func TestExistingPreviewRequiresVerifiedOriginal(t *testing.T) {
+	f := newFixture(t)
+	source := []byte("original fixture")
+	original := storedAttachment(t, f, source, domain.StatusClean)
+	record := storedPreviewRecord(t, f, []byte("rendered fixture"))
+	record.ID, record.Size, record.StorageObjectKey = original.ID, original.Size, original.StorageObjectKey
+	record.WrappedDEK, record.KEKKeyID = original.WrappedDEK, original.KEKKeyID
+	digest := sha256.Sum256(source)
+	record.ContentDigest, record.IntegrityRequired = digest[:], true
+	f.store.authorized = record
+	input := downloadInput(record.ID)
+	output, err := f.service.Preview(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := output.Content.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.objects.replace(record.StorageObjectKey, []byte("corrupt fixture"))
+	if _, err := f.service.Preview(t.Context(), input); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("a preexisting preview bypassed original verification: %v", err)
 	}
 }

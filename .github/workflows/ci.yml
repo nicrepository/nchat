@@ -24,6 +24,11 @@ on:
       - main
       - develop
   workflow_dispatch:
+    inputs:
+      guardian_publish_sha:
+        description: Reviewed #1244 candidate commit. Leave empty for validation only.
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -40,6 +45,16 @@ env:
   KUBECTL_VERSION: "v1.32.3"
 
 jobs:
+  publish-guardian-images:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'nicrepository/nchat' && github.ref == 'refs/heads/fix/files-1244-clamav-guardian-rollout' && inputs.guardian_publish_sha == github.sha
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish-clamav-signatures.yml
+    with:
+      expected_sha: ${{ inputs.guardian_publish_sha }}
+
   # ---------------------------------------------------------------- Static ---
   static-web:
     name: Static / Web
@@ -240,11 +255,21 @@ jobs:
         run: bash scripts/ci/go-test.sh -race
 
   tests-go-integration:
-    name: Tests / Go Integration
+    name: Tests / Go Integration (PostgreSQL ${{ matrix.postgres }})
     runs-on: ubuntu-latest
+    # nchat-dev runs 16.10 Alpine and production vm-pg-prod-01 runs 18.6 Debian:
+    # the suites run against both, pinned like scripts/testing/postgres-images.sh.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - postgres: "16.10"
+            image: postgres:16.10-alpine@sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297
+          - postgres: "18.6"
+            image: postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
     services:
       postgres:
-        image: postgres:16
+        image: ${{ matrix.image }}
         env:
           POSTGRES_USER: nchat
           POSTGRES_PASSWORD: REPLACE_ME
@@ -305,7 +330,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16.10-alpine@sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297
         env:
           POSTGRES_USER: nchat
           POSTGRES_PASSWORD: REPLACE_ME
@@ -341,12 +366,15 @@ jobs:
         run: bash scripts/db/migrate.sh up
         env:
           MIGRATIONS_DATABASE_URL: ${{ env.LINK_SAFETY_TEST_DATABASE_URL }}
-      - name: Prepare pinned ClamAV integration fixtures
+      - name: Prepare pinned antivirus and storage fixtures
         run: |
-          docker pull clamav/clamav:1.4@sha256:d97f5ef70fbe9f1f8e5490278082067f16f5824eca2eb4176f4df3748a45a4c2
+          docker pull clamav/clamav:1.4.7@sha256:ac15046e610610347c459afabea6683a52cd041c7a10adf5f050ebb05525d62d
           docker pull clamav/clamav:1.4.6@sha256:8ad6197396974726c35d017e50aaaaf4b91745726a04faec8480c203edd98052
           docker pull postgres@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54
           docker pull postgres@sha256:31ba9c94a03ada9988f2bb493a22a75eef3a185884533e5cdbcd498ea835b08f
+          docker pull postgres:16.10-alpine@sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297
+          docker pull postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+          docker pull chrislusf/seaweedfs@sha256:d47c7ee99fcb951351d7194915f4e3a5ea604a8e8871183d713907dec4fb9bf5
       - name: Verify signature policy compatibility and local lock fixture
         run: |
           python3 scripts/testing/test_clamav_signature_policy.py -v
@@ -356,17 +384,31 @@ jobs:
         run: bash scripts/testing/clamav-signatures-isolated.sh
         env:
           CLAMAV_SIGNATURE_COVERAGE_PROFILE: ${{ github.workspace }}/coverage/go/clamav-signatures.out
-          # A signed second CVD snapshot tests recurring upgrades; no runtime promotion.
-          CLAMAV_SIGNATURE_NEXT_IMAGE: clamav/clamav:1.4.6@sha256:8ad6197396974726c35d017e50aaaaf4b91745726a04faec8480c203edd98052
-      - name: Verify scan queue fencing on PostgreSQL 16 and 17
+          # An older signed CVD snapshot tests recurring upgrades with the current engine.
+          CLAMAV_SIGNATURE_PREVIOUS_IMAGE: clamav/clamav:1.4.6@sha256:8ad6197396974726c35d017e50aaaaf4b91745726a04faec8480c203edd98052
+      - name: Verify scan queue fencing on PostgreSQL 16.10, 17 and 18.6
         run: bash scripts/testing/scan-queue-postgres.sh
         env:
           SCAN_QUEUE_COVERAGE_DIR: ${{ github.workspace }}/coverage/go/scan-queue
       - name: Verify isolated real-engine upload and delivery gates
         run: bash scripts/testing/clamav-efficacy-isolated.sh
+        env:
+          CLAMAV_EFFICACY_COVERAGE_PROFILE: ${{ github.workspace }}/coverage/go/clamav-efficacy.out
+      - name: Verify receipt authority on PostgreSQL 16.10, 17 and 18.6
+        run: bash scripts/testing/scan-queue-postgres.sh --receipts
+      - name: Verify authenticated receipts with real ClamAV
+        run: bash scripts/testing/clamav-efficacy-isolated.sh --receipts
+        env:
+          CLAMAV_EFFICACY_COVERAGE_PROFILE: ${{ github.workspace }}/coverage/go/clamav-receipts.out
+      - name: Verify storage authorization and migration custody
+        run: |
+          bash scripts/testing/seaweed-filer-isolated.sh
+          bash scripts/testing/receipt-custody-gate.sh
       - name: Check coverage
         run: bash scripts/ci/go-coverage-check.sh
         env:
+          CLAMAV_EFFICACY_COVERAGE_PROFILE: ${{ github.workspace }}/coverage/go/clamav-efficacy.out
+          CLAMAV_RECEIPT_COVERAGE_PROFILE: ${{ github.workspace }}/coverage/go/clamav-receipts.out
           CLAMAV_SIGNATURE_COVERAGE_PROFILE: ${{ github.workspace }}/coverage/go/clamav-signatures.out
           SCAN_QUEUE_COVERAGE_DIR: ${{ github.workspace }}/coverage/go/scan-queue
       # The merged profiles are what SonarQube reads, and the per-module summary
@@ -556,6 +598,8 @@ jobs:
           version: ${{ env.KUBECTL_VERSION }}
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Install checksum-verified Kustomize
+        run: bash scripts/deploy/nchat-dev/install-kustomize.sh
       - name: Check Kubernetes manifests
         run: pnpm k8s:ci
       - name: Check Sealed Secrets policy

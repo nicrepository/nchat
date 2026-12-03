@@ -92,18 +92,20 @@ const (
 // the service itself finalised, never on behalf of a caller, and it never
 // serves what it reads.
 type PreviewJob struct {
-	PolicyVersion    int
-	FormatID         string
-	AttachmentID     string
-	WorkspaceID      string
-	DetectedMIME     string
-	OriginalFilename string
-	Size             int64
-	StorageObjectKey string
-	EnvelopeVersion  int
-	WrappedDEK       []byte
-	KEKKeyID         string
-	KeyWrapVersion   int
+	ContentDigest     []byte
+	IntegrityRequired bool
+	PolicyVersion     int
+	FormatID          string
+	AttachmentID      string
+	WorkspaceID       string
+	DetectedMIME      string
+	OriginalFilename  string
+	Size              int64
+	StorageObjectKey  string
+	EnvelopeVersion   int
+	WrappedDEK        []byte
+	KEKKeyID          string
+	KeyWrapVersion    int
 	// Attempts is the count *including* this claim, so a job that reports
 	// previewMaxRenderAttempts has no render left after this one.
 	//
@@ -488,14 +490,16 @@ func (s *PreviewService) render(
 	}
 
 	content, err := openEncryptedObject(ctx, s.keys, s.objects, s.logger, encryptedObject{
-		objectID:        job.AttachmentID,
-		workspaceID:     job.WorkspaceID,
-		objectKey:       job.StorageObjectKey,
-		size:            job.Size,
-		wrappedDEK:      job.WrappedDEK,
-		kekKeyID:        job.KEKKeyID,
-		envelopeVersion: job.EnvelopeVersion,
-		keyWrapVersion:  job.KeyWrapVersion,
+		objectID:         job.AttachmentID,
+		workspaceID:      job.WorkspaceID,
+		objectKey:        job.StorageObjectKey,
+		size:             job.Size,
+		wrappedDEK:       job.WrappedDEK,
+		kekKeyID:         job.KEKKeyID,
+		envelopeVersion:  job.EnvelopeVersion,
+		keyWrapVersion:   job.KeyWrapVersion,
+		digest:           job.ContentDigest,
+		requireIntegrity: job.IntegrityRequired,
 	})
 	if err != nil {
 		return nil, "", err

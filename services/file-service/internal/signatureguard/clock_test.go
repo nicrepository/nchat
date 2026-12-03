@@ -125,7 +125,7 @@ func TestSupervisorJoinsAfterClockFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	go func() {
-		done <- serveGeneration(ctx, signatures.Store{Root: t.TempDir()}, g, "127.0.0.1:0", make(chan struct{}))
+		done <- serveGeneration(ctx, signatures.Store{Root: t.TempDir()}, g, binding{address: "127.0.0.1:0"}, make(chan struct{}))
 	}()
 	if !errors.Is(<-done, signatures.ErrClockRollback) {
 		t.Fatal("supervisor did not close failed cycle")

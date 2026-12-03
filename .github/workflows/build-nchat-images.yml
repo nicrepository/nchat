@@ -7,6 +7,14 @@ name: Build nchat images
 # eleven images once. What identifies the result is the OCI digest of each
 # image; the `:<sha>` tag is an auxiliary convenience and never an identity.
 #
+# Every image is built for linux/amd64 only, with provenance (mode=max) and an
+# SBOM, and labelled with org.opencontainers.image.revision/source/created; the
+# file service also carries io.nchat.guardian.protocol=1, which the Guardian
+# preparer (scripts/ci/guardian_rollout.py) demands. After the push each digest
+# is read back from the registry and proved by
+# scripts/testing/verify-published-image.sh before it is handed on, and the file
+# service is smoke-tested in every boot mode and gated by Trivy (#1244, P0-H).
+#
 # `require_main` is what separates a production build from a development one.
 # When it is set the requested commit must be provably reachable from main
 # before anything is built, so a dispatch cannot promote an arbitrary SHA.
@@ -23,6 +31,10 @@ on:
         required: false
         default: false
         type: boolean
+      guardian_only:
+        description: Build only file-service and migrations for the isolated Guardian publication.
+        type: boolean
+        default: false
     outputs:
       sha:
         description: The commit the eleven images were actually built from.
@@ -62,6 +74,8 @@ jobs:
           RELEASE_SHA: ${{ inputs.sha }}
         run: scripts/deploy/nchat-prod/require-main-sha.sh "$RELEASE_SHA"
       - id: images
+        env:
+          GUARDIAN_IMAGES_ONLY: ${{ inputs.guardian_only }}
         run: scripts/deploy/nchat-dev/image-matrix.sh >> "$GITHUB_OUTPUT"
 
   build:
@@ -89,13 +103,18 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # The build context is the requested commit, and the creation label is
+      # that commit's time, so the same SHA always yields the same labels.
       - name: Select build
         id: build
         shell: bash
         env:
           IMAGE: ${{ matrix.image }}
+          SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$SHA" ]]
+          echo "created=$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
           case "$IMAGE" in
             web) dockerfile=Dockerfile.web; build_args= ;;
             admin-web) dockerfile=Dockerfile.admin-web; build_args= ;;
@@ -113,12 +132,48 @@ jobs:
           context: .
           file: ${{ steps.build.outputs.dockerfile }}
           build-args: ${{ steps.build.outputs.build_args }}
+          platforms: linux/amd64
           push: true
           provenance: mode=max
           sbom: true
           cache-from: type=gha,scope=nchat-${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=nchat-${{ matrix.image }}
           tags: ghcr.io/nicrepository/nchat/${{ matrix.image }}:${{ inputs.sha }}
+          # An empty line (every image but the file service) is dropped by the action.
+          labels: |
+            org.opencontainers.image.revision=${{ inputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.created=${{ steps.build.outputs.created }}
+            ${{ matrix.image == 'file-service' && 'io.nchat.guardian.protocol=1' || '' }}
+      # Read back by digest: one linux/amd64 build with its attestations and the
+      # labels of this SHA. The file service is also pulled and started in every
+      # boot mode, isolated from the network.
+      - name: Verify the published image
+        shell: bash
+        env:
+          PUSHED_DIGEST: ${{ steps.push.outputs.digest }}
+          IMAGE: ${{ matrix.image }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          protocol=- smoke=-
+          if [[ "$IMAGE" == file-service ]]; then
+            protocol=1 smoke=scripts/testing/verify-file-service-image.sh
+          fi
+          scripts/testing/verify-published-image.sh "ghcr.io/nicrepository/nchat/$IMAGE@$PUSHED_DIGEST" "$SHA" "$protocol" "$smoke"
+      # The Guardian path runs this image, so it may not carry a known HIGH or
+      # CRITICAL vulnerability. No ignore file: a finding is fixed, not hidden.
+      - name: Scan the published file service
+        if: ${{ matrix.image == 'file-service' }}
+        # aquasecurity/trivy-action 0.35.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1
+        with:
+          scan-type: image
+          scan-ref: ghcr.io/nicrepository/nchat/file-service@${{ steps.push.outputs.digest }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: 1
       # The digest comes from this push and is refused unless it is one, so a
       # blank or malformed output fails the build instead of reaching the
       # manifest as an image nobody can resolve.

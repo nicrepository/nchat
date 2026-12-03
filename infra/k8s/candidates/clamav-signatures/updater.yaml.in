@@ -23,6 +23,7 @@ spec:
         spec:
           restartPolicy: Never
           serviceAccountName: clamav-updater
+          imagePullSecrets: [{ name: ghcr-pull }]
           automountServiceAccountToken: false
           enableServiceLinks: false
           securityContext:
@@ -48,13 +49,18 @@ spec:
                 - { name: tools, mountPath: /tools }
           containers:
             - name: freshclam
-              image: clamav/clamav:1.4@sha256:d97f5ef70fbe9f1f8e5490278082067f16f5824eca2eb4176f4df3748a45a4c2
+              image: clamav/clamav:1.4.7@sha256:ac15046e610610347c459afabea6683a52cd041c7a10adf5f050ebb05525d62d
               command: ["/init-unprivileged"]
               args:
                 - /tools/clamav-signatures
                 - --mode=update
-                - --max-age=__MAX_AGE__s
+                - --max-age=$(FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS)s
                 - --mirror=__MIRROR__
+              env:
+                - name: FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS
+                  valueFrom:
+                    configMapKeyRef: { name: nchat-config, key: FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS }
+                - { name: CURL_CA_BUNDLE, value: /mirror-trust/ca.crt }
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -62,12 +68,19 @@ spec:
                   drop: [ALL]
               resources:
                 requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 64Mi }
-                limits: { cpu: 500m, memory: 3Gi, ephemeral-storage: 2Gi }
+                # Ephemeral limit = tmp 1Gi + tools 32Mi + logs/margin 64Mi (read-only rootfs).
+                limits: { cpu: 500m, memory: 3Gi, ephemeral-storage: 1120Mi }
               volumeMounts:
                 - { name: tools, mountPath: /tools, readOnly: true }
                 - { name: signatures, mountPath: /signatures }
+                - { name: mirror-trust, mountPath: /mirror-trust, readOnly: true }
                 - { name: tmp, mountPath: /tmp }
           volumes:
+            - name: mirror-trust
+              configMap:
+                name: nchat-clamav-mirror-trust
+                items:
+                  - { key: ca.crt, path: ca.crt }
             - name: tools
               emptyDir: { sizeLimit: 32Mi }
             - name: tmp

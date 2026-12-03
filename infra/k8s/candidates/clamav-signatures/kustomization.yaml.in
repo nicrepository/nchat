@@ -6,5 +6,7 @@ resources:
   - updater.yaml
   - storage.yaml
   - network-policy.yaml
+  - registrar.yaml
 patches:
   - path: consumer-patch.yaml
+  - path: service-patch.yaml

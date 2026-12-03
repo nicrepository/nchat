@@ -18,6 +18,7 @@ var errFutureScanPolicy = errors.New("scan policy version is unsupported")
 // authenticated reading. Strategy identifies the inspection required by v1;
 // Recognized means that strategy completed, not that every format has a parser.
 type scanInspection struct {
+	receipt      string
 	policy       filepolicy.Result
 	verdict      scanner.Verdict
 	evidence     *signatures.Evidence

@@ -1,0 +1,110 @@
+# Inactive patch. Provision the referenced authority before promotion.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: file-service
+  namespace: nchat
+spec:
+  template:
+    spec:
+      containers:
+      - name: file-service
+        env:
+        - name: FILE_BOOT_MODE
+          value: api
+        - name: PGSSLMODE
+          value: verify-full
+        - name: PGSSLROOTCERT
+          value: /pg-trust/ca.crt
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: nchat-file-db-ingest
+              key: DATABASE_URL
+        - name: SEAWEEDFS_FILER_URL
+          value: https://__FILER_DNS__:8888
+        - name: SEAWEEDFS_FILER_TLS_SERVER_NAME
+          value: __FILER_SAN__
+        - name: SEAWEEDFS_FILER_AUTH_DIR
+          value: /filer-auth
+        - name: SSL_CERT_FILE
+          value: /filer-trust/ca.crt
+        - name: FILE_MALWARE_SCAN_RECEIPTS_REQUIRED
+          value: 'true'
+        - name: AUTH_JWT_HMAC_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: nchat-secrets
+              key: AUTH_JWT_HMAC_SECRET
+        - name: VALKEY_URL
+          valueFrom:
+            secretKeyRef:
+              name: nchat-secrets
+              key: VALKEY_URL
+              optional: true
+        - name: FILE_ENCRYPTION_MASTER_KEY
+          valueFrom:
+            secretKeyRef:
+              name: nchat-file-encryption
+              key: FILE_ENCRYPTION_MASTER_KEY
+        - name: FILE_ENCRYPTION_MASTER_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: nchat-file-encryption
+              key: FILE_ENCRYPTION_MASTER_KEY_ID
+        - name: FILE_ENCRYPTION_PREVIOUS_KEYS
+          valueFrom:
+            secretKeyRef:
+              name: nchat-file-encryption
+              key: FILE_ENCRYPTION_PREVIOUS_KEYS
+              optional: true
+        volumeMounts:
+        - name: pg-trust
+          mountPath: /pg-trust
+          readOnly: true
+        - name: filer-auth
+          mountPath: /filer-auth
+          readOnly: true
+        - name: filer-trust
+          mountPath: /filer-trust
+          readOnly: true
+        resources:
+          requests:
+            ephemeral-storage: __SNAPSHOT_DISK_REQUESTS__
+          limits:
+            ephemeral-storage: __SNAPSHOT_DISK_LIMITS__
+        # envFrom has no merge key: this list replaces the Secret imports as a whole. A "$patch: replace"
+        # item would survive into the render and the API server would reject the Deployment.
+        envFrom:
+        - configMapRef:
+            name: nchat-config
+      volumes:
+      - name: pg-trust
+        configMap:
+          name: nchat-receipt-postgres-trust
+          items:
+          - key: ca.crt
+            path: ca.crt
+      - name: filer-auth
+        projected:
+          defaultMode: 288
+          sources:
+          - secret:
+              name: nchat-filer-read
+              items:
+              - key: read.key
+                path: read.key
+          - secret:
+              name: nchat-filer-write
+              items:
+              - key: write.key
+                path: write.key
+      - name: filer-trust
+        configMap:
+          name: nchat-filer-trust
+          items:
+          - key: ca.crt
+            path: ca.crt
+      - name: tmp
+        emptyDir:
+          sizeLimit: __SNAPSHOT_TMP__

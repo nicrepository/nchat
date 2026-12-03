@@ -498,6 +498,7 @@ func authorizedAttachmentRow(status domain.Status) []any {
 		pgtype.Int2{Int16: 2, Valid: true},
 		pgtype.Int2{Int16: 1, Valid: true},
 		text(domain.PreviewContentTypeJPEG),
+		[]byte(nil), false,
 	}
 }
 
@@ -600,7 +601,7 @@ func TestGetAuthorizedRejectsAnInvalidSession(t *testing.T) {
 
 func TestGetAuthorizedHidesInvisibleAttachments(t *testing.T) {
 	row := authorizedAttachmentRow(domain.StatusClean)
-	for i := 1; i < len(row); i++ {
+	for i := 1; i < len(row)-1; i++ {
 		row[i] = nil
 	}
 	pool := &fakePool{queryRow: func(string, ...any) pgx.Row { return valueRow{values: row} }}

@@ -74,9 +74,12 @@ images:
   - name: valkey/valkey
     newTag: 8.1.3-alpine
     digest: sha256:d827e7f7552cdee40cc7482dbae9da020f42bc47669af6f71182a4ef76a22773
+  # 4.55 by its OCI index digest. Trivy: 4.29 has 1 CRITICAL and 63 HIGH,
+  # 4.55 none (#1244). Rollback is the cold backup restored on 4.29, not a
+  # downgrade in place.
   - name: chrislusf/seaweedfs
-    newTag: "4.29"
-    digest: sha256:d47c7ee99fcb951351d7194915f4e3a5ea604a8e8871183d713907dec4fb9bf5
+    newTag: "4.55"
+    digest: sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
 # includeSelectors stays false: adding a label to a StatefulSet's selector after
 # it exists is rejected by the API server, and these workloads are meant to
 # outlive many releases.

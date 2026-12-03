@@ -4,9 +4,11 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"github.com/nicrepository/nchat/services/file-service/internal/signatures"
+	"hash"
 	"io"
 	"log/slog"
 	"net/http"
@@ -123,6 +125,7 @@ type NewAttachment struct {
 //
 // The wrap version is absent by design: it was fixed when the row was created.
 type UploadedAttachment struct {
+	ContentDigest []byte
 	PolicyVersion int
 	FormatID      string
 	ID            string
@@ -154,21 +157,23 @@ type AttachmentAuthInput struct {
 // StoredAttachment is the persisted row, including the fields that must never
 // leave this process: the storage object key and the wrapped data key.
 type StoredAttachment struct {
-	ID               string
-	WorkspaceID      string
-	Kind             domain.DestinationKind
-	Status           domain.Status
-	Filename         string
-	DeclaredMIME     string
-	DetectedMIME     string
-	Size             int64
-	StorageObjectKey string
-	EnvelopeVersion  int
-	WrappedDEK       []byte
-	KEKKeyID         string
-	KeyWrapVersion   int
-	CreatedAt        time.Time
-	SessionExpiresAt time.Time
+	ContentDigest     []byte
+	IntegrityRequired bool
+	ID                string
+	WorkspaceID       string
+	Kind              domain.DestinationKind
+	Status            domain.Status
+	Filename          string
+	DeclaredMIME      string
+	DetectedMIME      string
+	Size              int64
+	StorageObjectKey  string
+	EnvelopeVersion   int
+	WrappedDEK        []byte
+	KEKKeyID          string
+	KeyWrapVersion    int
+	CreatedAt         time.Time
+	SessionExpiresAt  time.Time
 	// AudioKind and DeclaredDurationMs are the RF-670 display hints: set once
 	// at upload, from the client's request, never derived from the stored
 	// bytes and never consulted for authorization.
@@ -251,6 +256,7 @@ type ListedAttachment struct {
 // operation is that the transition is decided in one place and applied in one
 // statement. A verdict is an input; the resulting state is not.
 type ScanRejection struct {
+	Receipt      string
 	ClaimToken   string
 	AttachmentID string
 	// WorkspaceID scopes the write to one tenant. The scanner reads the row it
@@ -267,6 +273,7 @@ type ScanRejection struct {
 // wrong one. Proven scanners also carry the immutable generation evidence;
 // the database policy revalidates it in the approval transaction.
 type ScanApproval struct {
+	Receipt      string
 	ClaimToken   string
 	Evidence     *signatures.Evidence
 	AttachmentID string
@@ -653,6 +660,7 @@ type sniffedContent struct {
 // written anywhere in this state — the row's wrapped_dek stays NULL until
 // finalisation, so a pending row can never yield a downloadable object.
 type pendingAttachment struct {
+	digest      hash.Hash
 	id          uuid.UUID
 	workspaceID uuid.UUID
 	objectKey   string
@@ -856,12 +864,14 @@ func (s *AttachmentService) preparePendingAttachment(
 		markupScan = &activeMarkupReader{source: plaintext}
 		plaintext = markupScan
 	}
-	encrypted, err := crypto.NewEncryptingReader(plaintext, dataKey, attachmentID)
+	digest := sha256.New()
+	encrypted, err := crypto.NewEncryptingReader(io.TeeReader(plaintext, digest), dataKey, attachmentID)
 	if err != nil {
 		return pendingAttachment{}, nil, fmt.Errorf("prepare attachment envelope: %w", err)
 	}
 
 	pending := pendingAttachment{
+		digest:      digest,
 		id:          attachmentID,
 		workspaceID: workspaceID,
 		objectKey:   domain.StorageObjectKey(attachmentID),
@@ -978,6 +988,7 @@ func (s *AttachmentService) finalizeUpload(
 	previewStatus := domain.InitialPolicyPreviewStatus(content.detectedMIME, size, content.policy.Format.ID, content.policy.Version)
 
 	if err := s.store.MarkUploaded(ctx, UploadedAttachment{
+		ContentDigest:  pending.digest.Sum(nil),
 		ID:             pending.id.String(),
 		PolicyVersion:  filepolicy.Version,
 		FormatID:       string(content.policy.Format.ID),
@@ -1240,6 +1251,9 @@ func (s *AttachmentService) Preview(ctx context.Context, input AttachmentAuthInp
 	if err != nil {
 		return Download{}, err
 	}
+	if err := s.verifyPreviewOriginal(ctx, record); err != nil {
+		return Download{}, err
+	}
 	content, err := s.openEncryptedObject(ctx, object)
 	if err != nil {
 		return Download{}, err
@@ -1290,6 +1304,9 @@ func (s *AttachmentService) DocumentPreviewPage(
 	if err != nil {
 		return Download{}, err
 	}
+	if err := s.verifyPreviewOriginal(ctx, record); err != nil {
+		return Download{}, err
+	}
 	content, err := s.openEncryptedObject(ctx, object)
 	if err != nil {
 		return Download{}, err
@@ -1306,6 +1323,17 @@ func (s *AttachmentService) DocumentPreviewPage(
 // previewObject builds page one's: the storage key is derived from the page's
 // own object id, never read from a column holding a path, so no stored value
 // can redirect a read.
+func (s *AttachmentService) verifyPreviewOriginal(ctx context.Context, record StoredAttachment) error {
+	if !record.IntegrityRequired && record.ContentDigest == nil {
+		return nil
+	}
+	content, err := s.openDecryptedContent(ctx, record)
+	if err != nil {
+		return err
+	}
+	return content.Close()
+}
+
 func documentPreviewPageObject(record StoredAttachment, page PreviewPage) (encryptedObject, error) {
 	pageID, err := uuid.Parse(page.ObjectID)
 	if err != nil {
@@ -1331,26 +1359,30 @@ type encryptedObject struct {
 	// binding are both tied to. For content it is the attachment id; for a
 	// preview it is that preview's own id, which is what makes the two objects
 	// impossible to substitute for one another.
-	objectID        string
-	workspaceID     string
-	objectKey       string
-	size            int64
-	wrappedDEK      []byte
-	kekKeyID        string
-	envelopeVersion int
-	keyWrapVersion  int
+	objectID         string
+	workspaceID      string
+	objectKey        string
+	size             int64
+	wrappedDEK       []byte
+	kekKeyID         string
+	envelopeVersion  int
+	keyWrapVersion   int
+	digest           []byte
+	requireIntegrity bool
 }
 
 func contentObject(record StoredAttachment) encryptedObject {
 	return encryptedObject{
-		objectID:        record.ID,
-		workspaceID:     record.WorkspaceID,
-		objectKey:       record.StorageObjectKey,
-		size:            record.Size,
-		wrappedDEK:      record.WrappedDEK,
-		kekKeyID:        record.KEKKeyID,
-		envelopeVersion: record.EnvelopeVersion,
-		keyWrapVersion:  record.KeyWrapVersion,
+		objectID:         record.ID,
+		workspaceID:      record.WorkspaceID,
+		objectKey:        record.StorageObjectKey,
+		size:             record.Size,
+		wrappedDEK:       record.WrappedDEK,
+		kekKeyID:         record.KEKKeyID,
+		envelopeVersion:  record.EnvelopeVersion,
+		keyWrapVersion:   record.KeyWrapVersion,
+		digest:           record.ContentDigest,
+		requireIntegrity: record.IntegrityRequired,
 	}
 }
 
@@ -1415,7 +1447,7 @@ func (s *AttachmentService) openEncryptedObject(
 func openEncryptedObject(
 	ctx context.Context,
 	keys *crypto.Keyring,
-	objects ObjectStore,
+	objects encryptedObjectReader,
 	logger *slog.Logger,
 	object encryptedObject,
 ) (io.ReadSeekCloser, error) {
@@ -1458,7 +1490,15 @@ func openEncryptedObject(
 		ctx: ctx, objects: objects, logger: logger,
 		object: object, dataKey: dataKey, objectID: objectID,
 	}
+	if object.requireIntegrity || object.digest != nil {
+		snapshot, err := verifiedObjectSnapshot(ctx, reader)
+		if err != nil {
+			return nil, err
+		}
+		reader.objects, reader.snapshot = snapshot, snapshot
+	}
 	if err := reader.openAt(0); err != nil {
+		_ = reader.Close()
 		return nil, err
 	}
 	return reader, nil
@@ -1468,7 +1508,7 @@ func openEncryptedObject(
 // operational failure rather than a client-visible 404: metadata says the object
 // exists, so reporting "not found" would describe storage to the caller.
 func openStoredObject(
-	ctx context.Context, objects ObjectStore, logger *slog.Logger, object encryptedObject,
+	ctx context.Context, objects encryptedObjectReader, logger *slog.Logger, object encryptedObject,
 ) (io.ReadCloser, error) {
 	body, err := objects.Open(ctx, object.objectKey)
 	if err == nil {

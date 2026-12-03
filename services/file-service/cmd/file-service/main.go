@@ -3,7 +3,9 @@ package main
 import (
 	"log"
 	"net/http"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nicrepository/nchat/libs/go/platform/httpserver"
@@ -24,8 +26,31 @@ func shutdownWithBudget(application *app.App) {
 	_ = application.Shutdown(ctx)
 }
 
+func runProbeCommand(args []string) bool {
+	if len(args) != 1 {
+		return false
+	}
+	path, probe := strings.CutPrefix(args[0], "--receipt-probe=")
+	if !probe {
+		return false
+	}
+	if httpserver.CheckLocalProbe(receiptProbePort(), path) != nil {
+		log.Fatal("receipt verifier probe failed")
+	}
+	return true
+}
+
 func main() {
+	if runProbeCommand(os.Args[1:]) {
+		return
+	}
 	cfg := config.Load()
+	if cfg.BootMode == "receipt-verifier" {
+		if err := runReceiptVerifier(cfg); err != nil {
+			log.Fatal("receipt verifier unavailable")
+		}
+		return
+	}
 	if err := cfg.Validate(); err != nil {
 		log.Fatalf("%s configuration invalid: %v", cfg.ServiceName, err)
 	}

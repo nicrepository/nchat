@@ -24,9 +24,9 @@ ERRORS=0
 SLOTS=(blue green)
 STABLE_SERVICES=(nchat-web nchat-admin-web auth-service chat-service file-service
   document-converter notification-service admin-service search-service media-service)
-# Shared by both slots on purpose: a pinned nginx and a virus scanner that no
-# NChat release changes.
-SHARED_WORKLOADS=(clamav upload-guard)
+# The private platform workers and verifier transition with shared infrastructure.
+SHARED_SERVICES=(clamav upload-guard receipt-verifier)
+PUBLIC_SHARED_SERVICES=(upload-guard)
 # Shared dependencies that must never be reachable from outside the cluster.
 # upload-guard is absent on purpose: it is a public entrance by design, and it
 # is already constrained by ingress_backend_is_allowed.
@@ -38,7 +38,7 @@ SHARED_WORKLOADS=(clamav upload-guard)
 # deployment's Traefik and, upstream of that, provisioned a local media server
 # to point it at. coturn is listed on the same principle, independently of what
 # the AWS deployment uses for TURN.
-PRIVATE_BACKENDS=(postgres valkey seaweedfs seaweedfs-filer livekit coturn clamav)
+PRIVATE_BACKENDS=(postgres valkey seaweedfs seaweedfs-filer livekit coturn clamav receipt-verifier)
 # The Services the stateful layer publishes. This gate renders shared, the two
 # slots and migrations -- not ../stateful -- so a ConfigMap endpoint naming one
 # of these is correct even though nothing here renders it.
@@ -93,7 +93,7 @@ check_slot_membership() {
   while IFS= read -r deployment; do
     case "$deployment" in
       *-blue | *-green) ;;
-      clamav | upload-guard) ;;
+      clamav | upload-guard | receipt-verifier | file-scan-worker | file-preview-worker) ;;
       *) fail "Deployment '$deployment' runs in production without a release slot" ;;
     esac
   done < <(query 'Deployment|name')
@@ -116,7 +116,7 @@ check_service_selectors() {
         fail "service/$service-$slot selects '$pinned'; it must always select $slot"
     done
   done
-  for service in "${SHARED_WORKLOADS[@]}"; do
+  for service in "${SHARED_SERVICES[@]}"; do
     [[ -z "$(query "Service|$service|selector-slot")" ]] ||
       fail "service/$service is shared and must not carry a release-slot selector"
   done
@@ -171,7 +171,7 @@ check_preview_ingress_routing() {
 
 ingress_backend_is_allowed() {
   local backend="$1" allowed
-  for allowed in "${STABLE_SERVICES[@]}" "${SHARED_WORKLOADS[@]}"; do
+  for allowed in "${STABLE_SERVICES[@]}" "${PUBLIC_SHARED_SERVICES[@]}"; do
     [[ "$backend" == "$allowed" ]] && return 0
   done
   return 1
@@ -370,7 +370,7 @@ check_quota_field() {
   case "$value" in
     "") fail "the production ResourceQuota does not declare $field" ;;
     *REPLACE_ME*) fail "$field is still a placeholder in the production ResourceQuota" ;;
-    0 | 0Gi | 0Mi | 0Ki | "0") fail "$field is zero in the production ResourceQuota" ;;
+    0 | 0Gi | 0Mi | 0Ki) fail "$field is zero in the production ResourceQuota" ;;
     *) ok "quota declares $field=$value" ;;
   esac
 }

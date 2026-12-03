@@ -2,9 +2,13 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: clamav-signatures
+  annotations:
+    # Digest of the same-node qualification record (RWO) or "none" (RWX). The preparer refuses RWO
+    # without a validated record and pins every consumer of this claim to the qualified node.
+    nchat.nicrepository.io/storage-qualification-sha256: "__STORAGE_EVIDENCE_SHA256__"
 spec:
-  # Different pods/nodes require RWX. No assumption that current local-path can provide it.
-  accessModes: [ReadWriteMany]
+  # RWX for consumers on different nodes; RWO (never ReadWriteOncePod) only for one qualified node.
+  accessModes: [__STORAGE_ACCESS_MODE__]
   storageClassName: __STORAGE_CLASS__
   resources:
     requests:

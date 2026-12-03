@@ -41,7 +41,7 @@ func claimedPreviewRow() []any {
 		testKEKKeyID,
 		pgtype.Int2{Int16: 2, Valid: true},
 		pgtype.Int2{Int16: 1, Valid: true},
-		1, "png",
+		1, "png", []byte(nil), false,
 	}
 }
 

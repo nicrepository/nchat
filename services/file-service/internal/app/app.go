@@ -91,8 +91,12 @@ type appDependencies struct {
 // unreachable database or an invalid storage endpoint is a start-up error, not
 // a runtime surprise on the first upload.
 func New(cfg config.Config) (*App, error) {
+	openDB := storage.OpenDBWithMaxConns
+	if cfg.MalwareScanReceipts || (cfg.BootMode == "preview-worker" && cfg.SeaweedFSFilerAuthDir != "") {
+		openDB = storage.OpenReceiptDB
+	}
 	return newApp(cfg, appDependencies{
-		openDB:        storage.OpenDBWithMaxConns,
+		openDB:        openDB,
 		openAdmission: newUploadAdmission,
 		openFence:     newAttachmentFence,
 	})
@@ -251,9 +255,7 @@ func (a *App) wireAttachments(
 	if err != nil {
 		return err
 	}
-	objects, err := storage.NewSeaweedFSStore(
-		cfg.SeaweedFSFilerURL, time.Duration(cfg.SeaweedFSTimeoutSeconds)*time.Second,
-	)
+	objects, err := attachmentObjects(cfg, true)
 	if err != nil {
 		return err
 	}
@@ -292,6 +294,7 @@ func (a *App) wireAttachments(
 
 	routerDeps.TokenValidator = validator
 	attachmentStore := storage.NewPGXAttachmentStore(pool)
+	attachmentStore.SetScanReceiptsRequired(cfg.MalwareScanReceipts)
 	attachmentService := service.NewAttachmentService(
 		storage.NewPGXDestinationAuthorizer(pool),
 		attachmentStore,
@@ -381,6 +384,31 @@ func (a *App) wireAttachmentBackground(
 // The status publisher is separately optional. Without a bus the verdict is
 // still persisted and still authoritative; clients learn it from their next
 // read rather than immediately.
+func (a *App) scanPublisher(cfg config.Config, logger *slog.Logger) service.AttachmentStatusPublisher {
+	if cfg.ValkeyURL == "" {
+		return nil
+	}
+	instanceID := cfg.WSInstanceID
+	if instanceID == "" {
+		// The consumer uses it for echo suppression.
+		instanceID = "file-" + uuid.NewString()
+	}
+	publisher, err := events.NewPublisher(cfg.ValkeyURL, instanceID)
+	if err != nil {
+		logger.Warn("attachment status bus unavailable", "reason", "publisher_unavailable")
+		return nil
+	}
+	a.statusPublisher = publisher
+	return publisher
+}
+
+func scanPersistence(cfg config.Config, pool storage.Pool, fence storage.AttachmentFencing) (service.ScanResultStore, error) {
+	if cfg.MalwareScanReceipts {
+		return storage.NewReceiptClient(cfg.ReceiptVerifierAddress, cfg.ReceiptVerifierIdentity)
+	}
+	return storage.NewFencedAttachmentStore(pool, fence), nil
+}
+
 func (a *App) startMalwareScanWorker(
 	cfg config.Config,
 	pool storage.Pool,
@@ -405,27 +433,13 @@ func (a *App) startMalwareScanWorker(
 		return
 	}
 
-	// Nil when no bus is configured, and passed through as a typed nil would not
-	// be: the service checks the interface for nil, so an interface holding a
-	// nil *Publisher would pass that check and then fail on every verdict.
-	var publisher service.AttachmentStatusPublisher
-	if cfg.ValkeyURL != "" {
-		instanceID := cfg.WSInstanceID
-		if instanceID == "" {
-			// Only used for the consumer's echo suppression, so uniqueness is the
-			// whole requirement and a random value satisfies it.
-			instanceID = "file-" + uuid.New().String()
-		}
-		concrete, publisherErr := events.NewPublisher(cfg.ValkeyURL, instanceID)
-		if publisherErr != nil {
-			logger.LogAttrs(context.Background(), slog.LevelWarn, "attachment status bus unavailable",
-				slog.String("reason", "publisher_unavailable"),
-			)
-		} else {
-			a.statusPublisher = concrete
-			publisher = concrete
-		}
+	results, err := scanPersistence(cfg, pool, fence)
+	if err != nil {
+		logger.Warn("malware scan worker not started", "reason", "receipt_verifier_unavailable")
+		return
 	}
+
+	publisher := a.scanPublisher(cfg, logger)
 
 	// The verdict store is the fenced one, the same the rest of the service
 	// uses. The *worker* holds no fence — it is the verdict's producer, and a
@@ -435,7 +449,7 @@ func (a *App) startMalwareScanWorker(
 	// renderer already holding its plaintext.
 	scans := service.NewMalwareScanService(
 		storage.NewPGXScanStore(pool),
-		storage.NewFencedAttachmentStore(pool, fence),
+		results,
 		objects,
 		keys,
 		malware,
@@ -448,6 +462,7 @@ func (a *App) startMalwareScanWorker(
 		time.Duration(cfg.MalwareScanTimeoutSeconds)*time.Second,
 		logger,
 	)
+	scans.SetScanReceiptsRequired(cfg.MalwareScanReceipts)
 	scans.SetFormatProfiles(filepolicy.Profiles{Data: cfg.EnterpriseDataEnabled, Office: cfg.EnterpriseOfficeEnabled, Archives: cfg.EnterpriseArchivesEnabled})
 	scanWorker := worker.NewMalwareScan(scans, logger)
 	slots := cfg.MalwareScanConcurrency
@@ -687,5 +702,5 @@ func newUploadAdmission(
 
 func malwareScanner(cfg config.Config) (scanner.Scanner, error) {
 	return scanner.NewGuarded(cfg.MalwareScannerAddress, time.Duration(cfg.MalwareScanTimeoutSeconds)*time.Second,
-		time.Duration(cfg.MalwareSignatureMaxAgeSeconds)*time.Second)
+		time.Duration(cfg.MalwareSignatureMaxAgeSeconds)*time.Second, cfg.MalwareGuardianIdentity)
 }

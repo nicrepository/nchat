@@ -24,6 +24,10 @@ type State struct {
 type Store struct {
 	Root    string
 	AckRoot string
+	// RegistrationWait > 0 publishes a new generation as pending and activates it
+	// only after the registrar attests database registration, keeping the current
+	// generation when the wait expires.
+	RegistrationWait time.Duration
 }
 
 func readJSON(path string, target any) error {
@@ -209,7 +213,16 @@ func (s Store) Rollback(ctx context.Context, now time.Time, age time.Duration) e
 // Update obtains only signed CVDs from a private HTTPS mirror. FreshClam's
 // cooldown data persists across jobs; failed downloads never touch generations.
 func (s Store) Update(ctx context.Context, config string, now time.Time, age time.Duration) error {
-	return s.WithLock(func() error {
+	pending, err := s.download(ctx, config, now, age)
+	if err != nil || pending == nil {
+		return err
+	}
+	return s.activateRegistered(ctx, *pending, now)
+}
+
+// download returns a manifest only when a new generation awaits registration.
+func (s Store) download(ctx context.Context, config string, now time.Time, age time.Duration) (pending *Manifest, err error) {
+	err = s.WithLock(func() error {
 		work, err := s.acquire(ctx, config)
 		if err != nil {
 			return err
@@ -219,11 +232,16 @@ func (s Store) Update(ctx context.Context, config string, now time.Time, age tim
 			return err
 		}
 		defer func() { _ = os.RemoveAll(candidate) }()
+		if state, _ := s.State(); s.RegistrationWait > 0 && state.Active != m.ID() {
+			pending = &m
+			return s.publishPending(candidate, m)
+		}
 		if err = s.Promote(candidate, m, now); err != nil {
 			return err
 		}
 		return s.prune()
 	})
+	return pending, err
 }
 
 // stage owns creation and verification of a complete, unpublished generation.
@@ -263,15 +281,10 @@ func (s Store) stage(ctx context.Context, work string, now time.Time, age time.D
 // Only successful publication may reclaim obsolete generations. Consumers have
 // private snapshots; a concurrent startup interrupted by reclamation fails closed.
 func (s Store) prune() error {
-	state, err := s.State()
+	keep, err := s.retained()
 	if err != nil {
 		return err
 	}
-	loaded, err := s.loadedGeneration()
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	keep := map[string]bool{state.Active: true, state.Previous: true, loaded: true}
 	entries, err := os.ReadDir(s.Root)
 	if err != nil {
 		return err
@@ -286,6 +299,23 @@ func (s Store) prune() error {
 		}
 	}
 	return syncDir(s.Root)
+}
+
+// retained lists generations that are published, loaded or awaiting registration.
+func (s Store) retained() (map[string]bool, error) {
+	state, err := s.State()
+	if err != nil {
+		return nil, err
+	}
+	loaded, err := s.loadedGeneration()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	pending, err := s.pendingGeneration()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return map[string]bool{state.Active: true, state.Previous: true, loaded: true, pending: true}, nil
 }
 
 // Only a publisher holding the lock may reclaim interrupted, unpublished work.

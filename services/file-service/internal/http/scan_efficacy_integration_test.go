@@ -3,30 +3,41 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/jpeg"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nicrepository/nchat/libs/go/platform/httpserver"
 	"github.com/nicrepository/nchat/libs/go/platform/observability"
 	"github.com/nicrepository/nchat/services/file-service/internal/crypto"
 	"github.com/nicrepository/nchat/services/file-service/internal/domain"
 	"github.com/nicrepository/nchat/services/file-service/internal/filepolicy"
+	"github.com/nicrepository/nchat/services/file-service/internal/guardiantest"
 	httpapi "github.com/nicrepository/nchat/services/file-service/internal/http"
+	"github.com/nicrepository/nchat/services/file-service/internal/preview"
 	"github.com/nicrepository/nchat/services/file-service/internal/scanner"
+	"github.com/nicrepository/nchat/services/file-service/internal/scanreceipt"
 	"github.com/nicrepository/nchat/services/file-service/internal/service"
 	"github.com/nicrepository/nchat/services/file-service/internal/signatureguard"
 	"github.com/nicrepository/nchat/services/file-service/internal/signatures"
@@ -34,8 +45,8 @@ import (
 )
 
 // Real crypto, format, Guardian/clamd, PostgreSQL authorization/runtime grants,
-// B+C gates and HTTP delivery. Only the object store and JWT validator are
-// local fixtures; browser rendering remains a separate contract.
+// B+C gates and HTTP delivery. The receipt suite uses a real Filer and the
+// verifier boot mode; the legacy suite keeps its storage fixture.
 type lostEfficacyEvent struct {
 	pool    *pgxpool.Pool
 	calls   int
@@ -60,11 +71,9 @@ func TestIsolatedMalwareEfficacyHTTP(t *testing.T) {
 	t.Setenv("PROMETHEUS_METRICS_ENABLED", "true")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, "host=/pgsocket dbname=nchat_scan_test user=nchat_app sslmode=disable")
-	efficacyOK(t, err)
-	defer pool.Close()
+	pool := efficacyPool(t, ctx, "nchat_app")
 	seedEfficacyDestinations(t, ctx, pool)
-	malware := efficacyGuardian(t, ctx)
+	malware := efficacyGuardian(t, ctx, nil)
 	for _, destination := range []struct {
 		name   string
 		target domain.Destination
@@ -162,6 +171,18 @@ func TestIsolatedMalwareEfficacyHTTP(t *testing.T) {
 
 func newEfficacyFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool, malware scanner.Scanner, input service.UploadInput, destination domain.Destination) (*gateFixture, *service.MalwareScanService, *observability.Metrics, *lostEfficacyEvent) {
 	t.Helper()
+	return newEfficacyFixtureWithRoles(t, ctx, pool, nil, malware, input, destination)
+}
+
+type efficacyReceiptPath struct {
+	scannerDB *pgxpool.Pool
+	verifier  *storage.ReceiptClient
+	reader    *storage.SeaweedFSStore
+	writer    *storage.SeaweedFSStore
+}
+
+func newEfficacyFixtureWithRoles(t *testing.T, ctx context.Context, pool *pgxpool.Pool, receipts *efficacyReceiptPath, malware scanner.Scanner, input service.UploadInput, destination domain.Destination) (*gateFixture, *service.MalwareScanService, *observability.Metrics, *lostEfficacyEvent) {
+	t.Helper()
 	keys, err := crypto.NewKeyring(gateKeyID, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, crypto.KeySize)), "")
 	efficacyOK(t, err)
 	locks, ok := storage.LockConnPoolFrom(pool)
@@ -169,33 +190,79 @@ func newEfficacyFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool, m
 		t.Fatal("no fence pool")
 	}
 	db := storage.NewFencedAttachmentStore(pool, storage.NewPGXAttachmentFence(locks, pool, nil))
-	memory := &gateStore{}
 	objects := newGateObjects()
+	if receipts != nil {
+		db.SetScanReceiptsRequired(true)
+		objects.backend = receipts.writer
+	}
 	metrics := observability.NewMetrics(observability.LoadConfig("file-service"))
 	a := httpapi.NewAttachmentMetrics(metrics)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	attachments := service.NewAttachmentService(storage.NewPGXDestinationAuthorizer(pool), db, objects, keys, domain.DefaultMaxUploadBytes, true, a, logger)
 	attachments.SetFormatProfiles(filepolicy.Profiles{Data: true, Office: true, Archives: true})
-	target, err := attachments.AuthorizeUpload(ctx, service.AuthorizeUploadInput{Destination: destination, UserID: testUserID, SessionID: testSessionID})
-	efficacyOK(t, err)
-	input.Target = target
-	view, err := attachments.Upload(ctx, input)
-	efficacyOK(t, err)
+	var router http.Handler
+	var view service.AttachmentView
+	if receipts == nil {
+		router = newTestRouter(t, attachments, enabledConfig())
+		view = legacyEfficacyUpload(t, ctx, attachments, destination, input)
+	} else {
+		router = httpapi.NewRouter(enabledConfig(), logger, httpapi.RouterDependencies{
+			TokenValidator: staticValidator{token: testToken},
+			Attachments:    attachments,
+			Admission:      storage.NewPGXUploadAdmission(locks, storage.UploadAdmissionLimits{Global: 4, PerUser: 4}, logger),
+		})
+		view = efficacyHTTPUpload(t, ctx, router, destination, input)
+	}
 	if view.Status != "pending_scan" {
 		t.Fatal("upload skipped quarantine")
 	}
-	memory.pending.ID = view.ID
-	efficacyOK(t, pool.QueryRow(ctx, "SELECT storage_object_key FROM files.attachments WHERE id=$1", view.ID).Scan(&memory.pending.StorageObjectKey))
+	metadata := &gateStore{}
+	metadata.pending.ID = view.ID
+	efficacyOK(t, pool.QueryRow(ctx, "SELECT storage_object_key FROM files.attachments WHERE id=$1", view.ID).Scan(&metadata.pending.StorageObjectKey))
 	// A valid session in another workspace cannot discover this attachment.
 	_, denied := attachments.Metadata(ctx, service.AttachmentAuthInput{AttachmentID: view.ID, UserID: efficacyOtherUser, SessionID: efficacyOtherSession})
 	if !errors.Is(denied, domain.ErrNotFound) {
 		t.Fatalf("cross-tenant metadata: %v", denied)
 	}
-	f := &gateFixture{router: newTestRouter(t, attachments, enabledConfig()), store: memory, objects: objects, keys: keys}
+	f := &gateFixture{router: router, store: metadata, objects: objects, keys: keys}
 	publisher := &lostEfficacyEvent{pool: pool, t: t, failure: errors.New("synthetic notification loss")}
-	worker := service.NewMalwareScanService(storage.NewPGXScanStore(pool), db, objects, keys, malware, publisher, a, 30*time.Second, logger)
+	if receipts == nil {
+		worker := service.NewMalwareScanService(storage.NewPGXScanStore(pool), db, objects, keys, malware, publisher, a, 30*time.Second, logger)
+		return f, worker, metrics, publisher
+	}
+	worker := service.NewMalwareScanService(storage.NewPGXScanStore(receipts.scannerDB), receipts.verifier, receipts.reader, keys, malware, publisher, a, 30*time.Second, logger)
+	worker.SetScanReceiptsRequired(true)
 	return f, worker, metrics, publisher
 }
+
+func legacyEfficacyUpload(t *testing.T, ctx context.Context, attachments *service.AttachmentService, destination domain.Destination, input service.UploadInput) service.AttachmentView {
+	t.Helper()
+	target, err := attachments.AuthorizeUpload(ctx, service.AuthorizeUploadInput{Destination: destination, UserID: testUserID, SessionID: testSessionID})
+	efficacyOK(t, err)
+	input.Target = target
+	view, err := attachments.Upload(ctx, input)
+	efficacyOK(t, err)
+	return view
+}
+
+func efficacyHTTPUpload(t *testing.T, ctx context.Context, router http.Handler, destination domain.Destination, input service.UploadInput) service.AttachmentView {
+	t.Helper()
+	content, err := io.ReadAll(input.Content)
+	efficacyOK(t, err)
+	path := channelUploadPath(destination.ID)
+	req := uploadRequest(t, path, filePart{field: "file", filename: input.Filename, contentType: input.DeclaredMIME, content: content}).WithContext(ctx)
+	record := httptest.NewRecorder()
+	router.ServeHTTP(record, req)
+	if record.Code != http.StatusCreated {
+		t.Fatalf("multipart upload returned %d: %s", record.Code, record.Body.String())
+	}
+	var envelope struct {
+		Data service.AttachmentView `json:"data"`
+	}
+	efficacyOK(t, json.Unmarshal(record.Body.Bytes(), &envelope))
+	return envelope.Data
+}
+
 func assertEfficacyBlocked(t *testing.T, f *gateFixture) {
 	t.Helper()
 	for _, route := range []struct {
@@ -208,7 +275,7 @@ func assertEfficacyBlocked(t *testing.T, f *gateFixture) {
 		assertRefusedWithoutContent(t, f.get(t, route.suffix, route.headers), f.objects)
 	}
 }
-func efficacyGuardian(t *testing.T, ctx context.Context) scanner.Scanner {
+func efficacyGuardian(t *testing.T, ctx context.Context, authorize func(signatures.Manifest) *scanreceipt.Signer) scanner.Scanner {
 	t.Helper()
 	age := 365 * 24 * time.Hour // Offline historic signed fixture only; no operational policy change.
 	store := signatures.Store{Root: t.TempDir()}
@@ -219,7 +286,18 @@ func efficacyGuardian(t *testing.T, ctx context.Context) scanner.Scanner {
 	efficacyOK(t, store.WithLock(func() error { return store.Promote(candidate, manifest, time.Now().UTC()) }))
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
-	go func() { done <- signatureguard.Serve(runCtx, store, "/test/clamd.conf", "127.0.0.1:3310", age) }()
+	serverIdentity, clientIdentity := guardiantest.Pair(t)
+	var signer *scanreceipt.Signer
+	if authorize != nil {
+		signer = authorize(manifest)
+	}
+	go func() {
+		if signer != nil {
+			done <- signatureguard.ServeWithReceipts(runCtx, store, "/test/clamd.conf", age, signatureguard.ReceiptEndpoint{Address: "127.0.0.1:3310", ProbePort: 3311, Identity: serverIdentity, Signer: signer})
+			return
+		}
+		done <- signatureguard.ServeAuthenticated(runCtx, store, "/test/clamd.conf", "127.0.0.1:3310", age, serverIdentity)
+	}()
 	t.Cleanup(sync.OnceFunc(func() {
 		cancel()
 		select {
@@ -231,27 +309,307 @@ func efficacyGuardian(t *testing.T, ctx context.Context) scanner.Scanner {
 			t.Error("Guardian did not stop")
 		}
 	}))
-	client := &http.Client{Timeout: time.Second}
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		response, err := client.Get("http://127.0.0.1:3310/readyz")
-		if err == nil {
-			_ = response.Body.Close()
-			if response.StatusCode == 200 {
-				break
-			}
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("Guardian unavailable")
-		case <-tick.C:
-		}
+	guardiantest.WaitReady(t, ctx, "127.0.0.1:3310", clientIdentity)
+	if signer != nil {
+		efficacyOK(t, httpserver.CheckLocalProbe(3311, "/healthz"))
+		efficacyOK(t, httpserver.CheckLocalProbe(3311, "/readyz"))
 	}
-	malware, err := scanner.NewGuarded("127.0.0.1:3310", 30*time.Second, age)
+	malware, err := scanner.NewGuarded("127.0.0.1:3310", 30*time.Second, age, clientIdentity)
 	efficacyOK(t, err)
 	return malware
 }
+func efficacyDSN(user string) string {
+	return "host=/pgsocket dbname=nchat_scan_test user=" + user + " sslmode=disable"
+}
+
+func efficacyPool(t *testing.T, ctx context.Context, user string) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(ctx, efficacyDSN(user))
+	efficacyOK(t, err)
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func TestIsolatedReceiptEfficacy(t *testing.T) {
+	if os.Getenv("NCHAT_D_EFFICACY_TEST") != "owned-network-none" {
+		t.Skip("requires scripts/testing/clamav-efficacy-isolated.sh --receipts")
+	}
+	// Same contract as production: dial the address, verify the pinned DNS SAN.
+	filer := storage.FilerTLS{ServerName: "seaweedfs.nchat-fixture.k3s.nic-labs.com", CAFile: "/test/filer.crt"}
+	writer, err := storage.NewPinnedSeaweedFSStore("https://127.0.0.1:8888", 3*time.Second, "/filer-writer", true, filer)
+	efficacyOK(t, err)
+	t.Setenv("PROMETHEUS_METRICS_ENABLED", "true")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	reader, err := storage.NewPinnedSeaweedFSStore("https://127.0.0.1:8888", 3*time.Second, "/filer-reader", false, filer)
+	efficacyOK(t, err)
+	awaitEfficacyDependency(t, ctx, "Filer HTTPS", reader.Ping)
+
+	admin := efficacyPool(t, ctx, "nchat_migrator")
+	api := efficacyPool(t, ctx, "nchat_receipt_api")
+
+	seedEfficacyDestinations(t, ctx, api)
+	malware := efficacyGuardian(t, ctx, func(manifest signatures.Manifest) *scanreceipt.Signer {
+		return efficacyAuthorizeReceipts(t, ctx, admin, manifest)
+	})
+	verifier, stopVerifier := startEfficacyVerifier(t, ctx)
+	receipts := &efficacyReceiptPath{scannerDB: efficacyPool(t, ctx, "nchat_receipt_scanner"), verifier: verifier, reader: reader, writer: writer}
+	target := domain.Destination{Kind: domain.DestinationKindChannel, ID: testChannelID}
+	for _, tc := range []struct{ name, body, status string }{
+		{"benign", "Synthetic upload covered by the Guardian receipt.\n", "clean"},
+		{"eicar", signatureguard.SyntheticPayload, "rejected"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := service.UploadInput{Filename: "fixture.txt", DeclaredMIME: "text/plain", Content: strings.NewReader(tc.body)}
+			f, worker, _, publisher := newEfficacyFixtureWithRoles(t, ctx, api, receipts, malware, input, target)
+			assertEfficacyBlocked(t, f)
+			n, err := worker.ProcessDue(ctx)
+			efficacyOK(t, err)
+			if n != 1 || publisher.calls != 1 {
+				t.Fatalf("scan did not reach a committed verdict: processed=%d, published=%d", n, publisher.calls)
+			}
+			assertReceiptEfficacyResult(t, ctx, f, api, tc.body, tc.status)
+			if tc.status == "clean" {
+				assertReceiptRanges(t, f, tc.body)
+				assertOriginalReplacementBlocked(t, ctx, f, api, strings.Repeat("x", len(tc.body)))
+			}
+		})
+	}
+	t.Run("real preview and authorized cleanup", func(t *testing.T) {
+		assertReceiptPreview(t, ctx, api, receipts, malware, target)
+	})
+	t.Run("signed receipt for other content", func(t *testing.T) {
+		assertReceiptRejectsOtherBytes(t, ctx, api, receipts, malware, target)
+	})
+	t.Run("verifier stopped keeps upload quarantined", func(t *testing.T) {
+		stopVerifier()
+		input := service.UploadInput{Filename: "offline.txt", DeclaredMIME: "text/plain", Content: strings.NewReader("Synthetic verifier outage.")}
+		f, worker, _, publisher := newEfficacyFixtureWithRoles(t, ctx, api, receipts, malware, input, target)
+		processed, err := worker.ProcessDue(ctx)
+		efficacyOK(t, err)
+		if processed != 1 || publisher.calls != 0 {
+			t.Fatalf("outage scan processed=%d, published=%d", processed, publisher.calls)
+		}
+		assertReceiptEfficacyResult(t, ctx, f, api, "Synthetic verifier outage.", "pending_scan")
+	})
+}
+
+func assertReceiptRanges(t *testing.T, f *gateFixture, body string) {
+	t.Helper()
+	part := f.get(t, "/content", map[string]string{"Range": "bytes=0-7"})
+	if part.Code != http.StatusPartialContent || part.Body.String() != body[:8] {
+		t.Fatal("verified Range returned unexpected bytes")
+	}
+	multi := f.get(t, "/content", map[string]string{"Range": "bytes=0-7,12-15"})
+	if multi.Code != http.StatusRequestedRangeNotSatisfiable || errorCode(t, multi) != "range_not_supported" {
+		t.Fatalf("multiple ranges returned %d instead of the unsupported-range contract", multi.Code)
+	}
+}
+
+func assertReceiptPreview(t *testing.T, ctx context.Context, api *pgxpool.Pool, receipts *efficacyReceiptPath, malware scanner.Scanner, target domain.Destination) {
+	t.Helper()
+	source, err := os.ReadFile("/corpus/image.png")
+	efficacyOK(t, err)
+	input := service.UploadInput{Filename: "fixture.png", DeclaredMIME: "image/png", Content: bytes.NewReader(source)}
+	f, worker, _, publisher := newEfficacyFixtureWithRoles(t, ctx, api, receipts, malware, input, target)
+	assertEfficacyBlocked(t, f)
+	processed, err := worker.ProcessDue(ctx)
+	efficacyOK(t, err)
+	if processed != 1 || publisher.calls != 1 {
+		t.Fatalf("image scan processed=%d, published=%d", processed, publisher.calls)
+	}
+	assertReceiptEfficacyResult(t, ctx, f, api, string(source), "clean")
+
+	previews := efficacyPool(t, ctx, "nchat_receipt_preview")
+	locks, ok := storage.LockConnPoolFrom(previews)
+	if !ok {
+		t.Fatal("preview role lacks a fence pool")
+	}
+	previewer := service.NewPreviewService(storage.NewPGXPreviewStore(previews), receipts.writer, f.keys, preview.New(),
+		storage.NewPGXAttachmentFence(locks, previews, nil), storage.NewPGXObjectCleanupStore(previews), nil, nil)
+	count, err := previewer.ProcessDue(ctx)
+	efficacyOK(t, err)
+	if count != 1 {
+		t.Fatalf("preview worker processed %d jobs", count)
+	}
+	result := f.get(t, "/preview", nil)
+	if result.Code != http.StatusOK || result.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("preview returned %d, content-type %q", result.Code, result.Header().Get("Content-Type"))
+	}
+	_, err = jpeg.Decode(result.Body)
+	efficacyOK(t, err)
+
+	assertOriginalReplacementBlocked(t, ctx, f, api, strings.Repeat("x", len(source)))
+	if replaced := f.get(t, "/preview", nil); replaced.Code < 400 {
+		t.Fatalf("preview survived original replacement: %d", replaced.Code)
+	}
+
+	original := f.store.pending.StorageObjectKey
+	efficacyOK(t, receipts.writer.Delete(ctx, original))
+	if _, err := receipts.reader.Open(ctx, original); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("authorized Filer cleanup failed: %v", err)
+	}
+}
+
+func assertOriginalReplacementBlocked(t *testing.T, ctx context.Context, f *gateFixture, db *pgxpool.Pool, other string) {
+	t.Helper()
+	id := uuid.MustParse(f.store.attachmentID())
+	var workspace uuid.UUID
+	var wrapped []byte
+	var keyID, objectKey string
+	binding := crypto.Binding{AttachmentID: id, PlaintextSize: int64(len(other))}
+	err := db.QueryRow(ctx, `SELECT workspace_id,wrapped_dek,kek_key_id,storage_object_key,dek_wrap_version,envelope_version
+  FROM files.attachments WHERE id=$1`, id).Scan(&workspace, &wrapped, &keyID, &objectKey, &binding.KeyWrapVersion, &binding.ContentEnvelopeVersion)
+	efficacyOK(t, err)
+	binding.WorkspaceID = workspace
+	dek, err := f.keys.Unwrap(wrapped, keyID, binding)
+	efficacyOK(t, err)
+	encoded, err := crypto.NewEncryptingReader(strings.NewReader(other), dek, id)
+	efficacyOK(t, err)
+	_, err = f.objects.Put(ctx, objectKey, encoded)
+	efficacyOK(t, err)
+	for _, headers := range []map[string]string{nil, {"Range": "bytes=0-7"}} {
+		r := f.get(t, "/content", headers)
+		if r.Code < 400 || bytes.Contains(r.Body.Bytes(), []byte(other[:8])) {
+			t.Errorf("replacement delivered for range %v: status=%d", headers, r.Code)
+		}
+	}
+}
+
+func assertReceiptRejectsOtherBytes(t *testing.T, ctx context.Context, api *pgxpool.Pool, receipts *efficacyReceiptPath, malware scanner.Scanner, target domain.Destination) {
+	t.Helper()
+	input := service.UploadInput{Filename: "fixture.txt", DeclaredMIME: "text/plain", Content: strings.NewReader("Original fixture A.")}
+	f, _, _, publisher := newEfficacyFixtureWithRoles(t, ctx, api, receipts, malware, input, target)
+	jobs, err := storage.NewPGXScanStore(receipts.scannerDB).ClaimDueScans(ctx, 1, 60*time.Second)
+	efficacyOK(t, err)
+	if len(jobs) != 1 {
+		t.Fatal("expected one test claim")
+	}
+	job := jobs[0]
+	claim, err := scanreceipt.ParseClaim(job.AttachmentID, job.WorkspaceID, job.ClaimToken, strconv.Itoa(job.PolicyVersion))
+	efficacyOK(t, err)
+	verdict, receipt, err := malware.(scanner.ReceiptScanner).ScanWithReceipt(ctx, strings.NewReader("Original fixture B."), claim)
+	efficacyOK(t, err)
+	if verdict != scanner.VerdictClean {
+		t.Fatal("expected a real clean receipt for the other bytes")
+	}
+	attempt := service.ScanApproval{AttachmentID: job.AttachmentID, WorkspaceID: job.WorkspaceID, ClaimToken: job.ClaimToken}
+	for _, proof := range []string{receipt, receipt + "a", ""} {
+		attempt.Receipt = proof
+		_, err = receipts.verifier.MarkScanClean(ctx, attempt)
+		if !errors.Is(err, service.ErrSignaturePolicyInvalid) || publisher.calls != 0 {
+			t.Fatalf("mismatched, forged or absent proof was not blocked: %v", err)
+		}
+	}
+	assertReceiptEfficacyResult(t, ctx, f, api, "Original fixture A.", "pending_scan")
+	assertReceiptReplayBlocked(t, ctx, malware.(scanner.ReceiptScanner), claim, receipts.verifier, attempt)
+
+}
+
+func assertReceiptReplayBlocked(t *testing.T, ctx context.Context, malware scanner.ReceiptScanner, claim scanreceipt.Claim, verifier *storage.ReceiptClient, attempt service.ScanApproval) {
+	t.Helper()
+	verdict, proof, err := malware.ScanWithReceipt(ctx, strings.NewReader("Original fixture A."), claim)
+	efficacyOK(t, err)
+	if verdict != scanner.VerdictClean {
+		t.Fatal("the original fixture should be clean")
+	}
+	attempt.Receipt = proof
+	_, err = verifier.MarkScanClean(ctx, attempt)
+	efficacyOK(t, err)
+	if _, err := verifier.MarkScanClean(ctx, attempt); !errors.Is(err, service.ErrScanSuperseded) {
+		t.Fatalf("receipt replay: %v", err)
+	}
+}
+
+func startEfficacyVerifier(t *testing.T, ctx context.Context) (*storage.ReceiptClient, func()) {
+	t.Helper()
+	serverIdentity, clientIdentity := guardiantest.Pair(t)
+	command := exec.Command("/test/file-service")
+	command.Env = append(os.Environ(), "FILE_BOOT_MODE=receipt-verifier", "PORT=8083",
+		"DATABASE_URL="+efficacyDSN("nchat_receipt_verifier"),
+		"FILE_MALWARE_RECEIPT_VERIFIER_TLS_DIR="+serverIdentity.Directory,
+		"FILE_MALWARE_RECEIPT_VERIFIER_TLS_PEER_DNS="+serverIdentity.PeerDNS)
+	command.Stdout, command.Stderr = os.Stdout, os.Stderr
+	efficacyOK(t, command.Start())
+	done := make(chan error, 1)
+	go func() { done <- command.Wait() }()
+	stop := sync.OnceFunc(func() {
+		_ = command.Process.Signal(syscall.SIGTERM)
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("verifier shutdown: %v", err)
+			}
+		case <-time.After(15 * time.Second):
+			_ = command.Process.Kill()
+			t.Errorf("verifier timed out before forced shutdown: %v", <-done)
+		}
+	})
+	t.Cleanup(stop)
+	awaitEfficacyDependency(t, ctx, "receipt verifier", func(context.Context) error {
+		return httpserver.CheckLocalProbe(8084, "/readyz")
+	})
+	client, err := storage.NewReceiptClient("127.0.0.1:8083", clientIdentity)
+	efficacyOK(t, err)
+	return client, stop
+}
+
+func awaitEfficacyDependency(t *testing.T, ctx context.Context, name string, check func(context.Context) error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		err := check(ctx)
+		if err == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("%s did not become ready: %v", name, err)
+		case <-tick.C:
+		}
+	}
+}
+
+func efficacyAuthorizeReceipts(t *testing.T, ctx context.Context, db *pgxpool.Pool, manifest signatures.Manifest) *scanreceipt.Signer {
+	t.Helper()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	efficacyOK(t, err)
+	_, err = db.Exec(ctx, `INSERT INTO files.scan_receipt_keys VALUES ('efficacy', $1, now()-interval '1 minute',now()+interval '1 hour')`, []byte(public))
+	efficacyOK(t, err)
+	_, err = db.Exec(ctx, `INSERT INTO files.scan_receipt_generations VALUES ($1,$2,$3,$4)`,
+		manifest.ID(), manifest.Engine, manifest.DailyVersion, manifest.DatabaseTime)
+	efficacyOK(t, err)
+	_, err = db.Exec(ctx, `SELECT files.enable_scan_receipts('isolated-efficacy-fixture')`)
+	efficacyOK(t, err)
+	signer, err := scanreceipt.NewSigner("efficacy", private.Seed(), 1)
+	efficacyOK(t, err)
+	return signer
+}
+
+func assertReceiptEfficacyResult(t *testing.T, ctx context.Context, f *gateFixture, db *pgxpool.Pool, body, want string) {
+	t.Helper()
+	var status string
+	var digest []byte
+	var size int
+	err := db.QueryRow(ctx, "SELECT status,scan_content_sha256,size_bytes FROM files.attachments WHERE id=$1", f.store.attachmentID()).Scan(&status, &digest, &size)
+	efficacyOK(t, err)
+	expected := sha256.Sum256([]byte(body))
+	if status != want || size != len(body) || !bytes.Equal(digest, expected[:]) {
+		t.Fatalf("persisted result = %s, size = %d, digest matches = %v", status, size, bytes.Equal(digest, expected[:]))
+	}
+	if want == "clean" {
+		result := f.get(t, "/content", nil)
+		if result.Code != http.StatusOK || sha256.Sum256(result.Body.Bytes()) != expected {
+			t.Fatal("clean original not preserved")
+		}
+		return
+	}
+	assertEfficacyBlocked(t, f)
+}
+
 func efficacyOK(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
