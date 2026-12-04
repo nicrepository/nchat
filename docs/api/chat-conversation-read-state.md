@@ -7,7 +7,8 @@ it.
 Mention highlighting is intentionally not part of this contract. It remains a
 client-side hint because mention parsing currently exists only in the web app.
 
-Issue: #1082 (read state decoupled from the viewport tail).
+Issue: #1082 (read state decoupled from the viewport tail). How this contract
+evolves for read receipts (#687): [ADR-0006](../adr/0006-read-cursor-source-of-truth.md).
 
 ## Canonical order
 
