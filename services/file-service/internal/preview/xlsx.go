@@ -7,10 +7,11 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
-	"path"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/nicrepository/nchat/libs/go/platform/documentguard"
 	"github.com/nicrepository/nchat/services/file-service/internal/domain"
 )
 
@@ -104,11 +105,12 @@ func firstXLSXSheet(zr *zip.Reader) ([]byte, error) {
 	if target == "" {
 		return nil, fmt.Errorf("%w: first sheet has no relationship", ErrRender)
 	}
-	// A relationship target is relative to xl/ unless it is package-absolute.
-	if strings.HasPrefix(target, "/") {
-		target = strings.TrimPrefix(target, "/")
-	} else {
-		target = path.Join("xl", target)
+	const worksheetRelation = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"
+	target, err = documentguard.ResolveRelationship(xlsxWorkbookEntry, target, worksheetRelation, func(name string) bool {
+		return slices.ContainsFunc(zr.File, func(entry *zip.File) bool { return entry.Name == name })
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid first sheet target", ErrRender)
 	}
 	sheet, err := readXLSXEntry(zr, target)
 	if err != nil {

@@ -344,7 +344,7 @@ func (z *zipInspection) inspectEntry(ctx context.Context, f *zip.File, format Fo
 		return errActive
 	}
 	if format.Strategy == OOXML || format.Strategy == ODF {
-		return inspectOfficePart(ctx, f.Name, b, z.hasPart)
+		return inspectOfficePart(ctx, f.Name, b, format.ID, z.hasPart)
 	}
 	return inspectArchiveLeaf(ctx, f.Name, b, p)
 }
@@ -364,13 +364,13 @@ func inspectArchiveLeaf(ctx context.Context, name string, b []byte, p Profiles) 
 	return nil
 }
 
-func inspectOfficePart(ctx context.Context, name string, b []byte, exists func(string) bool) error {
+func inspectOfficePart(ctx context.Context, name string, b []byte, formatID FormatID, exists func(string) bool) error {
 	lower := strings.ToLower(name)
 	if activeOfficePath(lower) {
 		return errActive
 	}
 	if strings.HasSuffix(lower, ".xml") || strings.HasSuffix(lower, ".rels") {
-		return inspectOfficeXML(ctx, name, b, exists)
+		return inspectOfficeXML(ctx, name, b, formatID, exists)
 	}
 	if lower == "mimetype" {
 		return nil
@@ -440,11 +440,11 @@ func compressedEnd(offset int64, size uint64, directory int64) (int64, error) {
 	return end, nil
 }
 
-func inspectOfficeXML(ctx context.Context, name string, b []byte, exists func(string) bool) error {
+func inspectOfficeXML(ctx context.Context, name string, b []byte, formatID FormatID, exists func(string) bool) error {
 	if !passiveText(b) {
 		return errActive
 	}
-	if err := officeXMLGrammar(ctx, name, b); err != nil {
+	if err := officeXMLGrammar(ctx, name, b, formatID); err != nil {
 		return err
 	}
 	if err := documentguard.Inspect(ctx, b, name, exists); err != nil {
@@ -453,9 +453,13 @@ func inspectOfficeXML(ctx context.Context, name string, b []byte, exists func(st
 	return nil
 }
 
-func officeXMLGrammar(ctx context.Context, name string, b []byte) error {
-	if strings.HasPrefix(strings.ToLower(name), "xl/worksheets/") {
+func officeXMLGrammar(ctx context.Context, name string, b []byte, formatID FormatID) error {
+	lower := strings.ToLower(name)
+	if strings.HasPrefix(lower, "xl/worksheets/") && strings.HasSuffix(lower, ".xml") {
 		return validateWorksheet(ctx, b)
+	}
+	if formatID == IDXLSX {
+		return validateSpreadsheetXML(ctx, b, nil)
 	}
 	return validateXML(ctx, b, nil)
 }

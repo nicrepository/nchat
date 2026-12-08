@@ -193,22 +193,32 @@ type xmlVisit func(xml.StartElement, int) error
 // encoding/xml has no external resolver. Directives (including DTD/entity
 // declarations), non-XML processing instructions and active elements are refused.
 func validateXML(ctx context.Context, data []byte, visit xmlVisit) error {
-	d := xml.NewDecoder(contextReader{ctx, bytes.NewReader(data)})
+	return validateXMLTokens(ctx, data, visit, nil)
+}
+
+func validateXMLTokens(ctx context.Context, data []byte, visit xmlVisit, observe func(xml.Token) error) error {
+	d := xml.NewDecoder(contextReader{ctx, bytes.NewReader(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")))})
 	depth, roots := 0, 0
 	scripts := scriptSection{}
+	if observe == nil {
+		observe = func(xml.Token) error { return nil }
+	}
 	for {
 		token, err := d.Token()
-		if errors.Is(err, io.EOF) {
-			break
-		}
 		if err != nil {
-			return errStructure
+			return finishXML(ctx, err, depth, roots)
 		}
 		if err = xmlToken(token, &depth, &roots, visit, &scripts); err != nil {
 			return err
 		}
+		if err = observe(token); err != nil {
+			return err
+		}
 	}
-	if depth != 0 || roots != 1 {
+}
+
+func finishXML(ctx context.Context, err error, depth, roots int) error {
+	if !errors.Is(err, io.EOF) || depth != 0 || roots != 1 {
 		return errStructure
 	}
 	return ctx.Err()

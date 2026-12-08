@@ -8,6 +8,27 @@ import (
 	"testing"
 )
 
+func TestResolveSpreadsheetRelationship(t *testing.T) {
+	const worksheet = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"
+	exists := func(name string) bool { return name == "xl/worksheets/sheet a.xml" }
+	for _, test := range []struct {
+		path, kind string
+		allowed    bool
+	}{
+		{"/xl/worksheets/sheet%20a.xml", worksheet, true},
+		{"worksheets/sheet%20a.xml", worksheet, true},
+		{"//xl/worksheets/sheet%20a.xml", worksheet, false},
+		{"/xl/./worksheets/sheet%20a.xml", worksheet, false},
+		{"/xl/worksheets/sheet%20a.xml", "urn:unrecognized", false},
+		{"/xl/worksheets/sheet%20a.xml", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", false},
+	} {
+		got, err := ResolveRelationship("xl/workbook.xml", test.path, test.kind, exists)
+		if (err == nil && got == "xl/worksheets/sheet a.xml") != test.allowed {
+			t.Errorf("resolve %q (%s) got %q, %v", test.path, test.kind, got, err)
+		}
+	}
+}
+
 func TestReferences(t *testing.T) {
 	exists := func(s string) bool { return s == "Pictures/a b.png" || s == "content.xml" || s == "styles.xml" }
 	for _, good := range []string{"#section", "content.xml", "./styles.xml", "Pictures/a%20b.png"} {

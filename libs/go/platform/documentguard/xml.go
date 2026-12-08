@@ -30,7 +30,7 @@ func Inspect(ctx context.Context, body []byte, part string, exists func(string) 
 		return ErrUnsafe
 	}
 	state := xmlState{part: part, exists: exists}
-	if err := state.decode(ctx, xml.NewDecoder(bytes.NewReader(body))); err != nil {
+	if err := state.decode(ctx, xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))))); err != nil {
 		return err
 	}
 	if state.depth != 0 || state.roots != 1 {
@@ -192,7 +192,7 @@ func (s *xmlState) relationship(e xml.StartElement) error {
 	if err != nil {
 		return err
 	}
-	_, err = Resolve(source, Attribute(e, "Target"), false, s.exists)
+	_, err = ResolveRelationship(source, Attribute(e, "Target"), Attribute(e, "Type"), s.exists)
 	return err
 }
 

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -88,6 +89,29 @@ func renderXLSXRows(t *testing.T, data []byte) (map[string]any, [][]any) {
 		rows[i], _ = row.([]any)
 	}
 	return sheet, rows
+}
+
+func TestRenderXLSXWithRootedRelationshipsAndCachedFormula(t *testing.T) {
+	data, err := os.ReadFile("../filepolicy/testdata/document-local-formulas.xlsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rows := renderXLSXRows(t, data)
+	if len(rows) != 2 || len(rows[1]) != 2 || rows[1][1] != "12" {
+		t.Fatalf("cached spreadsheet values: %v", rows)
+	}
+}
+
+func TestRenderXLSXResolvesEncodedRootedWorksheetTarget(t *testing.T) {
+	files := xlsxWorkbookParts(nil, `<row r="1"><c r="A1"><v>12</v></c></row>`)
+	files["xl/worksheets/sheet a.xml"] = files["xl/worksheets/sheet1.xml"]
+	delete(files, "xl/worksheets/sheet1.xml")
+	const rels = "xl/_rels/workbook.xml.rels"
+	files[rels] = strings.Replace(files[rels], "worksheets/sheet1.xml", "/xl/worksheets/sheet%20a.xml", 1)
+	_, rows := renderXLSXRows(t, xlsxZipFixture(t, files))
+	if len(rows) != 1 || len(rows[0]) != 1 || rows[0][0] != "12" {
+		t.Fatalf("resolved spreadsheet values: %v", rows)
+	}
 }
 
 func TestRenderXLSXReadsOnlyTheFirstSheet(t *testing.T) {

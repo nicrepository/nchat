@@ -12,6 +12,29 @@ import (
 
 var ErrUnsafe = errors.New("unsafe document XML or reference")
 
+// ResolveRelationship accepts canonical package-root targets for SpreadsheetML.
+func ResolveRelationship(source, reference, kind string, exists func(string) bool) (string, error) {
+	if target, rooted := strings.CutPrefix(reference, "/"); rooted {
+		if !strings.HasPrefix(target, "xl/") || path.Clean(target) != target || !spreadsheetRelationship(kind) {
+			return "", ErrUnsafe
+		}
+		return Resolve("", target, false, exists)
+	}
+	return Resolve(source, reference, false, exists)
+}
+
+func spreadsheetRelationship(kind string) bool {
+	local, found := strings.CutPrefix(kind, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/")
+	if !found {
+		return false
+	}
+	switch local {
+	case "officeDocument", "worksheet", "table", "styles", "theme", "sharedStrings":
+		return true
+	}
+	return false
+}
+
 // Resolve uses one URI decoding step. Encoded separators, dot segments and
 // percent signs are refused to avoid different interpretations by converters.
 // exists is nil for standalone XML, where only same-document fragments are valid.
