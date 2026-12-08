@@ -97,7 +97,7 @@ func TestRenderXLSXWithRootedRelationshipsAndCachedFormula(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, rows := renderXLSXRows(t, data)
-	if len(rows) != 2 || len(rows[1]) != 2 || rows[1][1] != "12" {
+	if len(rows) != 2 || len(rows[1]) != 3 || rows[1][1] != "12" || rows[1][2] != "0012" {
 		t.Fatalf("cached spreadsheet values: %v", rows)
 	}
 }

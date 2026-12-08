@@ -65,8 +65,8 @@ recusam novos uploads; não existe download de um upload recusado.
 | Desconhecido          | Outros binários ou exports SAP proprietários      | Qualquer outra                                                                          | Não há MIME autorizador                                                      | Conteúdo não identificado                                                          | Opaco                                       | unsupported / indeterminate     | Não liberados                                                                              | Não                               | needs-business-validation                            | Sem suporte universal a arquivos SAP                                                                           |
 
 Para XLSX, a política aceita fórmulas de célula normais com referências A1 internas,
-literais, operações aritméticas e funções locais permitidas, incluindo SUM, COUNTIF
-e SUMIF. A mesma validação se aplica às fórmulas de validação, formatação e tabelas.
+literais, operações aritméticas e funções locais permitidas, incluindo SUM, COUNTIF,
+SUMIF e TEXT. A mesma validação se aplica às fórmulas de validação, formatação e tabelas.
 O preview usa somente valores em cache. Fórmulas com conexões externas, funções fora
 da lista permitida, macros e fórmulas compartilhadas ou matriciais são recusadas.
 

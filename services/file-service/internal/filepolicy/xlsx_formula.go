@@ -93,7 +93,7 @@ func localFormulaFunction(name string) bool {
 	switch strings.ToUpper(name) {
 	case "SUM", "SUMIF", "SUMIFS", "COUNT", "COUNTA", "COUNTIF", "COUNTIFS",
 		"AVERAGE", "AVERAGEIF", "MIN", "MAX", "ROUND", "ROUNDUP", "ROUNDDOWN",
-		"ABS", "MOD", "IF", "IFERROR", "AND", "OR", "NOT":
+		"ABS", "MOD", "IF", "IFERROR", "AND", "OR", "NOT", "TEXT":
 		return true
 	}
 	return false
