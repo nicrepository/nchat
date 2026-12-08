@@ -183,7 +183,7 @@ func inspectPDF(ctx context.Context, r io.ReadSeeker, size int64) error {
 	if _, err := r.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return rejectTokens(ctx, r, [][]byte{[]byte("/Encrypt"), []byte("/JavaScript"), []byte("/JS"), []byte("/Launch"), []byte("/EmbeddedFile"), []byte("/OpenAction"), []byte("/AA"), []byte("/RichMedia"), []byte("/XFA"), []byte("#")})
+	return inspectPDFNames(ctx, r)
 }
 
 type contextReader struct {
@@ -196,27 +196,6 @@ func (r contextReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return r.source.Read(p)
-}
-
-func rejectTokens(ctx context.Context, source io.Reader, tokens [][]byte) error {
-	r := contextReader{ctx, source}
-	buffer := make([]byte, 64<<10)
-	var tail []byte
-	for {
-		n, err := r.Read(buffer)
-		tail = append(tail, buffer[:n]...)
-		window := tail
-		if containsToken(window, tokens) {
-			return errActive
-		}
-		tail = append(tail[:0], window[max(0, len(window)-32):]...)
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-	}
 }
 
 func containsToken(b []byte, tokens [][]byte) bool {

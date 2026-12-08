@@ -199,7 +199,8 @@ func newEfficacyFixtureWithRoles(t *testing.T, ctx context.Context, pool *pgxpoo
 	a := httpapi.NewAttachmentMetrics(metrics)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	attachments := service.NewAttachmentService(storage.NewPGXDestinationAuthorizer(pool), db, objects, keys, domain.DefaultMaxUploadBytes, true, a, logger)
-	attachments.SetFormatProfiles(filepolicy.Profiles{Data: true, Office: true, Archives: true})
+	profiles := filepolicy.Profiles{Data: true, Office: true, Archives: true}
+	attachments.SetFormatProfiles(profiles)
 	var router http.Handler
 	var view service.AttachmentView
 	if receipts == nil {
@@ -231,6 +232,7 @@ func newEfficacyFixtureWithRoles(t *testing.T, ctx context.Context, pool *pgxpoo
 		return f, worker, metrics, publisher
 	}
 	worker := service.NewMalwareScanService(storage.NewPGXScanStore(receipts.scannerDB), receipts.verifier, receipts.reader, keys, malware, publisher, a, 30*time.Second, logger)
+	worker.SetFormatProfiles(profiles)
 	worker.SetScanReceiptsRequired(true)
 	return f, worker, metrics, publisher
 }
@@ -381,6 +383,9 @@ func TestIsolatedReceiptEfficacy(t *testing.T) {
 	t.Run("signed receipt for other content", func(t *testing.T) {
 		assertReceiptRejectsOtherBytes(t, ctx, api, receipts, malware, target)
 	})
+	t.Run("supported corpus", func(t *testing.T) {
+		assertReceiptCorpus(t, ctx, api, receipts, malware, target)
+	})
 	t.Run("verifier stopped keeps upload quarantined", func(t *testing.T) {
 		stopVerifier()
 		input := service.UploadInput{Filename: "offline.txt", DeclaredMIME: "text/plain", Content: strings.NewReader("Synthetic verifier outage.")}
@@ -392,6 +397,29 @@ func TestIsolatedReceiptEfficacy(t *testing.T) {
 		}
 		assertReceiptEfficacyResult(t, ctx, f, api, "Synthetic verifier outage.", "pending_scan")
 	})
+}
+
+func assertReceiptCorpus(t *testing.T, ctx context.Context, api *pgxpool.Pool, receipts *efficacyReceiptPath, malware scanner.Scanner, target domain.Destination) {
+	t.Helper()
+	entries, err := os.ReadDir("/corpus")
+	efficacyOK(t, err)
+	for _, entry := range entries {
+		if entry.Name() == "README.md" {
+			continue
+		}
+		t.Run(entry.Name(), func(t *testing.T) {
+			body, err := os.ReadFile("/corpus/" + entry.Name())
+			efficacyOK(t, err)
+			input := service.UploadInput{Filename: entry.Name(), DeclaredMIME: "application/octet-stream", Content: bytes.NewReader(body)}
+			f, worker, _, publisher := newEfficacyFixtureWithRoles(t, ctx, api, receipts, malware, input, target)
+			processed, err := worker.ProcessDue(ctx)
+			efficacyOK(t, err)
+			if processed != 1 || publisher.calls != 1 {
+				t.Fatalf("scan did not reach a committed verdict: processed=%d, published=%d", processed, publisher.calls)
+			}
+			assertReceiptEfficacyResult(t, ctx, f, api, string(body), "clean")
+		})
+	}
 }
 
 func assertReceiptRanges(t *testing.T, f *gateFixture, body string) {
