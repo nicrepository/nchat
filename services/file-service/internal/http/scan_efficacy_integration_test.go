@@ -252,6 +252,9 @@ func efficacyHTTPUpload(t *testing.T, ctx context.Context, router http.Handler, 
 	content, err := io.ReadAll(input.Content)
 	efficacyOK(t, err)
 	path := channelUploadPath(destination.ID)
+	if destination.Kind == domain.DestinationKindDM {
+		path = dmUploadPath(destination.ID)
+	}
 	req := uploadRequest(t, path, filePart{field: "file", filename: input.Filename, contentType: input.DeclaredMIME, content: content}).WithContext(ctx)
 	record := httptest.NewRecorder()
 	router.ServeHTTP(record, req)
@@ -384,7 +387,8 @@ func TestIsolatedReceiptEfficacy(t *testing.T) {
 		assertReceiptRejectsOtherBytes(t, ctx, api, receipts, malware, target)
 	})
 	t.Run("supported corpus", func(t *testing.T) {
-		assertReceiptCorpus(t, ctx, api, receipts, malware, target)
+		group := domain.Destination{Kind: domain.DestinationKindDM, ID: efficacyGroupID}
+		assertReceiptCorpus(t, ctx, api, receipts, malware, group)
 	})
 	t.Run("verifier stopped keeps upload quarantined", func(t *testing.T) {
 		stopVerifier()
@@ -410,8 +414,13 @@ func assertReceiptCorpus(t *testing.T, ctx context.Context, api *pgxpool.Pool, r
 		t.Run(entry.Name(), func(t *testing.T) {
 			body, err := os.ReadFile("/corpus/" + entry.Name())
 			efficacyOK(t, err)
-			input := service.UploadInput{Filename: entry.Name(), DeclaredMIME: "application/octet-stream", Content: bytes.NewReader(body)}
+			declared := "application/octet-stream"
+			if entry.Name() == "silence.m4a" {
+				declared = "audio/x-m4a"
+			}
+			input := service.UploadInput{Filename: entry.Name(), DeclaredMIME: declared, Content: bytes.NewReader(body)}
 			f, worker, _, publisher := newEfficacyFixtureWithRoles(t, ctx, api, receipts, malware, input, target)
+			assertEfficacyBlocked(t, f)
 			processed, err := worker.ProcessDue(ctx)
 			efficacyOK(t, err)
 			if processed != 1 || publisher.calls != 1 {
@@ -632,6 +641,9 @@ func assertReceiptEfficacyResult(t *testing.T, ctx context.Context, f *gateFixtu
 		result := f.get(t, "/content", nil)
 		if result.Code != http.StatusOK || sha256.Sum256(result.Body.Bytes()) != expected {
 			t.Fatal("clean original not preserved")
+		}
+		if !strings.HasPrefix(result.Header().Get("Content-Disposition"), "attachment;") || result.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatal("original missing safe download headers")
 		}
 		return
 	}

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -20,20 +21,104 @@ func TestSyntheticNativeCorpus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	covered := make(map[string]bool)
 	for _, entry := range entries {
 		if entry.Name() == "README.md" {
 			continue
 		}
+		covered[filepath.Ext(entry.Name())] = true
 		t.Run(entry.Name(), func(t *testing.T) {
-			b, err := os.ReadFile(filepath.Join("testdata", entry.Name()))
-			if err != nil {
-				t.Fatal(err)
+			assertNativeFixturePolicy(t, entry.Name())
+		})
+	}
+	for _, f := range catalog {
+		if f.Decision != Allow {
+			continue
+		}
+		for _, extension := range f.Extensions {
+			if !covered[extension] {
+				t.Errorf("allowed extension %s (%s) needs a fixture in testdata", extension, f.ID)
 			}
-			r := inspectFixture(t, entry.Name(), "application/octet-stream", b, allProfiles)
-			if r.Decision != Allow {
-				t.Fatalf("native synthetic corpus: %+v", r)
+		}
+	}
+}
+
+func assertNativeFixturePolicy(t *testing.T, name string) {
+	t.Helper()
+	b := mustReadCorpus(t, name)
+	f, ok := byName(name)
+	if !ok {
+		t.Fatalf("fixture %s is outside the catalog", name)
+	}
+	for _, profile := range []struct {
+		name    string
+		set     Profiles
+		enables bool
+	}{
+		{"default", Profiles{}, false},
+		{"data", Profiles{Data: true}, f.Family != Office && f.Family != Archive},
+		{"office", Profiles{Office: true}, f.Family == Office},
+		{"archives", Profiles{Archives: true}, f.Family == Archive},
+	} {
+		t.Run(profile.name, func(t *testing.T) {
+			wantDecision, wantCode := Allow, Recognized
+			if f.Enterprise && !profile.enables {
+				wantDecision, wantCode = Restricted, Disabled
+			}
+			if r := inspectFixture(t, name, "application/octet-stream", b, profile.set); r.Decision != wantDecision || r.Code != wantCode {
+				t.Fatalf("decision %s/%s, want %s/%s", r.Decision, r.Code, wantDecision, wantCode)
 			}
 		})
+	}
+	assertNativeFixtureMIMEs(t, f, name, b)
+}
+
+func assertNativeFixtureMIMEs(t *testing.T, f Format, name string, b []byte) {
+	t.Helper()
+	extension := filepath.Ext(name)
+	name = strings.TrimSuffix(name, extension) + strings.ToUpper(extension)
+	declared := slices.Concat([]string{"", "application/octet-stream", f.MIME}, f.Aliases)
+	if f.Strategy == OOXML || f.Strategy == ODF {
+		declared = append(declared, "application/zip")
+	}
+	for _, m := range declared {
+		r := inspectFixture(t, name, m, b, allProfiles)
+		if r.Decision != Allow || r.Code != Recognized || r.Format.ID != f.ID || r.Format.MIME != f.MIME || r.MIMEMismatch {
+			t.Errorf("declared MIME %q: %+v", m, r)
+		}
+	}
+	if r := inspectFixture(t, name, "application/x-unrelated", b, allProfiles); r.Decision != Reject || r.Code != Mismatch {
+		t.Errorf("incompatible declared MIME: %+v", r)
+	}
+}
+
+func TestM4ARequiresCompleteFileTypeBox(t *testing.T) {
+	body := mustReadCorpus(t, "silence.m4a")
+	for _, tc := range []struct {
+		name string
+		body []byte
+	}{
+		{"truncated header", body[:12]},
+		{"truncated brand list", body[:16]},
+		{"unrelated media type", mustReadCorpus(t, "video.mov")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := inspectFixture(t, "audio.m4a", "audio/x-m4a", tc.body, Profiles{})
+			if r.Decision != Reject || r.Code != Invalid {
+				t.Fatalf("invalid M4A: %+v", r)
+			}
+		})
+	}
+}
+
+func TestArchiveRequiresEnabledMemberFormats(t *testing.T) {
+	body := archiveFixture(t, []zipEntry{{"data.json", `{"count": 1}`, 0}})
+	r := inspectFixture(t, "bundle.zip", "application/zip", body, Profiles{Archives: true})
+	if r.Decision != Restricted || r.Code != Opaque {
+		t.Fatalf("archive admitted content with a disabled profile: %+v", r)
+	}
+	if r := inspectFixture(t, "bundle.zip", "application/zip", body, Profiles{Data: true, Archives: true}); r.Decision != Allow {
+		t.Fatalf("archive with enabled member profile: %+v", r)
 	}
 }
 

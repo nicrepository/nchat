@@ -3,6 +3,7 @@ package filepolicy
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net/http"
@@ -138,6 +139,9 @@ func inspectSignature(ctx context.Context, r io.ReadSeeker, size int64, head []b
 	if f.ID == IDAVI {
 		return inspectAVI(ctx, head)
 	}
+	if f.ID == IDMP4 && hasM4ABrand(head) {
+		return ctx.Err()
+	}
 	detected := http.DetectContentType(head)
 	detected, _, _ = strings.Cut(detected, ";")
 	if detected != f.MIME && !slices.Contains(f.Aliases, detected) {
@@ -147,6 +151,15 @@ func inspectSignature(ctx context.Context, r io.ReadSeeker, size int64, head []b
 		return inspectPDF(ctx, r, size)
 	}
 	return ctx.Err()
+}
+
+// Go's MP4 sniffer requires an mp4 brand, which ordinary M4A files can omit.
+func hasM4ABrand(head []byte) bool {
+	if len(head) < 16 || string(head[4:12]) != "ftypM4A " {
+		return false
+	}
+	size := binary.BigEndian.Uint32(head[:4])
+	return size >= 16 && size%4 == 0 && int64(size) <= int64(len(head))
 }
 
 func inspectMOV(ctx context.Context, head []byte) error {
