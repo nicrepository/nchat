@@ -65,10 +65,12 @@ recusam novos uploads; não existe download de um upload recusado.
 | Desconhecido          | Outros binários ou exports SAP proprietários      | Qualquer outra                                                                          | Não há MIME autorizador                                                      | Conteúdo não identificado                                                          | Opaco                                       | unsupported / indeterminate     | Não liberados                                                                              | Não                               | needs-business-validation                            | Sem suporte universal a arquivos SAP                                                                           |
 
 Para XLSX, a política aceita fórmulas de célula normais com referências A1 internas,
-literais, operações aritméticas e funções locais permitidas, incluindo SUM, COUNTIF,
-SUMIF e TEXT. A mesma validação se aplica às fórmulas de validação, formatação e tabelas.
-O preview usa somente valores em cache. Fórmulas com conexões externas, funções fora
-da lista permitida, macros e fórmulas compartilhadas ou matriciais são recusadas.
+intervalos de linhas e colunas, literais, porcentagens e argumentos opcionais omitidos.
+O [catálogo de funções locais](../../services/file-service/internal/filepolicy/xlsx_local_functions.txt)
+cobre agregação, estatística, aritmética, lógica, texto, datas, buscas e finanças.
+A mesma validação se aplica às fórmulas de validação, formatação e tabelas.
+O preview usa somente valores em cache. Conexões externas, funções fora do catálogo,
+macros, fórmulas compartilhadas e fórmulas matriciais são recusadas.
 
 ## Budgets de inspeção
 

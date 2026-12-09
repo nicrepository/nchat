@@ -2,6 +2,7 @@ package filepolicy
 
 import (
 	"context"
+	_ "embed"
 	"encoding/xml"
 	"regexp"
 	"strings"
@@ -14,18 +15,32 @@ const (
 	a1Row           = "\\$?[1-9][0-9]{0,6}"
 	a1Cell          = a1Column + a1Row
 	localSheet      = "(?:'(?:[\\p{L}\\p{N}_. -]|''){1,31}'|[\\p{L}_][\\p{L}\\p{N}_.]{0,30})!"
-	printArea       = "(?:" + localSheet + ")?(?:" + a1Cell + "(?::" + a1Cell + ")?|" +
+	localArea       = "(?:" + localSheet + ")?(?:" + a1Cell + "(?::" + a1Cell + ")?|" +
 		a1Column + ":" + a1Column + "|" + a1Row + ":" + a1Row + ")"
 )
 
 var (
-	formulaCall     = regexp.MustCompile("(?i)^([A-Z][A-Z0-9]*)[ \t]*\\(")
+	formulaCall     = regexp.MustCompile("(?i)^((?:_xlfn\\.(?:_xlws\\.)?)?[A-Z][A-Z0-9]*(?:\\.[A-Z0-9]+)*)[ \t]*\\(")
 	formulaOperator = regexp.MustCompile("^(?:<=|>=|<>|[=<>&+*/^-])")
 	formulaAtom     = regexp.MustCompile("(?i)^(?:\"(?:[^\"\\r\\n]|\"\")*\"|" +
-		"(?:" + localSheet + ")?" + a1Cell + "(?::" + a1Cell + ")?|" +
+		localArea + "|#(?:DIV/0!|N/A|NAME\\?|NULL!|NUM!|REF!|VALUE!|SPILL!|CALC!)|" +
 		"(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:E[+-]?[0-9]+)?|TRUE|FALSE)")
-	printAreas = regexp.MustCompile("(?i)^" + printArea + "(?:[ \t]*,[ \t]*" + printArea + ")*$")
+	printAreas = regexp.MustCompile("(?i)^" + localArea + "(?:[ \t]*,[ \t]*" + localArea + ")*$")
 )
+
+//go:embed xlsx_local_functions.txt
+var localFormulaCatalog string
+
+var localFormulaNames = func() map[string]struct{} {
+	names := make(map[string]struct{})
+	for line := range strings.SplitSeq(localFormulaCatalog, "\n") {
+		list, _, _ := strings.Cut(line, "#")
+		for _, name := range strings.Fields(list) {
+			names[name] = struct{}{}
+		}
+	}
+	return names
+}()
 
 func passiveXLSXFormula(value string) bool {
 	rest, ok := formulaExpression(value, 0)
@@ -38,6 +53,7 @@ func formulaExpression(input string, depth int) (string, bool) {
 		if !ok {
 			return "", false
 		}
+		rest = strings.TrimLeft(rest, " \t%")
 		op := formulaOperator.FindStringIndex(rest)
 		if op == nil {
 			return rest, true
@@ -72,7 +88,7 @@ func formulaOperand(input string, depth int) (string, bool) {
 
 func formulaArguments(input string, depth int) (string, bool) {
 	for {
-		rest, ok := formulaExpression(input, depth)
+		rest, ok := formulaArgument(input, depth)
 		if !ok || rest == "" {
 			return "", false
 		}
@@ -87,16 +103,29 @@ func formulaArguments(input string, depth int) (string, bool) {
 	}
 }
 
+func formulaArgument(input string, depth int) (string, bool) {
+	input = formulaSpace(input)
+	// Excel preserves omitted arguments as empty slots between separators.
+	if input != "" && (input[0] == ',' || input[0] == ')') {
+		return input, true
+	}
+	return formulaExpression(input, depth)
+}
+
 func formulaSpace(input string) string { return strings.TrimLeft(input, " \t") }
 
 func localFormulaFunction(name string) bool {
-	switch strings.ToUpper(name) {
-	case "SUM", "SUMIF", "SUMIFS", "COUNT", "COUNTA", "COUNTIF", "COUNTIFS",
-		"AVERAGE", "AVERAGEIF", "MIN", "MAX", "ROUND", "ROUNDUP", "ROUNDDOWN",
-		"ABS", "MOD", "IF", "IFERROR", "AND", "OR", "NOT", "TEXT":
-		return true
+	for _, ch := range name {
+		if ch > 127 {
+			return false
+		}
 	}
-	return false
+	canonical := strings.ToUpper(name)
+	if bare, ok := strings.CutPrefix(canonical, "_XLFN."); ok {
+		canonical = strings.TrimPrefix(bare, "_XLWS.")
+	}
+	_, allowed := localFormulaNames[canonical]
+	return allowed
 }
 
 type spreadsheetFormula struct {
@@ -135,10 +164,8 @@ func (f *spreadsheetFormula) start(e xml.StartElement) error {
 	}
 	switch strings.ToLower(e.Name.Local) {
 	case "f":
-		for _, field := range e.Attr {
-			if field.Name != (xml.Name{Local: "t"}) || field.Value != "normal" {
-				return errActive
-			}
+		if !ordinaryFormulaAttributes(e.Attr) {
+			return errActive
 		}
 	case "definedname":
 		if !passiveDefinedName(e) {
@@ -154,6 +181,24 @@ func (f *spreadsheetFormula) start(e xml.StartElement) error {
 	}
 	f.reading = true
 	return nil
+}
+
+func ordinaryFormulaAttributes(fields []xml.Attr) bool {
+	for _, field := range fields {
+		switch field.Name {
+		case xml.Name{Local: "t"}:
+			if field.Value != "normal" {
+				return false
+			}
+		case xml.Name{Local: "ca"}, xml.Name{Local: "aca"}:
+			if field.Value != "true" && field.Value != "false" && field.Value != "1" && field.Value != "0" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (f *spreadsheetFormula) finish() error {
