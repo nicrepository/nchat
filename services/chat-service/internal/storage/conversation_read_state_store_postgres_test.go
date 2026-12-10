@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nicrepository/nchat/services/chat-service/internal/domain"
@@ -687,6 +688,165 @@ func TestConversationReadStatePostgreSQL_AnOldClaimPastTheCursorReportsItsInstan
 	point := channelReadState(t, store).ReadThrough
 	if point == nil || point.MessageID != nil || point.CreatedAt.UTC().Format("15:04:05") != "10:04:30" {
 		t.Fatalf("legacy-led point = %+v", point)
+	}
+}
+
+// CURRENT characterizations (issue #1215, ADR-0006 §6). (created_at, id)
+// orders messages by when their transaction started, not by when the reader
+// could first see them, so a message that becomes visible after the reader's
+// cursor passed its position is covered by that cursor without ever having
+// been on screen. Unread counts tolerate this; per-message read receipts
+// (#687) cannot. Each test first proves the message was hidden from the reader
+// when the cursor passed it, then that it became visible — it counts for a
+// member who has read nothing — and only then pins the current answer. When
+// the visibility-ordered sequence of #1216 lands, the final assertions flip.
+const (
+	rsBehindEarly = "c1000000-0000-4000-8000-0000000000a1"
+	rsBehindLater = "c1000000-0000-4000-8000-0000000000a2"
+)
+
+// The Link Safety path. The withheld row and its scan association are seeded
+// as CreateMessage writes them (CreateMessage itself joins files.attachments,
+// which this family's chat-only schema lacks — link_scan_postgres_setup_test.go
+// explains the split). From there it is production code: the verdict goes
+// through the store (the notification family's clearTheScan and its URL), and
+// ResolveDecidedMessages publishes the message — the `promoted` UPDATE at
+// link_scan_store.go:948, which keeps created_at. The scanner's network call is
+// the only part not exercised.
+func TestConversationReadStatePostgreSQL_CharacterizesAPublishedWithheldMessageBehindTheCursor(t *testing.T) {
+	const channel = storage.ConversationReadTargetChannel
+	pool, store := readStatePostgres(t)
+	messages := storage.NewPGXMessageStore(pool)
+	seedWithheldChannelMessage(t, pool, messages, rsBehindEarly)
+	insertDefaultTimedMessage(t, pool.Exec, rsBehindLater, "later")
+
+	requireHiddenFromReader(t, store, rsBehindEarly)
+	requireReadThrough(t, store, channel, rsChannel, rsBehindLater)
+	requireUnread(t, store, channel, rsChannel, 0)
+	before := outsiderUnread(t, store)
+
+	publishWithheld(t, pool, messages, rsBehindEarly)
+	requireOrderedBefore(t, pool, rsBehindEarly, rsBehindLater)
+	if got := outsiderUnread(t, store); got != before+1 {
+		t.Fatalf("member who read nothing: unread = %d, want %d — the message was not published", got, before+1)
+	}
+
+	// CURRENT: visible, never seen, already read. #1216 flips this to 1.
+	requireUnread(t, store, channel, rsChannel, 0)
+}
+
+// A late commit: the slow transaction starts first, so its message's
+// created_at (now(), the transaction's start) sorts before a message another
+// session commits while the slow one is still open.
+func TestConversationReadStatePostgreSQL_CharacterizesALateCommitBehindTheCursor(t *testing.T) {
+	const channel = storage.ConversationReadTargetChannel
+	pool, store := readStatePostgres(t)
+	slow, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = slow.Rollback(context.Background()) }()
+	insertDefaultTimedMessage(t, slow.Exec, rsBehindEarly, "slow")
+	insertDefaultTimedMessage(t, pool.Exec, rsBehindLater, "fast")
+
+	requireHiddenFromReader(t, store, rsBehindEarly)
+	requireReadThrough(t, store, channel, rsChannel, rsBehindLater)
+	requireUnread(t, store, channel, rsChannel, 0)
+	before := outsiderUnread(t, store)
+
+	if err := slow.Commit(t.Context()); err != nil {
+		t.Fatalf("commit slow: %v", err)
+	}
+	requireOrderedBefore(t, pool, rsBehindEarly, rsBehindLater)
+	if got := outsiderUnread(t, store); got != before+1 {
+		t.Fatalf("member who read nothing: unread = %d, want %d — the commit is not visible", got, before+1)
+	}
+
+	// CURRENT: visible, never seen, already read. #1216 flips this to 1.
+	requireUnread(t, store, channel, rsChannel, 0)
+}
+
+// seedWithheldChannelMessage writes a message held for a link scan — status,
+// fingerprint and the association to the URL it waits on — and checks it
+// really is held.
+func seedWithheldChannelMessage(t *testing.T, pool *pgxpool.Pool, messages *storage.PGXMessageStore, id string) {
+	t.Helper()
+	if err := messages.EnsureLinkScans(t.Context(), []string{notifyScannedURL}); err != nil {
+		t.Fatalf("EnsureLinkScans: %v", err)
+	}
+	tag, err := pool.Exec(t.Context(), `WITH held AS (
+			INSERT INTO chat.messages (id, workspace_id, channel_id, sender_id, body_text, status, link_safety_fingerprint)
+			VALUES ($1, $2, $3, $4, 'see ' || $5, 'pending_link_scan', $6)
+			RETURNING id
+		)
+		INSERT INTO chat.message_link_scans (message_id, canonical_url, fingerprint)
+		SELECT id, $5, $6 FROM held`,
+		id, rsWorkspace, rsChannel, rsSender, notifyScannedURL, notifyFingerprint)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("seed withheld message: rows=%d err=%v", tag.RowsAffected(), err)
+	}
+	assertField(t, "message status", readMessageStatus(t, pool, id), "pending_link_scan")
+}
+
+// publishWithheld clears the scan and runs the promotion, which must publish
+// exactly this one message.
+func publishWithheld(t *testing.T, pool *pgxpool.Pool, messages *storage.PGXMessageStore, messageID string) {
+	t.Helper()
+	clearTheScan(t, messages)
+	summary, err := messages.ResolveDecidedMessages(t.Context())
+	if err != nil {
+		t.Fatalf("ResolveDecidedMessages: %v", err)
+	}
+	if summary.Published != 1 || summary.Blocked != 0 {
+		t.Fatalf("summary = %+v, want exactly the withheld message published", summary)
+	}
+	assertField(t, "message status", readMessageStatus(t, pool, messageID), "active")
+}
+
+// insertDefaultTimedMessage inserts a channel message whose created_at is the
+// column default, now(): the start of the transaction exec runs in.
+func insertDefaultTimedMessage(
+	t *testing.T, exec func(context.Context, string, ...any) (pgconn.CommandTag, error), id, body string,
+) {
+	t.Helper()
+	tag, err := exec(t.Context(), `INSERT INTO chat.messages
+		(id, workspace_id, channel_id, sender_id, body_text) VALUES ($1, $2, $3, $4, $5)`,
+		id, rsWorkspace, rsChannel, rsSender, body)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("insert %s: rows=%d err=%v", body, tag.RowsAffected(), err)
+	}
+}
+
+// requireHiddenFromReader: the read state's own visibility rule refuses the
+// message to the reader, so it cannot be named and nothing is written.
+func requireHiddenFromReader(t *testing.T, store *storage.PGXConversationReadStateStore, messageID string) {
+	t.Helper()
+	err := markReadThrough(t, store, storage.ConversationReadTargetChannel, rsChannel, messageID)
+	if !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("mark read through %s while hidden: err = %v, want ErrNotFound", messageID, err)
+	}
+}
+
+// outsiderUnread is the unread count of a workspace member who has read
+// nothing in rsChannel: it grows by one exactly when a message from someone
+// else becomes visible there.
+func outsiderUnread(t *testing.T, store *storage.PGXConversationReadStateStore) int {
+	t.Helper()
+	states, err := store.ReadStates(t.Context(), rsWorkspace, rsOutsider)
+	if err != nil {
+		t.Fatalf("ReadStates: %v", err)
+	}
+	return states[storage.ConversationReadTargetChannel+"\x00"+rsChannel].UnreadCount
+}
+
+func requireOrderedBefore(t *testing.T, pool *pgxpool.Pool, earlier, later string) {
+	t.Helper()
+	var ordered bool
+	err := pool.QueryRow(t.Context(), `SELECT
+		(SELECT (created_at, id) FROM chat.messages WHERE id = $1) < (SELECT (created_at, id) FROM chat.messages WHERE id = $2)`,
+		earlier, later).Scan(&ordered)
+	if err != nil || !ordered {
+		t.Fatalf("%s must sort before %s: ordered=%v err=%v", earlier, later, ordered, err)
 	}
 }
 

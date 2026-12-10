@@ -1,0 +1,869 @@
+# ADR-0006 — Fonte de verdade do estado de leitura e ordem confiável para read receipts
+
+## Status
+
+Proposed — entrega da issue #1215 (auditoria 687-01 do épico #687), revisada
+após duas rodadas do Code Quality Review (CQ-01 a CQ-07). Ainda depende de
+revalidação independente. Este ADR **não** decide o que exige decisão de
+produto ou o que pertence às subissues: essas decisões estão registradas como
+**D-1 a D-9** (§14) e apontam para a subissue responsável.
+
+**Como ler.** Cada afirmação pertence a uma destas categorias:
+
+- **Fato:** comportamento atual, com evidência arquivo:linha ou teste.
+- **Invariante:** regra que qualquer solução futura precisa cumprir.
+- **Alternativa:** opção avaliada, sem escolha.
+- **Recomendação condicional:** preferência técnica que só vale se as
+  condições citadas se confirmarem. Não é decisão.
+- **Decisão pendente:** D-n (§14.1), com subissue responsável.
+- **Limitação:** o que não foi verificado ou não pode ser garantido.
+
+## 1. Contexto e problema
+
+O épico #687 pede read receipts em DMs, grupos e canais (`Lido · 10:08`, `Lido
+por N`) usando um cursor monotônico por usuário e conversa, sem tabela
+mensagem × leitor. Também pede que um único cursor alimente o badge da sidebar,
+o separador `NOVAS MENSAGENS`, o FIRST_UNREAD, o contador `↓ N` e os receipts
+(#687 §12).
+
+Antes de abrir as subissues #1216–#1232, era preciso saber o que já existe,
+qual é a fonte de verdade atual e o que falta para que "lido" passe a ser uma
+afirmação feita a **outra pessoa** (receipt), e não apenas um contador privado.
+
+## 2. Estado atual da arquitetura
+
+A issue #1082 (fechada) já implementou um cursor de leitura de ponta a ponta. O
+contrato está em [`chat-conversation-read-state.md`](../api/chat-conversation-read-state.md).
+
+```text
+linha montada (virtualizer) ──▶ readVisibility (≥ 50% exposta, aba visível, foco,
+   │                              leitor dono do scroll)
+   ▼
+useReadCursor ── maior linha exposta elegível ──▶ ReadProgress
+   ▼
+readCursorWriter (debounce 400 ms, 1 write em voo, 429/keepalive/pagehide)
+   ▼
+POST /api/chat/{channels|dm}/{id}/read  { last_read_message_id, read_cursor:"message" }
+   ▼
+SidebarService.MarkConversationRead (workspace derivado da sessão)
+   ▼
+PGXConversationReadStateStore.MarkRead — 1 statement: autoriza + resolve a
+   mensagem + upsert monotônico ON CONFLICT … WHERE (cursor) < (novo)
+   ▼
+chat.conversation_read_state (user, conversa) → GET /api/chat/sidebar
+   unread_count + read_through → sidebarReadState (fronteira confirmada)
+```
+
+## 3. Contratos, arquivos e testes existentes
+
+| Camada       | Evidência                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Schema       | `migrations/chat/000034_conversation_read_state.up.sql` (uma linha por usuário e conversa, únicos parciais `(user_id, channel_id)` / `(user_id, dm_conversation_id)`); `000069_conversation_read_cursor.up.sql` (`cursor_created_at`, `cursor_message_id`, check de par)                                                                                                                                                        |
+| Storage      | `services/chat-service/internal/storage/conversation_read_state_store.go`: `readTargets` (:52), `markReadQuery` (:108), `unreadPredicate` (:137), `readStateSelect` (:143), `MarkRead` (:155), `effectiveReadThrough` (:221); visibilidade em `favorite_store.go:66` (`messageVisibilityPredicate`)                                                                                                                             |
+| Serviço/HTTP | `internal/service/sidebar_service.go:270`; `internal/http/sidebar_handler.go:526` (`markConversationRead`), `:558` (decoder estrito, marcador `read_cursor`); `internal/http/router.go:50` (180 req/min por usuário e réplica)                                                                                                                                                                                                  |
+| Ordem        | Toda listagem usa `(created_at, id)`: `message_store.go:2850` (keyset `<`), índices `idx_messages_channel` / `idx_messages_dm` `(workspace_id, alvo, created_at, id)` (`000004`)                                                                                                                                                                                                                                                |
+| Web          | `apps/web/src/chat/readCursor.ts`, `message-area/read/readVisibility.ts`, `message-area/read/useReadCursor.ts`, `readCursorWriter.ts`, `sidebarReadState.ts`, `messages/messageOrder.ts`, `chatViewportState.ts`, `message-area/viewport/{navigation,openPosition}.ts` (#880)                                                                                                                                                   |
+| Ack          | `internal/domain/acknowledgement.go:15-17` e `000049`: o acknowledgement não lê nem escreve `conversation_read_state`                                                                                                                                                                                                                                                                                                           |
+| Testes       | Go/PostgreSQL `TestConversationReadStatePostgreSQL_*` (19, owner `Tests / Go Integration`), incluindo as duas caracterizações desta issue; pgxmock `TestPGXConversationReadStateStore_*`; Web unit/component (`readCursor`, `readCursorWriter`, `sidebarReadState`, `readVisibility`, `navigation`, `openPosition`, `ChatMessageArea*`, `useChatSidebar`); E2E `e2e/messaging/read-cursor.spec.ts`, `scroll-navigation.spec.ts` |
+
+## 4. Fonte de verdade atual e recomendada
+
+**Atual:** `chat.conversation_read_state` no chat-service. O backend é a
+autoridade; o cliente mantém só projeções (§9). O unread é **derivado** do
+cursor (`readStateSelect`) e não é guardado separadamente. O estado de scroll
+não escreve leitura: `useReadCursor` só observa e nunca navega.
+
+**Recomendada:** manter a **mesma tabela e o mesmo endpoint** como a única fonte
+de verdade para unread **e** receipts. A linha continua sendo por
+`(user, conversa)` e não vira uma tabela mensagem × leitor. Não criar
+`read_receipt_state` paralelo nem `PATCH /read-cursor` novo.
+
+Isso **não** significa que "cursor de unread ≥ seq" já seja um receipt: o §7
+mostra que o cursor cumulativo e a exposição individual não são equivalentes, e
+o §8 mostra que a membership acrescenta outra dimensão. Qualquer reivindicação
+adicional que D-1/D-2 venham a exigir fica **na mesma linha, escrita pela mesma
+request**, com invariante explícito em relação ao cursor de unread. Ela não
+pode ser uma segunda fonte independente.
+
+## 5. Estratégia de reuso
+
+| Subissue                      | Situação após #1082                            | Encaminhamento                                                                                  |
+| ----------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| #1216 esquema                 | Tabela e cursor existem                        | Ordem confiável, atribuição, backfill e rollout (§6). Expand-only, como `000069`                |
+| #1217 storage atômico         | **Existe** (`markReadQuery`)                   | Escrita dupla durante a transição, horário efetivo de leitura, elegibilidade da âncora (§6, §7) |
+| #1218 API                     | **Existe** (`POST …/read`)                     | Reusar. Origem da escrita (exposição ou mark-all) e capability, se D-1 exigir (§7)              |
+| #1219 detecção na viewport    | **Existe** (`readVisibility`, `useReadCursor`) | Cobertura de linhas puladas, saltos e deep links, conforme D-1 (§7)                             |
+| #1220 coalescer/retry/offline | **Existe** em grande parte                     | Falta persistir a posição pendente entre reloads (hoje se perde)                                |
+| #1221 unread/FIRST_UNREAD     | **Existe**                                     | Ordem e paginação (§6, D-9), boundary pela fronteira + predicado de elegibilidade (§9.2)        |
+| #1222 realtime                | **Inexistente**                                | §10                                                                                             |
+| #1223 multi-tab/reconnect     | Parcial: converge só por refetch/reload        | §10                                                                                             |
+| #1224/#1225 counts/readers    | Inexistente                                    | Versão de snapshot batch (§10.3, D-6), índices (§12)                                            |
+| #1226 membership/policy       | Inexistente                                    | Modelo de elegibilidade (§8, D-2)                                                               |
+
+## 6. Ordenação confiável das mensagens
+
+### 6.1 Achado
+
+`(created_at, id)` é uma ordem total e determinística, com o id como desempate
+(`messageOrder.ts`, `markReadQuery`). Mas `created_at` vem de `DEFAULT now()`, ou
+seja, do **início da transação** que insere, e não do momento em que outros
+passam a ver a mensagem. Há dois caminhos em que uma mensagem fica visível
+**atrás** de um cursor que já passou da posição dela:
+
+1. **Commit tardio.** A transação A começa em T1, a B começa em T2 > T1 e faz
+   commit primeiro. O leitor lê B e o cursor vai para `(T2, B)`. Quando A faz
+   commit, `(T1, A) < cursor` e A conta como lida sem ter sido vista.
+2. **Publicação de mensagem retida pelo Link Safety.** O UPDATE `promoted`
+   (`link_scan_store.go:948-972`) muda `pending_link_scan → active` e mantém o
+   `created_at` original. A janela dura o tempo do scan (segundos ou mais).
+   Enquanto retida, a mensagem é visível **só ao autor**
+   (`messageVisibilityPredicate`, `favorite_store.go:66-67`).
+
+Para unread isso é tolerável, e o contrato #1082 já admite o "late commit". Para
+um receipt não é: `Lido por N` afirmaria ao remetente que N pessoas leram uma
+mensagem que nunca apareceu na tela delas. Os dois casos estão provados pelos
+testes de caracterização **CURRENT** (padrão da #881)
+`…_CharacterizesAPublishedWithheldMessageBehindTheCursor` e
+`…_CharacterizesALateCommitBehindTheCursor` (§15). A #1216 deve invertê-los.
+
+### 6.2 Sequência autoritativa e momento da atribuição
+
+**Direção recomendada (#1216):** `message_seq BIGINT` por conversa, atribuído
+**no momento em que a mensagem fica visível para terceiros**, a partir de um
+contador por conversa (`UPDATE … SET last_seq = last_seq + 1 RETURNING`) na
+mesma transação. O lock de linha do contador serializa os escritores de cada
+conversa até o commit, então a ordem de seq é igual à ordem de visibilidade.
+Sequences do PostgreSQL e `bigserial` **não** servem, porque também são
+alocadas fora da ordem de commit. Índice único `(conversa, message_seq)`.
+
+| Evento                             | Seq                                                                                                                                                                          |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Insert `active`                    | Atribuída na transação do insert                                                                                                                                             |
+| Insert `pending_link_scan`         | **Nula.** A mensagem é visível só ao autor, que a vê como "em verificação". Nenhum leitor pode cobri-la                                                                      |
+| Promoção (`promoted`, publicada)   | Atribuída no mesmo statement que muda o status. O lote toca vários contadores, que precisam ser travados em ordem estável (por conversa) para não criar deadlock com inserts |
+| Promoção bloqueada (`deleted`)     | Nula: nunca foi visível a terceiros                                                                                                                                          |
+| Edição, reação, exclusão posterior | Não mudam a seq. Uma mensagem apagada continua na sequência e não conta como unread                                                                                          |
+| Notificação da mensagem promovida  | Inalterada: `occurred_at` continua sendo o `created_at` (`link_scan_store.go:1025-1027`)                                                                                     |
+
+**Mecanismo (D-4, #1216):** a atribuição pode ser feita pela aplicação ou por
+trigger no banco (`BEFORE INSERT` com status `active` e `BEFORE UPDATE OF status`
+quando passa a `active`). O trigger funciona igual para binários antigos e
+novos durante o blue/green (§6.5). A aplicação evita lógica escondida, mas
+deixa a release antiga inserindo mensagens sem seq durante a sobreposição. A
+recomendação é o trigger, e o custo do lock por conversa no caminho quente
+precisa ser medido (#1232).
+
+### 6.3 `last_read_at`: fronteira legada, não horário de leitura
+
+Hoje `last_read_at` **é a fronteira legada**: "tudo criado até este instante
+está lido" (`000069`:3-18; contrato, tabela _Read state rows_). Quem escreve:
+
+- a release anterior à #1082: `now()` da request, ou seja, o relógio, não uma
+  posição de mensagem;
+- a release atual: `cursor − 1µs`, nunca diminuindo (`markReadQuery`:122,127).
+
+Uma release antiga **lê** essa coluna durante o blue/green e no rollback. Por
+isso ela não pode ser reinterpretada como "horário efetivo da leitura" sem
+quebrar essa leitura. O `last_read_at` do #687 §20 é outro conceito com o mesmo
+nome. O horário efetivo (o instante em que o cursor de fato avançou, por
+exemplo `clock_timestamp()` só quando o `WHERE` do upsert aceita a escrita)
+precisa de **coluna nova**, com nome decidido na #1216/#1217. O nome do campo
+na API fica com a #1218. A coluna legada continua com a semântica atual até a
+fase de contração, depois que nenhuma release antiga existir.
+
+### 6.4 Dados existentes, backfill e seus limites
+
+- **Mensagens existentes:** a seq é preenchida por `(created_at, id)` por
+  conversa, em lotes e expand-only. Isso reproduz a ordem atual da timeline,
+  inclusive os commits tardios e as publicações históricas, que **não** podem
+  ser reordenados retroativamente: não existe registro do instante de
+  visibilidade.
+- **Cursor `(cursor_created_at, cursor_message_id)`:** pode ser mapeado para a
+  seq da mensagem do cursor. O conjunto coberto só é equivalente **no instante
+  do backfill**, porque ali a seq reproduz `(created_at, id)`. Depois do corte,
+  as ordens podem divergir (§6.5.1).
+- **Linhas só com fronteira legada:** podem receber o maior seq com
+  `created_at ≤ last_read_at` **só para unread**.
+- **Nenhum valor obtido por backfill é evidência de exposição.** A fronteira
+  legada vem de um relógio (muitas vezes um mark-all), e o cursor da #1082 tem as
+  limitações do §7. Receipts só podem vir de escritas feitas depois do corte
+  (D-5). As mensagens anteriores ficam sem receipt, ou seja, sub-reportadas, em
+  vez de exibir leituras fabricadas.
+
+### 6.5 Rollout com versões mistas, compatibilidade e rollback
+
+A mesma disciplina da #1082 (contrato, seção _Rollout_):
+
+- **Expand-only.** Colunas e contador são novos e anuláveis. Nenhuma coluna
+  existente muda de significado.
+- **Escrita dupla.** Enquanto a release antiga puder rodar, a nova continua
+  escrevendo `cursor_created_at`/`cursor_message_id` e a fronteira `cursor − 1µs`,
+  além da seq. Isso garante **compatibilidade estrutural**: a release antiga lê
+  e escreve colunas válidas. **Não** garante que ela veja o mesmo conjunto lido
+  (§6.5.1).
+- **Reivindicações da release antiga** (fronteira por relógio, cursor
+  `(created_at, id)`) **nunca** contam para receipts. Como entram no unread
+  durante a transição depende de D-8 (§14.2, item 2). A união que o contrato
+  atual faz entre `last_read_at` e o cursor vale para duas reivindicações na
+  **mesma** ordem `(created_at, id)`. Ela não autoriza unir fronteiras de
+  ordens diferentes. Converter uma posição `(created_at, id)` em prefixo de seq
+  pode cobrir a mais: se a mensagem do cursor foi liberada tarde, a seq dela é
+  alta e o prefixo incluiria mensagens mais novas que o cursor antigo não
+  cobria.
+- **Mensagens inseridas pela release antiga** recebem seq pelo trigger (D-4).
+  Sem trigger, ficam com seq nula até um backfill e não podem ser cobertas por
+  receipts.
+- **Frontend antigo:** a API não muda de forma. `last_read_message_id` continua
+  aceito, e o servidor resolve a seq.
+- **Frontend novo com backend antigo:** a ordem por seq e os receipts são
+  anunciados por capability no payload da sidebar, como `precise_read_cursor`.
+  Sem a capability, o cliente fica no comportamento atual.
+- **Rollback:** a migration down remove seq, contador e trigger, e receipts
+  deixam de existir (feature desligada). A escrita dupla torna o rollback
+  **estruturalmente** possível, mas **não** preserva o conjunto lido (§6.5.1).
+  A política de rollback semântico é a decisão pendente D-8.
+
+#### 6.5.1 Contraexemplo: ordens divergentes e escrita dupla
+
+**Fato.** Num prefixo por seq, o conjunto coberto deixa de ser um prefixo na
+ordem `(created_at, id)` quando as duas ordens divergem. Isso acontece num
+commit tardio ou numa publicação do Link Safety (§6.1).
+
+- A é criada antes de B: `(created_at, id)` de A < de B.
+- B é publicada primeiro e recebe seq 1. A é publicada depois e recebe seq 2.
+- Ordem legada: A, B. Ordem de publicação: B, A.
+
+| Leitura no modelo novo                               | Conjunto lido por seq | Espelho legado da âncora | Conjunto lido no legado | Divergência                                                                             |
+| ---------------------------------------------------- | --------------------- | ------------------------ | ----------------------- | --------------------------------------------------------------------------------------- |
+| Até B (seq 1)                                        | {B}                   | `(created_at_B, B)`      | {A, B}                  | A passa a contar como lida sem ter sido lida (regressão de unread)                      |
+| Até A (seq 2)                                        | {A, B}                | `(created_at_A, A)`      | {A}                     | B lida passa a parecer não lida                                                         |
+| Até A, espelhando o maior `(created_at, id)` coberto | {A, B}                | `(created_at_B, B)`      | {A, B}                  | Igual aqui, mas qualquer C com `(created_at, id)` entre A e B e seq > 2 seria creditada |
+
+Uma única posição legada não representa um conjunto que não é prefixo na
+ordem legada. Qualquer regra de espelhamento escolhe entre cobrir a mais
+(regressão silenciosa de unread) ou cobrir a menos (lido parece não lido).
+Quando as duas ordens coincidem numa conversa, os conjuntos são iguais.
+
+**Garantias possíveis sem decisão adicional:**
+
+- compatibilidade estrutural: schema expand-only, colunas legadas válidas e
+  par do cursor consistente;
+- monotonicidade de cada representação, separadamente;
+- igualdade semântica só em conversas em que seq e `(created_at, id)` não
+  divergiram desde o corte.
+
+**Garantias que dependem de decisão (D-8, #1216–#1218):** equivalência dos
+conjuntos lidos durante a sobreposição de versões e após o rollback.
+
+**Invariante:** nenhuma regressão silenciosa de unread. Toda degradação
+precisa ser conhecida, medida e aprovada por uma pessoa.
+
+**Alternativas, sem escolha e sem evidência de que alguma resolva sozinha:**
+
+1. janela de compatibilidade com restrições, por exemplo sem leituras por seq
+   enquanto o rollback for possível;
+2. transição coordenada, em que a ordem por seq só passa a valer depois de
+   encerrada a janela de rollback;
+3. política explícita de rollback com degradação conhecida (escolher entre
+   cobrir a mais ou a menos) e aprovação humana;
+4. representação adicional, como registrar as mensagens cuja ordem divergiu,
+   se as anteriores não bastarem.
+
+### 6.6 Paginação por keyset
+
+Hoje o keyset é `(m.created_at, m.id) < ($4, $5)` sobre os índices
+`(workspace_id, alvo, created_at, id)` (`message_store.go:2850-2854`).
+
+- **Opção (a) do §6.7:** índice `(alvo, message_seq)` e keyset por seq.
+  Mensagens com seq nula (as `pending_link_scan` do próprio autor) não entram
+  no keyset por seq. Como o cliente do autor as exibe é parte de D-3/D-9.
+- **Converter um token só pelo id da mensagem não é seguro.** Com o
+  contraexemplo do §6.5.1, a paginação para trás pela ordem legada carregou B e
+  as mais novas, e o próximo token é B. Convertido para `seq < 1`, a próxima
+  página vem vazia e **A é omitida**. No sentido inverso, um token em A
+  convertido para `seq < 2` devolve B, que já estava carregada: **duplicata**.
+- **Versões mistas:** um pod antigo pagina por `created_at` e um novo por seq.
+  Páginas consecutivas servidas por pods diferentes podem repetir ou omitir
+  justamente as mensagens reordenadas. Capability com todos os pods novos é
+  condição necessária, mas não suficiente: tokens e janelas já emitidos
+  continuam na ordem antiga.
+- **Opção (b):** o keyset continua como está.
+
+**Decisão pendente D-9 (#1216, #1221).** É preciso uma política explícita
+para:
+
+- versionamento de tokens;
+- tokens emitidos antes do corte;
+- janelas de timeline já carregadas;
+- versões mistas;
+- invalidação e reinicialização da paginação;
+- preservação de contexto e viewport;
+- rollback.
+
+Deduplicar por id esconde duplicatas, mas não recupera mensagens omitidas.
+Nenhuma dessas estratégias é implementada nesta issue.
+
+### 6.7 Decisão de produto em aberto (D-3): posição da mensagem liberada
+
+Com seq atribuída na publicação, uma mensagem retida pelo Link Safety passa a
+ficar depois das publicadas enquanto ela estava retida. Para o autor, que já a
+via como "em verificação" na posição original, ela muda de lugar.
+
+- **(a)** A timeline ordena por seq e a mensagem liberada aparece no **tail**.
+  Timeline, unread e receipts passam a **compartilhar a mesma ordem
+  autoritativa**, e o cursor de unread continua sendo um prefixo da timeline
+  (#880/#1082). Compartilhar a ordem **não** torna as três projeções
+  semanticamente equivalentes:
+  - os critérios de exposição, elegibilidade e avanço de estado de cada uma
+    podem diferir. O unread exclui mensagens próprias e apagadas (§9.2), e o que
+    produz receipt depende de D-1 (§7.5);
+  - estar antes do cursor de unread não prova leitura para receipt (§7.4);
+  - READ ≠ ACKNOWLEDGED (#820/#824): nenhuma das projeções deriva do
+    acknowledgement;
+  - a transição e o rollback continuam dependendo de D-8 (§6.5.1), e tokens e
+    paginação de D-9 (§6.6).
+- **(b)** A timeline continua por `created_at` e a mensagem aparece na
+  **posição original**, enquanto unread e receipts usam seq. O conjunto unread
+  deixa de ser um prefixo contíguo da timeline, e FIRST_UNREAD, o divider e `↓ N`
+  precisam ser ajustados (#1221).
+
+A recomendação técnica é **(a)**, condicional à decisão de produto, que
+**bloqueia a #1216**. A recomendação não antecipa D-1, D-8 nem D-9.
+
+### 6.8 Encaminhamentos
+
+#1216: seq, contador, D-3, D-4, backfill e inversão das caracterizações.
+#1216–#1218: política de transição e rollback semântico (D-8). #1217: escrita
+dupla (compatibilidade estrutural), coluna de horário efetivo e predicado por
+seq, com a combinação de reivindicações sujeita a D-8. #1218: campos e capability.
+#1216/#1221: tokens e paginação (D-9). #1221: ordem no cliente e boundary.
+
+## 7. O cursor cumulativo e a exposição individual
+
+### 7.1 Invariantes que existem e estão testados
+
+1. `novo = max(persistido, recebido)`, comparado no PostgreSQL contra a última
+   linha commitada (`ON CONFLICT … DO UPDATE … WHERE`, `markReadQuery`:124-130).
+   Concorrência, ordem trocada e duplicatas estão testadas.
+2. O cursor é sempre a posição de uma mensagem resolvida **dentro** da conversa
+   autorizada e visível ao chamador (`markReadQuery`:111-118). Nunca é o relógio
+   nem um valor do cliente.
+3. Usuário e workspace vêm da sessão (`GetContextUserID`,
+   `authorizeWorkspaceMember`).
+4. Abrir uma rota, chegar por deep link, restaurar posição ou fazer prepend não
+   leem nada enquanto a navegação é dona do scroll (`ownsScrollport`,
+   `useReadCursor.ts:169`).
+
+### 7.2 Correção: autoria exclui da contagem, não da âncora
+
+A versão anterior deste ADR dizia que mensagens próprias nunca avançam o cursor
+"no servidor e no cliente". **Isso estava errado para o servidor.**
+
+- **Contagem de unread:** exclui autoria (`m.sender_id <> $2`,
+  `readStateSelect`:146-148).
+- **Âncora do cursor no servidor:** o CTE `target` exige apenas que a mensagem
+  pertença à conversa e seja visível ao chamador (`markReadQuery`:111-118). Não
+  há filtro de `sender_id`. Um `last_read_message_id` que aponte para mensagem
+  do próprio chamador é aceito e cobre todas as mensagens alheias anteriores. A
+  visibilidade isenta o autor do filtro de retenção, então até a própria
+  mensagem `pending_link_scan` serve de âncora.
+- **Mark-all no servidor:** resolve a "mais nova visível ao chamador"
+  (`markReadQuery`:115-118), que pode ser uma mensagem própria, inclusive
+  retida.
+- **Âncora no cliente:** só o web atual filtra autoria e status
+  (`readByRow` com `isEligibleUnreadMessage`, `useReadCursor.ts:159-165`;
+  `chatViewportState.ts:41-46`). Isso é comportamento do cliente, não uma
+  garantia do contrato. Um cliente antigo, modificado ou futuro não está
+  sujeito a ele.
+
+### 7.3 Operações que movem o cursor e o que cada uma cobre
+
+| Operação                                 | Onde                                                                        | O que passa a ficar coberto                                                                                                                                                       | Houve exposição de cada mensagem coberta?                      |
+| ---------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Exposição na viewport                    | `useReadCursor.ts:167-175`, `latestExposedMessage` (`readVisibility.ts:50`) | Tudo até a **maior** linha elegível exposta. Linhas entre o cursor anterior e ela que nunca foram montadas ou expostas (scroll rápido, arraste da scrollbar, `End`, fling) também | Só da linha mais alta e das que estavam na tela no mesmo olhar |
+| Mark-all explícito                       | `useChatSidebar.ts:1092-1096` → `markAll` → `$4 = NULL`                     | Tudo até a mais nova visível, inclusive própria                                                                                                                                   | Não. É uma declaração do usuário                               |
+| Salto (`↓`, citação, pin) e deep link    | Navegação é dona do scroll durante o trajeto; depois, regra de exposição    | No destino, a exposição leva o cursor até lá e cobre a lacuna **não carregada** entre o cursor anterior e o destino                                                               | Não, para as mensagens da lacuna                               |
+| Âncora própria                           | Servidor aceita (§7.2); o web atual não envia                               | Tudo antes da mensagem própria                                                                                                                                                    | Não                                                            |
+| Estado legado (fronteira)                | Release anterior à #1082: `now()` da request                                | Tudo criado até aquele instante                                                                                                                                                   | Não. É um relógio, muitas vezes de um "abrir = ler"            |
+| Mensagem tornada visível atrás do cursor | §6.1                                                                        | A mensagem atrasada                                                                                                                                                               | Não. Ela nem era visível quando o cursor passou                |
+
+### 7.4 Por que `last_read_seq ≥ message_seq` não prova exposição individual
+
+O cursor é uma **reivindicação de prefixo cumulativa**: o máximo de posições
+vindas das operações do §7.3. A linha guarda só esse máximo. Para uma mensagem
+`m` com `m.seq ≤ last_read_seq`, nada na linha diz qual operação cobriu `m`,
+nem se `m` esteve entre as linhas expostas.
+
+A seq resolve **só** o §6, porque nenhuma mensagem passa a ficar atrás do
+cursor depois de ele passar. Ela não reduz o conjunto coberto pelas demais
+operações. Contraexemplo, já com seq: as mensagens 41–100 estão no canal e o
+cursor está em 40. O leitor arrasta a scrollbar até o fim, vê 98–100, e o
+cursor vai para 100. `last_read_seq ≥ seq` passa a ser verdadeiro para 41–97,
+que nunca apareceram. Outro caso: um mark-all pela sidebar, sem abrir a
+conversa, cobre tudo.
+
+O próprio #687 é **internamente incompatível** neste ponto. O §16 define
+`count = leitores onde last_read_message_seq >= message.message_seq`
+(cumulativo), enquanto o §11 ("efetivamente alcançada/visualizada", "abrir uma
+mensagem antiga não pode marcar automaticamente todo conteúdo posterior") e o
+§21 ("realmente visualizar") pedem exposição. Esta incompatibilidade fica
+registrada como D-1. Cursor cumulativo e exposição individual **não** são
+tratados como equivalentes.
+
+### 7.5 Quais operações podem produzir receipt
+
+| Operação                                                         | Classificação                                                                                |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Exposição da própria mensagem `m` (regra do §2)                  | **Pode produzir.** É a melhor evidência disponível, mas ainda é afirmação do cliente (§11)   |
+| Mensagens expostas de forma contígua no mesmo percurso do leitor | **Pode produzir**, se D-1 adotar a regra de contiguidade                                     |
+| Mensagens puladas por scroll rápido ou scrollbar                 | **Exige decisão** (D-1)                                                                      |
+| Mark-all                                                         | **Exige decisão de produto** (D-1): declaração explícita, não exposição                      |
+| Lacuna atravessada por salto ou deep link                        | **Não produz** (#687 §11)                                                                    |
+| Âncora própria                                                   | **Não produz.** A #1217/#1218 decide se a escrita por id passa a recusar âncora não elegível |
+| Fronteira legada e qualquer backfill                             | **Não produz** (§6.4)                                                                        |
+| Mensagem tornada visível atrás do cursor                         | **Não produz** (§6)                                                                          |
+| Enviar ou responder na conversa                                  | Hoje não move o cursor. **Exige decisão de produto** (D-1)                                   |
+
+### 7.6 Alternativas para D-1 (decisão pendente)
+
+| Alternativa                                                                                                                                                                                                                                    | Atende §16    | Atende §11/§21 | Custo e risco                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A.** Receipt = cursor de unread. A UI comunica "leu até aqui"                                                                                                                                                                                | Sim           | Não            | Menor custo. Afirma leitura nos casos "não" do §7.5                                                                                                 |
+| **B.** Cursor único com regra de contiguidade no cliente: só avança até a maior linha tal que todas as elegíveis entre o cursor e ela foram expostas                                                                                           | Sim           | Parcial        | Muda o unread: saltos deixam unread, o que afeta `↓ N` e #880. O mark-all continua movendo o mesmo cursor, então não pode ser excluído dos receipts |
+| **C.** Mesma linha, segunda reivindicação monotônica `receipt_seq ≤ cursor de unread`, avançada só por escritas de exposição contígua (origem declarada na mesma `POST …/read`). Nunca avança por mark-all, legado, backfill ou âncora própria | Não (literal) | Sim            | Uma coluna e uma origem no protocolo. Unread e receipt divergem só num sentido (receipt ≤ unread) e por regra, sem segunda fonte                    |
+| **D.** Conjunto de faixas expostas por linha (§8, M4)                                                                                                                                                                                          | Não (literal) | Sim            | Resolve também a reentrada. É uma estrutura nova e mais cara                                                                                        |
+
+Recomendação técnica: **C**, ou **D** se a decisão de membership (D-2)
+escolher faixas. **Não está decidido aqui.** Depende de produto (o que "Lido"
+afirma ao remetente e se mark-all conta) e das subissues:
+
+- **#1217:** recusar ou não âncora não elegível; coluna de horário efetivo
+  (§6.3); `404` quando o segundo statement perde a autorização (§11).
+- **#1218:** origem da escrita no corpo, sob o decoder estrito. Um campo novo
+  recebe `400` de uma release antiga, como o marcador `read_cursor`, então
+  precisa de capability.
+- **#1219:** regra de contiguidade, cobertura de saltos e deep links, e testes
+  de "pulou sem ver".
+
+## 8. Membership atual e histórico
+
+### 8.1 Fatos
+
+| Fato                                                              | Evidência                                                | Consequência                                                         |
+| ----------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------- |
+| Canal: a linha existe ou não existe (sem status). Sair = `DELETE` | `channel_leave_store.go:74`, `member_store.go:1276,1323` | Não há histórico de entrada e saída em canal                         |
+| Canal público é legível por papel, sem linha                      | `channel_visible_to_user` (`000022`)                     | O "membro" de um canal público é indefinido (#883)                   |
+| DM/grupo: `status`/`left_at`. Reentrada sobrescreve `joined_at`   | `dm_store.go:757-766`                                    | O período anterior se perde                                          |
+| O histórico anterior à entrada é visível                          | Nenhum filtro por `joined_at` nas listagens              | Quem entra pode ler e realmente ver mensagens antigas                |
+| A linha de read state sobrevive à saída                           | Sem FK de membership. Só `ON DELETE CASCADE` da conversa | O cursor do período anterior continua lá na reentrada                |
+| A autorização da escrita é avaliada no momento da escrita         | CTE `authorized` (`markReadQuery`:110)                   | Toda reivindicação foi escrita por alguém elegível naquele momento   |
+| Eventos `conversation_member_added/left/removed`                  | `chat.messages` `kind='system'` (`000038`)               | Histórico parcial. Não é ledger (workspace suspenso não gera evento) |
+
+### 8.2 Acesso atual e leitura histórica
+
+São perguntas diferentes:
+
+- **Acesso atual** decide quem pode escrever agora, que é o `authorized` de
+  hoje, e quem pode ver nomes de leitores (policy, #1226).
+- **Leitura histórica** é um fato do passado. Quem leu e saiu continua tendo
+  lido (#687 §20), então a contagem **não** pode fazer join com a membership
+  atual.
+
+O problema não é a elegibilidade de quem escreve, que já é checada na escrita.
+O problema é **o que uma reivindicação cumulativa cobre**: um prefixo escrito
+no período 2 cobre mensagens do período 1 e da ausência.
+
+### 8.3 Cenário obrigatório
+
+O leitor viu a mensagem 40, saiu com o tail em 60 e voltou com o tail em 100.
+Na reabertura, o cursor ainda está em 40, então FIRST_UNREAD = 41. Depois o
+leitor avançou até 101.
+
+| Modelo                                                                                              | 1–40 (vistas antes de sair) | 41–100 (enviadas antes da reentrada)                                                     | 101   | Violação                                                                                                                                   |
+| --------------------------------------------------------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| **M1. Piso único** `read_floor_seq` = tail no primeiro avanço pós-reentrada (recomendação anterior) | **Apagadas**                | Nunca contam, mesmo se o leitor rolar de 41 a 100 e as vir                               | Conta | §20 (recibo regride) e §21 (vistas e acessíveis, não contam)                                                                               |
+| **M2. Só o cursor** (hoje)                                                                          | Contam                      | **Todas** contam, inclusive se o leitor saltou para o tail sem ver                       | Conta | §21 e §11 quando não houve exposição                                                                                                       |
+| **M3. Períodos de elegibilidade com reivindicação congelada na saída**                              | Contam (período 1)          | Contam só com evidência de exposição no período 2 (depende de D-1). Nunca por inferência | Conta | Nenhuma, se D-1 fornecer evidência por exposição                                                                                           |
+| **M4. Faixas de seq efetivamente expostas** (multirange por linha, sem tabela mensagem × leitor)    | Contam (`[1,40]`)           | Contam exatamente as faixas vistas                                                       | Conta | Nenhuma, **se** as faixas forem preservadas sem fusão através de lacunas e sem descarte (§8.4). O armazenamento não tem limite demonstrado |
+
+O piso único **deixa de ser recomendado**: ele apaga recibos válidos e ainda
+não credita leituras reais de histórico acessível. Sem piso, o cursor credita
+períodos sem exposição.
+
+### 8.4 Decisão pendente D-2 (#1226)
+
+O modelo de elegibilidade é uma decisão arquitetural da **#1226**, tomada em
+conjunto com D-1. Requisitos que qualquer escolha precisa cumprir:
+
+1. preservar os recibos válidos de períodos anteriores (§20);
+2. não creditar automaticamente mensagens nunca vistas, nem da ausência nem do
+   histórico anterior à primeira entrada (§21);
+3. permitir que histórico acessível e de fato visto após a entrada ou
+   reentrada conte (§21);
+4. ter um registro de períodos. Hoje o canal apaga a linha e a DM sobrescreve
+   `joined_at`, então esse registro não existe;
+5. definir o "membro" de canal público (#883);
+6. não fazer join com a membership atual para contar, embora a policy de
+   nomes de ex-membros possa restringir **quem aparece**, não **quantos**.
+
+**Invariantes obrigatórias** para qualquer modelo, armazenamento ou
+compactação:
+
+- **I-1. Preservar recibos históricos válidos.** Uma leitura com evidência não
+  pode ser descartada para economizar espaço.
+- **I-2. Preservar lacunas sem evidência.** Nenhuma operação pode preencher o
+  intervalo entre duas faixas.
+- **I-3. Elegibilidade histórica ≠ autorização atual.** A membership atual
+  decide quem escreve e quem vê nomes. Não decide o que foi lido.
+- **I-4. Pertencer a um intervalo não é evidência.** Uma mensagem só é
+  creditada com a evidência exigida por D-1, nunca por estar entre duas
+  posições lidas.
+
+**Contraexemplo de compactação.** O leitor tem a faixa válida `[1,40]`, sai,
+volta e passa a ter `[101,110]`:
+
+- fundir em `[1,110]` credita 41–100 sem evidência e viola I-2 e I-4;
+- descartar `[1,40]` para limitar o armazenamento remove recibos válidos e
+  viola I-1.
+
+Nenhuma compactação que funda faixas através de lacunas ou descarte faixas
+válidas é aceitável. Este ADR **não** promete ao mesmo tempo armazenamento
+estritamente limitado e preservação exata: o número de faixas cresce com as
+alternâncias entre leitura e salto e com os períodos de membership, e nenhum
+limite foi demonstrado.
+
+**Pendente em D-2 (#1226):** o modelo (M3, M4 ou outro), a estratégia de
+armazenamento, a compactação permitida pelas I-1 a I-4, os limites e o que
+fazer quando um limite for atingido. Esse comportamento precisa ser explícito,
+como recusar ou sinalizar, nunca uma perda silenciosa. A comparação M4 contra
+M3 + D-1(C) continua como insumo, sem escolha. Nada disso é implementado
+nesta issue.
+
+## 9. Projeções do cliente: unread, FIRST_UNREAD e virtualização
+
+Todas as projeções abaixo derivam de **duas entradas**: o cursor (local ou
+confirmado pelo servidor) e o conjunto de mensagens (do servidor ou da janela
+carregada). Nenhuma delas é uma fonte de verdade independente.
+
+| Projeção                    | Definição                                                                                                                                                                             | Evidência                                                                      |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Contagem confirmada (badge) | `unread_count` da última resposta do servidor na fronteira confirmada, mais chegadas realtime elegíveis ainda não passadas pelo cursor                                                | `sidebarReadState.ts:306-329` (`countArrival`, `applyArrival`)                 |
+| `read_through`              | Ponto confirmado pelo servidor. Nunca recua. Respostas atrás dele são descartadas                                                                                                     | contrato, _Confirmed read frontier_; `effectiveReadThrough`                    |
+| Progresso observado         | Cursor local (`ReadProgress`), à frente do servidor até a escrita responder. Não tira nada da contagem confirmada                                                                     | `sidebarReadState.ts:331-342` (`applyReadProgress`)                            |
+| Contagem de abertura        | Snapshot do badge ao abrir (`unreadCountAtOpen`). Serve **só** para posicionar FIRST_UNREAD e `NOVAS MENSAGENS`                                                                       | `openPosition.ts:104-118`                                                      |
+| Janela carregada            | Mensagens em memória. Pode ter lacunas após um deep link, e só as linhas montadas são medidas                                                                                         | `readCursor.ts:120-133` (`pointInWindow`)                                      |
+| Resolução de FIRST_UNREAD   | Conta N elegíveis a partir do tail da janela (`findFirstUnreadBoundary`). Busca no máximo `MAX_BOUNDARY_SEARCH_PAGES = 10` páginas. Esgotada, cai na mais antiga carregada ou no tail | `chatViewportState.ts:62-76`; `readCursor.ts:110-118`                          |
+| `↓ N`                       | Com cursor: elegíveis **carregadas** depois do cursor. Sem cursor: contagem de abertura mais chegadas depois do tail de abertura. Não é "mensagens abaixo da viewport"                | `readCursor.ts:146-157` (`projectUnread`); E2E `scroll-navigation.spec.ts:738` |
+
+### 9.1 Divergências legítimas
+
+As projeções podem divergir **sem** indicar uma segunda fonte de verdade:
+
+| Situação                           | Divergência                                                                                                         | Converge quando                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Escrita em voo                     | Progresso observado à frente do `read_through`, badge acima de `↓ N`                                                | A resposta da escrita vira a nova base (400 ms + RTT)             |
+| Lacuna na janela (deep link)       | `↓ N` < badge: a janela não tem as mensagens da lacuna                                                              | Paginação ou refetch                                              |
+| Exclusão sem evento                | A janela tem uma mensagem que a contagem não tem                                                                    | Refetch ou próxima resposta de escrita                            |
+| Commit tardio ou publicação (§6)   | A contagem do servidor pode incluir uma mensagem que a janela ainda não tem, ou excluí-la por estar atrás do cursor | Refetch. Correção estrutural pela seq (#1216)                     |
+| Outra aba ou dispositivo leu mais  | `read_through` à frente do progresso local. A timeline adota sem reescrever                                         | Refetch, reconnect ou `pageshow` (hoje). Evento (#1222)           |
+| Contagem de abertura desatualizada | FIRST_UNREAD por contagem pode cair uma ou mais linhas fora                                                         | Fallback para a mais antiga carregada (`openPosition.ts:113-117`) |
+| Servidor sem `precise_read_cursor` | A contagem do servidor fica como está, sem projeção parcial                                                         | Primeiro payload preciso                                          |
+
+**Regra de reconciliação (existente):** uma resposta do servidor na fronteira
+confirmada, ou depois dela, substitui a base. Respostas atrás dela são
+ignoradas. Uma contagem que não pôde ser resolvida pede **um** refetch
+coalescido (contrato, _Reconciliation_).
+
+### 9.2 Impacto da seq e dos receipts (#1221)
+
+- **Ordenação ≠ elegibilidade.** A seq só ordena. FIRST_UNREAD **não** é a
+  menor seq acima do cursor. É a **primeira mensagem elegível acima da
+  fronteira**, ou seja, a primeira, na ordem da timeline, que satisfaz o
+  predicado autoritativo de unread. Hoje esse predicado é o do servidor
+  (`readStateSelect`:146-148): status `active`, `sender_id` diferente do
+  leitor, não coberta por nenhuma das reivindicações e na conversa visível.
+  O cliente o espelha em `isEligibleUnreadMessage`, que exclui mensagens
+  próprias e apagadas. Mensagens próprias, apagadas, retidas ou invisíveis ao
+  leitor podem estar acima da fronteira e nunca são FIRST_UNREAD.
+- **Recomendação condicional (#1221):** resolver FIRST_UNREAD pela fronteira
+  mais esse predicado, e não pela contagem de abertura. Isso elimina a
+  divergência "contagem desatualizada" e permite trocar a busca limitada por um
+  endpoint de boundary, como o `ponytail:` de `chatViewportState.ts` já aponta.
+  O predicado definitivo e seus testes ficam com a #1221: igualdade entre
+  servidor e cliente, mensagens de sistema, edições e exclusões.
+- Com a opção (b) do §6.7, o unread deixa de ser um sufixo contíguo da
+  timeline, e `projectUnread` e o divider precisam operar por seq.
+- Receipts (#1227/#1228) devem ser renderizados em overlay/top-layer, sem
+  alterar a altura das linhas (invariante de geometria do #687 e padrão #839).
+- O cursor continua medindo só linhas montadas. Não há listener por mensagem
+  nem carga integral do histórico.
+
+## 10. Concorrência, idempotência, realtime e reconciliação
+
+### 10.1 O que existe
+
+A escrita é idempotente e monotônica. O cliente descarta respostas atrás da
+fronteira confirmada (`isBehind`, `acceptSidebarAnswer`), faz no máximo uma
+escrita por janela, respeita `429`/`Retry-After`, usa keepalive em `pagehide` e
+descarta pendências quando a sessão muda. Callbacks de outra conversa são
+descartados por `conversationKey`/`scope.isCurrent`. Não existe evento realtime
+de leitura: outra aba ou outro dispositivo só converge em refetch, reconnect,
+`pageshow` ou reload (`read-cursor.spec.ts:332` prova isso com reload).
+
+### 10.2 Propriedades que o realtime futuro precisa separar
+
+| Propriedade                     | Regra                                                                                                                                                                                                                                                                                                                                           | Subissue          |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| Monotonicidade do **cursor**    | Para as próprias sessões do leitor, aplicar `max(local, evento)` é correto porque o cursor no servidor nunca recua. O cliente não escreve de volta, como já faz com `serverReadThrough`                                                                                                                                                         | #1222/#1223       |
+| Idempotência de **eventos**     | Para o cursor, `max()` absorve duplicatas e atrasos. Para **counts**, não: um evento "leitor X avançou" aplicado duas vezes por incremento conta X duas vezes. O cliente **não** incrementa counts a partir de eventos                                                                                                                          | #1222             |
+| Invalidação de **counts**       | O evento para remetentes é um sinal de invalidação por sala, **sem identidade do leitor** (padrão `PublishAcknowledgementUpdated`, `hub.go:950`), com reautorização por assinante. Ele carrega no máximo a faixa de seq afetada. O cliente marca como desatualizados os counts visíveis dessa faixa e busca de novo pelo batch autorizado (§12) | #1222/#1224       |
+| Coalescência                    | No servidor, no máximo um sinal por conversa por janela, para limitar o fan-out N leitores × M membros. No cliente, uma busca batch em voo e no máximo uma pendente por conversa, como a reconciliação da sidebar                                                                                                                               | #1222/#1224       |
+| Ordem das **respostas batch**   | Duas buscas sobrepostas podem responder fora de ordem. `max()` **não** resolve: um count pode cair legitimamente (exclusão, policy de nomes, M3/M4, mudança de elegibilidade) e duas respostas são snapshots diferentes. A estratégia de versão está em §10.3 e é pendente (D-6)                                                                | #1222–#1224 (D-6) |
+| Descarte de respostas obsoletas | Depende de D-6 (§10.3). Já existe e continua valendo: descarte por troca de conversa (`conversationKey`) e de sessão (`onAuthChange`)                                                                                                                                                                                                           | #1223/#1224       |
+| Reconnect e resync              | Eventos perdidos durante a desconexão não são reenviados. No reconnect, o refetch da sidebar (já existe) traz o próprio cursor, e todos os counts da conversa aberta são invalidados e buscados de novo. Não existe replay de eventos                                                                                                           | #1223             |
+| Multi-tab                       | Cada aba converge pelo evento por usuário (padrão `PublishConversationAvailable`, `hub.go:1008`), publicado **após o commit** e só quando o cursor subiu. Sem o evento, converge pelo refetch atual                                                                                                                                             | #1222/#1223       |
+
+O evento sugerido no #687 §15, com `user_id` em broadcast, ignoraria a policy
+de lista nominal (§11). Os requisitos do §15 (idempotente, stale não reduz,
+duplicata não duplica, resync converge) exigem a separação acima: o cursor
+por `max()` e os counts por invalidação e refetch. A consistência das respostas
+batch depende de D-6 (§10.3).
+
+### 10.3 Versão do snapshot batch (pendente: D-6)
+
+**Retirado:** a versão anterior deste ADR sugeria um contador incrementado
+apenas quando algum cursor avança. **Isso não basta.** Deleções, mudanças de
+membership, de elegibilidade ou de policy alteram counts sem avanço de cursor.
+Duas respostas diferentes compartilhariam a mesma versão, e a antiga seria
+aceita como atual.
+
+**Invariante:** dentro do mesmo escopo de consulta, snapshots semanticamente
+diferentes não podem compartilhar uma versão aceita como equivalente. A versão
+precisa refletir **toda** mudança que afete o resultado no modelo escolhido
+(D-1/D-2), e versão e counts precisam vir do **mesmo snapshot consistente**.
+
+**Conceitos distintos:**
+
+| Conceito                      | O que identifica                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------- |
+| Versão do estado autoritativo | O estado do servidor que produziu os counts. É o único que permite comparar respostas |
+| Geração da request            | A ordem em que o cliente emitiu as buscas. Não diz nada sobre o estado do servidor    |
+| Escopo da consulta            | Quais mensagens e qual policy. Versões de escopos diferentes não se comparam          |
+| Identidade da conversa        | Conversa, workspace e sessão. Mudou, descarta                                         |
+| Descarte de obsoletas         | A regra que combina os anteriores. Só é segura se a versão cumprir o invariante acima |
+
+**Não se assume** que `>=`, `max()` ou um contador local isolado resolva
+consistência distribuída entre réplicas, transações concorrentes e Valkey.
+
+**Pendente em D-6 (#1222–#1224):** o mecanismo, por exemplo uma versão
+derivada de todas as entradas, um contador incrementado por toda transição
+relevante ou nenhuma comparação de versão, com refetch após invalidação. Antes
+da escolha, é preciso demonstrar consistência e custo. Nenhum mecanismo é
+imposto aqui.
+
+## 11. Segurança e privacidade (threat model proporcional)
+
+**Assets:** read state por pessoa (sinal comportamental), conteúdo e
+existência de conversas, identidade dos leitores.
+**Trust boundaries:** browser ↔ chat-service (HTTP/WS), réplicas ↔ Valkey bus,
+chat-service ↔ PostgreSQL.
+
+| Ameaça                                                   | Controle existente                                                                                                                                   | Lacuna / mitigação                                                                                                                                                               |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| BOLA/IDOR (conversa ou mensagem alheia, outro workspace) | Autorização e resolução da mensagem no mesmo statement. `404` igual para todos os casos. Testado (`RefusesMessagesAndConversationsOutsideTheCaller`) | Endpoints novos (#1224/#1225) precisam do mesmo padrão e também da policy                                                                                                        |
+| Leitor ou workspace fornecidos pelo cliente              | Usuário vem do contexto, workspace do servidor. O decoder estrito recusa campos desconhecidos                                                        | —                                                                                                                                                                                |
+| Manipular o cursor para frente (marcar sem ler)          | Só afeta o próprio estado                                                                                                                            | Com receipts, um cliente modificado pode afirmar leitura, inclusive por âncora própria (§7.2). É inerente a qualquer receipt e fica documentado (não é prova jurídica, #687 §43) |
+| Manipular o cursor para trás                             | Monotonicidade no SQL                                                                                                                                | —                                                                                                                                                                                |
+| TOCTOU revogação × escrita                               | Autorização no snapshot do statement. A escrita só toca a própria linha                                                                              | Revogação concorrente: o primeiro statement grava e o segundo devolve estado zero com `200` (`MarkRead`, :169-180). Não vaza dados. Recomenda-se `404` (#1217/#1231)             |
+| Replay ou duplicata                                      | Idempotente                                                                                                                                          | Counts por evento não podem ser incrementais (§10.2)                                                                                                                             |
+| Vazamento de PII em broadcast                            | O ack já evita resumo em broadcast                                                                                                                   | O realtime de receipts não deve levar `user_id`/nome (§10)                                                                                                                       |
+| Abuso de requests / fan-out                              | 180/min por usuário e réplica, debounce no cliente                                                                                                   | O limite é por réplica (N réplicas = N×). Coalescer o sinal de receipts. O batch de counts precisa de limite de ids                                                              |
+| Inferência de leitura por ex-membro ou recém-chegado     | —                                                                                                                                                    | Modelo de elegibilidade D-2 e policy (§8, #1226)                                                                                                                                 |
+
+Nenhum teste ofensivo foi executado contra ambientes reais.
+
+## 12. Performance e escalabilidade
+
+- O avanço de cursor é O(1) linhas por request, com no máximo 1 request por
+  janela de 400 ms por conversa.
+- O unread da sidebar é um `COUNT` correlacionado por conversa sobre
+  `idx_messages_*`, a partir do ponto lido. O custo é proporcional ao unread de
+  cada conversa. Em um canal grande nunca lido isso vira um scan longo
+  (**preexistente**, não alterado aqui). Com seq, o unread pode virar
+  `last_seq − last_read_seq − (excluídos)` ou um count limitado (`99+`).
+- O contador de seq por conversa serializa os inserts da conversa até o commit
+  (§6.2). O custo em conversas quentes deve ser medido (#1232).
+- **Count de receipts (#1224):** uma query por lote de mensagens visíveis,
+  nunca por mensagem. Com a alternativa C (§7.6), precisa de um índice novo
+  `(alvo, receipt_seq)`. Com M4 (§8), de um GiST sobre as faixas. Hoje só existe
+  o único `(user_id, alvo)`, então contar "leitores com cursor ≥ seq" seria um
+  scan da conversa.
+- Lista nominal (#1225): keyset por `(horário efetivo, user_id)`, sob demanda.
+
+## 13. Alternativas descartadas
+
+| Alternativa                                                          | Por que foi descartada                                                                       |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Tabela `message_read_receipts (message_id, user_id)`                 | Cresce como mensagens × membros. Proibida pelo #687                                          |
+| Nova tabela `conversation_read_state_v2` / novo `PATCH /read-cursor` | Duplica a fonte de verdade. O schema e o endpoint atuais já são monotônicos e autorizados    |
+| Manter `(created_at, id)` para receipts                              | Afirma leitura de mensagens nunca vistas (§6, provado)                                       |
+| `created_at = clock_timestamp()` no insert                           | Reduz a janela, mas não garante ordem de commit e não resolve a publicação do Link Safety    |
+| Sequence global do PostgreSQL / `bigserial`                          | Também é alocada fora da ordem de commit                                                     |
+| Reinterpretar `last_read_at` como horário da leitura                 | Uma release antiga lê a coluna como fronteira (§6.3)                                         |
+| Backfill da seq como evidência de receipt                            | Fabrica leitura histórica (§6.4)                                                             |
+| Tratar `last_read_seq ≥ seq` como prova de exposição                 | Cumulativo ≠ exposição individual (§7.4)                                                     |
+| Piso único `read_floor_seq` incondicional                            | Apaga recibos válidos e não credita histórico realmente visto (§8.3)                         |
+| Derivar o receipt do acknowledgement                                 | Viola `DELIVERED != READ != ACKNOWLEDGED` (#820/#824)                                        |
+| Broadcast com `user_id` do leitor                                    | Contorna a policy de lista nominal e expõe comportamento a todos os assinantes               |
+| Contar receipts pela membership atual                                | O receipt regride quando alguém sai (#687 §20)                                               |
+| `max()` sobre counts de respostas batch                              | Counts podem cair legitimamente, e respostas são snapshots não ordenáveis sem versão (§10.2) |
+| Versão incrementada só no avanço de cursor                           | Outras transições mudam counts sem mudar a versão (§10.3)                                    |
+| Fundir faixas de leitura através de lacunas, ou descartar faixas     | Credita sem evidência ou apaga recibos válidos (§8.4)                                        |
+| Converter token legado em seq só pelo id                             | Omite ou duplica mensagens reordenadas (§6.6)                                                |
+
+## 14. Decisões pendentes, lacunas e encaminhamentos
+
+### 14.1 Decisões pendentes
+
+| Id  | Decisão                                                                                                                                                    | Tipo                   | Responsável         | Bloqueia               |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | ------------------- | ---------------------- |
+| D-1 | O que "Lido" afirma: cumulativo (A) ou exposição (B/C/D). Se mark-all, saltos e envio contam                                                               | Produto + arquitetura  | #1217, #1218, #1219 | #1224, #1227, #1228    |
+| D-2 | Modelo de elegibilidade e histórico de membership (M3, M4 ou outro), armazenamento, compactação e limites sob as I-1 a I-4 (§8.4). Membro de canal público | Arquitetura + policy   | #1226 (com #883)    | #1224, #1225           |
+| D-3 | Posição da mensagem liberada pelo Link Safety: tail (a) ou posição original (b)                                                                            | Produto                | #1216, #1221        | #1216                  |
+| D-4 | Atribuição da seq por trigger ou pela aplicação                                                                                                            | Arquitetura            | #1216               | #1216                  |
+| D-5 | Mensagens anteriores ao corte ficam sem receipt (sub-reporte)                                                                                              | Produto                | #1216               | #1227                  |
+| D-6 | Estratégia de versão e consistência dos snapshots batch e dos sinais (§10.3)                                                                               | Arquitetura            | #1222, #1223, #1224 | #1224                  |
+| D-7 | Nome e semântica da coluna e do campo do horário efetivo de leitura                                                                                        | Arquitetura            | #1217, #1218        | #1227 (`Lido · 10:08`) |
+| D-8 | Política de rollback semântico com ordens divergentes (§6.5.1)                                                                                             | Arquitetura + operação | #1216, #1217, #1218 | #1216                  |
+| D-9 | Política de tokens e paginação na troca de ordem (§6.6)                                                                                                    | Arquitetura            | #1216, #1221        | #1221                  |
+
+### 14.2 Encaminhamentos por subissue
+
+Registrados aqui, sem alterar issues remotas:
+
+1. **#1216:** seq atribuída na visibilidade, contador, D-3, D-4, D-5, backfill
+   só para ordem e unread, escrita dupla, D-8 e D-9 (com #1217/#1218 e #1221)
+   e inversão das duas caracterizações.
+2. **#1217:** predicado de unread por seq; coluna de horário efetivo (D-7);
+   elegibilidade da âncora (§7.2); `404` quando o segundo statement perde a
+   autorização (§11). Sobre a **combinação de reivindicações durante a
+   transição**, sem prescrever união, interseção, precedência ou mecanismo de
+   migração:
+   - Qualquer combinação entre reivindicações legadas e baseadas em seq
+     depende de D-8 (com #1216 e #1218), que define e valida a solução.
+   - **A união não é segura.** Com o contraexemplo do §6.5.1, avançar até B
+     por seq cobre {B}, mas o espelho legado ancorado em B cobre {A, B}. A união
+     das duas cobre {A, B} e esconde A do unread **antes mesmo de qualquer
+     rollback**. No sentido inverso, avançar até A por seq cobre {A, B}, e o
+     prefixo legado em A cobre só {A}. As reivindicações não são
+     semanticamente equivalentes.
+   - **Escrita legada genuína ≠ espelho legado.** Uma escrita feita pela
+     release antiga e o espelho que uma escrita por seq grava nas colunas
+     legadas têm significados diferentes. Não se presume que as colunas legadas
+     atuais (`last_read_at`, `cursor_created_at`, `cursor_message_id`) permitam
+     distinguir essas origens.
+   - A origem, a precedência e a interpretação de cada reivindicação são
+     definidas e testadas nas #1216–#1218.
+   - **Invariante:** nenhuma mensagem não lida pode ser ocultada em silêncio
+     por combinar fronteiras incompatíveis.
+   - Compatibilidade estrutural (§6.5) não implica equivalência semântica.
+   - A união que o contrato atual faz entre `last_read_at` e o cursor,
+     ambos na ordem `(created_at, id)`, não se confunde com uma futura união
+     entre ordens diferentes.
+3. **#1218:** origem da escrita e capability (D-1); campos de seq e horário
+   efetivo, mantendo `last_read_message_id`.
+4. **#1219:** contiguidade, saltos, deep links e linhas puladas (D-1).
+5. **#1220:** persistir a maior posição pendente entre reloads/offline.
+6. **#1221:** ordem e keyset por seq atrás de capability; política de tokens
+   (D-9); FIRST_UNREAD como primeira elegível acima da fronteira, com o
+   predicado definitivo e seus testes (§6.6, §9.2).
+7. **#1222/#1223:** evento por usuário para o próprio cursor; invalidação sem
+   identidade para remetentes; coalescência; resync no reconnect (§10.2); D-6.
+8. **#1224/#1225:** batch com teto; versão conforme D-6 (§10.3); índices
+   conforme D-1/D-2; policy.
+9. **#1226:** D-2, incluindo armazenamento e compactação sob I-1 a I-4.
+10. **#1231:** limite de taxa por réplica e os itens do §11.
+11. Fora deste épico: o `COUNT` de unread em canais enormes nunca lidos (§12).
+
+## 15. Evidências e estratégia de testes
+
+Executado localmente em 2026-12-01, HEAD `5d0b7b48`, PostgreSQL 16 descartável.
+
+| Evidência                                                                                                                                                       | Resultado                                                                                                                   |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `go test ./internal/storage -run '^TestConversationReadStatePostgreSQL_'`                                                                                       | 19/19 PASS, incluindo as duas caracterizações                                                                               |
+| As duas caracterizações com `-count=10`                                                                                                                         | PASS em todas as execuções. Determinísticas: transações explícitas, sem sleep                                               |
+| Mutação: caracterização do Link Safety sem a chamada de publicação                                                                                              | FAIL esperado (`unread = 7, want 8 — the message was not published`), o que prova que o teste não passa sem publicação real |
+| `go test ./internal/{storage,http,service} -run 'ReadState\|MarkRead\|Sidebar\|Acknowledg'`                                                                     | PASS                                                                                                                        |
+| Vitest: cursor, writer, sidebar, visibilidade, navegação, virtualização (14 arquivos, 590 testes) e componentes que tocam read state (10 arquivos, 1366 testes) | PASS (execução da primeira entrega; o código web não mudou desde então)                                                     |
+| Playwright `read-cursor.spec.ts` + `scroll-navigation.spec.ts`                                                                                                  | **Instável, não aprovado integralmente.** Resultados por execução no §15.2. Causa não determinada                           |
+
+### 15.1 O que as caracterizações provam
+
+Cada teste:
+
+1. prova que a mensagem estava **invisível ao leitor** quando o cursor passou,
+   porque a regra de visibilidade do próprio `MarkRead` a recusa com
+   `ErrNotFound`;
+2. avança o cursor do leitor para uma mensagem posterior;
+3. prova a **transição**:
+   - Link Safety: `ResolveDecidedMessages` real com `Published == 1`,
+     `Blocked == 0` e status `active`;
+   - commit tardio: o commit da transação lenta, com `RowsAffected == 1` nos
+     inserts;
+4. prova que ela ficou **visível a leitores**: o unread de um membro que nada
+   leu cresce exatamente 1;
+5. prova a ordem `(created_at, id)` da mensagem atrasada antes da posterior;
+6. só então fixa o comportamento atual: unread do leitor = 0.
+
+**Limites declarados:** no caso do Link Safety, a linha retida e a associação
+`message_link_scans` são semeadas por SQL, como `CreateMessage` as grava,
+porque `CreateMessage` faz join com `files.attachments` e o schema chat-only
+desta família não tem essa tabela
+(`link_scan_postgres_setup_test.go`). A chamada de rede ao scanner não é
+exercitada. O veredito passa pela store e a publicação é o UPDATE `promoted` de
+produção (`link_scan_store.go:948`). O teste **não** executa o fluxo completo de
+envio.
+
+### 15.2 Instabilidade web relatada
+
+`read-cursor.spec.ts` + `scroll-navigation.spec.ts`, 20 casos:
+
+| Execução                          | Responsável          | Workers / retries | Resultado       |
+| --------------------------------- | -------------------- | ----------------- | --------------- |
+| Primeira entrega, paralela padrão | Autor (local)        | padrão / padrão   | 11/20: 9 falhas |
+| Primeira entrega                  | Autor (local)        | 1 / padrão        | 20/20           |
+| Primeira revisão                  | Revisão independente | 1 / 0             | 16/20           |
+| Reexecução isolada das 4 falhas   | Revisão independente | 1 / 0             | 4/4             |
+| Segunda revisão                   | Revisão independente | 1 / 0             | 18/20           |
+
+Falhas recorrentes nas execuções independentes: o prepend e o FIRST_UNREAD
+de canal.
+
+- **Correção:** a versão anterior deste ADR dizia que as falhas somem com
+  `--workers=1`. Isso é falso: houve falhas com um worker e zero retries.
+- A **causa raiz continua não determinada**. Não se atribui causalidade à
+  carga nem ao dev server frio, porque não há evidência para isso.
+- Segundo a revisão independente, o código web e os insumos de runtime do E2E
+  são idênticos ao `develop`. O delta desta issue contém só Markdown e um
+  arquivo `_test.go`, que não entra no binário do chat-service nem no bundle
+  web.
+- O Playwright **não** está aprovado integralmente. A suíte web não é
+  corrigida nesta issue, e nenhum retry, timeout ou configuração foi alterado.
+- A instabilidade de Vitest citada pelo review não se reproduziu localmente.
+
+### 15.3 A criar nas subissues
+
+- inversão das caracterizações (#1216);
+- "pulou sem ver", mark-all e âncora própria conforme D-1 (#1217–#1219);
+- revogação concorrente (#1217/#1231);
+- saída e reentrada com o cenário do §8.3 (#1226);
+- realtime duplicado, atrasado, fora de ordem e multi-tab sem reload, e
+  respostas batch fora de ordem e snapshots com mesma versão após deleção ou
+  mudança de membership (D-6, #1222–#1224);
+- rollback com ordens divergentes (§6.5.1, D-8) e tokens de paginação
+  anteriores ao corte (§6.6, D-9) (#1216, #1221);
+- FIRST_UNREAD com mensagens próprias, apagadas e retidas acima da fronteira
+  (#1221);
+- benchmark de counts com centenas de leitores e do contador de seq (#1224/#1232);
+- read independente de ack em E2E (#1231).
