@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/nicrepository/nchat/libs/go/platform/httpserver"
@@ -48,6 +51,15 @@ func main() {
 	if cfg.BootMode == "receipt-verifier" {
 		if err := runReceiptVerifier(cfg); err != nil {
 			log.Fatal("receipt verifier unavailable")
+		}
+		return
+	}
+	if cfg.BootMode == "legacy-reseal" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		report, err := app.RunLegacyReseal(ctx, cfg)
+		stop()
+		if err != nil || report.Failed > 0 {
+			log.Fatalf("legacy reseal incomplete: failed=%d error=%v", report.Failed, err)
 		}
 		return
 	}
