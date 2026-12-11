@@ -390,6 +390,9 @@ func TestIsolatedReceiptEfficacy(t *testing.T) {
 		group := domain.Destination{Kind: domain.DestinationKindDM, ID: efficacyGroupID}
 		assertReceiptCorpus(t, ctx, api, receipts, malware, group)
 	})
+	t.Run("legacy attachment resealed", func(t *testing.T) {
+		assertLegacyReseal(t, ctx, admin, api, receipts, malware, target)
+	})
 	t.Run("verifier stopped keeps upload quarantined", func(t *testing.T) {
 		stopVerifier()
 		input := service.UploadInput{Filename: "offline.txt", DeclaredMIME: "text/plain", Content: strings.NewReader("Synthetic verifier outage.")}
@@ -401,6 +404,61 @@ func TestIsolatedReceiptEfficacy(t *testing.T) {
 		}
 		assertReceiptEfficacyResult(t, ctx, f, api, "Synthetic verifier outage.", "pending_scan")
 	})
+}
+
+// A file approved before 000023 is clean, unsealed and has no scan evidence or
+// format identity (production holds 14k of these). With receipts active it is
+// not deliverable; the reseal (000026 + legacy-reseal) returns it through the
+// real worker, Guardian and verifier, and the original comes back intact.
+func assertLegacyReseal(t *testing.T, ctx context.Context, admin, api *pgxpool.Pool, receipts *efficacyReceiptPath, malware scanner.Scanner, target domain.Destination) {
+	t.Helper()
+	body := "Synthetic attachment approved by the 2026.10.14 release.\n"
+	input := service.UploadInput{Filename: "historico.txt", DeclaredMIME: "text/plain", Content: strings.NewReader(body)}
+	f, worker, _, _ := newEfficacyFixtureWithRoles(t, ctx, api, receipts, malware, input, target)
+	n, err := worker.ProcessDue(ctx)
+	efficacyOK(t, err)
+	if n != 1 {
+		t.Fatalf("initial scan processed=%d", n)
+	}
+	id := f.store.attachmentID()
+	// Fixture only: the owner rewrites the row into the pre-000023 shape. The
+	// guards would refuse this, which is the point of the migration under test.
+	tx, err := admin.Begin(ctx)
+	efficacyOK(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "ALTER TABLE files.attachments DISABLE TRIGGER USER")
+	efficacyOK(t, err)
+	_, err = tx.Exec(ctx, `UPDATE files.attachments SET scan_content_sha256=NULL, format_policy_version=0, format_scan_version=0,
+	 format_id='', scan_signature_generation=NULL, scan_engine_version=NULL, scan_signature_version=NULL,
+	 scan_database_time=NULL, scan_loaded_at=NULL, scan_completed_at=NULL WHERE id=$1 AND status='clean'`, id)
+	efficacyOK(t, err)
+	_, err = tx.Exec(ctx, "ALTER TABLE files.attachments ENABLE TRIGGER USER")
+	efficacyOK(t, err)
+	efficacyOK(t, tx.Commit(ctx))
+
+	if result := f.get(t, "/content", nil); result.Code == http.StatusOK {
+		t.Fatal("an unsealed legacy original was delivered with receipts active")
+	}
+	resealer := service.NewLegacyResealer(receipts.reader, f.keys, storage.NewPGXLegacyResealStore(api),
+		filepolicy.Profiles{Data: true, Office: true, Archives: true}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	resealer.MaxPending = 0
+	report, err := resealer.Run(ctx)
+	efficacyOK(t, err)
+	if report.Resealed != 1 || report.Failed != 0 || report.Refused != 0 {
+		t.Fatalf("reseal report %+v", report)
+	}
+	var audited int
+	efficacyOK(t, admin.QueryRow(ctx, "SELECT count(*) FROM files.legacy_reseals WHERE attachment_id=$1", id).Scan(&audited))
+	if audited != 1 {
+		t.Fatalf("reseal audit rows = %d", audited)
+	}
+	n, err = worker.ProcessDue(ctx)
+	efficacyOK(t, err)
+	if n != 1 {
+		t.Fatalf("reseal scan processed=%d", n)
+	}
+	assertReceiptEfficacyResult(t, ctx, f, api, body, "clean")
+	assertReceiptRanges(t, f, body)
 }
 
 func assertReceiptCorpus(t *testing.T, ctx context.Context, api *pgxpool.Pool, receipts *efficacyReceiptPath, malware scanner.Scanner, target domain.Destination) {
