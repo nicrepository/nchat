@@ -266,7 +266,11 @@ func startXML(t xml.StartElement, depth, roots *int, visit xmlVisit) error {
 
 var activeElements = map[string]bool{
 	"script": true, "html": true, "svg": true, "iframe": true, "object": true,
-	"oleobject": true, "activex": true, "altchunk": true, "fldchar": true, "instrtext": true, "fldsimple": true,
+	// Word fields (fldChar, instrText, fldSimple) and external hyperlinks are
+	// judged by documentguard.Inspect, which every Office part and standalone
+	// XML document also passes: it refuses only fields and targets that fetch
+	// or run something.
+	"oleobject": true, "activex": true, "altchunk": true,
 	"ddelink": true, "externallink": true, "applet": true, "plugin": true, "encryption-data": true, "encrypted-package": true,
 	"event-listener": true, "event-listeners": true, "execute-macro": true,
 }
@@ -293,7 +297,7 @@ func activeAttribute(a xml.Attr) bool {
 	if strings.HasPrefix(name, "on") || name == "formula" {
 		return true
 	}
-	if name == "targetmode" && a.Value != "Internal" {
+	if name == "targetmode" && a.Value != "Internal" && a.Value != "External" {
 		return true
 	}
 

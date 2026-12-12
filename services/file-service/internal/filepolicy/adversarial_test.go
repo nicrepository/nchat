@@ -48,7 +48,7 @@ func TestOOXMLCannotHideActiveOrAmbiguousParts(t *testing.T) {
 		{"broken relation", "_rels/.rels", "word/document.xml", "../document.xml"},
 		{"wrong relation namespace", "_rels/.rels", packageRelsNS, "urn:untrusted"},
 		{"missing main body", "word/document.xml", "w:body", "w:unknown"},
-		{"DDE fields", "word/document.xml", "w:p", "w:instrText"},
+		{"DDE fields", "word/document.xml", "<w:t>Synthetic quarterly costs</w:t>", "<w:instrText> DDEAUTO cmd \"/c calc\" </w:instrText>"},
 		{"duplicate attribute", "word/document.xml", "<w:document ", `<w:document a="x" a="y" `},
 	}
 	for _, tt := range cases {

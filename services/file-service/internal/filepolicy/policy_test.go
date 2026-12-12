@@ -177,7 +177,7 @@ func TestClassificationUsesContentAndStructure(t *testing.T) {
 		{"invoice.pdf", "application/pdf", "not a pdf", Reject, Invalid},
 		{"invoice.pdf", "application/pdf", "%PDF-1.7\ntruncated", Reject, Invalid},
 		{"invoice.pdf", "application/octet-stream", "%PDF-1.7\n%%EOF", Allow, Recognized},
-		{"invoice.pdf", "application/pdf", "%PDF-1.7\n/Encrypt true\n%%EOF", Reject, Active},
+		{"invoice.pdf", "application/pdf", "%PDF-1.7\n/JavaScript true\n%%EOF", Reject, Active},
 		{"notes.txt", "text/plain", "#!/bin/sh\ncommands", Reject, Active},
 		{"notes.txt", "text/plain", "<script>alert(1)</script>", Reject, Invalid},
 		{"notes.txt", "text/plain", "\x00\x01binary", Reject, Invalid},

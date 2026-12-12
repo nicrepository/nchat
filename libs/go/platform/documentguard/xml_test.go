@@ -171,3 +171,44 @@ func TestRelationshipPartStructureAndRelativeTargets(t *testing.T) {
 		t.Fatal("invalid relationship location accepted")
 	}
 }
+
+func TestWordFieldsAndExternalHyperlinks(t *testing.T) {
+	const w = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
+	fieldDoc := func(instr string) string {
+		return `<w:document ` + w + `><w:body><w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>` + instr + `</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:body></w:document>`
+	}
+	for _, tc := range []struct {
+		body string
+		ok   bool
+	}{
+		{fieldDoc(" PAGE "), true},
+		{fieldDoc(" DDEAUTO cmd "), false},
+		{fieldDoc(" includePicture http://x "), false},
+		{`<w:document ` + w + `><w:body><w:fldSimple w:instr=" LINK x "/></w:body></w:document>`, false},
+		{`<w:document ` + w + `><w:body><w:fldChar w:fldCharType="begin" xmlns:x="urn:x" x:fldCharType="end"/></w:body></w:document>`, false},
+		{`<w:document ` + w + `><w:body><w:instrText>DDE x</w:instrText></w:body></w:document>`, false},
+	} {
+		if err := Inspect(context.Background(), []byte(tc.body), "word/document.xml", func(string) bool { return true }); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.body, err)
+		}
+	}
+	const hyperlink = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+	for _, tc := range []struct {
+		kind, target, part string
+		ok                 bool
+	}{
+		{hyperlink, "https://example.test/a", "word/_rels/document.xml.rels", true},
+		{hyperlink, "mailto:a@example.test", "word/_rels/document.xml.rels", true},
+		{hyperlink, "javascript:x", "word/_rels/document.xml.rels", false},
+		{hyperlink, "https://user@example.test/", "word/_rels/document.xml.rels", false},
+		{"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", "https://example.test/p.png", "word/_rels/document.xml.rels", false},
+	} {
+		body := `<Relationships xmlns="` + RelationshipsNS + `"><Relationship Id="r1" Type="` + tc.kind + `" Target="` + tc.target + `" TargetMode="External"/></Relationships>`
+		if err := Inspect(context.Background(), []byte(body), tc.part, func(string) bool { return true }); (err == nil) != tc.ok {
+			t.Errorf("%s %s: %v", tc.kind, tc.target, err)
+		}
+	}
+	if err := Inspect(context.Background(), []byte(`<x TargetMode="External"/>`), "word/document.xml", nil); err == nil {
+		t.Error("external target mode outside a relationship part accepted")
+	}
+}
