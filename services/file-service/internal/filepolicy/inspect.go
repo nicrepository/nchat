@@ -41,10 +41,10 @@ func Inspect(ctx context.Context, source io.ReadSeeker, size int64, filename, de
 		return unknown(filename, f, declared), nil
 	}
 	if f.Decision != Allow {
-		return outcome(f, f.Decision, Opaque, declared), nil
+		return withDetail(outcome(f, f.Decision, Opaque, declared), "format not allowed"), nil
 	}
 	if !enabled(f, profiles) {
-		return outcome(f, Restricted, Disabled, declared), nil
+		return withDetail(outcome(f, Restricted, Disabled, declared), "profile disabled"), nil
 	}
 	if size <= 0 {
 		return outcome(f, Reject, Invalid, declared), nil
@@ -57,7 +57,7 @@ func Inspect(ctx context.Context, source io.ReadSeeker, size int64, filename, de
 		return Result{}, err
 	}
 	if dangerousHead(head) {
-		return outcome(f, Reject, Active, declared), nil
+		return withDetail(outcome(f, Reject, Active, declared), "dangerous file header"), nil
 	}
 	if _, err := source.Seek(0, io.SeekStart); err != nil {
 		return Result{}, err
@@ -69,11 +69,11 @@ func Inspect(ctx context.Context, source io.ReadSeeker, size int64, filename, de
 func unknown(filename string, f Format, declared string) Result {
 	ext := strings.ToLower(path.Ext(filename))
 	if slices.Contains(blocked, ext) {
-		return outcome(f, Reject, Active, declared)
+		return withDetail(outcome(f, Reject, Active, declared), "blocked extension")
 	}
 	if family, ok := restricted[ext]; ok {
 		f.Family = family
-		return outcome(f, Restricted, Opaque, declared)
+		return withDetail(outcome(f, Restricted, Opaque, declared), "restricted extension")
 	}
 	return outcome(f, Indeterminate, Unsupported, declared)
 }
@@ -84,6 +84,11 @@ func inspectionResult(f Format, declared string, err error) (Result, error) {
 		result.Detail = detail(err)
 	}
 	return result, failure
+}
+
+func withDetail(r Result, d string) Result {
+	r.Detail = d
+	return r
 }
 
 // detail bounds an inspection error message for logs.

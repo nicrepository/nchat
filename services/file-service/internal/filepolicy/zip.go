@@ -378,7 +378,8 @@ func inspectOfficePart(ctx context.Context, name string, b []byte, formatID Form
 	if activeOfficePath(lower) {
 		return fmt.Errorf("%w: office part %s", errActive, partLabel(name))
 	}
-	if strings.HasSuffix(lower, ".xml") || strings.HasSuffix(lower, ".rels") {
+	// ODF packages carry an RDF/XML metadata manifest (manifest.rdf).
+	if strings.HasSuffix(lower, ".xml") || strings.HasSuffix(lower, ".rels") || strings.HasSuffix(lower, ".rdf") {
 		return inspectOfficeXML(ctx, name, b, formatID, exists)
 	}
 	if lower == "mimetype" {
@@ -405,7 +406,7 @@ func inertOfficePart(lower string) bool {
 	switch ext := path.Ext(lower); ext {
 	case ".bin":
 		return strings.Contains(full, "/printersettings/")
-	case ".odttf", ".fntdata":
+	case ".odttf", ".fntdata", ".ttf", ".otf":
 		return strings.Contains(full, "/fonts/")
 	case ".emf", ".wmf", ".tif", ".tiff", ".bmp", ".wdp", ".jxr":
 		return true
@@ -480,8 +481,16 @@ func matchingLocalSizes(f *zip.File, h []byte) bool {
 
 func containerStrategy(s Strategy) bool { return s == ZIP || s == OOXML || s == ODF }
 
+// Admitted general purpose flags: 0x0008 (sizes in a data descriptor), 0x0800
+// (UTF-8 names) and, for Deflate only, 0x0002|0x0004, which merely record the
+// compression level chosen (Microsoft Office writes them on every part).
+// Encryption and every other flag stay refused.
 func unsupportedZIPEncoding(f *zip.File) bool {
-	return f.Flags & ^uint16(0x808) != 0 || (f.Method != zip.Store && f.Method != zip.Deflate)
+	allowed := uint16(0x808)
+	if f.Method == zip.Deflate {
+		allowed |= 0x0006
+	}
+	return f.Flags&^allowed != 0 || (f.Method != zip.Store && f.Method != zip.Deflate)
 }
 
 func matchingLocalGeometry(name string, start, offset, nameLen, extraLen int64) bool {

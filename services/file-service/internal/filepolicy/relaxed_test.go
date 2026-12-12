@@ -241,3 +241,53 @@ func TestRefusalDetailNamesTheRule(t *testing.T) {
 		t.Fatalf("allowed file carries detail %q", r.Detail)
 	}
 }
+
+func TestOfficeCompressionLevelFlagsAndFonts(t *testing.T) {
+	deflated := func(flags uint16, extra ...zipEntry) []byte {
+		plain := docxPackage(t, `<w:p/>`, "", `<Default Extension="ttf" ContentType="application/x-font-ttf"/>`, extra...)
+		r, err := zip.NewReader(bytes.NewReader(plain), int64(len(plain)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b bytes.Buffer
+		w := zip.NewWriter(&b)
+		for _, f := range r.File {
+			rd, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(rd)
+			_ = rd.Close()
+			out, err := w.CreateHeader(&zip.FileHeader{Name: f.Name, Method: zip.Deflate, Flags: flags})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = out.Write(body)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	for _, tc := range []struct {
+		name  string
+		flags uint16
+		allow bool
+	}{
+		{"office superfast deflate", 0x0006, true},
+		{"maximum deflate", 0x0002, true},
+		{"fast deflate", 0x0004, true},
+		{"encrypted entry", 0x0001, false},
+		{"strong encryption", 0x0040, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := inspectFixture(t, "report.docx", "", deflated(tc.flags), allProfiles)
+			if (r.Decision == Allow) != tc.allow {
+				t.Fatalf("got %s/%s %q, want allow=%v", r.Decision, r.Code, r.Detail, tc.allow)
+			}
+		})
+	}
+	if r := inspectFixture(t, "report.docx", "", deflated(0x0006, zipEntry{"word/fonts/font1.ttf", string(make([]byte, 64)), 0}), allProfiles); r.Decision != Allow {
+		t.Fatalf("embedded ttf font: %s/%s %q", r.Decision, r.Code, r.Detail)
+	}
+}

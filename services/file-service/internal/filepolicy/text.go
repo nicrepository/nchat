@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -32,7 +33,7 @@ func inspectText(ctx context.Context, r io.Reader, size int64, f Format) error {
 	}
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	if !passiveText(data) {
-		return errActive
+		return fmt.Errorf("%w: text not passive", errActive)
 	}
 	switch f.Strategy {
 	case JSON:
@@ -66,7 +67,7 @@ func inspectPlainText(ctx context.Context, source io.Reader, size int64) error {
 		runeTail = append([]byte(nil), tail...)
 		tokens := bytes.ToLower(append(tokenTail, buffer[:n]...))
 		if forbiddenTextWindow(tokens) {
-			return errActive
+			return fmt.Errorf("%w: forbidden text token", errActive)
 		}
 		tokenTail = append(tokenTail[:0], tokens[max(0, len(tokens)-32):]...)
 		if errors.Is(err, io.EOF) {
