@@ -1,6 +1,9 @@
 package filepolicy
 
 import (
+	"archive/zip"
+	"bytes"
+	"io"
 	"testing"
 )
 
@@ -147,6 +150,8 @@ func TestHardeningOfRelaxedOfficeRules(t *testing.T) {
 		{"formula field", field(" =SUM(ABOVE) "), true},
 		{"field type ended by a quote", field(`HYPERLINK"https://example.test/"`), true},
 		{"field type glued to a switch", field(`INCLUDEPICTURE\d "https://example.test/p.png"`), false},
+		{"quoted field type", field(`"DDEAUTO" c:\\x`), false},
+		{"field starting with a switch", field(`\* MERGEFORMAT`), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := inspectFixture(t, "report.docx", "", docxPackage(t, tc.body, "", ""), allProfiles)
@@ -160,7 +165,10 @@ func TestHardeningOfRelaxedOfficeRules(t *testing.T) {
 		name, svg string
 		allow     bool
 	}{
-		{"local gradient", `<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:url(#g)"/></svg>`, true},
+		{"local gradient", `<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#g)"/></svg>`, true},
+		{"style attribute", `<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:red"/></svg>`, false},
+		{"entity-encoded external url", `<svg xmlns="http://www.w3.org/2000/svg"><rect fill="&#117;rl(https://example.test/x)"/></svg>`, false},
+		{"css escape in a value", `<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\72l(https://example.test/x)"/></svg>`, false},
 		{"external css url", `<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:url( 'https://example.test/x')"/></svg>`, false},
 		{"style element url", `<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:url(http://example.test/x)}</style></svg>`, false},
 		{"css import", `<svg xmlns="http://www.w3.org/2000/svg"><style>@import "https://example.test/a.css";</style></svg>`, false},
@@ -172,4 +180,48 @@ func TestHardeningOfRelaxedOfficeRules(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExternalLinkIdsCannotBeReusedAnyhow(t *testing.T) {
+	link := `<Relationship Id="rL" Type="` + relTypeNS + `/hyperlink" Target="https://example.test/p.png" TargetMode="External"/>`
+	vml := `<w:p><w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml"><v:imagedata xmlns:o="urn:schemas-microsoft-com:office:office" o:relid="rL"/></v:shape></w:pict></w:r></w:p>`
+	if r := inspectFixture(t, "report.docx", "", docxPackage(t, vml, link, ""), allProfiles); r.Decision == Allow {
+		t.Fatal("hyperlink Id reused through VML o:relid admitted")
+	}
+	wrongNS := `<w:p><x:hyperlink xmlns:x="urn:other" r:id="rL"/></w:p>`
+	if r := inspectFixture(t, "report.docx", "", docxPackage(t, wrongNS, link, ""), allProfiles); r.Decision == Allow {
+		t.Fatal("hyperlink element outside the Office namespaces admitted")
+	}
+	pic := `<w:p><w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:link="rL"/></w:drawing></w:r></w:p>`
+	b := rewriteFixture(t, docxPackage(t, pic, link, ""), func(name, body string) string { return body })
+	b = renamePart(t, b, "word/_rels/document.xml.rels", "word/_rels/Document.XML.rels")
+	if r := inspectFixture(t, "report.docx", "", b, allProfiles); r.Decision == Allow {
+		t.Fatal("case-variant relationship part hid a reused hyperlink Id")
+	}
+}
+
+func renamePart(t testing.TB, b []byte, from, to string) []byte {
+	t.Helper()
+	r, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []zipEntry
+	for _, f := range r.File {
+		rd, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(rd)
+		_ = rd.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := f.Name
+		if name == from {
+			name = to
+		}
+		entries = append(entries, zipEntry{name, string(body), 0})
+	}
+	return archiveFixture(t, entries)
 }

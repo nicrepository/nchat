@@ -379,7 +379,9 @@ func (z *zipInspection) relationshipTarget(name string, e xml.StartElement) (str
 		if !documentguard.ExternalHyperlink(attr(e, "Type"), attr(e, "Target")) {
 			return "", errActive
 		}
-		z.recordExternalLink(name, attr(e, "Id"))
+		if err := z.recordExternalLink(name, attr(e, "Id")); err != nil {
+			return "", err
+		}
 		return "", nil
 	}
 	base := path.Join(path.Dir(path.Dir(name)), "source.xml")
@@ -393,10 +395,20 @@ func (z *zipInspection) relationshipTarget(name string, e xml.StartElement) (str
 	return target, nil
 }
 
-func (z *zipInspection) recordExternalLink(relsPart, id string) {
+// Package part names compare case-insensitively, so links are keyed by the
+// lower-cased source part, and a relationship part whose source does not exist
+// fails closed.
+func (z *zipInspection) recordExternalLink(relsPart, id string) error {
+	lower := strings.ToLower(relsPart)
 	source := ""
-	if !strings.EqualFold(relsPart, "_rels/.rels") {
-		source = path.Join(path.Dir(path.Dir(relsPart)), strings.TrimSuffix(path.Base(relsPart), ".rels"))
+	if lower != "_rels/.rels" {
+		if path.Base(path.Dir(lower)) != "_rels" || !strings.HasSuffix(lower, ".rels") {
+			return errStructure
+		}
+		source = path.Join(path.Dir(path.Dir(lower)), strings.TrimSuffix(path.Base(lower), ".rels"))
+		if z.files[source] == nil {
+			return errStructure
+		}
 	}
 	if z.externalLinks == nil {
 		z.externalLinks = map[string]map[string]bool{}
@@ -405,6 +417,7 @@ func (z *zipInspection) recordExternalLink(relsPart, id string) {
 		z.externalLinks[source] = map[string]bool{}
 	}
 	z.externalLinks[source][id] = true
+	return nil
 }
 
 func (z *zipInspection) hasPart(name string) bool {
