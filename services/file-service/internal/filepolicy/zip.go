@@ -187,9 +187,11 @@ func validateZIPExtra(extra []byte) error {
 		if size > len(extra)-4 {
 			return errStructure
 		}
-		// Timestamp, Unix UID/GID and NTFS timestamps carry no alternate name,
-		// encryption or ZIP64 interpretation. Every other extension is opaque.
-		if kind != 0x5455 && kind != 0x7875 && kind != 0x000a {
+		// Timestamp, Unix UID/GID, NTFS timestamps and the Microsoft Open
+		// Packaging growth hint (0xa220, padding Office reserves to rewrite a
+		// part in place) carry no alternate name, encryption or ZIP64
+		// interpretation. Every other extension is opaque.
+		if kind != 0x5455 && kind != 0x7875 && kind != 0x000a && kind != 0xa220 {
 			return fmt.Errorf("%w: zip extra field 0x%04x", errOpaque, kind)
 		}
 		extra = extra[4+size:]
