@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -224,4 +225,19 @@ func renamePart(t testing.TB, b []byte, from, to string) []byte {
 		entries = append(entries, zipEntry{name, string(body), 0})
 	}
 	return archiveFixture(t, entries)
+}
+
+func TestRefusalDetailNamesTheRule(t *testing.T) {
+	types := `<Default Extension="bin" ContentType="application/octet-stream"/>`
+	b := docxPackage(t, `<w:p/>`, "", types, zipEntry{"word/media/blob.bin", string(make([]byte, 64)), 0})
+	if r := inspectFixture(t, "report.docx", "", b, allProfiles); r.Detail != "opaque content: office part word/media/*.bin" {
+		t.Fatalf("detail %q", r.Detail)
+	}
+	r := inspectFixture(t, "report.docx", "", docxPackage(t, field(" DDE x "), "", ""), allProfiles)
+	if !strings.Contains(r.Detail, "field dde") {
+		t.Fatalf("detail %q", r.Detail)
+	}
+	if r := inspectFixture(t, "report.docx", "", docxPackage(t, `<w:p/>`, "", ""), allProfiles); r.Detail != "" {
+		t.Fatalf("allowed file carries detail %q", r.Detail)
+	}
 }

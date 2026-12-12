@@ -126,6 +126,9 @@ type Result struct {
 	Code         Code
 	Version      int
 	MIMEMismatch bool
+	// Detail names the rule behind a non-Allow decision, for logs only: a rule
+	// name and at most a short sanitized token, never document content.
+	Detail string
 }
 
 var catalog = []Format{

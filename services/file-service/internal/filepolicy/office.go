@@ -3,6 +3,7 @@ package filepolicy
 import (
 	"context"
 	"encoding/xml"
+	"fmt"
 	"path"
 	"strings"
 
@@ -235,7 +236,7 @@ func (c *contentTypeIndex) record(key, t string) error {
 func (z *zipInspection) contentTypeEntry(e xml.StartElement, main officeMain) (string, error) {
 	t := strings.ToLower(attr(e, "ContentType"))
 	if activeContentType(t) {
-		return "", errActive
+		return "", fmt.Errorf("%w: content type", errActive)
 	}
 	switch e.Name.Local {
 	case "Default":
@@ -371,13 +372,13 @@ func activeRelationship(t string) bool { return documentguard.ActiveRelationship
 
 func (z *zipInspection) relationshipTarget(name string, e xml.StartElement) (string, error) {
 	if activeRelationship(attr(e, "Type")) {
-		return "", errActive
+		return "", fmt.Errorf("%w: relationship type %s", errActive, logToken(path.Base(attr(e, "Type"))))
 	}
 	if attr(e, "TargetMode") == "External" {
 		// Only clickable web/mail links point outside the package; they name
 		// no part, so there is nothing further to resolve or inspect.
 		if !documentguard.ExternalHyperlink(attr(e, "Type"), attr(e, "Target")) {
-			return "", errActive
+			return "", fmt.Errorf("%w: external relationship %s", errActive, logToken(path.Base(attr(e, "Type"))))
 		}
 		if err := z.recordExternalLink(name, attr(e, "Id")); err != nil {
 			return "", err
@@ -390,7 +391,7 @@ func (z *zipInspection) relationshipTarget(name string, e xml.StartElement) (str
 	}
 	target, err := documentguard.ResolveRelationship(base, attr(e, "Target"), attr(e, "Type"), z.hasPart)
 	if err != nil {
-		return "", errActive
+		return "", fmt.Errorf("%w: relationship target %s", errActive, logToken(path.Base(attr(e, "Type"))))
 	}
 	return target, nil
 }

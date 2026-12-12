@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"io"
 	"io/fs"
@@ -155,7 +156,7 @@ func safeEntryName(name string) bool {
 
 func entryMetadata(f *zip.File) error {
 	if unsupportedZIPEncoding(f) {
-		return errOpaque
+		return fmt.Errorf("%w: zip entry encoding flags 0x%04x method %d", errOpaque, f.Flags, f.Method)
 	}
 	if f.Mode().Type() != 0 && !f.Mode().IsDir() {
 		return errActive
@@ -189,7 +190,7 @@ func validateZIPExtra(extra []byte) error {
 		// Timestamp, Unix UID/GID and NTFS timestamps carry no alternate name,
 		// encryption or ZIP64 interpretation. Every other extension is opaque.
 		if kind != 0x5455 && kind != 0x7875 && kind != 0x000a {
-			return errOpaque
+			return fmt.Errorf("%w: zip extra field 0x%04x", errOpaque, kind)
 		}
 		extra = extra[4+size:]
 	}
@@ -346,7 +347,7 @@ func (z *zipInspection) inspectEntry(ctx context.Context, f *zip.File, format Fo
 		return err
 	}
 	if bytes.HasPrefix(b, []byte("PK")) || dangerousHead(b) {
-		return errActive
+		return fmt.Errorf("%w: nested archive or executable in %s", errActive, partLabel(f.Name))
 	}
 	if format.Strategy == OOXML || format.Strategy == ODF {
 		if err := inspectOfficePart(ctx, f.Name, b, format.ID, z.hasPart); err != nil {
@@ -360,14 +361,14 @@ func (z *zipInspection) inspectEntry(ctx context.Context, f *zip.File, format Fo
 func inspectArchiveLeaf(ctx context.Context, name string, b []byte, p Profiles) error {
 	entryFormat, ok := byName(name)
 	if !ok || containerStrategy(entryFormat.Strategy) {
-		return errOpaque
+		return fmt.Errorf("%w: archive member %s", errOpaque, partLabel(name))
 	}
 	result, err := Inspect(ctx, bytes.NewReader(b), int64(len(b)), name, "", p)
 	if err != nil {
 		return err
 	}
 	if result.Decision != Allow {
-		return errOpaque
+		return fmt.Errorf("%w: archive member %s %s (%s)", errOpaque, partLabel(name), result.Code, result.Detail)
 	}
 	return nil
 }
@@ -375,7 +376,7 @@ func inspectArchiveLeaf(ctx context.Context, name string, b []byte, p Profiles) 
 func inspectOfficePart(ctx context.Context, name string, b []byte, formatID FormatID, exists func(string) bool) error {
 	lower := strings.ToLower(name)
 	if activeOfficePath(lower) {
-		return errActive
+		return fmt.Errorf("%w: office part %s", errActive, partLabel(name))
 	}
 	if strings.HasSuffix(lower, ".xml") || strings.HasSuffix(lower, ".rels") {
 		return inspectOfficeXML(ctx, name, b, formatID, exists)
@@ -392,7 +393,7 @@ func inspectOfficePart(ctx context.Context, name string, b []byte, formatID Form
 	if inertOfficePart(lower) {
 		return nil
 	}
-	return errOpaque
+	return fmt.Errorf("%w: office part %s", errOpaque, partLabel(name))
 }
 
 // Parts Office writes on its own that no viewer executes or fetches: printer
@@ -516,15 +517,42 @@ func compressedEnd(offset int64, size uint64, directory int64) (int64, error) {
 
 func inspectOfficeXML(ctx context.Context, name string, b []byte, formatID FormatID, exists func(string) bool) error {
 	if !passiveText(b) {
-		return errActive
+		return fmt.Errorf("%w: office xml text in %s", errActive, partLabel(name))
 	}
 	if err := officeXMLGrammar(ctx, name, b, formatID); err != nil {
 		return err
 	}
 	if err := documentguard.Inspect(ctx, b, name, exists); err != nil {
-		return errActive
+		return fmt.Errorf("%w: %s: %v", errActive, partLabel(name), err)
 	}
 	return nil
+}
+
+// partLabel describes a package part for logs as its top folders and
+// extension, sanitized and bounded: "word/media/*.emf".
+func partLabel(name string) string {
+	parts := strings.Split(path.Dir(name), "/")
+	if len(parts) > 2 {
+		parts = parts[:2]
+	}
+	for i := range parts {
+		parts[i] = logToken(parts[i])
+	}
+	return strings.Join(parts, "/") + "/*" + logToken(path.Ext(name))
+}
+
+// logToken keeps a short [a-z0-9._-[]] token from document-controlled text.
+func logToken(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if b.Len() >= 24 {
+			break
+		}
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || strings.ContainsRune("._-[]", r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func officeXMLGrammar(ctx context.Context, name string, b []byte, formatID FormatID) error {
@@ -553,7 +581,7 @@ func clickOnlyLinks(ctx context.Context, b []byte, ids map[string]bool) error {
 		// namespace (r:id, r:link, VML o:relid ...).
 		for _, a := range e.Attr {
 			if ids[a.Value] {
-				return errActive
+				return fmt.Errorf("%w: hyperlink id reused", errActive)
 			}
 		}
 		return nil
