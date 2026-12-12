@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"net/url"
 	"path"
@@ -133,7 +134,7 @@ var active = map[string]bool{"script": true, "object": true, "object-ole": true,
 func (s *xmlState) element(e xml.StartElement) error {
 	local := strings.ToLower(e.Name.Local)
 	if active[local] || e.Name.Space == "http://www.w3.org/2001/XInclude" {
-		return ErrUnsafe
+		return unsafe("element " + label(local))
 	}
 	if err := s.wordField(local, e); err != nil {
 		return err
@@ -165,23 +166,25 @@ func (s *xmlState) attributes(e xml.StartElement) error {
 func (s *xmlState) attribute(a xml.Attr) error {
 	name := strings.ToLower(a.Name.Local)
 	if strings.HasPrefix(name, "on") {
-		return ErrUnsafe
+		return unsafe("event attribute")
 	}
 	// External targets are allowed only on relationships, where relationship()
 	// admits them for clickable hyperlinks and nothing else.
 	if name == "targetmode" && a.Value != "Internal" && (a.Value != "External" || !RelationshipPart(s.part)) {
-		return ErrUnsafe
+		return unsafe("target mode")
 	}
 	if a.Name.Local == "base" && a.Name.Space == "http://www.w3.org/XML/1998/namespace" {
-		return ErrUnsafe
+		return unsafe("xml:base")
 	}
 	// Unknown/unbound prefixes fail closed rather than being interpreted as xlink.
 	if name == "href" {
 		if a.Name.Space != XLinkNS {
-			return ErrUnsafe
+			return unsafe("href namespace")
 		}
-		_, err := Resolve(s.part, a.Value, true, s.exists)
-		return err
+		if _, err := Resolve(s.part, a.Value, true, s.exists); err != nil {
+			return unsafe("href target")
+		}
+		return nil
 	}
 	return nil
 }
@@ -203,20 +206,22 @@ func (s *xmlState) relationship(e xml.StartElement) error {
 		return ErrUnsafe
 	}
 	if ActiveRelationship(Attribute(e, "Type")) {
-		return ErrUnsafe
+		return unsafe("relationship " + relationshipLabel(Attribute(e, "Type")))
 	}
 	if Attribute(e, "TargetMode") == "External" {
 		if ExternalHyperlink(Attribute(e, "Type"), Attribute(e, "Target")) {
 			return nil
 		}
-		return ErrUnsafe
+		return unsafe("external relationship " + relationshipLabel(Attribute(e, "Type")))
 	}
 	source, err := relationshipSource(s.part)
 	if err != nil {
 		return err
 	}
-	_, err = ResolveRelationship(source, Attribute(e, "Target"), Attribute(e, "Type"), s.exists)
-	return err
+	if _, err = ResolveRelationship(source, Attribute(e, "Target"), Attribute(e, "Type"), s.exists); err != nil {
+		return unsafe("relationship target " + relationshipLabel(Attribute(e, "Type")))
+	}
+	return nil
 }
 
 func Attribute(e xml.StartElement, name string) string {
@@ -372,7 +377,36 @@ func (f *fieldInstruction) check() error {
 	if t != "" && (strings.HasPrefix(t, "=") || passiveFieldTypes[t]) {
 		return nil
 	}
-	return ErrUnsafe
+	return unsafe("field " + label(t))
+}
+
+// unsafe names the rule that refused a document for logs and diagnostics. The
+// detail is a rule name and at most a short sanitized token, never content.
+func unsafe(rule string) error { return fmt.Errorf("%w: %s", ErrUnsafe, rule) }
+
+// label keeps a short [a-z0-9._=-] token from document-controlled text.
+func label(s string) string {
+	s = strings.ToLower(s)
+	var b strings.Builder
+	for _, r := range s {
+		if b.Len() >= 24 {
+			break
+		}
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || strings.ContainsRune("._=-", r) {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "?"
+	}
+	return b.String()
+}
+
+func relationshipLabel(kind string) string {
+	if name, ok := relationshipTypeName(kind); ok {
+		return label(name)
+	}
+	return "?"
 }
 
 func (s *xmlState) wordField(local string, e xml.StartElement) error {

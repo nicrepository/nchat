@@ -118,7 +118,7 @@ func (r *LegacyResealer) Prepare(ctx context.Context, c LegacyCandidate) (Legacy
 		return LegacyReseal{}, fmt.Errorf("inspect legacy object: %w", err)
 	}
 	if result.Decision != filepolicy.Allow {
-		return LegacyReseal{}, fmt.Errorf("%w: %s", errLegacyRefused, result.Code)
+		return LegacyReseal{}, fmt.Errorf("%w: %s (%s)", errLegacyRefused, result.Code, result.Detail)
 	}
 	return LegacyReseal{
 		ID: c.ID, WorkspaceID: c.WorkspaceID, Digest: digest.Sum(nil), Size: c.Size,

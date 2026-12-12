@@ -79,6 +79,23 @@ func unknown(filename string, f Format, declared string) Result {
 }
 
 func inspectionResult(f Format, declared string, err error) (Result, error) {
+	result, failure := classify(f, declared, err)
+	if err != nil && failure == nil {
+		result.Detail = detail(err)
+	}
+	return result, failure
+}
+
+// detail bounds an inspection error message for logs.
+func detail(err error) string {
+	s := err.Error()
+	if len(s) > 160 {
+		s = s[:160]
+	}
+	return s
+}
+
+func classify(f Format, declared string, err error) (Result, error) {
 	switch {
 	case err == nil:
 		result := outcome(f, Allow, Recognized, declared)

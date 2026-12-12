@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 )
 
@@ -24,11 +25,14 @@ func inspectPDFNames(ctx context.Context, source io.Reader) error {
 	for {
 		n, err := r.Read(buffer)
 		if name.scan(buffer[:n]) {
-			return errActive
+			return name.refusal()
 		}
 		if errors.Is(err, io.EOF) {
-			if name.blocked() || name.awaitingDestination || name.matches(isOpenAction) {
-				return errActive
+			if name.blocked() {
+				return fmt.Errorf("%w: pdf restricted name", errActive)
+			}
+			if name.awaitingDestination || name.matches(isOpenAction) {
+				return fmt.Errorf("%w: pdf open action value", errActive)
 			}
 			return nil
 		}
@@ -115,6 +119,15 @@ func pdfWhitespace(ch byte) bool {
 }
 
 func isOpenAction(name []byte) bool { return string(name) == "OpenAction" }
+
+// refusal tells an open action that is not a destination apart from a
+// restricted name; scan stops on either.
+func (name *pdfName) refusal() error {
+	if name.awaitingDestination || name.length < 0 {
+		return fmt.Errorf("%w: pdf open action value", errActive)
+	}
+	return fmt.Errorf("%w: pdf restricted name", errActive)
+}
 
 func (name *pdfName) blocked() bool { return name.matches(restrictedPDFName) }
 
