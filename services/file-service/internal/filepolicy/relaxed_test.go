@@ -291,3 +291,11 @@ func TestOfficeCompressionLevelFlagsAndFonts(t *testing.T) {
 		t.Fatalf("embedded ttf font: %s/%s %q", r.Decision, r.Code, r.Detail)
 	}
 }
+
+func TestFormulaRefusalNamesTheFunction(t *testing.T) {
+	f := spreadsheetFormula{}
+	f.text.WriteString(`SUM(A1:A2)+WEBSERVICE("https://example.test")`)
+	if got := f.refusal(); got != "function webservice" {
+		t.Fatalf("refusal %q", got)
+	}
+}
