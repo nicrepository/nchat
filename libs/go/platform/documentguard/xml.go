@@ -362,9 +362,14 @@ func (f *fieldInstruction) check() error {
 		return nil
 	}
 	f.checked = true
-	t := fieldType(f.text.String())
-	// "=" starts a formula field (=SUM(ABOVE)); an empty instruction does nothing.
-	if t == "" || strings.HasPrefix(t, "=") || passiveFieldTypes[t] {
+	text := f.text.String()
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	// "=" starts a formula field (=SUM(ABOVE)). A type Word would read past a
+	// leading quote or backslash is not guessed at: it comes out empty and fails.
+	t := fieldType(text)
+	if t != "" && (strings.HasPrefix(t, "=") || passiveFieldTypes[t]) {
 		return nil
 	}
 	return ErrUnsafe
@@ -413,7 +418,7 @@ func (s *xmlState) fieldChar(kind string) error {
 	case "begin":
 		// A field whose instruction starts with another field could take its
 		// type from the inner result, which this lexical check cannot see.
-		if n := len(s.fields); n > 0 && !s.fields[n-1].checked && strings.TrimSpace(s.fields[n-1].text.String()) == "" {
+		if n := len(s.fields); n > 0 && !s.fields[n-1].checked && fieldType(s.fields[n-1].text.String()) == "" {
 			return ErrUnsafe
 		}
 		s.fields = append(s.fields, &fieldInstruction{})
