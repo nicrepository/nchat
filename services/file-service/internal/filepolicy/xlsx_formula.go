@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/xml"
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -160,16 +161,16 @@ func (f *spreadsheetFormula) observe(token xml.Token) error {
 
 func (f *spreadsheetFormula) start(e xml.StartElement) error {
 	if f.reading {
-		return errActive
+		return fmt.Errorf("%w: element inside formula", errActive)
 	}
 	switch strings.ToLower(e.Name.Local) {
 	case "f":
 		if !ordinaryFormulaAttributes(e.Attr) {
-			return errActive
+			return fmt.Errorf("%w: formula attributes", errActive)
 		}
 	case "definedname":
 		if !passiveDefinedName(e) {
-			return errActive
+			return fmt.Errorf("%w: defined name", errActive)
 		}
 		switch strings.ToLower(attr(e, "name")) {
 		case "_xlnm.print_area", "_xlnm.print_titles":
@@ -203,7 +204,7 @@ func ordinaryFormulaAttributes(fields []xml.Attr) bool {
 
 func (f *spreadsheetFormula) finish() error {
 	if !f.valid() {
-		return errActive
+		return fmt.Errorf("%w: formula %s", errActive, f.refusal())
 	}
 	f.text.Reset()
 	f.reading = false
@@ -216,6 +217,26 @@ func (f *spreadsheetFormula) valid() bool {
 		return printAreas.MatchString(strings.Trim(f.text.String(), " \t"))
 	}
 	return passiveXLSXFormula(f.text.String())
+}
+
+// refusal names, for logs, the first function outside the local set or else
+// the formula syntax; never the formula text itself.
+func (f *spreadsheetFormula) refusal() string {
+	if f.printRange {
+		return "print area"
+	}
+	text := f.text.String()
+	for i := 0; i < len(text); i++ {
+		if i > 0 && strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._", rune(text[i-1])) {
+			continue
+		}
+		if call := formulaCall.FindStringSubmatchIndex(text[i:]); call != nil {
+			if name := text[i+call[2] : i+call[3]]; !localFormulaFunction(name) {
+				return "function " + logToken(name)
+			}
+		}
+	}
+	return "syntax"
 }
 
 func passiveDefinedName(e xml.StartElement) bool {

@@ -231,10 +231,10 @@ func xmlToken(token xml.Token, depth, roots *int, visit xmlVisit, scripts *scrip
 	}
 	switch t := token.(type) {
 	case xml.Directive:
-		return errActive
+		return fmt.Errorf("%w: xml directive", errActive)
 	case xml.ProcInst:
 		if !validXMLDeclaration(t, *depth, *roots) {
-			return errActive
+			return fmt.Errorf("%w: xml processing instruction", errActive)
 		}
 	case xml.StartElement:
 		return startXML(t, depth, roots, visit)
@@ -278,7 +278,7 @@ var activeElements = map[string]bool{
 
 func passiveElement(t xml.StartElement) error {
 	if activeElements[strings.ToLower(t.Name.Local)] || t.Name.Space == "http://www.w3.org/2001/XInclude" {
-		return errActive
+		return fmt.Errorf("%w: element %s", errActive, logToken(t.Name.Local))
 	}
 	seen := map[xml.Name]bool{}
 	for _, a := range t.Attr {
@@ -287,7 +287,7 @@ func passiveElement(t xml.StartElement) error {
 		}
 		seen[a.Name] = true
 		if activeAttribute(a) {
-			return errActive
+			return fmt.Errorf("%w: attribute %s", errActive, logToken(a.Name.Local))
 		}
 	}
 	return nil
@@ -348,7 +348,7 @@ func inspectXML(ctx context.Context, data []byte) error {
 		return err
 	}
 	if err := documentguard.Inspect(ctx, data, "", nil); err != nil {
-		return errActive
+		return fmt.Errorf("%w: %v", errActive, err)
 	}
 	return nil
 }
