@@ -299,3 +299,54 @@ func TestFormulaRefusalNamesTheFunction(t *testing.T) {
 		t.Fatalf("refusal %q", got)
 	}
 }
+
+func TestSpreadsheetSharedAndArrayFormulas(t *testing.T) {
+	sheet := func(cells string) []byte {
+		return rewriteFixture(t, officeFixture(t, "xlsx"), func(name, body string) string {
+			if name == "xl/worksheets/sheet1.xml" {
+				return strings.Replace(body, `<c r="B2"><v>12</v></c>`, cells, 1)
+			}
+			return body
+		})
+	}
+	for _, tc := range []struct {
+		name, cells string
+		allow       bool
+	}{
+		{"shared master and dependent", `<c r="B2"><f t="shared" ref="B2:B3" si="0">A2*2</f><v>24</v></c><c r="B3"><f t="shared" si="0"/><v>0</v></c>`, true},
+		{"array formula", `<c r="B2"><f t="array" ref="B2:B3">SUM(A2:A3*2)</f><v>1</v></c>`, true},
+		{"shared master calling an external function", `<c r="B2"><f t="shared" ref="B2:B3" si="0">WEBSERVICE("https://example.test")</f></c>`, false},
+		{"data table", `<c r="B2"><f t="dataTable" ref="B2:B3" dt2D="1" r1="A1" r2="A2"/></c>`, false},
+		{"shared without index", `<c r="B2"><f t="shared" ref="B2:B3">A2</f></c>`, false},
+		{"array without range", `<c r="B2"><f t="array">A2</f></c>`, false},
+		{"malformed range", `<c r="B2"><f t="array" ref="B2:'x'!C3">A2</f></c>`, false},
+		{"dependent with external text", `<c r="B3"><f t="shared" si="0">WEBSERVICE("https://example.test")</f></c>`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := inspectFixture(t, "costs.xlsx", "", sheet(tc.cells), allProfiles)
+			if (r.Decision == Allow) != tc.allow {
+				t.Fatalf("got %s/%s %q, want allow=%v", r.Decision, r.Code, r.Detail, tc.allow)
+			}
+		})
+	}
+}
+
+func TestOfficeProcessingInstructions(t *testing.T) {
+	for _, tc := range []struct {
+		name, xml string
+		allow     bool
+	}{
+		{"sharepoint content type", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><?mso-contentType ?><FormTemplates xmlns="urn:x"/>`, true},
+		{"office application marker", `<?mso-application progid="Word.Document"?><x/>`, true},
+		{"stylesheet", `<?xml-stylesheet href="https://example.test/a.xsl"?><x/>`, false},
+		{"mso instruction inside the root", `<x><?mso-contentType ?></x>`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := docxPackage(t, `<w:p/>`, "", "", zipEntry{"customXml/item1.xml", tc.xml, 0})
+			r := inspectFixture(t, "report.docx", "", b, allProfiles)
+			if (r.Decision == Allow) != tc.allow {
+				t.Fatalf("got %s/%s %q, want allow=%v", r.Decision, r.Code, r.Detail, tc.allow)
+			}
+		})
+	}
+}

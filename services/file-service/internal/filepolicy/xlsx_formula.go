@@ -132,7 +132,10 @@ func localFormulaFunction(name string) bool {
 type spreadsheetFormula struct {
 	reading    bool
 	printRange bool
-	text       strings.Builder
+	// A cell that reuses a shared formula (t="shared" with si, no ref) has no
+	// text of its own; the master cell's text is validated where it appears.
+	sharedDependent bool
+	text            strings.Builder
 }
 
 func validateSpreadsheetXML(ctx context.Context, b []byte, visit xmlVisit) error {
@@ -165,9 +168,11 @@ func (f *spreadsheetFormula) start(e xml.StartElement) error {
 	}
 	switch strings.ToLower(e.Name.Local) {
 	case "f":
-		if !ordinaryFormulaAttributes(e.Attr) {
+		kind, ok := formulaKind(e.Attr)
+		if !ok {
 			return fmt.Errorf("%w: formula attributes", errActive)
 		}
+		f.sharedDependent = kind == "shared" && attr(e, "ref") == ""
 	case "definedname":
 		if !passiveDefinedName(e) {
 			return fmt.Errorf("%w: defined name", errActive)
@@ -184,23 +189,50 @@ func (f *spreadsheetFormula) start(e xml.StartElement) error {
 	return nil
 }
 
-func ordinaryFormulaAttributes(fields []xml.Attr) bool {
+// formulaKind admits normal, shared and array cell formulas, the ones Excel
+// writes when a formula is filled across cells or entered as an array. Their
+// text is validated like any other formula. Data tables (t="dataTable") and
+// every other attribute stay refused.
+func formulaKind(fields []xml.Attr) (string, bool) {
+	kind, ref, si := "normal", false, false
 	for _, field := range fields {
 		switch field.Name {
 		case xml.Name{Local: "t"}:
-			if field.Value != "normal" {
-				return false
+			if field.Value != "normal" && field.Value != "shared" && field.Value != "array" {
+				return "", false
 			}
+			kind = field.Value
 		case xml.Name{Local: "ca"}, xml.Name{Local: "aca"}:
 			if field.Value != "true" && field.Value != "false" && field.Value != "1" && field.Value != "0" {
-				return false
+				return "", false
 			}
+		case xml.Name{Local: "ref"}:
+			if !cellRange.MatchString(field.Value) {
+				return "", false
+			}
+			ref = true
+		case xml.Name{Local: "si"}:
+			if !sharedIndex.MatchString(field.Value) {
+				return "", false
+			}
+			si = true
 		default:
-			return false
+			return "", false
 		}
 	}
-	return true
+	switch kind {
+	case "shared":
+		return kind, si
+	case "array":
+		return kind, ref && !si
+	}
+	return kind, !ref && !si
 }
+
+var (
+	cellRange   = regexp.MustCompile(`^[A-Z]{1,3}[1-9][0-9]{0,6}(?::[A-Z]{1,3}[1-9][0-9]{0,6})?$`)
+	sharedIndex = regexp.MustCompile(`^[0-9]{1,6}$`)
+)
 
 func (f *spreadsheetFormula) finish() error {
 	if !f.valid() {
@@ -209,10 +241,14 @@ func (f *spreadsheetFormula) finish() error {
 	f.text.Reset()
 	f.reading = false
 	f.printRange = false
+	f.sharedDependent = false
 	return nil
 }
 
 func (f *spreadsheetFormula) valid() bool {
+	if f.sharedDependent && strings.TrimSpace(f.text.String()) == "" {
+		return true
+	}
 	if f.printRange {
 		return printAreas.MatchString(strings.Trim(f.text.String(), " \t"))
 	}

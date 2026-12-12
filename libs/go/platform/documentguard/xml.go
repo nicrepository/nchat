@@ -100,7 +100,7 @@ func (s *xmlState) declaration(token xml.Token) error {
 		return ErrUnsafe
 	case xml.ProcInst:
 		if t.Target != "xml" || s.depth != 0 || s.roots != 0 {
-			return ErrUnsafe
+			return unsafe("processing instruction " + label(t.Target))
 		}
 	}
 	return nil
