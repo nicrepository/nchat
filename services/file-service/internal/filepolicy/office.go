@@ -13,8 +13,10 @@ const (
 	contentTypesNS = "http://schemas.openxmlformats.org/package/2006/content-types"
 	packageRelsNS  = "http://schemas.openxmlformats.org/package/2006/relationships"
 	officeRelsNS   = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
-	odfOfficeNS    = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
-	odfManifestNS  = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+	// ISO strict spelling of the relationships namespace.
+	strictOfficeRelsNS = "http://purl.oclc.org/ooxml/officeDocument/relationships"
+	odfOfficeNS        = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+	odfManifestNS      = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
 )
 
 type officeMain struct{ part, contentType, root, namespace string }
@@ -374,10 +376,11 @@ func (z *zipInspection) relationshipTarget(name string, e xml.StartElement) (str
 	if attr(e, "TargetMode") == "External" {
 		// Only clickable web/mail links point outside the package; they name
 		// no part, so there is nothing further to resolve or inspect.
-		if documentguard.ExternalHyperlink(attr(e, "Type"), attr(e, "Target")) {
-			return "", nil
+		if !documentguard.ExternalHyperlink(attr(e, "Type"), attr(e, "Target")) {
+			return "", errActive
 		}
-		return "", errActive
+		z.recordExternalLink(name, attr(e, "Id"))
+		return "", nil
 	}
 	base := path.Join(path.Dir(path.Dir(name)), "source.xml")
 	if strings.EqualFold(name, "_rels/.rels") {
@@ -388,6 +391,20 @@ func (z *zipInspection) relationshipTarget(name string, e xml.StartElement) (str
 		return "", errActive
 	}
 	return target, nil
+}
+
+func (z *zipInspection) recordExternalLink(relsPart, id string) {
+	source := ""
+	if !strings.EqualFold(relsPart, "_rels/.rels") {
+		source = path.Join(path.Dir(path.Dir(relsPart)), strings.TrimSuffix(path.Base(relsPart), ".rels"))
+	}
+	if z.externalLinks == nil {
+		z.externalLinks = map[string]map[string]bool{}
+	}
+	if z.externalLinks[source] == nil {
+		z.externalLinks[source] = map[string]bool{}
+	}
+	z.externalLinks[source][id] = true
 }
 
 func (z *zipInspection) hasPart(name string) bool {

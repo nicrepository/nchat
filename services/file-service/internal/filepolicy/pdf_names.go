@@ -11,6 +11,10 @@ import (
 type pdfName struct {
 	encoded [3 * (len("EmbeddedFile") + 1)]byte
 	length  int
+	// An /OpenAction was read: the next token must open a destination array
+	// (a page and zoom). Any other value, such as an action dictionary or an
+	// indirect reference, is refused.
+	awaitingDestination bool
 }
 
 func inspectPDFNames(ctx context.Context, source io.Reader) error {
@@ -23,7 +27,7 @@ func inspectPDFNames(ctx context.Context, source io.Reader) error {
 			return errActive
 		}
 		if errors.Is(err, io.EOF) {
-			if name.blocked() {
+			if name.blocked() || name.awaitingDestination || name.matches(isOpenAction) {
 				return errActive
 			}
 			return nil
@@ -36,6 +40,16 @@ func inspectPDFNames(ctx context.Context, source io.Reader) error {
 
 func (name *pdfName) scan(data []byte) bool {
 	for len(data) > 0 {
+		if name.awaitingDestination {
+			if ch := data[0]; !pdfWhitespace(ch) {
+				if ch != '[' {
+					return true
+				}
+				name.awaitingDestination = false
+			}
+			data = data[1:]
+			continue
+		}
 		if name.length < 0 {
 			start := bytes.IndexByte(data, '/')
 			if start < 0 {
@@ -59,7 +73,15 @@ func (name *pdfName) consume(ch byte) bool {
 		if name.blocked() {
 			return true
 		}
+		open := name.matches(isOpenAction)
 		name.length = -1
+		if open {
+			if !pdfWhitespace(ch) {
+				return ch != '['
+			}
+			name.awaitingDestination = true
+			return false
+		}
 		if ch == '/' {
 			name.length = 0
 		}
@@ -84,19 +106,31 @@ func pdfNameDelimiter(ch byte) bool {
 	return false
 }
 
-func (name *pdfName) blocked() bool {
+func pdfWhitespace(ch byte) bool {
+	switch ch {
+	case 0, '\t', '\n', '\f', '\r', ' ', 0x80, 0xff:
+		return true
+	}
+	return false
+}
+
+func isOpenAction(name []byte) bool { return string(name) == "OpenAction" }
+
+func (name *pdfName) blocked() bool { return name.matches(restrictedPDFName) }
+
+func (name *pdfName) matches(target func([]byte) bool) bool {
 	if name.length <= 0 {
 		return false
 	}
 	encoded := name.encoded[:name.length]
 	if bytes.IndexByte(encoded, '#') < 0 {
-		return restrictedPDFName(encoded)
+		return target(encoded)
 	}
 	var decoded [len("EmbeddedFile")]byte
 	n := 0
 	for len(encoded) > 0 {
 		ch, width, valid := decodePDFNameByte(encoded)
-		if !valid && restrictedPDFName(decoded[:n]) {
+		if !valid && target(decoded[:n]) {
 			return true
 		}
 		if ch == 0 || n == len(decoded) {
@@ -106,7 +140,7 @@ func (name *pdfName) blocked() bool {
 		encoded = encoded[width:]
 		n++
 	}
-	return restrictedPDFName(decoded[:n])
+	return target(decoded[:n])
 }
 
 func decodePDFNameByte(encoded []byte) (byte, int, bool) {
@@ -138,9 +172,9 @@ func pdfHexDigit(ch byte) (byte, bool) {
 
 func restrictedPDFName(name []byte) bool {
 	switch string(name) {
-	// OpenAction (initial page and zoom) and Encrypt (edit/print permissions)
-	// are written by ordinary PDF tools. What an open action could run is
-	// refused by name on its own: JavaScript, JS, Launch.
+	// Encrypt (edit/print permissions) is written by ordinary PDF tools and
+	// leaves dictionary names readable. OpenAction is checked on its own: only
+	// a destination array is admitted (see pdfName.awaitingDestination).
 	case "JavaScript", "JS", "Launch", "EmbeddedFile", "AA", "RichMedia", "XFA":
 		return true
 	}

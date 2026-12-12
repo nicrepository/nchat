@@ -126,3 +126,50 @@ func TestOfficeSelfWrittenPartsAllowed(t *testing.T) {
 		})
 	}
 }
+
+func TestHardeningOfRelaxedOfficeRules(t *testing.T) {
+	link := `<Relationship Id="rL" Type="` + relTypeNS + `/hyperlink" Target="https://example.test/p.png" TargetMode="External"/>`
+	pic := `<w:p><w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:link="rL"/></w:drawing></w:r></w:p>`
+	if r := inspectFixture(t, "report.docx", "", docxPackage(t, pic, link, ""), allProfiles); r.Decision == Allow {
+		t.Fatal("hyperlink relationship reused as an external picture admitted")
+	}
+	foreignType := `<Relationship Id="rL" Type="https://schemas.test/hyperlink" Target="https://example.test/" TargetMode="External"/>`
+	if r := inspectFixture(t, "report.docx", "", docxPackage(t, `<w:p/>`, foreignType, ""), allProfiles); r.Decision == Allow {
+		t.Fatal("hyperlink type outside the Office namespace admitted")
+	}
+	for _, tc := range []struct {
+		name, body string
+		allow      bool
+	}{
+		{"unknown field type", field(" FOO bar "), false},
+		{"embed field", field(" EMBED Excel.Sheet.12 "), false},
+		{"print field", field(` PRINT "%!PS" `), false},
+		{"formula field", field(" =SUM(ABOVE) "), true},
+		{"field type ended by a quote", field(`HYPERLINK"https://example.test/"`), true},
+		{"field type glued to a switch", field(`INCLUDEPICTURE\d "https://example.test/p.png"`), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := inspectFixture(t, "report.docx", "", docxPackage(t, tc.body, "", ""), allProfiles)
+			if (r.Decision == Allow) != tc.allow {
+				t.Fatalf("got %s/%s, want allow=%v", r.Decision, r.Code, tc.allow)
+			}
+		})
+	}
+	types := `<Default Extension="svg" ContentType="image/svg+xml"/>`
+	for _, tc := range []struct {
+		name, svg string
+		allow     bool
+	}{
+		{"local gradient", `<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:url(#g)"/></svg>`, true},
+		{"external css url", `<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:url( 'https://example.test/x')"/></svg>`, false},
+		{"style element url", `<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:url(http://example.test/x)}</style></svg>`, false},
+		{"css import", `<svg xmlns="http://www.w3.org/2000/svg"><style>@import "https://example.test/a.css";</style></svg>`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := docxPackage(t, `<w:p/>`, "", types, zipEntry{"word/media/icon.svg", tc.svg, 0})
+			if r := inspectFixture(t, "report.docx", "", b, allProfiles); (r.Decision == Allow) != tc.allow {
+				t.Fatalf("got %s/%s, want allow=%v", r.Decision, r.Code, tc.allow)
+			}
+		})
+	}
+}

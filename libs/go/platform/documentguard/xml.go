@@ -295,12 +295,16 @@ func canonicalTypeURI(u *url.URL) bool {
 	return u.Host != "" && u.User == nil && u.Opaque == "" && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && u.EscapedPath() == u.Path
 }
 
+const (
+	hyperlinkType       = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+	strictHyperlinkType = "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink"
+)
+
 // ExternalHyperlink reports whether an external relationship is a clickable web
 // or mail link. Viewers follow it only when the user clicks; nothing is fetched
 // when the document opens, unlike external images, templates or frames.
 func ExternalHyperlink(kind, target string) bool {
-	name, ok := relationshipTypeName(kind)
-	if !ok || name != "hyperlink" || strings.TrimSpace(target) != target || strings.IndexFunc(target, unicode.IsControl) >= 0 {
+	if kind != hyperlinkType && kind != strictHyperlinkType || strings.TrimSpace(target) != target || strings.IndexFunc(target, unicode.IsControl) >= 0 {
 		return false
 	}
 	u, err := url.Parse(target)
@@ -317,10 +321,34 @@ func ExternalHyperlink(kind, target string) bool {
 }
 
 // Word fields are ordinary in business documents (page numbers, tables of
-// contents, cross references). Only field types that fetch, link or run
-// something are refused. The type is the first word of the instruction, which
-// Word may split across runs, so instructions are collected per field.
-var activeFieldTypes = map[string]bool{"DDE": true, "DDEAUTO": true, "INCLUDETEXT": true, "INCLUDEPICTURE": true, "INCLUDE": true, "IMPORT": true, "LINK": true, "DATABASE": true, "MACROBUTTON": true}
+// contents, cross references). Only field types known to compute or display
+// local values are admitted; anything else, including DDE, INCLUDETEXT,
+// INCLUDEPICTURE, IMPORT, LINK, DATABASE, EMBED, MACROBUTTON, PRINT and RD,
+// is refused. The type is read as Word reads it: the first word of the
+// instruction, ended by space, quote or backslash. Word may split it across
+// runs, so instructions are collected per field.
+var passiveFieldTypes = map[string]bool{}
+
+func init() {
+	for _, t := range strings.Fields(`ADDRESSBLOCK ADVANCE ASK AUTHOR AUTONUM AUTONUMLGL AUTONUMOUT
+		AUTOTEXT AUTOTEXTLIST BARCODE BIBLIOGRAPHY BIDIOUTLINE CITATION COMMENTS COMPARE
+		CREATEDATE DATE DISPLAYBARCODE DOCPROPERTY DOCVARIABLE EDITTIME EQ FILENAME FILESIZE
+		FILLIN FORMCHECKBOX FORMDROPDOWN FORMTEXT GOTOBUTTON GREETINGLINE HYPERLINK IF INDEX
+		INFO KEYWORDS LASTSAVEDBY LISTNUM MERGEBARCODE MERGEFIELD MERGEREC MERGESEQ NEXT
+		NEXTIF NOTEREF NUMCHARS NUMPAGES NUMWORDS PAGE PAGEREF PRINTDATE PRIVATE QUOTE REF
+		REVNUM SAVEDATE SECTION SECTIONPAGES SEQ SET SHAPE SKIPIF STYLEREF SUBJECT SYMBOL TA
+		TC TEMPLATE TIME TITLE TOA TOC USERADDRESS USERINITIALS USERNAME XE`) {
+		passiveFieldTypes[t] = true
+	}
+}
+
+func fieldType(instr string) string {
+	s := strings.TrimLeftFunc(instr, unicode.IsSpace)
+	if end := strings.IndexFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == '"' || r == '\\' }); end >= 0 {
+		s = s[:end]
+	}
+	return strings.ToUpper(s)
+}
 
 const maxFieldInstruction = 32 << 10
 
@@ -334,11 +362,12 @@ func (f *fieldInstruction) check() error {
 		return nil
 	}
 	f.checked = true
-	words := strings.Fields(f.text.String())
-	if len(words) > 0 && activeFieldTypes[strings.ToUpper(words[0])] {
-		return ErrUnsafe
+	t := fieldType(f.text.String())
+	// "=" starts a formula field (=SUM(ABOVE)); an empty instruction does nothing.
+	if t == "" || strings.HasPrefix(t, "=") || passiveFieldTypes[t] {
+		return nil
 	}
-	return nil
+	return ErrUnsafe
 }
 
 func (s *xmlState) wordField(local string, e xml.StartElement) error {

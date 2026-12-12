@@ -6,11 +6,13 @@ import (
 	"compress/flate"
 	"context"
 	"encoding/binary"
+	"encoding/xml"
 	"errors"
 	"hash/crc32"
 	"io"
 	"io/fs"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -39,6 +41,9 @@ type zipInspection struct {
 	files     map[string]*zip.File
 	order     []*zip.File
 	directory int64
+	// External hyperlink relationship Ids per source part. They may only be
+	// referenced by click-only elements (see clickOnlyLinks).
+	externalLinks map[string]map[string]bool
 }
 
 func inspectZIP(ctx context.Context, r io.ReadSeeker, size int64, f Format, p Profiles) error {
@@ -344,7 +349,10 @@ func (z *zipInspection) inspectEntry(ctx context.Context, f *zip.File, format Fo
 		return errActive
 	}
 	if format.Strategy == OOXML || format.Strategy == ODF {
-		return inspectOfficePart(ctx, f.Name, b, format.ID, z.hasPart)
+		if err := inspectOfficePart(ctx, f.Name, b, format.ID, z.hasPart); err != nil {
+			return err
+		}
+		return clickOnlyLinks(ctx, b, z.externalLinks[f.Name])
 	}
 	return inspectArchiveLeaf(ctx, f.Name, b, p)
 }
@@ -404,11 +412,15 @@ func inertOfficePart(lower string) bool {
 	return false
 }
 
+// CSS url() in a style element or attribute may only name a same-document
+// fragment (#gradient); anything else would be fetched while rendering.
+var externalCSSURL = regexp.MustCompile(`url\(\s*(?:['"]\s*)?[^#'"\s)]`)
+
 // Office inserts icons as SVG pictures. They are admitted only as passive
 // drawings: no DTD, scripts, event handlers, foreign HTML or external references.
 func inspectOfficeSVG(ctx context.Context, name string, b []byte, exists func(string) bool) error {
 	lower := bytes.ToLower(b)
-	if !utf8.Valid(b) || containsToken(lower, [][]byte{[]byte("<!doctype"), []byte("<!entity"), []byte("<script")}) {
+	if !utf8.Valid(b) || containsToken(lower, [][]byte{[]byte("<!doctype"), []byte("<!entity"), []byte("<script"), []byte("@import")}) || externalCSSURL.Match(lower) {
 		return errActive
 	}
 	if err := documentguard.Inspect(ctx, b, name, exists); err != nil {
@@ -497,4 +509,24 @@ func officeXMLGrammar(ctx context.Context, name string, b []byte, formatID Forma
 		return validateSpreadsheetXML(ctx, b, nil)
 	}
 	return validateXML(ctx, b, nil)
+}
+
+// clickOnlyLinks refuses a reference to an external hyperlink relationship from
+// anything but a click-only hyperlink element: reused as a picture, frame or
+// template source, the same Id would make the viewer fetch the URL on open.
+func clickOnlyLinks(ctx context.Context, b []byte, ids map[string]bool) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return validateXML(ctx, b, func(e xml.StartElement, _ int) error {
+		for _, a := range e.Attr {
+			if a.Name.Space != strings.TrimSuffix(officeRelsNS, "/") && a.Name.Space != strictOfficeRelsNS {
+				continue
+			}
+			if ids[a.Value] && e.Name.Local != "hyperlink" && e.Name.Local != "hlinkClick" {
+				return errActive
+			}
+		}
+		return nil
+	})
 }
