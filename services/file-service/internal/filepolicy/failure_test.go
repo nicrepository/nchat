@@ -203,3 +203,15 @@ func zipWithExtra(t testing.TB, extra []byte) []byte {
 	}
 	return b.Bytes()
 }
+
+func TestOfficeGrowthHintExtraFieldAdmitted(t *testing.T) {
+	// 0xa220: signature 0xa028, padding length, then zero padding (as Office writes it).
+	hint := []byte{0x20, 0xa2, 0x08, 0x00, 0x28, 0xa0, 0x04, 0x00, 0, 0, 0, 0}
+	if r := inspectFixture(t, "bundle.zip", "application/zip", zipWithExtra(t, hint), allProfiles); r.Decision != Allow {
+		t.Fatalf("growth hint extra field: %s/%s %q", r.Decision, r.Code, r.Detail)
+	}
+	other := []byte{0x21, 0xa2, 0x04, 0x00, 0, 0, 0, 0}
+	if r := inspectFixture(t, "bundle.zip", "application/zip", zipWithExtra(t, other), allProfiles); r.Decision == Allow {
+		t.Fatal("unknown extra field admitted")
+	}
+}
