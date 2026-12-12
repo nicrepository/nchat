@@ -352,7 +352,7 @@ func (z *zipInspection) inspectEntry(ctx context.Context, f *zip.File, format Fo
 		if err := inspectOfficePart(ctx, f.Name, b, format.ID, z.hasPart); err != nil {
 			return err
 		}
-		return clickOnlyLinks(ctx, b, z.externalLinks[f.Name])
+		return clickOnlyLinks(ctx, b, z.externalLinks[strings.ToLower(f.Name)])
 	}
 	return inspectArchiveLeaf(ctx, f.Name, b, p)
 }
@@ -414,19 +414,46 @@ func inertOfficePart(lower string) bool {
 
 // CSS url() in a style element or attribute may only name a same-document
 // fragment (#gradient); anything else would be fetched while rendering.
-var externalCSSURL = regexp.MustCompile(`url\(\s*(?:['"]\s*)?[^#'"\s)]`)
+var externalCSSURL = regexp.MustCompile(`url\(\s*(?:['"]\s*)?(?:[^#'"\s]|$)`)
 
 // Office inserts icons as SVG pictures. They are admitted only as passive
 // drawings: no DTD, scripts, event handlers, foreign HTML or external references.
 func inspectOfficeSVG(ctx context.Context, name string, b []byte, exists func(string) bool) error {
 	lower := bytes.ToLower(b)
-	if !utf8.Valid(b) || containsToken(lower, [][]byte{[]byte("<!doctype"), []byte("<!entity"), []byte("<script"), []byte("@import")}) || externalCSSURL.Match(lower) {
+	if !utf8.Valid(b) || containsToken(lower, [][]byte{[]byte("<!doctype"), []byte("<!entity"), []byte("<script")}) {
 		return errActive
 	}
 	if err := documentguard.Inspect(ctx, b, name, exists); err != nil {
 		return errActive
 	}
-	return nil
+	// Values are checked after XML decoding. Stylesheets are refused outright;
+	// presentation attributes may only use url() for a same-document #fragment,
+	// and no value may carry a CSS escape.
+	// documentguard.Inspect above already bounded and validated the structure;
+	// validateXML is not used because it refuses the svg element itself.
+	d := xml.NewDecoder(contextReader{ctx, bytes.NewReader(b)})
+	for {
+		token, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return errActive
+		}
+		e, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(e.Name.Local, "style") {
+			return errActive
+		}
+		for _, a := range e.Attr {
+			v := strings.ToLower(a.Value)
+			if strings.EqualFold(a.Name.Local, "style") || strings.Contains(v, "\\") || strings.Contains(v, "@import") || externalCSSURL.MatchString(v) {
+				return errActive
+			}
+		}
+	}
 }
 
 func activeOfficePath(name string) bool {
@@ -519,14 +546,25 @@ func clickOnlyLinks(ctx context.Context, b []byte, ids map[string]bool) error {
 		return nil
 	}
 	return validateXML(ctx, b, func(e xml.StartElement, _ int) error {
+		if clickOnlyElements[e.Name] {
+			return nil
+		}
+		// Any attribute carrying the Id counts as a reference, whatever its
+		// namespace (r:id, r:link, VML o:relid ...).
 		for _, a := range e.Attr {
-			if a.Name.Space != strings.TrimSuffix(officeRelsNS, "/") && a.Name.Space != strictOfficeRelsNS {
-				continue
-			}
-			if ids[a.Value] && e.Name.Local != "hyperlink" && e.Name.Local != "hlinkClick" {
+			if ids[a.Value] {
 				return errActive
 			}
 		}
 		return nil
 	})
+}
+
+var clickOnlyElements = map[xml.Name]bool{
+	{Space: "http://schemas.openxmlformats.org/wordprocessingml/2006/main", Local: "hyperlink"}: true,
+	{Space: "http://purl.oclc.org/ooxml/wordprocessingml/main", Local: "hyperlink"}:             true,
+	{Space: "http://schemas.openxmlformats.org/spreadsheetml/2006/main", Local: "hyperlink"}:    true,
+	{Space: "http://purl.oclc.org/ooxml/spreadsheetml/main", Local: "hyperlink"}:                true,
+	{Space: "http://schemas.openxmlformats.org/drawingml/2006/main", Local: "hlinkClick"}:       true,
+	{Space: "http://purl.oclc.org/ooxml/drawingml/main", Local: "hlinkClick"}:                   true,
 }
