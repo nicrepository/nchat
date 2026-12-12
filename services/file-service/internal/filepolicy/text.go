@@ -234,7 +234,7 @@ func xmlToken(token xml.Token, depth, roots *int, visit xmlVisit, scripts *scrip
 		return fmt.Errorf("%w: xml directive", errActive)
 	case xml.ProcInst:
 		if !validXMLDeclaration(t, *depth, *roots) {
-			return fmt.Errorf("%w: xml processing instruction", errActive)
+			return fmt.Errorf("%w: xml processing instruction %s", errActive, logToken(t.Target))
 		}
 	case xml.StartElement:
 		return startXML(t, depth, roots, visit)

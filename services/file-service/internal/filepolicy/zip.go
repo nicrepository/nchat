@@ -527,6 +527,7 @@ func compressedEnd(offset int64, size uint64, directory int64) (int64, error) {
 }
 
 func inspectOfficeXML(ctx context.Context, name string, b []byte, formatID FormatID, exists func(string) bool) error {
+	b = blankOfficeProcessingInstructions(b)
 	if !passiveText(b) {
 		return fmt.Errorf("%w: office xml text in %s", errActive, partLabel(name))
 	}
@@ -537,6 +538,38 @@ func inspectOfficeXML(ctx context.Context, name string, b []byte, formatID Forma
 		return fmt.Errorf("%w: %s: %v", errActive, partLabel(name), err)
 	}
 	return nil
+}
+
+// Office and SharePoint write processing instructions of their own before the
+// root element (<?mso-contentType?>, <?mso-application?>); viewers do not act
+// on them. Inside package parts only, those are blanked out before the XML
+// checks. Any other instruction, or one after the root starts, is still refused.
+func blankOfficeProcessingInstructions(b []byte) []byte {
+	d := xml.NewDecoder(bytes.NewReader(b))
+	var out []byte
+	for {
+		start := d.InputOffset()
+		token, err := d.RawToken()
+		if err != nil {
+			return b
+		}
+		switch t := token.(type) {
+		case xml.StartElement:
+			if out == nil {
+				return b
+			}
+			return out
+		case xml.ProcInst:
+			if strings.HasPrefix(t.Target, "mso-") {
+				if out == nil {
+					out = bytes.Clone(b)
+				}
+				for i := start; i < d.InputOffset(); i++ {
+					out[i] = ' '
+				}
+			}
+		}
+	}
 }
 
 // partLabel describes a package part for logs as its top folders and
