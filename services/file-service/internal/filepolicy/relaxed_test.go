@@ -350,3 +350,43 @@ func TestOfficeProcessingInstructions(t *testing.T) {
 		})
 	}
 }
+
+func TestChartDataWorkbooksInspectedAsPackages(t *testing.T) {
+	xlsx := string(officeFixture(t, "xlsx"))
+	macroXLSX := string(rewriteFixture(t, officeFixture(t, "xlsx"), func(name, body string) string {
+		if name == "[Content_Types].xml" {
+			return strings.Replace(body, "spreadsheetml.sheet.main+xml", "sheet.macroEnabled.main+xml", 1)
+		}
+		return body
+	}))
+	chart := `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="` + relTypeNS + `"><c:externalData r:id="rData"/></c:chartSpace>`
+	chartRels := func(target string) string {
+		return `<Relationships xmlns="` + packageRelsNS + `"><Relationship Id="rData" Type="` + relTypeNS + `/package" Target="` + target + `"/></Relationships>`
+	}
+	types := `<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/><Default Extension="docx" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document"/>`
+	pkg := func(target, part, body string) []byte {
+		return docxPackage(t, `<w:p/>`, "", types,
+			zipEntry{"word/charts/chart1.xml", chart, 0},
+			zipEntry{"word/charts/_rels/chart1.xml.rels", chartRels(target), 0},
+			zipEntry{part, body, 0})
+	}
+	nested := string(docxPackage(t, `<w:p/>`, "", types, zipEntry{"word/embeddings/inner.xlsx", xlsx, 0}))
+	for _, tc := range []struct {
+		name, target, part, body string
+		allow                    bool
+	}{
+		{"chart data workbook", "../embeddings/Microsoft_Excel_Worksheet.xlsx", "word/embeddings/Microsoft_Excel_Worksheet.xlsx", xlsx, true},
+		{"macro-enabled workbook", "../embeddings/book.xlsm", "word/embeddings/book.xlsm", xlsx, false},
+		{"workbook declaring macros", "../embeddings/book.xlsx", "word/embeddings/book.xlsx", macroXLSX, false},
+		{"embedded document with embeddings", "../embeddings/doc.docx", "word/embeddings/doc.docx", nested, false},
+		{"package relationship outside embeddings", "../media/book.xlsx", "word/media/book.xlsx", xlsx, false},
+		{"ole object", "../embeddings/oleObject1.bin", "word/embeddings/oleObject1.bin", "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := inspectFixture(t, "report.docx", "", pkg(tc.target, tc.part, tc.body), allProfiles)
+			if (r.Decision == Allow) != tc.allow {
+				t.Fatalf("got %s/%s %q, want allow=%v", r.Decision, r.Code, r.Detail, tc.allow)
+			}
+		})
+	}
+}

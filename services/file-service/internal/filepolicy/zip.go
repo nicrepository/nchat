@@ -348,6 +348,9 @@ func (z *zipInspection) inspectEntry(ctx context.Context, f *zip.File, format Fo
 	if err != nil {
 		return err
 	}
+	if format.Strategy == OOXML && documentguard.EmbeddedOfficePackage(f.Name) {
+		return inspectEmbeddedPackage(ctx, f.Name, b, p)
+	}
 	if bytes.HasPrefix(b, []byte("PK")) || dangerousHead(b) {
 		return fmt.Errorf("%w: nested archive or executable in %s", errActive, partLabel(f.Name))
 	}
@@ -536,6 +539,25 @@ func inspectOfficeXML(ctx context.Context, name string, b []byte, formatID Forma
 	}
 	if err := documentguard.Inspect(ctx, b, name, exists); err != nil {
 		return fmt.Errorf("%w: %s: %v", errActive, partLabel(name), err)
+	}
+	return nil
+}
+
+type embeddedPackageKey struct{}
+
+// inspectEmbeddedPackage applies the whole policy to an Office document
+// embedded in another (the data workbook behind a chart). One level only: an
+// embedded document carrying embeddings of its own is refused.
+func inspectEmbeddedPackage(ctx context.Context, name string, b []byte, p Profiles) error {
+	if ctx.Value(embeddedPackageKey{}) != nil {
+		return fmt.Errorf("%w: embedded package inside an embedded package", errActive)
+	}
+	r, err := Inspect(context.WithValue(ctx, embeddedPackageKey{}, true), bytes.NewReader(b), int64(len(b)), path.Base(name), "", p)
+	if err != nil {
+		return err
+	}
+	if r.Decision != Allow {
+		return fmt.Errorf("%w: embedded package %s %s (%s)", errActive, partLabel(name), r.Code, r.Detail)
 	}
 	return nil
 }

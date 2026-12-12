@@ -205,6 +205,9 @@ func (s *xmlState) relationship(e xml.StartElement) error {
 	if !relationshipAttributes(e) {
 		return ErrUnsafe
 	}
+	if Attribute(e, "Type") == packageType || Attribute(e, "Type") == strictPackageType {
+		return s.embeddedPackage(e)
+	}
 	if ActiveRelationship(Attribute(e, "Type")) {
 		return unsafe("relationship " + relationshipLabel(Attribute(e, "Type")))
 	}
@@ -304,6 +307,44 @@ const (
 	hyperlinkType       = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
 	strictHyperlinkType = "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink"
 )
+
+const (
+	packageType       = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package"
+	strictPackageType = "http://purl.oclc.org/ooxml/officeDocument/relationships/package"
+)
+
+// EmbeddedOfficePackage reports whether a package part is an Office document
+// embedded for a chart or object (word/embeddings/Microsoft_Excel_Worksheet.xlsx).
+// Callers must inspect its content with their own policy; macro-enabled and
+// binary embeddings are not covered.
+func EmbeddedOfficePackage(part string) bool {
+	lower := strings.ToLower(part)
+	if !strings.Contains("/"+lower, "/embeddings/") {
+		return false
+	}
+	switch path.Ext(lower) {
+	case ".xlsx", ".docx", ".pptx":
+		return true
+	}
+	return false
+}
+
+// A package relationship is admitted only when it resolves, inside the
+// package, to an embedded Office document.
+func (s *xmlState) embeddedPackage(e xml.StartElement) error {
+	if Attribute(e, "TargetMode") == "External" {
+		return unsafe("external relationship package")
+	}
+	source, err := relationshipSource(s.part)
+	if err != nil {
+		return err
+	}
+	target, err := ResolveRelationship(source, Attribute(e, "Target"), Attribute(e, "Type"), s.exists)
+	if err != nil || !EmbeddedOfficePackage(target) {
+		return unsafe("relationship package")
+	}
+	return nil
+}
 
 // ExternalHyperlink reports whether an external relationship is a clickable web
 // or mail link. Viewers follow it only when the user clicks; nothing is fetched

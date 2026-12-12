@@ -371,6 +371,16 @@ func (r *relationshipIndex) rootRelationship(e xml.StartElement, target string) 
 func activeRelationship(t string) bool { return documentguard.ActiveRelationship(t) }
 
 func (z *zipInspection) relationshipTarget(name string, e xml.StartElement) (string, error) {
+	if t := attr(e, "Type"); (t == officeRelsNS+"package" || t == strictOfficeRelsNS+"/package") && attr(e, "TargetMode") != "External" {
+		// Embedded Office documents (chart data workbooks) are inspected as
+		// packages of their own in inspectEntry; anything else is refused.
+		base := path.Join(path.Dir(path.Dir(name)), "source.xml")
+		target, err := documentguard.ResolveRelationship(base, attr(e, "Target"), t, z.hasPart)
+		if err != nil || !documentguard.EmbeddedOfficePackage(target) {
+			return "", fmt.Errorf("%w: relationship type package", errActive)
+		}
+		return target, nil
+	}
 	if activeRelationship(attr(e, "Type")) {
 		return "", fmt.Errorf("%w: relationship type %s", errActive, logToken(path.Base(attr(e, "Type"))))
 	}
