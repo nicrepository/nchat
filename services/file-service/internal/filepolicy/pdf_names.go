@@ -138,7 +138,10 @@ func pdfHexDigit(ch byte) (byte, bool) {
 
 func restrictedPDFName(name []byte) bool {
 	switch string(name) {
-	case "Encrypt", "JavaScript", "JS", "Launch", "EmbeddedFile", "OpenAction", "AA", "RichMedia", "XFA":
+	// OpenAction (initial page and zoom) and Encrypt (edit/print permissions)
+	// are written by ordinary PDF tools. What an open action could run is
+	// refused by name on its own: JavaScript, JS, Launch.
+	case "JavaScript", "JS", "Launch", "EmbeddedFile", "AA", "RichMedia", "XFA":
 		return true
 	}
 	return false

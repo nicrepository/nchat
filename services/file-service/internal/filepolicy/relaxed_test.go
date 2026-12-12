@@ -1,0 +1,128 @@
+package filepolicy
+
+import (
+	"testing"
+)
+
+// Everyday Office content that the first policy refused (#1244 follow-up):
+// fields, web links and parts Office writes on its own. Each relaxation keeps
+// its dangerous neighbour refused.
+
+const (
+	wordNS    = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+	relTypeNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+)
+
+func docxPackage(t testing.TB, body, rels, types string, extra ...zipEntry) []byte {
+	t.Helper()
+	ct := `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+		types + `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`
+	root := `<Relationships xmlns="` + packageRelsNS + `"><Relationship Id="rMain" Type="` + relTypeNS + `/officeDocument" Target="word/document.xml"/></Relationships>`
+	doc := `<w:document xmlns:w="` + wordNS + `" xmlns:r="` + relTypeNS + `"><w:body>` + body + `<w:sectPr/></w:body></w:document>`
+	entries := []zipEntry{{"[Content_Types].xml", ct, 0}, {"_rels/.rels", root, 0}, {"word/document.xml", doc, 0}}
+	if rels != "" {
+		entries = append(entries, zipEntry{"word/_rels/document.xml.rels", `<Relationships xmlns="` + packageRelsNS + `">` + rels + `</Relationships>`, 0})
+	}
+	return archiveFixture(t, append(entries, extra...))
+}
+
+func field(instr ...string) string {
+	s := `<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>`
+	for _, part := range instr {
+		s += `<w:r><w:instrText xml:space="preserve">` + part + `</w:instrText></w:r>`
+	}
+	return s + `<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`
+}
+
+func TestWordFieldsAllowedUnlessTheyFetchOrExecute(t *testing.T) {
+	nested := `<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>QUOTE "DDEAUTO"</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:instrText> c:\\x</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`
+	for _, tc := range []struct {
+		name, body string
+		allow      bool
+	}{
+		{"page number", field(" PAGE "), true},
+		{"table of contents", field(` TOC \o "1-3" \h \z \u `), true},
+		{"hyperlink field with link in the URL", field(` HYPERLINK "https://example.test/link" `), true},
+		{"simple field", `<w:p><w:fldSimple w:instr=" NUMPAGES "><w:r><w:t>2</w:t></w:r></w:fldSimple></w:p>`, true},
+		{"nested condition", `<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> IF </w:instrText></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:instrText> = 1 "a" "b" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`, true},
+		{"dde", field(` DDEAUTO c:\\windows\\system32\\cmd.exe "/k calc" `), false},
+		{"dde split across runs", field(" DD", "EAUTO c:\\\\x"), false},
+		{"lowercase dde", field(" dde c:\\\\x "), false},
+		{"include picture", field(` INCLUDEPICTURE "https://example.test/p.png" `), false},
+		{"include text", field(` INCLUDETEXT "c:\\secret.txt" `), false},
+		{"link", field(` LINK Excel.Sheet.8 "c:\\a.xls" "" \a `), false},
+		{"macro button", field(` MACROBUTTON AutoOpen x `), false},
+		{"simple include picture", `<w:p><w:fldSimple w:instr="INCLUDEPICTURE https://example.test/p.png"><w:r><w:t>x</w:t></w:r></w:fldSimple></w:p>`, false},
+		{"field type built by a nested field", nested, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := inspectFixture(t, "report.docx", "", docxPackage(t, tc.body, "", ""), allProfiles)
+			if (r.Decision == Allow) != tc.allow {
+				t.Fatalf("got %s/%s, want allow=%v", r.Decision, r.Code, tc.allow)
+			}
+		})
+	}
+}
+
+func TestOfficeWebLinksAllowedOnlyAsClickableHyperlinks(t *testing.T) {
+	link := func(typ, target string) string {
+		return `<Relationship Id="rL" Type="` + relTypeNS + `/` + typ + `" Target="` + target + `" TargetMode="External"/>`
+	}
+	body := `<w:p><w:hyperlink r:id="rL"><w:r><w:t>site</w:t></w:r></w:hyperlink></w:p>`
+	for _, tc := range []struct {
+		name, rels string
+		allow      bool
+	}{
+		{"https", link("hyperlink", "https://example.test/a?b=1#c"), true},
+		{"http", link("hyperlink", "http://example.test/"), true},
+		{"mailto", link("hyperlink", "mailto:ops@example.test"), true},
+		{"javascript", link("hyperlink", "javascript:alert(1)"), false},
+		{"file", link("hyperlink", "file:///etc/passwd"), false},
+		{"unc path", link("hyperlink", `\\host\share\x`), false},
+		{"http without host", link("hyperlink", "http:example"), false},
+		{"relative external", link("hyperlink", "word/document.xml"), false},
+		{"external image is fetched on open", link("image", "https://example.test/p.png"), false},
+		{"external template", link("attachedTemplate", "https://example.test/t.dotm"), false},
+		{"external frame", link("frame", "https://example.test/f"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := inspectFixture(t, "report.docx", "", docxPackage(t, body, tc.rels, ""), allProfiles)
+			if (r.Decision == Allow) != tc.allow {
+				t.Fatalf("got %s/%s, want allow=%v", r.Decision, r.Code, tc.allow)
+			}
+		})
+	}
+}
+
+func TestOfficeSelfWrittenPartsAllowed(t *testing.T) {
+	emf := "\x01\x00\x00\x00" + "\x6c\x00\x00\x00" + string(make([]byte, 32)) + " EMF" + string(make([]byte, 64))
+	svg := func(s string) string {
+		return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">` + s + `</svg>`
+	}
+	for _, tc := range []struct {
+		name, part, ext, contentType, data string
+		allow                              bool
+	}{
+		{"emf picture", "word/media/image1.emf", "emf", "image/x-emf", emf, true},
+		{"wmf picture", "word/media/image2.wmf", "wmf", "image/x-wmf", "\xd7\xcd\xc6\x9a" + string(make([]byte, 64)), true},
+		{"printer settings", "word/printerSettings/printerSettings1.bin", "bin", "application/vnd.openxmlformats-officedocument.wordprocessingml.printerSettings", string(make([]byte, 128)), true},
+		{"embedded font", "word/fonts/font1.odttf", "odttf", "application/vnd.openxmlformats-officedocument.obfuscatedFont", string(make([]byte, 128)), true},
+		{"passive svg icon", "word/media/image3.svg", "svg", "image/svg+xml", svg(`<path d="M0 0h10v10z"/>`), true},
+		{"binary outside printer settings", "word/media/blob.bin", "bin", "application/octet-stream", string(make([]byte, 128)), false},
+		{"font outside fonts", "word/media/font1.odttf", "odttf", "application/vnd.openxmlformats-officedocument.obfuscatedFont", string(make([]byte, 128)), false},
+		{"svg script", "word/media/image4.svg", "svg", "image/svg+xml", svg(`<script>alert(1)</script>`), false},
+		{"svg event handler", "word/media/image5.svg", "svg", "image/svg+xml", svg(`<rect onload="x()"/>`), false},
+		{"svg external reference", "word/media/image6.svg", "svg", "image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="https://example.test/p.png"/></svg>`, false},
+		{"svg foreign object", "word/media/image7.svg", "svg", "image/svg+xml", svg(`<foreignObject><div xmlns="http://www.w3.org/1999/xhtml">x</div></foreignObject>`), false},
+		{"svg doctype", "word/media/image8.svg", "svg", "image/svg+xml", `<!DOCTYPE svg [<!ENTITY x "y">]>` + svg(""), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			types := `<Default Extension="` + tc.ext + `" ContentType="` + tc.contentType + `"/>`
+			b := docxPackage(t, `<w:p/>`, "", types, zipEntry{tc.part, tc.data, 0})
+			r := inspectFixture(t, "report.docx", "", b, allProfiles)
+			if (r.Decision == Allow) != tc.allow {
+				t.Fatalf("got %s/%s, want allow=%v", r.Decision, r.Code, tc.allow)
+			}
+		})
+	}
+}

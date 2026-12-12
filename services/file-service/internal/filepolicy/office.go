@@ -371,6 +371,14 @@ func (z *zipInspection) relationshipTarget(name string, e xml.StartElement) (str
 	if activeRelationship(attr(e, "Type")) {
 		return "", errActive
 	}
+	if attr(e, "TargetMode") == "External" {
+		// Only clickable web/mail links point outside the package; they name
+		// no part, so there is nothing further to resolve or inspect.
+		if documentguard.ExternalHyperlink(attr(e, "Type"), attr(e, "Target")) {
+			return "", nil
+		}
+		return "", errActive
+	}
 	base := path.Join(path.Dir(path.Dir(name)), "source.xml")
 	if strings.EqualFold(name, "_rels/.rels") {
 		base = ""

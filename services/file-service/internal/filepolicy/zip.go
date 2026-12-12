@@ -375,11 +375,46 @@ func inspectOfficePart(ctx context.Context, name string, b []byte, formatID Form
 	if lower == "mimetype" {
 		return nil
 	}
-	f, ok := byName(name)
-	if !ok || f.Family != Image {
-		return errOpaque
+	if f, ok := byName(name); ok && f.Family == Image {
+		return inspectSignature(ctx, bytes.NewReader(b), int64(len(b)), b[:min(512, len(b))], f)
 	}
-	return inspectSignature(ctx, bytes.NewReader(b), int64(len(b)), b[:min(512, len(b))], f)
+	if strings.HasSuffix(lower, ".svg") && strings.Contains("/"+lower, "/media/") {
+		return inspectOfficeSVG(ctx, name, b, exists)
+	}
+	if inertOfficePart(lower) {
+		return nil
+	}
+	return errOpaque
+}
+
+// Parts Office writes on its own that no viewer executes or fetches: printer
+// settings, embedded fonts and vector or legacy raster pictures. This lexical
+// check cannot read them; like every upload they still go through the malware
+// scan, and previews render them only inside the isolated converter.
+func inertOfficePart(lower string) bool {
+	full := "/" + lower
+	switch ext := path.Ext(lower); ext {
+	case ".bin":
+		return strings.Contains(full, "/printersettings/")
+	case ".odttf", ".fntdata":
+		return strings.Contains(full, "/fonts/")
+	case ".emf", ".wmf", ".tif", ".tiff", ".bmp", ".wdp", ".jxr":
+		return true
+	}
+	return false
+}
+
+// Office inserts icons as SVG pictures. They are admitted only as passive
+// drawings: no DTD, scripts, event handlers, foreign HTML or external references.
+func inspectOfficeSVG(ctx context.Context, name string, b []byte, exists func(string) bool) error {
+	lower := bytes.ToLower(b)
+	if !utf8.Valid(b) || containsToken(lower, [][]byte{[]byte("<!doctype"), []byte("<!entity"), []byte("<script")}) {
+		return errActive
+	}
+	if err := documentguard.Inspect(ctx, b, name, exists); err != nil {
+		return errActive
+	}
+	return nil
 }
 
 func activeOfficePath(name string) bool {

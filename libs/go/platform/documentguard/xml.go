@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -36,7 +37,7 @@ func Inspect(ctx context.Context, body []byte, part string, exists func(string) 
 	if state.depth != 0 || state.roots != 1 {
 		return ErrUnsafe
 	}
-	return nil
+	return state.closeFields()
 }
 
 func (s *xmlState) decode(ctx context.Context, d *xml.Decoder) error {
@@ -62,6 +63,10 @@ type xmlState struct {
 	exists       func(string) bool
 	depth, roots int
 	scripts      bool
+	// Word field instructions being collected, innermost last (fieldChars).
+	fields      []*fieldInstruction
+	instrText   bool
+	looseFields fieldInstruction
 }
 
 func (s *xmlState) token(token xml.Token) error {
@@ -74,9 +79,15 @@ func (s *xmlState) token(token xml.Token) error {
 		if t.Name.Local == "scripts" {
 			s.scripts = false
 		}
+		if strings.EqualFold(t.Name.Local, "instrText") {
+			s.instrText = false
+		}
 	case xml.CharData:
 		if (s.scripts || s.depth == 0) && strings.TrimSpace(string(t)) != "" {
 			return ErrUnsafe
+		}
+		if s.instrText {
+			return s.fieldText(t)
 		}
 	}
 	return s.declaration(token)
@@ -117,11 +128,15 @@ func (s *xmlState) start(e xml.StartElement) error {
 	return nil
 }
 
-var active = map[string]bool{"script": true, "object": true, "object-ole": true, "plugin": true, "oleobject": true, "activex": true, "applet": true, "event-listener": true, "event-listeners": true, "execute-macro": true, "encryption-data": true, "encrypted-package": true, "altchunk": true, "fldchar": true, "instrtext": true, "fldsimple": true, "ddelink": true, "externallink": true}
+var active = map[string]bool{"script": true, "object": true, "object-ole": true, "plugin": true, "oleobject": true, "activex": true, "applet": true, "event-listener": true, "event-listeners": true, "execute-macro": true, "encryption-data": true, "encrypted-package": true, "altchunk": true, "ddelink": true, "externallink": true, "foreignobject": true}
 
 func (s *xmlState) element(e xml.StartElement) error {
-	if active[strings.ToLower(e.Name.Local)] || e.Name.Space == "http://www.w3.org/2001/XInclude" {
+	local := strings.ToLower(e.Name.Local)
+	if active[local] || e.Name.Space == "http://www.w3.org/2001/XInclude" {
 		return ErrUnsafe
+	}
+	if err := s.wordField(local, e); err != nil {
+		return err
 	}
 	if e.Name.Local == "scripts" {
 		if e.Name.Space != officeNS {
@@ -152,7 +167,9 @@ func (s *xmlState) attribute(a xml.Attr) error {
 	if strings.HasPrefix(name, "on") {
 		return ErrUnsafe
 	}
-	if name == "targetmode" && a.Value != "Internal" {
+	// External targets are allowed only on relationships, where relationship()
+	// admits them for clickable hyperlinks and nothing else.
+	if name == "targetmode" && a.Value != "Internal" && (a.Value != "External" || !RelationshipPart(s.part)) {
 		return ErrUnsafe
 	}
 	if a.Name.Local == "base" && a.Name.Space == "http://www.w3.org/XML/1998/namespace" {
@@ -186,6 +203,12 @@ func (s *xmlState) relationship(e xml.StartElement) error {
 		return ErrUnsafe
 	}
 	if ActiveRelationship(Attribute(e, "Type")) {
+		return ErrUnsafe
+	}
+	if Attribute(e, "TargetMode") == "External" {
+		if ExternalHyperlink(Attribute(e, "Type"), Attribute(e, "Target")) {
+			return nil
+		}
 		return ErrUnsafe
 	}
 	source, err := relationshipSource(s.part)
@@ -270,4 +293,137 @@ func canonicalTypeURI(u *url.URL) bool {
 		return false
 	}
 	return u.Host != "" && u.User == nil && u.Opaque == "" && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && u.EscapedPath() == u.Path
+}
+
+// ExternalHyperlink reports whether an external relationship is a clickable web
+// or mail link. Viewers follow it only when the user clicks; nothing is fetched
+// when the document opens, unlike external images, templates or frames.
+func ExternalHyperlink(kind, target string) bool {
+	name, ok := relationshipTypeName(kind)
+	if !ok || name != "hyperlink" || strings.TrimSpace(target) != target || strings.IndexFunc(target, unicode.IsControl) >= 0 {
+		return false
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		return false
+	}
+	switch u.Scheme {
+	case "http", "https":
+		return u.Host != "" && u.User == nil
+	case "mailto":
+		return u.Opaque != ""
+	}
+	return false
+}
+
+// Word fields are ordinary in business documents (page numbers, tables of
+// contents, cross references). Only field types that fetch, link or run
+// something are refused. The type is the first word of the instruction, which
+// Word may split across runs, so instructions are collected per field.
+var activeFieldTypes = map[string]bool{"DDE": true, "DDEAUTO": true, "INCLUDETEXT": true, "INCLUDEPICTURE": true, "INCLUDE": true, "IMPORT": true, "LINK": true, "DATABASE": true, "MACROBUTTON": true}
+
+const maxFieldInstruction = 32 << 10
+
+type fieldInstruction struct {
+	text    strings.Builder
+	checked bool
+}
+
+func (f *fieldInstruction) check() error {
+	if f.checked {
+		return nil
+	}
+	f.checked = true
+	words := strings.Fields(f.text.String())
+	if len(words) > 0 && activeFieldTypes[strings.ToUpper(words[0])] {
+		return ErrUnsafe
+	}
+	return nil
+}
+
+func (s *xmlState) wordField(local string, e xml.StartElement) error {
+	switch local {
+	case "instrtext":
+		s.instrText = true
+	case "fldsimple":
+		// Word reads w:instr; every instr spelling is checked so a second,
+		// differently namespaced copy cannot hide the real one.
+		for _, instr := range localAttributes(e, "instr") {
+			f := fieldInstruction{}
+			f.text.WriteString(instr)
+			if err := f.check(); err != nil {
+				return err
+			}
+		}
+	case "fldchar":
+		kinds := localAttributes(e, "fldCharType")
+		if len(kinds) > 1 {
+			return ErrUnsafe
+		}
+		if len(kinds) == 1 {
+			return s.fieldChar(kinds[0])
+		}
+	}
+	return nil
+}
+
+// localAttributes returns the values of attributes with this local name in any
+// namespace: Word's own attributes are namespaced (w:instr, w:fldCharType).
+func localAttributes(e xml.StartElement, name string) []string {
+	var values []string
+	for _, a := range e.Attr {
+		if a.Name.Local == name {
+			values = append(values, a.Value)
+		}
+	}
+	return values
+}
+
+func (s *xmlState) fieldChar(kind string) error {
+	switch kind {
+	case "begin":
+		// A field whose instruction starts with another field could take its
+		// type from the inner result, which this lexical check cannot see.
+		if n := len(s.fields); n > 0 && !s.fields[n-1].checked && strings.TrimSpace(s.fields[n-1].text.String()) == "" {
+			return ErrUnsafe
+		}
+		s.fields = append(s.fields, &fieldInstruction{})
+	case "separate":
+		if n := len(s.fields); n > 0 {
+			return s.fields[n-1].check()
+		}
+	case "end":
+		if n := len(s.fields); n > 0 {
+			f := s.fields[n-1]
+			s.fields = s.fields[:n-1]
+			return f.check()
+		}
+	}
+	return nil
+}
+
+func (s *xmlState) fieldText(t xml.CharData) error {
+	f := &s.looseFields
+	if n := len(s.fields); n > 0 {
+		f = s.fields[n-1]
+	}
+	if f.checked {
+		// Text after the instruction was checked (a nested field's result
+		// region) still belongs to the outer instruction.
+		return nil
+	}
+	if f.text.Len()+len(t) > maxFieldInstruction {
+		return ErrUnsafe
+	}
+	f.text.Write(t)
+	return nil
+}
+
+func (s *xmlState) closeFields() error {
+	for _, f := range s.fields {
+		if err := f.check(); err != nil {
+			return err
+		}
+	}
+	return s.looseFields.check()
 }

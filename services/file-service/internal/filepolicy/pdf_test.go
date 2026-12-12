@@ -24,10 +24,14 @@ func TestPDFNamePolicy(t *testing.T) {
 		{"additional action", "/AA", Reject},
 		{"escaped additional action across a read", pad + "/A#41", Reject},
 		{"embedded file", "/EmbeddedFile", Reject},
-		{"password protected", "/Encrypt", Reject},
-		{"malformed escape on a restricted name", "/Encrypt#invalid", Reject},
-		{"truncated escape on a restricted name", "/Encrypt#0", Reject},
-		{"null escape on a restricted name", "/Encrypt#00", Reject},
+		{"permissions-only encryption", "/Encrypt", Allow},
+		{"initial view action", "/OpenAction", Allow},
+		{"javascript", "/JavaScript", Reject},
+		{"escaped javascript", "/Java#53cript", Reject},
+		{"launch action", "/Launch", Reject},
+		{"malformed escape on a restricted name", "/Launch#invalid", Reject},
+		{"truncated escape on a restricted name", "/Launch#0", Reject},
+		{"null escape on a restricted name", "/Launch#00", Reject},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
