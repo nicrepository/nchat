@@ -1619,6 +1619,33 @@ describe("fetchChannelMessages", () => {
     expect(url).toContain("?before=cursor%3D%3Dabc");
   });
 
+  // Issue #1057: a meeting card's anchor names its meeting by UUID. A valid id
+  // arrives lowercased; anything else is dropped, so the row renders as the
+  // generic event line rather than a card that requests an arbitrary path.
+  it.each([
+    [
+      "a canonical id",
+      "9A1B2C3D-4E5F-4A6B-8C7D-0E1F2A3B4C5D",
+      "9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d",
+    ],
+    ["a path", "../channels/geral", undefined],
+    ["a number", 42, undefined],
+    ["nothing", undefined, undefined],
+  ])("maps a meeting_scheduled anchor carrying %s", async (_case, raw, expected) => {
+    mockAuthFetch.mockResolvedValue(
+      msgListEnvelope([
+        msgRaw({
+          kind: "system",
+          event_type: "meeting_scheduled",
+          event_payload: raw === undefined ? {} : { meeting_id: raw },
+        }),
+      ]),
+    );
+    const page = await fetchChannelMessages("geral");
+    expect(page.messages[0].eventType).toBe("meeting_scheduled");
+    expect(page.messages[0].eventPayload?.meetingId).toBe(expected);
+  });
+
   // Issue #1099: the quote names its author from the server's projection,
   // parsed strictly. "" — blank included — is the server saying the author no
   // longer exists; a pre-#1099 payload without the field, or a malformed

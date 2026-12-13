@@ -31,12 +31,18 @@ const {
   mockFetchAttachmentPreview,
   mockFetchAttachmentContent,
   mockFetchDocumentPreviewPage,
+  mockUseMeeting,
 } = vi.hoisted(() => ({
   mockFetchChannelMessages: vi.fn<() => Promise<MessagePage>>(),
   mockFetchAttachmentPreview: vi.fn(),
   mockFetchAttachmentContent: vi.fn(),
   mockFetchDocumentPreviewPage: vi.fn(),
+  mockUseMeeting: vi.fn(),
 }));
+
+// The meeting card's authorized read (issue #1057): which meetings the mounted
+// rows ask for is what the virtualization test below is about.
+vi.mock("../meetings/useMeeting", () => ({ useMeeting: mockUseMeeting }));
 
 vi.mock("./chatApi", () => ({
   MessageEditError: class MessageEditError extends Error {},
@@ -278,6 +284,55 @@ describe("timeline size", () => {
     // event — both inside the first window, and neither is a MessageBubble.
     expect(canvas.querySelectorAll(".chat-msg-area__day-divider").length).toBeGreaterThan(0);
     expect(screen.getAllByTestId("chat-system-message").length).toBeGreaterThan(0);
+  });
+
+  // Issue #1057: a meeting card is a row like any other. One inside the window
+  // renders and reads its meeting; one far outside it is not mounted, so it
+  // reads nothing — a long history of meetings costs only the visible ones.
+  it("renders a meeting card inside the window and reads only the meetings it mounts", async () => {
+    const near = "9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c59";
+    const far = "9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4400";
+    const anchor = (index: number, meetingId: string): Message =>
+      ({
+        ...message(index),
+        kind: "system",
+        senderDisplayName: "Ana",
+        eventType: "meeting_scheduled",
+        eventPayload: { meetingId },
+      }) as Message;
+    const history = largeHistory().map((entry, index) => {
+      if (index === 9) return anchor(9, near);
+      return index === 400 ? anchor(400, far) : entry;
+    });
+    mockUseMeeting.mockImplementation((meetingId: string) => ({
+      state: "ready",
+      meeting: {
+        id: meetingId,
+        workspace_id: "w",
+        organizer_user_id: "user-abc",
+        conversation: { kind: "channel", id: "geral" },
+        title: `Reunião ${meetingId.slice(-3)}`,
+        description: "",
+        starts_at: "2026-07-20T13:00:00Z",
+        ends_at: "2026-07-20T14:00:00Z",
+        timezone: "America/Sao_Paulo",
+        join_policy: "invited_only",
+        status: "scheduled",
+        version: 1,
+        created_at: "2026-07-10T12:00:00Z",
+        updated_at: "2026-07-10T12:00:00Z",
+      },
+    }));
+    mockFetchChannelMessages.mockResolvedValue({ messages: history, nextCursor: "" });
+
+    renderChannel();
+    await screen.findByTestId("chat-virtual-canvas");
+
+    const card = await screen.findByRole("article", { name: "Reunião c59" });
+    expect(card).toHaveAttribute("data-message-id", "m-9");
+    expect(screen.getAllByTestId("meeting-card")).toHaveLength(1);
+    const asked = new Set(mockUseMeeting.mock.calls.map(([meetingId]) => meetingId));
+    expect(asked).toEqual(new Set([near]));
   });
 
   it("gives the list somewhere to put focus when a focused row is unmounted", async () => {
