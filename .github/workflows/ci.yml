@@ -608,6 +608,10 @@ jobs:
         run: bash scripts/deploy/nchat-dev/install-kustomize.sh
       - name: Check Kubernetes manifests
         run: pnpm k8s:ci
+      # The dev deploy runs this before publishing; running it here keeps an overlay
+      # change from reaching develop and failing only in CD / Develop.
+      - name: Check nchat-dev deployment helpers
+        run: scripts/ci/nchat-dev-deployment-check.sh
       - name: Check Sealed Secrets policy
         run: pnpm sealed-secrets:policy-check
 
