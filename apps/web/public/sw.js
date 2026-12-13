@@ -188,6 +188,9 @@ function readPushPayload(event) {
   return isValidPushPayload(parsed) ? parsed : null;
 }
 
+/** "channel:<uuid>" or "dm:<uuid>", as notification-service writes it. */
+const CONVERSATION_REF = /^(channel|dm):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 function notificationOptionsFor(payload, v2Title) {
   const options = {
     // The notification id, so an at-least-once redelivery of the same
@@ -200,6 +203,12 @@ function notificationOptionsFor(payload, v2Title) {
     // version that created it, so the click handler never trusts this.
     data: { url: APP_PATH },
   };
+  // The conversation the server named, kept on the notification so a read on
+  // any device can withdraw it (conversation.read). Only the exact shape the
+  // server produces is kept; anything else leaves the key absent.
+  if (typeof payload.conversation === "string" && CONVERSATION_REF.test(payload.conversation)) {
+    options.data.conversation = payload.conversation;
+  }
   // When the event happened, not when the push arrived — the one thing
   // occurred_at is for, and a retried notification can be hours older.
   const occurredAt = Date.parse(payload.occurred_at);

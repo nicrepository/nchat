@@ -107,6 +107,11 @@ type pushPayload struct {
 	// authorized message with no text — but never a body and no title.
 	Title       string `json:"title,omitempty"`
 	BodyPreview string `json:"body_preview,omitempty"`
+	// Conversation is "channel:<id>" or "dm:<id>", optional in both versions.
+	// The browser tags the notification with it so a read on any device can
+	// withdraw it (conversation.read). A worker that predates the field ignores
+	// it: only the required fields are validated.
+	Conversation string `json:"conversation,omitempty"`
 }
 
 // buildPushPayload encodes one notification into the bytes a push carries.
@@ -123,12 +128,13 @@ type pushPayload struct {
 // it would burn the event's attempts against a bug.
 func buildPushPayload(notification Notification, withPreview bool) ([]byte, error) {
 	payload := pushPayload{
-		Version:    PushPayloadVersionLegacy,
-		ID:         notification.ID,
-		Type:       notification.EventType,
-		SourceType: notification.SourceType,
-		SourceID:   notification.SourceID,
-		OccurredAt: notification.OccurredAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
+		Version:      PushPayloadVersionLegacy,
+		ID:           notification.ID,
+		Type:         notification.EventType,
+		SourceType:   notification.SourceType,
+		SourceID:     notification.SourceID,
+		OccurredAt:   notification.OccurredAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
+		Conversation: notification.Conversation,
 	}
 	if withPreview {
 		presentation := presentationFor(notification)

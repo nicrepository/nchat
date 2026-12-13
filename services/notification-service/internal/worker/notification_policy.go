@@ -94,6 +94,9 @@ func policyContext(notification Notification) notificationpolicy.Context {
 			ConversationLevel: notificationpolicy.ConversationLevel(notification.NotificationLevel),
 			DoNotDisturb:      notification.DoNotDisturb,
 		},
+		// Resolved from chat.conversation_read_state by the outbox projection:
+		// read on another device before this push was evaluated.
+		AlreadyRead:      notification.AlreadyRead,
 		WebPushAvailable: true,
 	}
 }
