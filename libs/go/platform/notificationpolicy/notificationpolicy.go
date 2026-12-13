@@ -79,7 +79,10 @@ import (
 //	3  issue #798: denyDoNotDisturb joined the rules. A recipient in Do Not
 //	   Disturb is now suppressed on every alert channel where version 2
 //	   delivered.
-const Version = 3
+//	4  denyAlreadyRead joined the rules. An event whose message the recipient
+//	   has already read — on another device, before the push was evaluated —
+//	   is now suppressed on every channel where version 3 delivered.
+const Version = 4
 
 // ConversationKind is the kind of conversation the event happened in.
 //
@@ -410,6 +413,14 @@ type Context struct {
 	// A claim about what somebody is looking at is meaningless — and, once
 	// stale, harmful — for a recipient who is not in front of a client at all.
 	ConversationOpen bool
+	// AlreadyRead is the server's read state saying the recipient has already
+	// read this event's message, wherever they read it. A message that was read
+	// must not call for attention anywhere: it is the fact that keeps a phone
+	// from ringing for something the reader just saw on their desktop.
+	//
+	// Only a consumer that resolved it from the read state may set it; the
+	// realtime path never does, because it evaluates as the message is created.
+	AlreadyRead bool
 
 	// Preferences is what the recipient asked for.
 	Preferences Preferences
@@ -447,6 +458,8 @@ const (
 	ReasonHistoricalOrImported Reason = "historical_or_imported"
 	// ReasonSilentEventType is an event kind that never alerts — a reaction.
 	ReasonSilentEventType Reason = "silent_event_type"
+	// ReasonAlreadyRead is a message the recipient has already read.
+	ReasonAlreadyRead Reason = "already_read"
 	// ReasonConversationOpen is the recipient already looking at it.
 	ReasonConversationOpen Reason = "conversation_open"
 	// ReasonPreferencesUnavailable is the recipient's own preferences failing to

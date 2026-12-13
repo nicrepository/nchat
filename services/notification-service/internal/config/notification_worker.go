@@ -51,6 +51,11 @@ type NotificationWorkerConfig struct {
 	// second: the whole point of a poll interval is that an empty queue costs one
 	// query per tick rather than a spinning loop.
 	PollSeconds int
+	// SettleMillis holds a pending event back from evaluation until it is this
+	// old, so a read on another device has time to commit and suppress the
+	// push (policy rule denyAlreadyRead). Zero evaluates at once. Bounded to
+	// ten seconds: it delays every push by up to this much.
+	SettleMillis int
 
 	// BatchSize bounds one claim, which bounds how much work a single worker can
 	// hold at once and therefore how much a crash leaves to lease expiry.
@@ -83,6 +88,7 @@ func loadNotificationWorker() NotificationWorkerConfig {
 	return NotificationWorkerConfig{
 		Enabled:                platformconfig.GetBool("NOTIFICATION_WORKER_ENABLED", false),
 		PollSeconds:            platformconfig.GetInt("NOTIFICATION_WORKER_POLL_SECONDS", notificationDefaultPollSeconds),
+		SettleMillis:           platformconfig.GetInt("NOTIFICATION_WORKER_SETTLE_MILLIS", 0),
 		BatchSize:              platformconfig.GetInt("NOTIFICATION_WORKER_BATCH_SIZE", notificationDefaultBatchSize),
 		MaxConcurrency:         platformconfig.GetInt("NOTIFICATION_WORKER_MAX_CONCURRENCY", notificationDefaultMaxConcurrency),
 		LeaseSeconds:           platformconfig.GetInt("NOTIFICATION_WORKER_LEASE_SECONDS", notificationDefaultLeaseSeconds),
@@ -100,6 +106,7 @@ func loadNotificationWorker() NotificationWorkerConfig {
 // or produce a negative interval.
 func (c NotificationWorkerConfig) Normalized() NotificationWorkerConfig {
 	c.PollSeconds = clampSeconds(c.PollSeconds, 1, 300, notificationDefaultPollSeconds)
+	c.SettleMillis = max(0, min(c.SettleMillis, 10_000))
 	c.BatchSize = clampSeconds(c.BatchSize, 1, 200, notificationDefaultBatchSize)
 	c.MaxConcurrency = clampSeconds(c.MaxConcurrency, 1, 64, notificationDefaultMaxConcurrency)
 	c.LeaseSeconds = clampSeconds(c.LeaseSeconds, 5, 3600, notificationDefaultLeaseSeconds)

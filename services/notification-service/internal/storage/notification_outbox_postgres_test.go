@@ -1788,3 +1788,63 @@ func (f *outboxFixture) doNotDisturbByRecipient(t *testing.T) map[string]bool {
 	}
 	return byRecipient
 }
+
+// The read state the policy's denyAlreadyRead reads, and the conversation the
+// push carries, resolved by the same statement with chat-service's rule: read
+// when the legacy boundary or the message cursor covers the message.
+func TestAlreadyReadAndConversationProjectionPostgreSQL(t *testing.T) {
+	fixture := seedOutbox(t, notificationevent.StatePending, 2)
+	reader, other := fixture.users[1], fixture.users[2]
+	read := func() map[string]storage.NotificationEvent {
+		t.Helper()
+		events, err := fixture.store().ListPending(context.Background(), 50)
+		if err != nil {
+			t.Fatalf("ListPending: %v", err)
+		}
+		byRecipient := make(map[string]storage.NotificationEvent, len(events))
+		for _, event := range events {
+			byRecipient[event.RecipientID] = event
+		}
+		return byRecipient
+	}
+
+	events := read()
+	for _, user := range []string{reader, other} {
+		if events[user].AlreadyRead {
+			t.Fatalf("%s reads as having read a message with no read state", user)
+		}
+		if want := "channel:" + notifyWorkerChannel; events[user].Conversation != want {
+			t.Fatalf("conversation = %q, want %q", events[user].Conversation, want)
+		}
+	}
+
+	// A boundary before the message reads nothing.
+	execFixture(t, fixture.pool, `
+		INSERT INTO chat.conversation_read_state (user_id, workspace_id, channel_id, last_read_at)
+		SELECT $1::uuid, m.workspace_id, m.channel_id, m.created_at - interval '1 hour'
+		FROM chat.messages m WHERE m.id = $2::uuid`, reader, fixture.messageID)
+	if read()[reader].AlreadyRead {
+		t.Fatal("a read boundary before the message counted as reading it")
+	}
+
+	// The cursor reaching the message reads it, for that recipient only.
+	execFixture(t, fixture.pool, `
+		UPDATE chat.conversation_read_state rs
+		SET cursor_created_at = m.created_at, cursor_message_id = m.id
+		FROM chat.messages m
+		WHERE m.id = $2::uuid AND rs.user_id = $1::uuid AND rs.channel_id = m.channel_id`, reader, fixture.messageID)
+	events = read()
+	if !events[reader].AlreadyRead || events[other].AlreadyRead {
+		t.Fatalf("after the reader's cursor: reader=%v other=%v, want true/false",
+			events[reader].AlreadyRead, events[other].AlreadyRead)
+	}
+
+	// The legacy boundary at the message reads it too.
+	execFixture(t, fixture.pool, `
+		INSERT INTO chat.conversation_read_state (user_id, workspace_id, channel_id, last_read_at)
+		SELECT $1::uuid, m.workspace_id, m.channel_id, m.created_at
+		FROM chat.messages m WHERE m.id = $2::uuid`, other, fixture.messageID)
+	if !read()[other].AlreadyRead {
+		t.Fatal("a boundary at the message's own instant did not count as reading it")
+	}
+}
