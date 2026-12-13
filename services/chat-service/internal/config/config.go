@@ -221,10 +221,21 @@ type Config struct {
 	// expiry, at most 31 days later.
 	ManualPresenceEnabled bool
 
+	// MeetingRealtimeEnabled gates the meeting.updated writer of issue #1056.
+	//
+	// Off by default for the reason #948 states: a slot from before #1056 sees
+	// an unknown event type on the shared Valkey channel and drops it as
+	// invalid. The reader half — accepting and fanning the event out — ships in
+	// every build with the gate in either position; the writer opens once the
+	// previous slot has no pods left. Closing it again stops new hints only:
+	// clients still converge by refetching on reconnect and visibility.
+	MeetingRealtimeEnabled bool
+
 	linkSafetyEnabledInvalid                     bool
 	linkPreviewEnabledInvalid                    bool
 	conversationNotificationLevelsEnabledInvalid bool
 	manualPresenceEnabledInvalid                 bool
+	meetingRealtimeEnabledInvalid                bool
 }
 
 func Load() Config {
@@ -234,6 +245,7 @@ func Load() Config {
 	notificationLevelsEnabled, notificationLevelsInvalid := configuredBool(
 		"CHAT_CONVERSATION_NOTIFICATION_LEVELS_ENABLED", false)
 	manualPresenceEnabled, manualPresenceInvalid := configuredBool("CHAT_MANUAL_PRESENCE_ENABLED", false)
+	meetingRealtimeEnabled, meetingRealtimeInvalid := configuredBool("CHAT_MEETING_REALTIME_ENABLED", false)
 	return Config{
 		ServiceName:                 serviceName,
 		Env:                         platformconfig.GetString("APP_ENV", "development"),
@@ -288,11 +300,13 @@ func Load() Config {
 			"CHAT_LINK_SAFETY_SUBMIT_UNCERTAIN_TIMEOUT_SECONDS", 900),
 		ConversationNotificationLevelsEnabled: notificationLevelsEnabled,
 		ManualPresenceEnabled:                 manualPresenceEnabled,
+		MeetingRealtimeEnabled:                meetingRealtimeEnabled,
 
 		linkSafetyEnabledInvalid:                     linkSafetyEnabledInvalid,
 		linkPreviewEnabledInvalid:                    linkPreviewEnabledInvalid,
 		conversationNotificationLevelsEnabledInvalid: notificationLevelsInvalid,
 		manualPresenceEnabledInvalid:                 manualPresenceInvalid,
+		meetingRealtimeEnabledInvalid:                meetingRealtimeInvalid,
 	}
 }
 
@@ -324,6 +338,11 @@ func (c Config) Validate() error {
 		if c.MaxMessageAttachmentBytes < 1 || c.MaxMessageAttachmentBytes > maxMessageAttachmentBytesCeiling {
 			return fmt.Errorf("CHAT_MAX_MESSAGE_ATTACHMENT_BYTES must be between 1 and %d", maxMessageAttachmentBytesCeiling)
 		}
+	}
+	// Like the other rollout gates, a typo must neither hide nor invent an
+	// enablement.
+	if c.meetingRealtimeEnabledInvalid {
+		return errors.New("CHAT_MEETING_REALTIME_ENABLED must be a valid boolean")
 	}
 	return c.validateLinkSafety()
 }

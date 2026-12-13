@@ -23,7 +23,13 @@ type meetingProvider interface {
 	CreateMeeting(context.Context, service.CreateMeetingInput) (service.CreateMeetingResult, error)
 	UpdateMeeting(context.Context, service.UpdateMeetingInput) (domain.Meeting, error)
 	CancelMeeting(context.Context, storage.MeetingScope, int64) (domain.Meeting, error)
+	GetMeeting(context.Context, storage.MeetingScope) (domain.Meeting, error)
 }
+
+// meetingReadRateLimit bounds the authorized refetch of issue #1056. Readers
+// refetch on every meeting.updated and on reconnect, so it sits with single
+// message reads rather than with writes.
+const meetingReadRateLimit = 120
 
 type MeetingHandler struct {
 	workspaces workspaceResolver
@@ -64,6 +70,26 @@ func (h *MeetingHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Location", "/api/chat/meetings/"+result.Meeting.ID)
 	writeMeeting(w, status, result.Meeting)
+}
+
+// Get returns the meeting as the actor may see it now (issue #1056): the read a
+// client converges through after a meeting.updated hint or a reconnect.
+// Invisible, foreign and missing meetings are the same 404.
+func (h *MeetingHandler) Get(w http.ResponseWriter, r *http.Request) {
+	scope, ok := h.admit(w, r, "meeting_read", meetingReadRateLimit)
+	if !ok {
+		return
+	}
+	if !validateTargetID(w, r.PathValue("meetingID"), "meeting_id") {
+		return
+	}
+	scope.MeetingID = r.PathValue("meetingID")
+	m, err := h.meetings.GetMeeting(r.Context(), scope)
+	if err != nil {
+		writeMeetingError(w, err)
+		return
+	}
+	writeMeeting(w, http.StatusOK, m)
 }
 
 func (h *MeetingHandler) Update(w http.ResponseWriter, r *http.Request) {

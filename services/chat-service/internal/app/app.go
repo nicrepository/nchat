@@ -210,6 +210,7 @@ func New(cfg config.Config) (*App, error) {
 	b.startLinkWorkers()
 	b.attachMessageBroadcasters()
 	b.attachConversationBroadcasters()
+	b.attachMeetingBroadcaster()
 	return b.app(), nil
 }
 

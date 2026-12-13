@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -23,9 +24,15 @@ type meetingStore interface {
 	CreateMeetingWithParticipants(context.Context, storage.MeetingCreation) (storage.MeetingCreationResult, error)
 	PatchMeeting(context.Context, storage.MeetingScope, int64, storage.MeetingPatch) (domain.Meeting, error)
 	TransitionMeeting(context.Context, storage.MeetingScope, int64, domain.MeetingStatus) (domain.Meeting, error)
+	ViewMeeting(context.Context, storage.MeetingScope) (domain.Meeting, error)
+	MeetingConversation(ctx context.Context, workspaceID, meetingID string) (*domain.MeetingConversation, error)
 }
 
-type MeetingService struct{ store meetingStore }
+type MeetingService struct {
+	store     meetingStore
+	publisher MeetingChangePublisher
+	logger    *slog.Logger
+}
 
 func NewMeetingService(store meetingStore) *MeetingService { return &MeetingService{store: store} }
 
@@ -53,6 +60,11 @@ func (s *MeetingService) CreateMeeting(ctx context.Context, input CreateMeetingI
 	result, err := s.store.CreateMeetingWithParticipants(ctx, creation)
 	if err != nil {
 		return CreateMeetingResult{}, err
+	}
+	// A replay committed nothing new; announcing it again would only cost
+	// every reader a refetch.
+	if !result.Replayed {
+		s.announceMeeting(ctx, result.Meeting)
 	}
 	return CreateMeetingResult{Meeting: result.Meeting, Replayed: result.Replayed}, nil
 }
@@ -129,12 +141,30 @@ func (s *MeetingService) UpdateMeeting(ctx context.Context, input UpdateMeetingI
 	if input.ExpectedVersion < 1 || input.Patch == (MeetingPatch{}) {
 		return domain.Meeting{}, domain.ErrInvalidInput
 	}
-	return s.store.PatchMeeting(ctx, input.Scope, input.ExpectedVersion, input.Patch)
+	m, err := s.store.PatchMeeting(ctx, input.Scope, input.ExpectedVersion, input.Patch)
+	if err != nil {
+		return domain.Meeting{}, err
+	}
+	s.announceMeeting(ctx, m)
+	return m, nil
 }
 
 func (s *MeetingService) CancelMeeting(ctx context.Context, scope storage.MeetingScope, expectedVersion int64) (domain.Meeting, error) {
 	if expectedVersion < 1 {
 		return domain.Meeting{}, domain.ErrInvalidInput
 	}
-	return s.store.TransitionMeeting(ctx, scope, expectedVersion, domain.MeetingStatusCancelled)
+	m, err := s.store.TransitionMeeting(ctx, scope, expectedVersion, domain.MeetingStatusCancelled)
+	if err != nil {
+		return domain.Meeting{}, err
+	}
+	// A repeated cancel is a no-op that still announces: an extra refetch is
+	// harmless, and it lets a reader that missed the first hint converge.
+	s.announceMeeting(ctx, m)
+	return m, nil
+}
+
+// GetMeeting returns the meeting as the actor may see it now (issue #1056).
+// It is the authorized read a client refetches after an invalidation.
+func (s *MeetingService) GetMeeting(ctx context.Context, scope storage.MeetingScope) (domain.Meeting, error) {
+	return s.store.ViewMeeting(ctx, scope)
 }

@@ -563,12 +563,7 @@ func scanMeeting(row pgx.Row) (domain.Meeting, error) {
 	if err != nil {
 		return domain.Meeting{}, err
 	}
-	switch {
-	case channelID != nil:
-		m.Conversation = &domain.MeetingConversation{Kind: domain.MeetingConversationChannel, ID: *channelID}
-	case dmID != nil:
-		m.Conversation = &domain.MeetingConversation{Kind: domain.MeetingConversationDM, ID: *dmID}
-	}
+	m.Conversation = meetingConversationFromColumns(channelID, dmID)
 	m.StartsAt, m.EndsAt = m.StartsAt.UTC(), m.EndsAt.UTC()
 	m.CreatedAt, m.UpdatedAt = m.CreatedAt.UTC(), m.UpdatedAt.UTC()
 	return m, nil

@@ -52,6 +52,22 @@ validate_digest_artifacts "$ARTIFACTS_DIR" || fail "the digest artifacts in $ART
 [[ "$(kustomize version)" == "$KUSTOMIZE_VERSION" ]] || fail "kustomize is not $KUSTOMIZE_VERSION"
 python3 -c 'import yaml' 2>/dev/null || fail "python3 with PyYAML is required to pin the File API image"
 
+# Names a release outside develop keeps pinned in nchat-dev (release-pinned.txt).
+PINNED_FILE="${NCHAT_DEV_RELEASE_PINNED_FILE:-$SCRIPT_DIR/release-pinned.txt}"
+PINNED=()
+if [[ -f "$PINNED_FILE" ]]; then
+  mapfile -t PINNED < <(sed -e 's/#.*//' -e 's/[[:space:]]//g' "$PINNED_FILE" | grep -v '^$' || true)
+fi
+is_pinned() {
+  local name
+  for name in "${PINNED[@]}"; do [[ "$name" == "$1" ]] && return 0; done
+  return 1
+}
+for name in "${PINNED[@]}"; do
+  [[ " ${NCHAT_DEV_RUNTIME_IMAGES[*]} migrations " == *" $name "* ]] ||
+    fail "release-pinned.txt names $name, which is not an image this release publishes"
+done
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -92,6 +108,10 @@ ASKPASS
 pin_runtime_images() {
   local image digest files
   for image in "${NCHAT_DEV_RUNTIME_IMAGES[@]}"; do
+    if is_pinned "$image"; then
+      echo "$image stays as the infrastructure pinned it (release-pinned.txt)" >&2
+      continue
+    fi
     digest="$(<"$ARTIFACTS_DIR/digest-$image.txt")"
     if [[ "$image" == file-service ]]; then
       python3 "$SCRIPT_DIR/pin-file-api.py" "$WORK/k3s-dev/nchat-dev" "$digest"
@@ -142,8 +162,14 @@ publish() {
   fail "the infrastructure repository kept rejecting the push"
 }
 
-render_migrations
+# A pinned migrations release keeps the Job the infrastructure has: develop's
+# migrations would not know the schema version the pinned release migrated to.
+is_pinned migrations || render_migrations
 clone_repository
 pin_runtime_images
-write_migrations
+if is_pinned migrations; then
+  echo "the migrations Job stays as the infrastructure pinned it (release-pinned.txt)" >&2
+else
+  write_migrations
+fi
 publish

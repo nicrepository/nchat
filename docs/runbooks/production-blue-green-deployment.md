@@ -2708,6 +2708,34 @@ nchat.io/manual-presence-activated-`) and record why in the release log.
 
 ---
 
+## 16d. Meeting realtime hints (issue #1056)
+
+`meeting.updated` tells the subscribers of a meeting's conversation to re-read
+it. Every chat-service from #1056 on accepts and fans the event out; the
+**writer** is a runtime capability that is off in production:
+
+```text
+CHAT_MEETING_REALTIME_ENABLED=false   # committed default
+```
+
+A chat-service from before #1056 receives the event on the shared Valkey
+channel, does not know its type and drops it as invalid (issue #948), logging
+`ws: dropped invalid remote bus event`. Nothing breaks — clients of that slot
+re-read meetings on reconnect and when the page becomes visible — but the
+writer stays closed until no such slot is left:
+
+```bash
+make prod-blue-green-drain-old              # precondition: the old slot has no pods
+make prod-meeting-realtime ARGS="--status"
+make prod-meeting-realtime ARGS="--set true"
+make prod-meeting-realtime ARGS="--set false"
+```
+
+The operation is the same as in section 16b — patch, restart `chat-service` in
+both slots, wait, prove what each slot loaded — on its own key. Closing it again
+stops new hints only; the convergence through reconnect, visibility and the
+five-minute pass of the web client does not depend on it.
+
 ## 17. Troubleshooting
 
 | Symptom                                | What it means                                                              | Action                                                                                                                        |

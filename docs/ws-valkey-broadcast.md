@@ -104,6 +104,13 @@ rebased on top of it, because reactions carry no version a timestamp could
 order. See `apps/web/src/chat/messages/useTimelineCatchUp.ts` and
 `catchUpReducer.ts`.
 
+Meetings (issue #1056) follow the same rule without a timeline: the client
+re-reads each meeting it shows through `GET /api/chat/meetings/{id}` on every
+`meeting.updated`, on (re)subscription, on `conversation.sync_required`, on
+reconnect, when the page becomes visible and on a five-minute pass while it is.
+That last pair bounds how long a hint lost on this best-effort bus can leave a
+reader stale. See `apps/web/src/meetings/meetingRealtime.ts`.
+
 Durable notification delivery is a separate future concern:
 
 - PostgreSQL `notification_outbox` pattern: not in this PR.

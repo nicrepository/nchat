@@ -248,6 +248,9 @@ case "$MODULE" in
       TestMeetingAPIReplayReauthorizesPostgreSQL
       TestMeetingAPIClaimSchemaPostgreSQL
       TestMeetingAPIClaimMigrationRoundTripPostgreSQL
+      # Issue #1056: the authorized refetch and the post-commit realtime route.
+      TestMeetingViewConvergesToTheCommittedStatePostgreSQL
+      TestMeetingRealtimeRoutePostgreSQL
       TestMeetingAPISimultaneousClaimsPostgreSQL
       TestMeetingAPIClaimWaitsForRollbackPostgreSQL
       TestMeetingAPIMutationsSerializePostgreSQL
