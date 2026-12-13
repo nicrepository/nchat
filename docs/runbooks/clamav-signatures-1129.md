@@ -60,8 +60,8 @@ que os runtimes montam read-only. CI de imagem/SBOM e digest de registry ainda
 precisam de revisão e promoção autorizada.
 
 Renderer de candidato exige valores explícitos. A referência de aprovação deve
-cobrir **idade e sintéticos em ambiente isolado**. Não preencher com valores
-fictícios para implantação. Ele imprime manifests, não aplica e não muda Git:
+cobrir a política de idade. Informe também a identidade do consumidor e o
+identificador da chave pública e epoch provisionados. O comando imprime manifests:
 
 ```text
 python3 scripts/testing/render-clamav-signatures.py
@@ -71,13 +71,15 @@ python3 scripts/testing/render-clamav-signatures.py
   --mirror <https://mirror-privado-aprovado>
   --mirror-cidr <IP-aprovado/32-ou-/128>
   --max-age <segundos-aprovados>
+  --scanner-guardian-san scan-guardian.nchat-dev.svc
+  --receipt-kid <kid-aprovado>
+  --receipt-epoch <epoch-aprovada>
 ```
 
 O resultado conserva `suspend: true` e `replicas: 0`. É apenas a unidade do
 scanner, sem namespace/DB/file-service completos; integração no overlay deve
-substituir a referência legada e os checks oficiais devem ganhar asserções do
-protocolo novo antes da promoção. Não desabilitar/remover o gate atual de probes
-legadas para fazer esse candidato passar.
+seguir o inventário de instalação e os contratos de prontidão da
+[#1244](clamav-guardian-rollout-1244.md).
 
 ## Sequência de rollout — depende de autorização futura
 

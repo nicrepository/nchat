@@ -13,6 +13,7 @@ spec:
   template:
     spec:
       serviceAccountName: clamav-consumer
+      imagePullSecrets: [{ name: ghcr-pull }]
       terminationGracePeriodSeconds: 325
       initContainers:
         - $patch: replace
@@ -32,33 +33,43 @@ spec:
       containers:
         - $patch: replace
         - name: clamav
-          image: clamav/clamav:1.4@sha256:d97f5ef70fbe9f1f8e5490278082067f16f5824eca2eb4176f4df3748a45a4c2
+          image: clamav/clamav:1.4.7@sha256:ac15046e610610347c459afabea6683a52cd041c7a10adf5f050ebb05525d62d
           command: ["/init-unprivileged"]
           args:
             - /tools/clamav-signatures
             - --mode=serve
-            - --max-age=__MAX_AGE__s
-            - --isolated-synthetic-approved
+            - --max-age=$(FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS)s
+            - --probe-port=3311
+          env:
+            - name: FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS
+              valueFrom:
+                configMapKeyRef: { name: nchat-config, key: FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS }
+            - { name: CLAMAV_GUARDIAN_TLS_DIR, value: /identity }
+            - { name: CLAMAV_GUARDIAN_TLS_PEER_DNS, value: __SCANNER_GUARDIAN_SAN__ }
+            - { name: CLAMAV_RECEIPT_KEY_DIR, value: /signer }
+            - { name: CLAMAV_RECEIPT_KID, value: "__RECEIPT_KID__" }
+            - { name: CLAMAV_RECEIPT_EPOCH, value: "__RECEIPT_EPOCH__" }
           ports:
             - { name: clamd, containerPort: 3310 }
           startupProbe:
-            httpGet: { path: /readyz, port: clamd }
+            exec: { command: ["/tools/clamav-signatures", "--mode=probe", "--probe-path=/readyz"] }
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 60
           readinessProbe:
-            httpGet: { path: /readyz, port: clamd }
+            exec: { command: ["/tools/clamav-signatures", "--mode=probe", "--probe-path=/readyz"] }
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 1
           livenessProbe:
-            httpGet: { path: /healthz, port: clamd }
+            exec: { command: ["/tools/clamav-signatures", "--mode=probe", "--probe-path=/healthz"] }
             periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 5
           resources:
             requests: { cpu: 500m, memory: 1536Mi, ephemeral-storage: 512Mi }
-            limits: { cpu: 1250m, memory: 3Gi, ephemeral-storage: 4Gi }
+            # Ephemeral limit = tmp 2Gi + tools 32Mi + logs/margin 64Mi: nothing else is writable (read-only rootfs).
+            limits: { cpu: 1250m, memory: 3Gi, ephemeral-storage: 2144Mi }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -72,6 +83,8 @@ spec:
                 readOnly: true,
               }
             - { name: tools, mountPath: /tools, readOnly: true }
+            - { name: guardian-tls, mountPath: /identity, readOnly: true }
+            - { name: guardian-signer, mountPath: /signer, readOnly: true }
             - { name: signatures, mountPath: /signatures, readOnly: true }
             - { name: acknowledgement, mountPath: /ack, subPath: ack }
             - { name: tmp, mountPath: /tmp }
@@ -79,6 +92,20 @@ spec:
         - $patch: replace
         - name: config
           configMap: { name: clamav-config }
+        - name: guardian-tls
+          secret:
+            secretName: nchat-guardian-server-tls
+            defaultMode: 288
+            items:
+              - { key: ca.crt, path: ca.crt }
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+        - name: guardian-signer
+          secret:
+            secretName: nchat-guardian-receipt-signer
+            defaultMode: 288
+            items:
+              - { key: key, path: key }
         - name: tools
           emptyDir: { sizeLimit: 32Mi }
         - name: tmp

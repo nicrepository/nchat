@@ -182,6 +182,7 @@ func (s *gateStore) attachmentID() string {
 // makes "zero bytes delivered" checkable at its source: a refused request must
 // not merely omit the body, it must never have opened the object.
 type gateObjects struct {
+	backend service.ObjectStore
 	mu      sync.Mutex
 	objects map[string][]byte
 	opens   int
@@ -191,7 +192,10 @@ func newGateObjects() *gateObjects {
 	return &gateObjects{objects: map[string][]byte{}}
 }
 
-func (o *gateObjects) Put(_ context.Context, key string, body io.Reader) (int64, error) {
+func (o *gateObjects) Put(ctx context.Context, key string, body io.Reader) (int64, error) {
+	if o.backend != nil {
+		return o.backend.Put(ctx, key, body)
+	}
 	content, err := io.ReadAll(body)
 	if err != nil {
 		return 0, err
@@ -202,11 +206,19 @@ func (o *gateObjects) Put(_ context.Context, key string, body io.Reader) (int64,
 	return int64(len(content)), nil
 }
 
-func (o *gateObjects) Open(_ context.Context, key string) (io.ReadCloser, error) {
+func (o *gateObjects) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	if o.backend != nil {
+		o.countOpen()
+		return o.backend.Open(ctx, key)
+	}
 	return o.openAt(key, 0)
 }
 
-func (o *gateObjects) OpenRange(_ context.Context, key string, offset int64) (io.ReadCloser, error) {
+func (o *gateObjects) OpenRange(ctx context.Context, key string, offset int64) (io.ReadCloser, error) {
+	if o.backend != nil {
+		o.countOpen()
+		return o.backend.OpenRange(ctx, key, offset)
+	}
 	return o.openAt(key, offset)
 }
 
@@ -224,7 +236,10 @@ func (o *gateObjects) openAt(key string, offset int64) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(content[offset:])), nil
 }
 
-func (o *gateObjects) Delete(_ context.Context, key string) error {
+func (o *gateObjects) Delete(ctx context.Context, key string) error {
+	if o.backend != nil {
+		return o.backend.Delete(ctx, key)
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	delete(o.objects, key)
@@ -235,6 +250,12 @@ func (o *gateObjects) put(key string, content []byte) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.objects[key] = content
+}
+
+func (o *gateObjects) countOpen() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.opens++
 }
 
 func (o *gateObjects) openCount() int {

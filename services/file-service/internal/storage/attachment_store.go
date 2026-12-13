@@ -16,7 +16,8 @@ import (
 
 // PGXAttachmentStore persists attachment metadata in files.attachments.
 type PGXAttachmentStore struct {
-	pool Pool
+	pool         Pool
+	scanReceipts bool
 	// fence serialises the two invalidations against a render in progress. It
 	// is the transaction half of the same lock the preview worker holds.
 	// Nil is only ever the case for the read and upload paths, which never
@@ -47,6 +48,11 @@ var (
 
 func NewPGXAttachmentStore(pool Pool) *PGXAttachmentStore {
 	return &PGXAttachmentStore{pool: pool}
+}
+
+// SetScanReceiptsRequired selects the isolated ingest or scan-worker contract.
+func (s *PGXAttachmentStore) SetScanReceiptsRequired(required bool) {
+	s.scanReceipts = required
 }
 
 // CreatePending writes the row an upload starts from. The status is fixed here
@@ -112,19 +118,7 @@ func (s *PGXAttachmentStore) CreatePending(ctx context.Context, attachment servi
 	return nil
 }
 
-// MarkUploaded moves a row out of pending_upload once the object is durable.
-// The WHERE clause pins the previous state, so a concurrent failure path that
-// already finalised or failed the row cannot be overwritten.
-//
-// The size and the key material are written by the same statement on purpose.
-// The wrapped key authenticates size_bytes, so the two are one fact: splitting
-// them across statements would leave a window where a row is downloadable with a
-// length its sealed key does not cover, which is precisely the state the binding
-// exists to make unrepresentable.
-func (s *PGXAttachmentStore) MarkUploaded(ctx context.Context, update service.UploadedAttachment) error {
-	if s == nil || s.pool == nil {
-		return domain.ErrDependenciesUnavailable
-	}
+func validateUploadFinalization(update service.UploadedAttachment) error {
 	if !update.Status.Valid() {
 		return fmt.Errorf("%w: invalid attachment status", domain.ErrInvalidInput)
 	}
@@ -144,6 +138,25 @@ func (s *PGXAttachmentStore) MarkUploaded(ctx context.Context, update service.Up
 		update.PreviewStatus != domain.PreviewStatusUnsupported {
 		return fmt.Errorf("%w: invalid initial preview status", domain.ErrInvalidInput)
 	}
+	return nil
+}
+
+// MarkUploaded moves a row out of pending_upload once the object is durable.
+// The WHERE clause pins the previous state, so a concurrent failure path that
+// already finalised or failed the row cannot be overwritten.
+//
+// The size and the key material are written by the same statement on purpose.
+// The wrapped key authenticates size_bytes, so the two are one fact: splitting
+// them across statements would leave a window where a row is downloadable with a
+// length its sealed key does not cover, which is precisely the state the binding
+// exists to make unrepresentable.
+func (s *PGXAttachmentStore) MarkUploaded(ctx context.Context, update service.UploadedAttachment) error {
+	if s == nil || s.pool == nil {
+		return domain.ErrDependenciesUnavailable
+	}
+	if err := validateUploadFinalization(update); err != nil {
+		return err
+	}
 	// The scan job is scheduled by this same statement (RF-22), exactly as the
 	// preview job is and for the same reason: an attachment that finishes in
 	// pending_scan is, by that one UPDATE, already queued. There is no second
@@ -153,7 +166,7 @@ func (s *PGXAttachmentStore) MarkUploaded(ctx context.Context, update service.Up
 	// cannot finalise an upload into pending_scan without queueing it — the two
 	// facts are one expression. A status that is not pending_scan (development's
 	// clean, per config.validateScanPolicy) clears the schedule instead.
-	tag, err := s.pool.Exec(ctx, `
+	statement := `
 		UPDATE files.attachments
 		   SET status = $2,
 		       detected_mime = $3,
@@ -168,15 +181,20 @@ func (s *PGXAttachmentStore) MarkUploaded(ctx context.Context, update service.Up
 		       preview_next_attempt_at = CASE WHEN $9 = 'pending' THEN now() ELSE NULL END,
 		       scan_next_attempt_at = CASE WHEN $2 = 'pending_scan' THEN now() ELSE NULL END,
 		       uploaded_at = now(),
-		       updated_at = now()
-		 WHERE id = $1
-		   AND status = $8`,
+		       updated_at = now()`
+	args := []any{
 		update.ID, string(update.Status), update.DetectedMIME,
 		update.Size, update.CiphertextSize,
 		update.WrappedDEK, update.KEKKeyID,
 		string(domain.StatusPendingUpload),
 		string(update.PreviewStatus), update.PolicyVersion, update.FormatID,
-	)
+	}
+	if s.scanReceipts {
+		statement += ", scan_content_sha256 = $12"
+		args = append(args, update.ContentDigest)
+	}
+	statement += " WHERE id = $1 AND status = $8"
+	tag, err := s.pool.Exec(ctx, statement, args...)
 	if err != nil {
 		return fmt.Errorf("mark attachment uploaded: %w", err)
 	}
@@ -413,8 +431,8 @@ const markScanRejectedQuery = `
 func (s *PGXAttachmentStore) MarkScanRejected(
 	ctx context.Context, rejection service.ScanRejection,
 ) (service.ScanRejectionOutcome, error) {
-	if rejection.ClaimToken != "" {
-		return s.persistScanAttempt(ctx, service.ScanApproval{AttachmentID: rejection.AttachmentID, WorkspaceID: rejection.WorkspaceID, ClaimToken: rejection.ClaimToken}, "rejected")
+	if rejection.ClaimToken != "" || (s != nil && s.scanReceipts) {
+		return s.persistScanAttempt(ctx, service.ScanApproval{Receipt: rejection.Receipt, AttachmentID: rejection.AttachmentID, WorkspaceID: rejection.WorkspaceID, ClaimToken: rejection.ClaimToken}, "rejected")
 	}
 
 	// Fenced: a verdict must not commit while a renderer is already holding
@@ -494,7 +512,7 @@ var markScanCleanQuery = fmt.Sprintf(`
 func (s *PGXAttachmentStore) MarkScanClean(
 	ctx context.Context, approval service.ScanApproval,
 ) (service.AttachmentLifecycleState, error) {
-	if approval.ClaimToken != "" {
+	if approval.ClaimToken != "" || (s != nil && s.scanReceipts) {
 		return s.persistScanAttempt(ctx, approval, "clean")
 	}
 
@@ -748,6 +766,8 @@ func (s *PGXAttachmentStore) GetAuthorized(
 		previewKeyWrapVersion  pgtype.Int2
 		previewPageCount       pgtype.Int2
 		previewContentType     pgtype.Text
+		contentDigest          []byte
+		integrityRequired      bool
 	)
 	err := s.pool.QueryRow(ctx, authorizedAttachmentQuery,
 		input.SessionID, input.UserID, input.AttachmentID,
@@ -758,7 +778,7 @@ func (s *PGXAttachmentStore) GetAuthorized(
 		&audioKind, &declaredDuration,
 		&previewStatus, &previewObjectID, &previewSize, &previewWrappedDEK,
 		&previewKEKKeyID, &previewEnvelopeVersion, &previewKeyWrapVersion,
-		&previewPageCount, &previewContentType,
+		&previewPageCount, &previewContentType, &contentDigest, &integrityRequired,
 	)
 	if err != nil {
 		return service.StoredAttachment{}, fmt.Errorf("read authorized attachment: %w", err)
@@ -777,17 +797,19 @@ func (s *PGXAttachmentStore) GetAuthorized(
 		return service.StoredAttachment{}, errors.New("attachment has an unknown status")
 	}
 	return service.StoredAttachment{
-		ID:               id.String,
-		WorkspaceID:      workspaceID.String,
-		Kind:             domain.DestinationKind(destinationKind.String),
-		Status:           attachmentStatus,
-		Filename:         filename.String,
-		DeclaredMIME:     declaredMIME.String,
-		DetectedMIME:     detectedMIME.String,
-		Size:             size.Int64,
-		StorageObjectKey: objectKey.String,
-		EnvelopeVersion:  int(envelopeVersion.Int16),
-		WrappedDEK:       wrappedDEK,
+		ID:                id.String,
+		WorkspaceID:       workspaceID.String,
+		ContentDigest:     contentDigest,
+		IntegrityRequired: integrityRequired,
+		Kind:              domain.DestinationKind(destinationKind.String),
+		Status:            attachmentStatus,
+		Filename:          filename.String,
+		DeclaredMIME:      declaredMIME.String,
+		DetectedMIME:      detectedMIME.String,
+		Size:              size.Int64,
+		StorageObjectKey:  objectKey.String,
+		EnvelopeVersion:   int(envelopeVersion.Int16),
+		WrappedDEK:        wrappedDEK,
 		// A NULL key id means the row is still pending_upload: no key has been
 		// sealed for it yet. It stays empty rather than being defaulted to the
 		// active key, so a download fails closed instead of claiming a binding
@@ -1163,7 +1185,7 @@ const authorizedAttachmentQuery = authsession.ActiveSessionCTE + `,
 		       a.preview_status, a.preview_object_id, a.preview_size_bytes,
 		       a.preview_wrapped_dek, a.preview_kek_key_id,
 		       a.preview_envelope_version, a.preview_dek_wrap_version,
-		       a.preview_page_count, a.preview_content_type
+		       a.preview_page_count, a.preview_content_type, a.scan_content_sha256
 		FROM files.attachments AS a
 		CROSS JOIN active_session AS active
 		WHERE a.id = $3
@@ -1235,6 +1257,7 @@ const authorizedAttachmentQuery = authsession.ActiveSessionCTE + `,
 		authorized.preview_envelope_version,
 		authorized.preview_dek_wrap_version,
 		authorized.preview_page_count,
-		authorized.preview_content_type
+		authorized.preview_content_type,
+        authorized.scan_content_sha256, COALESCE(files.scan_receipts_enabled(), true)
 	FROM (SELECT 1) AS single_row
 	LEFT JOIN authorized ON true`

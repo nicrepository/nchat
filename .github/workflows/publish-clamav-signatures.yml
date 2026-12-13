@@ -1,0 +1,191 @@
+name: Publish Guardian platform images
+
+# P0-H (#1244). Publishes the ClamAV signatures helper of one reviewed commit and
+# pins it beside the file-service image the single builder (build-nchat-images.yml)
+# publishes first for that same commit. The preparer (guardian_rollout.py)
+# needs both digests to carry org.opencontainers.image.revision=<SOURCE_SHA> and
+# io.nchat.guardian.protocol=1, so the file service is never rebuilt here: one
+# commit, one file-service build, one digest.
+#
+# Order inside the job: prove the dispatched commit, build a local candidate,
+# smoke and Trivy it, and only then log in and push (with provenance mode=max
+# and an SBOM). The pushed digest is read back from the registry, pulled and
+# compared layer by layer with the tested candidate. guardian-images.json holds
+# SOURCE_SHA, HELPER_IMAGE, FILE_IMAGE and MIGRATIONS_IMAGE.
+# Promotion is a separate GitOps commit; nothing here writes a manifest.
+
+on:
+  workflow_call:
+    inputs:
+      expected_sha:
+        description: Full reviewed commit at the head of the isolated #1244 branch.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-application-images:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'nicrepository/nchat' && github.ref == 'refs/heads/fix/files-1244-clamav-guardian-rollout' && inputs.expected_sha == github.sha
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build-nchat-images.yml
+    with:
+      sha: ${{ inputs.expected_sha }}
+      guardian_only: true
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'nicrepository/nchat' && github.ref == 'refs/heads/fix/files-1244-clamav-guardian-rollout' && inputs.expected_sha == github.sha
+    needs: build-application-images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The buildkit attestations are pushed with the image, so no OIDC token.
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    env:
+      HELPER_REPOSITORY: ghcr.io/nicrepository/nchat/clamav-signatures
+      FILE_REPOSITORY: ghcr.io/nicrepository/nchat/file-service
+      MIGRATIONS_REPOSITORY: ghcr.io/nicrepository/nchat/migrations
+      CANDIDATE: nchat-guardian-helper:candidate
+    steps:
+      - name: Require the dispatched commit
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: '[[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ && "$EXPECTED_SHA" == "$SOURCE_SHA" ]]'
+      # actions/checkout v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.expected_sha }}
+          persist-credentials: false
+      # actions/setup-go v5.6.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.work
+      - name: Prepare the helper build context
+        id: context
+        env:
+          SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$SHA" ]]
+          context="$RUNNER_TEMP/helper-context"
+          mkdir "$context"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' \
+            -o "$context/clamav-signatures" ./services/file-service/cmd/clamav-signatures
+          cp infra/docker/clamav-signatures/Dockerfile "$context/Dockerfile"
+          echo "dir=$context" >> "$GITHUB_OUTPUT"
+          echo "created=$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+      # docker/setup-buildx-action v3.11.1
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435
+      - name: Build the candidate
+        # docker/build-push-action v6.18.0
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83
+        with:
+          context: ${{ steps.context.outputs.dir }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          provenance: false
+          sbom: false
+          tags: nchat-guardian-helper:candidate
+          labels: |
+            org.opencontainers.image.revision=${{ inputs.expected_sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.created=${{ steps.context.outputs.created }}
+            io.nchat.guardian.protocol=1
+      - name: Smoke the candidate
+        run: bash scripts/testing/verify-clamav-helper-image.sh "$CANDIDATE" linux/amd64
+      - name: Scan the candidate
+        # aquasecurity/trivy-action 0.35.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1
+        with:
+          scan-type: image
+          scan-ref: nchat-guardian-helper:candidate
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: 1
+      # docker/login-action v3.3.0
+      - uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Same builder, context and labels as the candidate, so the layers come
+      # from its cache; the verification below proves they are the same.
+      - name: Publish the helper
+        id: push
+        # docker/build-push-action v6.18.0
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83
+        with:
+          context: ${{ steps.context.outputs.dir }}
+          platforms: linux/amd64
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: ghcr.io/nicrepository/nchat/clamav-signatures:guardian-${{ inputs.expected_sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ inputs.expected_sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.created=${{ steps.context.outputs.created }}
+            io.nchat.guardian.protocol=1
+      - name: Verify the published helper
+        env:
+          PUSHED_DIGEST: ${{ steps.push.outputs.digest }}
+          SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          scripts/testing/verify-published-image.sh "$HELPER_REPOSITORY@$PUSHED_DIGEST" "$SHA" 1 \
+            scripts/testing/verify-clamav-helper-image.sh "$CANDIDATE"
+      # actions/download-artifact v4.3.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: digest-*
+          path: guardian-app-digests
+          merge-multiple: true
+      - name: Verify the application images built in this run
+        id: file
+        env:
+          SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          file_digest="$(cat guardian-app-digests/digest-file-service.txt)"
+          migrations_digest="$(cat guardian-app-digests/digest-migrations.txt)"
+          scripts/testing/verify-published-image.sh "$FILE_REPOSITORY@$file_digest" "$SHA" 1 \
+            scripts/testing/verify-file-service-image.sh
+          scripts/testing/verify-published-image.sh "$MIGRATIONS_REPOSITORY@$migrations_digest" "$SHA" - -
+          echo "reference=$FILE_REPOSITORY@$file_digest" >> "$GITHUB_OUTPUT"
+          echo "migrations=$MIGRATIONS_REPOSITORY@$migrations_digest" >> "$GITHUB_OUTPUT"
+      - name: Scan the file service
+        # aquasecurity/trivy-action 0.35.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1
+        with:
+          scan-type: image
+          scan-ref: ${{ steps.file.outputs.reference }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: 1
+      - name: Record the Guardian image pins
+        env:
+          PUSHED_DIGEST: ${{ steps.push.outputs.digest }}
+          FILE_IMAGE: ${{ steps.file.outputs.reference }}
+          MIGRATIONS_IMAGE: ${{ steps.file.outputs.migrations }}
+          SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          jq -n --arg sha "$SHA" --arg helper "$HELPER_REPOSITORY@$PUSHED_DIGEST" --arg file "$FILE_IMAGE" --arg migrations "$MIGRATIONS_IMAGE" \
+            '{SOURCE_SHA: $sha, HELPER_IMAGE: $helper, FILE_IMAGE: $file, MIGRATIONS_IMAGE: $migrations}' > guardian-images.json
+          { echo '```json'; cat guardian-images.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # actions/upload-artifact v4.6.2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: guardian-images
+          path: guardian-images.json
+          if-no-files-found: error

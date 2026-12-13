@@ -1,0 +1,173 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: clamav
+  namespace: nchat
+  annotations:
+    nchat.nicrepository.io/policy-approval: NChat-1244-dev-freshness-48h
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  template:
+    spec:
+      serviceAccountName: clamav-consumer
+      imagePullSecrets:
+        - name: ghcr-pull
+      terminationGracePeriodSeconds: 325
+      initContainers:
+        - $patch: replace
+        - name: install-guardian
+          image: ghcr.io/nicrepository/nchat/clamav-signatures@sha256:5825294714545c4cf9cc8466979ae850b351855db5bb4e6d60fa2f3359e88d2f
+          args:
+            - --mode=install
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+              ephemeral-storage: 16Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+              ephemeral-storage: 32Mi
+          volumeMounts:
+            - name: tools
+              mountPath: /tools
+      containers:
+        - $patch: replace
+        - name: clamav
+          image: clamav/clamav:1.4.7@sha256:ac15046e610610347c459afabea6683a52cd041c7a10adf5f050ebb05525d62d
+          command:
+            - /init-unprivileged
+          args:
+            - /tools/clamav-signatures
+            - --mode=serve
+            - --max-age=$(FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS)s
+            - --probe-port=3311
+          env:
+            - name: FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: nchat-config
+                  key: FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS
+            - name: CLAMAV_GUARDIAN_TLS_DIR
+              value: /identity
+            - name: CLAMAV_GUARDIAN_TLS_PEER_DNS
+              value: scan-guardian.nchat-dev.k3s.nic-labs.com
+            - name: CLAMAV_RECEIPT_KEY_DIR
+              value: /signer
+            - name: CLAMAV_RECEIPT_KID
+              value: nchat-dev-1244-56fcc76391be
+            - name: CLAMAV_RECEIPT_EPOCH
+              value: "1"
+          ports:
+            - name: clamd
+              containerPort: 3310
+          startupProbe:
+            exec:
+              command:
+                - /tools/clamav-signatures
+                - --mode=probe
+                - --probe-path=/readyz
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command:
+                - /tools/clamav-signatures
+                - --mode=probe
+                - --probe-path=/readyz
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 1
+          livenessProbe:
+            exec:
+              command:
+                - /tools/clamav-signatures
+                - --mode=probe
+                - --probe-path=/healthz
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1536Mi
+              ephemeral-storage: 512Mi
+            limits:
+              cpu: 1250m
+              memory: 3Gi
+              ephemeral-storage: 2144Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: config
+              mountPath: /etc/clamav/clamd.conf
+              subPath: clamd.conf
+              readOnly: true
+            - name: tools
+              mountPath: /tools
+              readOnly: true
+            - name: guardian-tls
+              mountPath: /identity
+              readOnly: true
+            - name: guardian-signer
+              mountPath: /signer
+              readOnly: true
+            - name: signatures
+              mountPath: /signatures
+              readOnly: true
+            - name: acknowledgement
+              mountPath: /ack
+              subPath: ack
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - $patch: replace
+        - name: config
+          configMap:
+            name: clamav-config
+        - name: guardian-tls
+          secret:
+            secretName: nchat-guardian-server-tls
+            defaultMode: 288
+            items:
+              - key: ca.crt
+                path: ca.crt
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+        - name: guardian-signer
+          secret:
+            secretName: nchat-guardian-receipt-signer
+            defaultMode: 288
+            items:
+              - key: key
+                path: key
+        - name: tools
+          emptyDir:
+            sizeLimit: 32Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi
+        - name: acknowledgement
+          persistentVolumeClaim:
+            claimName: clamav-signatures
+        - name: signatures
+          persistentVolumeClaim:
+            claimName: clamav-signatures
+            readOnly: true
+      nodeSelector:
+        kubernetes.io/hostname: vm-dev-01

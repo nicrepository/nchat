@@ -243,7 +243,29 @@ test_grant_failure() {
   [[ "$status" -eq 41 ]] || fail "grant failure was not propagated"
 }
 
+test_lock_stops_on_failure() {
+  local marker="$TEMP_DIR/lock-step"
+  set +e
+  (
+    source_migrate
+    acquire_migration_lock() { :; }
+    release_migration_lock() { echo released >>"$marker.released"; }
+    failing_step() {
+      db_exec_failed_like_psql() { return 3; }
+      db_exec_failed_like_psql
+      echo applied >"$marker.after-failure"
+    }
+    with_migration_lock failing_step
+  )
+  local status=$?
+  set -e
+  [[ "$status" -eq 3 ]] || fail "a failed statement inside the migration lock must return its status (got $status)"
+  [[ ! -e "$marker.after-failure" ]] || fail "a failed statement must stop the locked command before it records success"
+  [[ "$(cat "$marker.released" 2>/dev/null)" == released ]] || fail "the migration lock must be released after a failure"
+}
+
 test_dsn_resolution
+test_lock_stops_on_failure
 test_database_wait_retry
 test_internal_identifier_validation
 test_sql_parameterization

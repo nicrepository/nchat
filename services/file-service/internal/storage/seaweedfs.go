@@ -42,6 +42,7 @@ var objectKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9/_-]{0,127}$`)
 type SeaweedFSStore struct {
 	endpoint *url.URL
 	client   *http.Client
+	keys     *filerSigningKeys
 }
 
 // NewSeaweedFSStore validates the configured endpoint and builds a client with
@@ -107,7 +108,7 @@ func (s *SeaweedFSStore) Put(ctx context.Context, key string, body io.Reader) (i
 	}
 	request.Header.Set("Content-Type", writer.FormDataContentType())
 
-	response, err := s.client.Do(request)
+	response, err := s.request(request)
 	if err != nil {
 		return 0, storageRequestError("write", err)
 	}
@@ -128,7 +129,7 @@ func (s *SeaweedFSStore) Open(ctx context.Context, key string) (io.ReadCloser, e
 	if err != nil {
 		return nil, fmt.Errorf("build storage request: %w", err)
 	}
-	response, err := s.client.Do(request)
+	response, err := s.request(request)
 	if err != nil {
 		return nil, storageRequestError("read", err)
 	}
@@ -169,7 +170,7 @@ func (s *SeaweedFSStore) OpenRange(ctx context.Context, key string, offset int64
 	// a client header, so this value is the service's own arithmetic.
 	request.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
 
-	response, err := s.client.Do(request)
+	response, err := s.request(request)
 	if err != nil {
 		return nil, storageRequestError("read", err)
 	}
@@ -196,7 +197,7 @@ func (s *SeaweedFSStore) Delete(ctx context.Context, key string) error {
 	if err != nil {
 		return fmt.Errorf("build storage request: %w", err)
 	}
-	response, err := s.client.Do(request)
+	response, err := s.request(request)
 	if err != nil {
 		return storageRequestError("delete", err)
 	}
@@ -213,12 +214,12 @@ func (s *SeaweedFSStore) Ping(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("build storage request: %w", err)
 	}
-	response, err := s.client.Do(request)
+	response, err := s.request(request)
 	if err != nil {
 		return storageRequestError("ping", err)
 	}
 	defer drainAndClose(response)
-	if response.StatusCode >= http.StatusInternalServerError {
+	if response.StatusCode >= http.StatusInternalServerError || (s.keys != nil && !isSuccess(response.StatusCode)) {
 		return fmt.Errorf("%w: storage ping returned status %d", domain.ErrUnavailable, response.StatusCode)
 	}
 	return nil

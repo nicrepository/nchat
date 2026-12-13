@@ -58,7 +58,7 @@ func signatureWriteError(err error) error {
 		switch pgerr.Code {
 		case "NC001":
 			return fmt.Errorf("%w: %w", service.ErrSignaturePolicyInactive, err)
-		case "NC002":
+		case "NC002", "NC007":
 			return fmt.Errorf("%w: %w", service.ErrSignaturePolicyInvalid, err)
 		case "NC005":
 			return fmt.Errorf("%w: %w", service.ErrScanSuperseded, err)

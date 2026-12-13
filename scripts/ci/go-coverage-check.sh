@@ -70,14 +70,38 @@ while IFS= read -r module; do
     mv "$signature_merged" "$profile"
   fi
 
+  if [[ "$module" == services/file-service ]]; then
+    for efficacy in "${CLAMAV_EFFICACY_COVERAGE_PROFILE:-}" "${CLAMAV_RECEIPT_COVERAGE_PROFILE:-}"; do
+      [[ -n "$efficacy" ]] || continue
+      efficacy_merged="$COVERAGE_DIR/${safe_module}.efficacy-merged.out"
+      awk -f "$ROOT_DIR/scripts/ci/merge-go-coverprofiles.awk" "$profile" "$efficacy" >"$efficacy_merged"
+      mv "$efficacy_merged" "$profile"
+    done
+  fi
+
   if [[ "$module" == services/file-service && -n "${SCAN_QUEUE_COVERAGE_DIR:-}" ]]; then
     queue_merged="$COVERAGE_DIR/${safe_module}.queue-merged.out"
-    for version in 16 17; do
+    # 16 and 17 stay mandatory; 18 (production parity) is merged when the runner produced it.
+    for version in 16 17 18; do
       queue_profile="$SCAN_QUEUE_COVERAGE_DIR/postgres-$version.out"
-      [[ -s "$queue_profile" ]] || { echo "Missing scan queue coverage: PostgreSQL $version" >&2; exit 1; }
+      if [[ ! -s "$queue_profile" ]]; then
+        [[ "$version" == 18 ]] && continue
+        echo "Missing scan queue coverage: PostgreSQL $version" >&2
+        exit 1
+      fi
       awk -f "$ROOT_DIR/scripts/ci/merge-go-coverprofiles.awk" "$profile" "$queue_profile" >"$queue_merged"
       mv "$queue_merged" "$profile"
     done
+  fi
+
+  # The generation registrar (helper binary with GOCOVERDIR plus its end-to-end
+  # test) runs against real PostgreSQL and ClamAV tools in its own runner.
+  if [[ "$module" == services/file-service && -n "${REGISTRAR_COVERAGE_DIR:-}" ]]; then
+    registrar_profiles=("$REGISTRAR_COVERAGE_DIR"/*.out)
+    [[ -s "${registrar_profiles[0]}" ]] || { echo "Missing registrar coverage in $REGISTRAR_COVERAGE_DIR" >&2; exit 1; }
+    registrar_merged="$COVERAGE_DIR/${safe_module}.registrar-merged.out"
+    awk -f "$ROOT_DIR/scripts/ci/merge-go-coverprofiles.awk" "$profile" "${registrar_profiles[@]}" >"$registrar_merged"
+    mv "$registrar_merged" "$profile"
   fi
 
   echo "==> go tool cover $module"

@@ -73,6 +73,11 @@ func RunWithOptions(server *http.Server, logger *slog.Logger, opts Options) erro
 	return run(server, logger, opts, server.ListenAndServe)
 }
 
+// RunTLS serves with certificates installed in the server's TLSConfig.
+func RunTLS(server *http.Server, logger *slog.Logger) error {
+	return run(server, logger, Options{}, func() error { return server.ListenAndServeTLS("", "") })
+}
+
 // run takes the serving call as an argument so the drain path can be exercised
 // against a listener the test owns, rather than a fixed port.
 func run(server *http.Server, logger *slog.Logger, opts Options, serve func() error) error {

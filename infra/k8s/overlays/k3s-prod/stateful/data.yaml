@@ -306,11 +306,18 @@ spec:
         fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
+      # The stop chain (volume 10 s, HTTP drain up to 20 s, Filer gRPC 10 s)
+      # outran 30 s on 4.29 and ended in SIGKILL (#1244).
+      terminationGracePeriodSeconds: 60
       containers:
         - name: seaweedfs
           image: chrislusf/seaweedfs
           args:
             - server
+            # Single master: resume raft at once on restart (fastResume).
+            # Without it every restart waits a random 10-20 s election, during
+            # which 4.29 serves no Filer at all (#1244).
+            - -master.peers=none
             - -dir=/data
             - -ip=seaweedfs
             - -ip.bind=0.0.0.0
@@ -331,7 +338,13 @@ spec:
           # The master has to be up before the filer can serve, so it is the
           # startup gate; readiness is then the filer, because that is the only
           # endpoint file-service actually consumes. Probing the master for
-          # readiness is what let a missing filer stay invisible in nchat-dev.
+          # readiness is what let a missing filer stay invisible.
+          # Filer /healthz, not `/`: with the JWT read key 4.55 answers `/` 401.
+          # Not master /readyz either: with -master.peers=none it is 200 at
+          # ~0.1 s, ~4 s before the Filer listens; /healthz turns 200 with the
+          # read path (#1244). After a restart the 4.55 master still refuses
+          # file ids for ~15 s ("topology is still loading"): writes wait, then
+          # succeed within SEAWEEDFS_TIMEOUT_SECONDS.
           startupProbe:
             httpGet:
               path: /cluster/status
@@ -340,7 +353,7 @@ spec:
             failureThreshold: 24
           readinessProbe:
             httpGet:
-              path: /
+              path: /healthz
               port: filer
             periodSeconds: 5
             timeoutSeconds: 3

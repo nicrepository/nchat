@@ -1,0 +1,31 @@
+{
+  "schema": "nchat.io/clamav-signature-storage-qualification/v1",
+  "environment": "nchat-prod",
+  "node": "vm-k3s-prod-01",
+  "storageClass": "local-path",
+  "accessMode": "ReadWriteOnce",
+  "filesystem": "ext4",
+  "uid": 100,
+  "gid": 101,
+  "fsGroup": 101,
+  "pods": {
+    "writer": "updater",
+    "readers": [
+      "guardian",
+      "registrar"
+    ],
+    "sameNode": true,
+    "concurrentMount": true
+  },
+  "checks": {
+    "locking": "passed",
+    "visibility": "passed",
+    "atomicRename": "passed",
+    "fsync": "passed",
+    "recovery": "passed",
+    "permissions": "passed"
+  },
+  "executedAt": "2026-12-13T20:14:22.712529+00:00",
+  "operator": "alvaro-neto",
+  "logSha256": "60e2956d2767b0aed166edaf9048b657df1c75b04cec751e16aed6b8d571f4e3"
+}

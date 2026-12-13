@@ -14,6 +14,8 @@ set -Eeuo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 BUILDER="$ROOT_DIR/.github/workflows/build-nchat-images.yml"
 CALLER="$ROOT_DIR/.github/workflows/images.yml"
+PUBLISH="$ROOT_DIR/.github/workflows/publish-clamav-signatures.yml"
+VERIFIER="$ROOT_DIR/scripts/testing/verify-published-image.sh"
 CHECKER="$ROOT_DIR/scripts/ci/check_build_images_workflow.py"
 MAIN_GATE="$ROOT_DIR/scripts/deploy/nchat-prod/require-main-sha.sh"
 
@@ -118,6 +120,60 @@ DAG_OPS = {
     "detached-manifest",
     "drop-manifest",
     "manifest-other-sha",
+}
+# P0-H (#1244): what the preparer needs from a published image -- one proven
+# linux/amd64 build, the revision and protocol labels, a verified digest and a
+# Trivy gate -- each removed or weakened on its own.
+SUPPLY_OPS = {
+    "drop-platform",
+    "arm-platform",
+    "multi-platform",
+    "drop-revision-label",
+    "revision-from-ref",
+    "drop-protocol-label",
+    "unverified-head",
+    "drop-published-verification",
+    "verify-before-push",
+    "verify-other-digest",
+    "drop-file-trivy",
+    "trivy-every-image-but-file",
+    "trivy-ignorefile",
+    "trivy-soft",
+    "trivy-ignore-unfixed",
+    "trivy-after-upload",
+}
+TRIVY = "aquasecurity/trivy-action"
+VERIFY = "scripts/testing/verify-published-image.sh"
+PUBLISH_OPS = {
+    "publish-any-branch",
+    "publish-push-trigger",
+    "publish-optional-sha",
+    "publish-wide-permissions",
+    "publish-id-token",
+    "publish-ungated-sha",
+    "publish-loose-gate",
+    "publish-checkout-branch",
+    "publish-persist-credentials",
+    "publish-unverified-head",
+    "publish-no-provenance",
+    "publish-no-sbom",
+    "publish-no-platform",
+    "publish-arm",
+    "publish-mutable-tag",
+    "publish-no-protocol",
+    "publish-label-drift",
+    "publish-login-before-gates",
+    "publish-no-smoke",
+    "publish-no-candidate-trivy",
+    "publish-trivy-ignorefile",
+    "publish-soft-trivy",
+    "publish-no-file-trivy",
+    "publish-no-verification",
+    "publish-no-pins",
+    "publish-unpinned-action",
+    "publish-extra-job",
+    "publish-no-candidate",
+    "publish-other-context",
 }
 CALLER_OPS = DAG_OPS | DISPATCH_OPS | {
     "dispatch-without-proof",
@@ -361,10 +417,143 @@ def call_outputs(workflow):
     return triggers(workflow)["workflow_call"]["outputs"]
 
 
+def step_running(steps, needle):
+    return next(s for s in steps if needle in str(s.get("run", "")))
+
+
+def step_with_id(steps, step_id):
+    return next(s for s in steps if s.get("id") == step_id)
+
+
+def drop_line(text, needle):
+    return "".join(line for line in str(text).splitlines(True) if needle not in line)
+
+
+def move_after(steps, step, anchor):
+    steps.remove(step)
+    steps.insert(steps.index(anchor) + 1, step)
+
+
+def edit_labels(step, transform):
+    step["with"]["labels"] = transform(step["with"]["labels"])
+
+
+SUPPLY_EDITS = {
+    "drop-platform": lambda s: push_step(s)["with"].pop("platforms"),
+    "arm-platform": lambda s: push_step(s)["with"].update(platforms="linux/arm64"),
+    "multi-platform": lambda s: push_step(s)["with"].update(platforms="linux/amd64,linux/arm64"),
+    "drop-revision-label": lambda s: edit_labels(push_step(s), lambda t: drop_line(t, "image.revision")),
+    "revision-from-ref": lambda s: edit_labels(
+        push_step(s), lambda t: t.replace("${{ inputs.sha }}", "${{ github.sha }}")),
+    "drop-protocol-label": lambda s: edit_labels(push_step(s), lambda t: drop_line(t, "guardian.protocol")),
+    "unverified-head": lambda s: step_with_id(s, "build").update(
+        run=drop_line(step_with_id(s, "build")["run"], "rev-parse HEAD")),
+    "drop-published-verification": lambda s: s.remove(step_running(s, VERIFY)),
+    "verify-before-push": lambda s: s.insert(s.index(push_step(s)), s.pop(s.index(step_running(s, VERIFY)))),
+    "verify-other-digest": lambda s: step_running(s, VERIFY)["env"].update(PUSHED_DIGEST="${{ inputs.sha }}"),
+    "drop-file-trivy": lambda s: s.remove(steps_using(s, TRIVY)[0]),
+    "trivy-every-image-but-file": lambda s: steps_using(s, TRIVY)[0].update(
+        {"if": "${{ matrix.image != 'file-service' }}"}),
+    "trivy-ignorefile": lambda s: steps_using(s, TRIVY)[0]["with"].update(trivyignores=".trivyignore.yaml"),
+    "trivy-soft": lambda s: steps_using(s, TRIVY)[0]["with"].update({"exit-code": 0}),
+    "trivy-ignore-unfixed": lambda s: steps_using(s, TRIVY)[0]["with"].update({"ignore-unfixed": True}),
+    "trivy-after-upload": lambda s: move_after(s, steps_using(s, TRIVY)[0], steps_using(s, UPLOAD)[0]),
+}
+
+
+def mutate_supply(workflow, operation):
+    if operation not in SUPPLY_OPS:
+        return False
+    SUPPLY_EDITS[operation](workflow["jobs"]["build"]["steps"])
+    return True
+
+
+def publish_push(steps):
+    return step_with_id(steps, "push")
+
+
+def publish_candidate(steps):
+    return next(s for s in steps_using(steps, BUILD) if s.get("id") != "push")
+
+
+def publish_gate(steps):
+    return step_running(steps, "EXPECTED_SHA")
+
+
+def publish_trivy(steps, ref_fragment):
+    return next(s for s in steps_using(steps, TRIVY) if ref_fragment in s["with"]["scan-ref"])
+
+
+def remove_running(steps, needle):
+    for step in [s for s in steps if needle in str(s.get("run", ""))]:
+        steps.remove(step)
+
+
+LOGIN = "docker/login-action"
+PUBLISH_EDITS = {
+    "publish-ungated-sha": lambda s: s.remove(publish_gate(s)),
+    "publish-loose-gate": lambda s: publish_gate(s).update(run='[[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]'),
+    "publish-checkout-branch": lambda s: steps_using(s, CHECKOUT)[0]["with"].update(ref="develop"),
+    "publish-persist-credentials": lambda s: steps_using(s, CHECKOUT)[0]["with"].update(
+        {"persist-credentials": True}),
+    "publish-unverified-head": lambda s: step_with_id(s, "context").update(
+        run=drop_line(step_with_id(s, "context")["run"], "rev-parse HEAD")),
+    "publish-no-provenance": lambda s: publish_push(s)["with"].pop("provenance"),
+    "publish-no-sbom": lambda s: publish_push(s)["with"].update(sbom=False),
+    "publish-no-platform": lambda s: publish_push(s)["with"].pop("platforms"),
+    "publish-arm": lambda s: [step["with"].update(platforms="linux/arm64") for step in steps_using(s, BUILD)],
+    "publish-mutable-tag": lambda s: publish_push(s)["with"].update(
+        tags="ghcr.io/nicrepository/nchat/clamav-signatures:latest"),
+    "publish-no-protocol": lambda s: [edit_labels(step, lambda t: drop_line(t, "protocol"))
+                                      for step in steps_using(s, BUILD)],
+    "publish-label-drift": lambda s: edit_labels(publish_push(s), lambda t: drop_line(t, "image.created")),
+    "publish-login-before-gates": lambda s: s.insert(
+        s.index(publish_candidate(s)), s.pop(s.index(steps_using(s, LOGIN)[0]))),
+    "publish-no-smoke": lambda s: s.remove(step_running(s, "verify-clamav-helper-image.sh")),
+    "publish-no-candidate-trivy": lambda s: s.remove(publish_trivy(s, "candidate")),
+    "publish-trivy-ignorefile": lambda s: publish_trivy(s, "candidate")["with"].update(
+        trivyignores=".trivyignore.yaml"),
+    "publish-soft-trivy": lambda s: publish_trivy(s, "steps.file")["with"].update({"exit-code": 0}),
+    "publish-no-file-trivy": lambda s: s.remove(publish_trivy(s, "steps.file")),
+    "publish-no-verification": lambda s: remove_running(s, VERIFY),
+    "publish-no-pins": lambda s: s.remove(steps_using(s, UPLOAD)[0]),
+    "publish-no-candidate": lambda s: s.remove(publish_candidate(s)),
+    "publish-other-context": lambda s: publish_push(s)["with"].update(context="."),
+    "publish-unpinned-action": lambda s: publish_trivy(s, "candidate").update(
+        uses="aquasecurity/trivy-action@0.35.0"),
+}
+
+
+def mutate_publish_shape(workflow, operation):
+    job = workflow["jobs"]["publish"]
+    if operation == "publish-any-branch":
+        job["if"] = "github.repository == 'nicrepository/nchat'"
+    elif operation == "publish-push-trigger":
+        triggers(workflow)["push"] = {"branches": ["develop"]}
+    elif operation == "publish-optional-sha":
+        triggers(workflow)["workflow_call"]["inputs"]["expected_sha"]["required"] = False
+    elif operation == "publish-wide-permissions":
+        workflow["permissions"] = {"contents": "read", "packages": "write"}
+    elif operation == "publish-id-token":
+        job["permissions"]["id-token"] = "write"
+    else:
+        workflow["jobs"]["scan"] = {"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}
+    return True
+
+
+def mutate_publish(workflow, operation):
+    if operation not in PUBLISH_OPS:
+        return False
+    if operation in PUBLISH_EDITS:
+        PUBLISH_EDITS[operation](workflow["jobs"]["publish"]["steps"])
+        return True
+    return mutate_publish_shape(workflow, operation)
+
+
 def main(source, destination, operation):
     workflow = yaml.safe_load(open(source, encoding="utf-8"))
     for mutation in (mutate_inputs, mutate_outputs, mutate_sha_validation,
-                     mutate_noop_sha_gate, mutate_wiring,
+                     mutate_noop_sha_gate, mutate_wiring, mutate_supply, mutate_publish,
                      mutate_dispatch, mutate_inventory, mutate_jobs, mutate_build, mutate_caller):
         if mutation(workflow, operation):
             break
@@ -392,8 +581,8 @@ mutate() {
 }
 
 expect_refused() {
-  local name="$1" builder="$2" caller="$3"
-  if python3 "$CHECKER" "$builder" "$caller" >/dev/null 2>&1; then
+  local name="$1" builder="$2" caller="$3" publish="${4:-$PUBLISH}"
+  if python3 "$CHECKER" "$builder" "$caller" "$publish" >/dev/null 2>&1; then
     fail "$name: the contract checker accepted it"
     return
   fi
@@ -418,9 +607,18 @@ expect_caller_refused() {
   expect_refused "$name" "$BUILDER" "$MUTANT"
 }
 
+expect_publish_refused() {
+  local name="$1" operation="$2"
+  if ! mutate "$PUBLISH" "$operation"; then
+    fail "$name: the mutation could not be applied"
+    return
+  fi
+  expect_refused "$name" "$BUILDER" "$CALLER" "$MUTANT"
+}
+
 test_workflows_satisfy_the_contract() {
   echo "the image workflows as committed"
-  if python3 "$CHECKER" "$BUILDER" "$CALLER" >/dev/null; then
+  if python3 "$CHECKER" "$BUILDER" "$CALLER" "$PUBLISH" >/dev/null; then
     pass "the builder and its caller satisfy the contract"
   else
     fail "the builder and its caller do not satisfy the contract"
@@ -542,6 +740,243 @@ test_caller_contract() {
   expect_caller_refused "a call that need not name a SHA" optional-call-sha
 }
 
+# P0-H: the preparer refuses an image without the revision and protocol labels,
+# without exactly one linux/amd64 build, or under a digest it cannot resolve.
+# The builder has to produce exactly that and prove it after the push.
+test_published_image_contract() {
+  echo "the builder publishes what the Guardian preparer accepts"
+  expect_builder_refused "no explicit platform" drop-platform
+  expect_builder_refused "an arm64 build" arm-platform
+  expect_builder_refused "a second platform beside amd64" multi-platform
+  expect_builder_refused "no revision label" drop-revision-label
+  expect_builder_refused "a revision label naming the caller's ref" revision-from-ref
+  expect_builder_refused "no Guardian protocol label on the file service" drop-protocol-label
+  expect_builder_refused "a build context never compared with the SHA" unverified-head
+  expect_builder_refused "no verification of the pushed digest" drop-published-verification
+  expect_builder_refused "a verification run before anything was pushed" verify-before-push
+  expect_builder_refused "a verification of a value other than the pushed digest" \
+    verify-other-digest
+  expect_builder_refused "no Trivy gate on the file service" drop-file-trivy
+  expect_builder_refused "a Trivy gate that skips the file service" trivy-every-image-but-file
+  expect_builder_refused "a Trivy gate reading an ignore file" trivy-ignorefile
+  expect_builder_refused "a Trivy gate that never fails" trivy-soft
+  expect_builder_refused "a Trivy gate that ignores unfixed findings" trivy-ignore-unfixed
+  expect_builder_refused "a Trivy gate after the digest was handed on" trivy-after-upload
+}
+
+test_guardian_publish_contract() {
+  echo "the Guardian helper publication"
+  local isolated_status=0
+  python3 - "$ROOT_DIR" <<'PYTHON' || isolated_status=$?
+import pathlib
+import subprocess
+import sys
+import yaml
+
+root = pathlib.Path(sys.argv[1])
+def workflow(name):
+    return yaml.safe_load((root / ".github/workflows" / f"{name}.yml").read_text())
+
+ci_job = workflow("ci")["jobs"].get("publish-guardian-images", {})
+assert ci_job.get("uses") == "./.github/workflows/publish-clamav-signatures.yml"
+assert ci_job.get("if") == ("github.event_name == 'workflow_dispatch' && github.repository == 'nicrepository/nchat' && "
+                           "github.ref == 'refs/heads/fix/files-1244-clamav-guardian-rollout' && "
+                           "inputs.guardian_publish_sha == github.sha")
+assert ci_job.get("with") == {"expected_sha": "${{ inputs.guardian_publish_sha }}"}
+release = workflow("publish-clamav-signatures")["jobs"]
+assert set(release) == {"build-application-images", "publish"}
+assert release["publish"]["needs"] == "build-application-images"
+assert release["publish"]["if"] == ci_job["if"].replace("guardian_publish_sha", "expected_sha")
+assert release["build-application-images"]["if"] == release["publish"]["if"]
+assert release["build-application-images"]["with"] == {
+    "sha": "${{ inputs.expected_sha }}", "guardian_only": True,
+}
+assert release["build-application-images"]["uses"] == "./.github/workflows/build-nchat-images.yml"
+matrix = subprocess.check_output(["bash", str(root / "scripts/deploy/nchat-dev/image-matrix.sh")],
+                                 env={"GUARDIAN_IMAGES_ONLY": "true", "PATH": "/usr/bin:/bin"}, text=True)
+assert matrix == 'images=["file-service","migrations"]\n', matrix
+PYTHON
+  assert_equals "publish only the reviewed branch and only the required images" 0 "$isolated_status"
+  expect_publish_refused "a dispatch from any branch" publish-any-branch
+  expect_publish_refused "a push trigger" publish-push-trigger
+  expect_publish_refused "an optional expected SHA" publish-optional-sha
+  expect_publish_refused "a registry write granted to the whole workflow" publish-wide-permissions
+  expect_publish_refused "an OIDC token nothing needs" publish-id-token
+  expect_publish_refused "an expected SHA nobody checks" publish-ungated-sha
+  expect_publish_refused "a gate that never compares with the dispatched commit" publish-loose-gate
+  expect_publish_refused "a checkout of a branch" publish-checkout-branch
+  expect_publish_refused "a checkout that keeps the token" publish-persist-credentials
+  expect_publish_refused "a build context never compared with the SHA" publish-unverified-head
+  expect_publish_refused "no provenance" publish-no-provenance
+  expect_publish_refused "no SBOM" publish-no-sbom
+  expect_publish_refused "no explicit platform" publish-no-platform
+  expect_publish_refused "an arm64 helper" publish-arm
+  expect_publish_refused "a mutable tag" publish-mutable-tag
+  expect_publish_refused "no Guardian protocol label" publish-no-protocol
+  expect_publish_refused "a pushed image labelled unlike the tested one" publish-label-drift
+  expect_publish_refused "registry credentials before the gates" publish-login-before-gates
+  expect_publish_refused "no smoke of the installer" publish-no-smoke
+  expect_publish_refused "no Trivy gate on the candidate" publish-no-candidate-trivy
+  expect_publish_refused "a Trivy gate reading an ignore file" publish-trivy-ignorefile
+  expect_publish_refused "a Trivy gate that never fails" publish-soft-trivy
+  expect_publish_refused "no Trivy gate on the file service pinned beside it" publish-no-file-trivy
+  expect_publish_refused "no verification of the pushed digests" publish-no-verification
+  expect_publish_refused "no pins artifact for the preparer" publish-no-pins
+  expect_publish_refused "an action pinned by tag" publish-unpinned-action
+  expect_publish_refused "a second job" publish-extra-job
+  expect_publish_refused "a push with no tested candidate before it" publish-no-candidate
+  expect_publish_refused "a push of another context than the tested one" publish-other-context
+}
+
+# --- The published-image verifier, against a fake registry ------------------
+
+STUB_DIR=""
+CHILD="sha256:$(printf '1%.0s' {1..64})"
+INDEX="sha256:$(printf '2%.0s' {1..64})"
+GOOD_SHA="0123456789abcdef0123456789abcdef01234567"
+REFERENCE="ghcr.io/nicrepository/nchat/file-service@$INDEX"
+
+write_fake_docker() {
+  mkdir -p "$WORK_DIR/bin"
+  cat >"$WORK_DIR/bin/docker" <<'FAKE'
+#!/usr/bin/env bash
+# Answers the verifier from $STUB_DIR instead of a registry and a daemon.
+set -euo pipefail
+printf '%s\n' "$*" >>"$STUB_DIR/calls"
+if [[ "$1 $2 $3" == "buildx imagetools inspect" ]]; then
+  field="${5#'{{json .'}"
+  field="${field%'}}'}"
+  if [[ "$field" == Image && "$6" != *"@$(cat "$STUB_DIR/child")" ]]; then
+    exit 1
+  fi
+  cat "$STUB_DIR/$field.json"
+elif [[ "$1" == pull ]]; then
+  [[ "${!#}" == *@sha256:* ]]
+elif [[ "$1 $2" == "image inspect" ]]; then
+  if [[ "${!#}" == *@sha256:* ]]; then cat "$STUB_DIR/pushed-layers.json"; else cat "$STUB_DIR/tested-layers.json"; fi
+else
+  exit 99
+fi
+FAKE
+  chmod +x "$WORK_DIR/bin/docker"
+  cat >"$WORK_DIR/smoke.sh" <<'SMOKE'
+#!/usr/bin/env bash
+echo "$*" >>"$STUB_DIR/smoke"
+exit "${SMOKE_RC:-0}"
+SMOKE
+}
+
+# A published image the preparer would accept, in the shape buildx reports.
+reset_stub() {
+  STUB_DIR="$WORK_DIR/stub"
+  rm -rf "$STUB_DIR"
+  mkdir -p "$STUB_DIR"
+  printf '%s' "$CHILD" >"$STUB_DIR/child"
+  jq -n --arg index "$INDEX" --arg child "$CHILD" '{digest: $index, manifests: [
+    {digest: $child, platform: {os: "linux", architecture: "amd64"}},
+    {digest: "sha256:3333", platform: {os: "unknown", architecture: "unknown"},
+     annotations: {"vnd.docker.reference.type": "attestation-manifest", "vnd.docker.reference.digest": $child}}]}' \
+    >"$STUB_DIR/Manifest.json"
+  jq -n --arg sha "$GOOD_SHA" '{os: "linux", architecture: "amd64", config: {Labels: {
+    "org.opencontainers.image.revision": $sha,
+    "org.opencontainers.image.source": "https://github.com/nicrepository/nchat",
+    "org.opencontainers.image.created": "2026-11-24T18:40:00Z",
+    "io.nchat.guardian.protocol": "1"}}}' >"$STUB_DIR/Image.json"
+  jq -n '{SLSA: {buildDefinition: {internalParameters: {github_repository: "nicrepository/nchat",
+    targetPlatform: "linux/amd64", buildConfig: {}}}}}' >"$STUB_DIR/Provenance.json"
+  jq -n '{SPDX: {packages: [{name: "service"}]}}' >"$STUB_DIR/SBOM.json"
+  echo '["sha256:aa"]' >"$STUB_DIR/pushed-layers.json"
+  echo '["sha256:aa"]' >"$STUB_DIR/tested-layers.json"
+}
+
+stub_edit() {
+  local file="$STUB_DIR/$1.json"
+  jq "$2" "$file" >"$file.new" && mv "$file.new" "$file"
+}
+
+run_verifier() {
+  PATH="$WORK_DIR/bin:$PATH" STUB_DIR="$STUB_DIR" bash "$VERIFIER" "$@" >/dev/null 2>&1
+}
+
+expect_verifier_refuses() {
+  local name="$1"
+  shift
+  if run_verifier "$@"; then
+    fail "$name: the verifier accepted it"
+    return
+  fi
+  pass "$name"
+}
+
+# One broken property per case, applied to an otherwise acceptable image.
+expect_stub_refused() {
+  local name="$1" file="$2" filter="$3"
+  reset_stub
+  stub_edit "$file" "$filter"
+  expect_verifier_refuses "$name" "$REFERENCE" "$GOOD_SHA" 1 "$WORK_DIR/smoke.sh" tested:local
+}
+
+test_published_image_verifier_accepts() {
+  echo "the published-image verifier accepts the image the preparer needs"
+  reset_stub
+  if run_verifier "$REFERENCE" "$GOOD_SHA" 1 "$WORK_DIR/smoke.sh" tested:local; then
+    pass "a labelled linux/amd64 image with provenance and SBOM"
+  else
+    fail "a labelled linux/amd64 image with provenance and SBOM was refused"
+  fi
+  assert_equals "the smoke ran against the pulled digest" "$REFERENCE linux/amd64" \
+    "$(cat "$STUB_DIR/smoke" 2>/dev/null)"
+  assert_equals "the image was pulled by digest for linux/amd64" "1" \
+    "$(grep -c "^pull .*--platform linux/amd64 $REFERENCE$" "$STUB_DIR/calls")"
+  reset_stub
+  stub_edit Image 'del(.config.Labels["io.nchat.guardian.protocol"])'
+  if run_verifier "$REFERENCE" "$GOOD_SHA" - - ; then
+    pass "an image outside the Guardian protocol with no smoke"
+  else
+    fail "an image outside the Guardian protocol with no smoke was refused"
+  fi
+}
+
+test_published_image_verifier_refuses() {
+  echo "the published-image verifier refuses what the preparer would"
+  expect_stub_refused "an index under another digest" Manifest '.digest = "sha256:4444"'
+  expect_stub_refused "a second runnable platform" Manifest \
+    '.manifests += [{digest: "sha256:5555", platform: {os: "linux", architecture: "arm64"}}]'
+  expect_stub_refused "an arm64 build" Manifest '.manifests[0].platform.architecture = "arm64"'
+  expect_stub_refused "no attestation manifest" Manifest 'del(.manifests[1])'
+  expect_stub_refused "an image config for another platform" Image '.architecture = "arm64"'
+  expect_stub_refused "provenance from another repository" Provenance \
+    '.SLSA.buildDefinition.internalParameters.github_repository = "someone/else"'
+  expect_stub_refused "provenance in mode=min" Provenance \
+    'del(.SLSA.buildDefinition.internalParameters.buildConfig)'
+  expect_stub_refused "provenance for another platform" Provenance \
+    '.SLSA.buildDefinition.internalParameters.targetPlatform = "linux/arm64"'
+  expect_stub_refused "no provenance at all" Provenance 'null'
+  expect_stub_refused "no SBOM" SBOM 'null'
+  expect_stub_refused "an empty SBOM" SBOM '.SPDX.packages = []'
+  expect_stub_refused "no labels at all (every image in GHCR today)" Image '.config.Labels = null'
+  expect_stub_refused "another revision" Image \
+    '.config.Labels["org.opencontainers.image.revision"] = "ffffffffffffffffffffffffffffffffffffffff"'
+  expect_stub_refused "no source label" Image 'del(.config.Labels["org.opencontainers.image.source"])'
+  expect_stub_refused "a source label for another repository" Image \
+    '.config.Labels["org.opencontainers.image.source"] = "https://github.com/someone/else"'
+  expect_stub_refused "a created label that is not UTC RFC 3339" Image \
+    '.config.Labels["org.opencontainers.image.created"] = "yesterday"'
+  expect_stub_refused "no protocol label where one is required" Image \
+    'del(.config.Labels["io.nchat.guardian.protocol"])'
+  expect_stub_refused "a pushed filesystem other than the tested one" pushed-layers '. + ["sha256:bb"]'
+  reset_stub
+  expect_verifier_refuses "a protocol label where none is expected" "$REFERENCE" "$GOOD_SHA" - -
+  reset_stub
+  SMOKE_RC=1 expect_verifier_refuses "a failing smoke" "$REFERENCE" "$GOOD_SHA" 1 "$WORK_DIR/smoke.sh"
+  reset_stub
+  expect_verifier_refuses "a tag instead of a digest" \
+    "ghcr.io/nicrepository/nchat/file-service:$GOOD_SHA" "$GOOD_SHA" 1 -
+  expect_verifier_refuses "an image outside GHCR" "docker.io/library/busybox@$INDEX" "$GOOD_SHA" - -
+  expect_verifier_refuses "an abbreviated SHA" "$REFERENCE" "${GOOD_SHA:0:12}" 1 -
+  expect_verifier_refuses "a protocol other than 1 or -" "$REFERENCE" "$GOOD_SHA" 2 -
+}
+
 # --- The reachable-from-main gate -------------------------------------------
 
 git_quiet() {
@@ -638,6 +1073,11 @@ main() {
   test_build_and_digest
   test_release_dag
   test_caller_contract
+  test_published_image_contract
+  test_guardian_publish_contract
+  write_fake_docker
+  test_published_image_verifier_accepts
+  test_published_image_verifier_refuses
   test_main_gate
   test_main_gate_reports_the_reference
   if [[ "$FAILURES" -ne 0 ]]; then

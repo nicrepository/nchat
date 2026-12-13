@@ -21,6 +21,9 @@ func (s *PGXAttachmentStore) persistScanAttempt(ctx context.Context, a service.S
 		return service.AttachmentLifecycleState{}, domain.ErrInvalidInput
 	}
 	run := func(q TransactionalQuerier) (service.AttachmentLifecycleState, error) {
+		if s.scanReceipts {
+			return service.AttachmentLifecycleState{}, domain.ErrDependenciesUnavailable
+		}
 		return writeScanAttempt(ctx, q, a, verdict)
 	}
 	if verdict != "rejected" {
@@ -46,9 +49,13 @@ func writeScanAttempt(ctx context.Context, q TransactionalQuerier, a service.Sca
 		args[9] = e.LoadedAt
 		args[10] = e.CompletedAt
 	}
+	return executeScanAttempt(ctx, q, persistScanAttemptQuery, args...)
+}
+
+func executeScanAttempt(ctx context.Context, q TransactionalQuerier, query string, args ...any) (service.AttachmentLifecycleState, error) {
 	var status, preview pgtype.Text
 	var outcome string
-	if err := q.QueryRow(ctx, persistScanAttemptQuery, args...).Scan(&status, &preview, &outcome); err != nil {
+	if err := q.QueryRow(ctx, query, args...).Scan(&status, &preview, &outcome); err != nil {
 		return service.AttachmentLifecycleState{}, signatureWriteError(err)
 	}
 	if err := signatureOutcome(outcome); err != nil {

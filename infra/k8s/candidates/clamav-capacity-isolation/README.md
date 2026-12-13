@@ -97,17 +97,18 @@ set -euo pipefail
 : "${NCHAT_DEV_TOPOLOGY_FILE:?}" "${DIGEST_ARTIFACTS_DIRECTORY:?}"
 : "${HELPER_IMAGE:?}" "${STORAGE_CLASS:?}" "${APPROVAL:?}"
 : "${MIRROR:?}" "${MIRROR_CIDR:?}" "${MAX_AGE:?}"
-export HELPER_IMAGE STORAGE_CLASS APPROVAL MIRROR MIRROR_CIDR MAX_AGE
+export HELPER_IMAGE STORAGE_CLASS APPROVAL MIRROR MIRROR_CIDR MAX_AGE SCANNER_GUARDIAN_SAN RECEIPT_KID RECEIPT_EPOCH
 source scripts/deploy/nchat-dev/lib.sh
 validate_digest_artifacts "$DIGEST_ARTIFACTS_DIRECTORY"
 export CAPACITY_RENDER_DIR
 CAPACITY_RENDER_DIR="$(mktemp -d /tmp/nchat-capacity-render.XXXXXX)"
 prepare_deploy_tree "$PWD" "$CAPACITY_RENDER_DIR"
-# First validate B inputs using B's unchanged validator/renderer.
+# Validate the unit B inputs using the standalone renderer.
 python3 scripts/testing/render-clamav-signatures.py \
   --helper-image "$HELPER_IMAGE" --storage-class "$STORAGE_CLASS" \
   --approval "$APPROVAL" --mirror "$MIRROR" --mirror-cidr "$MIRROR_CIDR" \
-  --max-age "$MAX_AGE" > "$CAPACITY_RENDER_DIR/guardian-standalone.yaml"
+  --max-age "$MAX_AGE" --scanner-guardian-san "$SCANNER_GUARDIAN_SAN" \
+  --receipt-kid "$RECEIPT_KID" --receipt-epoch "$RECEIPT_EPOCH" > "$CAPACITY_RENDER_DIR/guardian-standalone.yaml"
 for image in "${NCHAT_DEV_RUNTIME_IMAGES[@]}"; do
   set_digest_image "$CAPACITY_RENDER_DIR/infra-k8s/overlays/nchat-dev-server" \
     "ghcr.io/nicrepository/nchat/$image" \
@@ -122,8 +123,10 @@ root = Path(os.environ['CAPACITY_RENDER_DIR']) / 'infra-k8s'
 candidate = root / 'candidates/clamav-capacity-isolation'
 guardian = candidate / 'guardian'
 guardian.mkdir()  # refuse to overwrite a previous candidate
-keys = ('HELPER_IMAGE', 'STORAGE_CLASS', 'APPROVAL', 'MIRROR', 'MIRROR_CIDR', 'MAX_AGE')
-for source in (root / 'candidates/clamav-signatures').glob('*.yaml.in'):
+keys = ('HELPER_IMAGE', 'STORAGE_CLASS', 'APPROVAL', 'MIRROR', 'MIRROR_CIDR', 'MAX_AGE',
+        'SCANNER_GUARDIAN_SAN', 'RECEIPT_KID', 'RECEIPT_EPOCH')
+for name in ('consumer-patch', 'network-policy', 'service-patch', 'storage', 'updater'):
+    source = root / 'candidates/clamav-signatures' / f'{name}.yaml.in'
     text = source.read_text()
     for key in keys:
         text = text.replace('__' + key + '__', os.environ[key])

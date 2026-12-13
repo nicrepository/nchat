@@ -55,8 +55,11 @@ jobs:
           pattern: digest-*
           path: artifacts
           merge-multiple: true
-      - name: Install verified Kustomize
-        run: scripts/deploy/nchat-dev/install-kustomize.sh
+      - name: Install deployment tools
+        run: |
+          scripts/deploy/nchat-dev/install-kustomize.sh
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends python3-yaml
       - name: Test deployment helpers
         env:
           NCHAT_DEV_NODE_IP: ${{ vars.NCHAT_DEV_NODE_IP }}
