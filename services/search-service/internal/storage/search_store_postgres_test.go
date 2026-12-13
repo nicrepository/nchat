@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nicrepository/nchat/services/search-service/internal/domain"
@@ -72,7 +71,7 @@ func TestSearchAuthorizationPostgreSQL(t *testing.T) {
 	})
 
 	t.Run("messages: every readable conversation and nothing else", func(t *testing.T) {
-		rows, err := store.Messages(ctx, userA, "backup", 50, domain.MessageCursor{RankedAt: time.Now()})
+		rows, err := store.Messages(ctx, userA, "backup", 50, domain.TimeCursor{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -162,7 +161,7 @@ func TestSearchAuthorizationPostgreSQL(t *testing.T) {
 	})
 
 	t.Run("an inactive caller finds nothing anywhere", func(t *testing.T) {
-		msgs, err1 := store.Messages(ctx, suspendedS, "backup", 50, domain.MessageCursor{RankedAt: time.Now()})
+		msgs, err1 := store.Messages(ctx, suspendedS, "backup", 50, domain.TimeCursor{})
 		chans, err2 := store.Channels(ctx, suspendedS, "backup", 50, domain.NameCursor{})
 		users, err3 := store.Users(ctx, suspendedS, "b", 50, domain.NameCursor{})
 		files, err4 := store.Files(ctx, suspendedS, "backup", 50, domain.TimeCursor{})
