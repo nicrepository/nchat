@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nchat-config
+  namespace: nchat
+  annotations:
+    nchat.nicrepository.io/policy-approval: NChat-1244-dev-freshness-48h
+data:
+  FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS: '172800'

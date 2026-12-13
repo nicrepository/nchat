@@ -1,0 +1,143 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: clamav-signature-registrar
+  annotations:
+    nchat.nicrepository.io/policy-approval: NChat-1244-prod-freshness-48h
+spec:
+  suspend: false
+  schedule: '*/5 * * * *'
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/component: clamav-signature-registrar
+        spec:
+          restartPolicy: Never
+          serviceAccountName: clamav-registrar
+          imagePullSecrets:
+          - name: ghcr-pull
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            runAsGroup: 101
+            fsGroup: 101
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+          - name: install-guardian
+            image: ghcr.io/nicrepository/nchat/clamav-signatures@sha256:5825294714545c4cf9cc8466979ae850b351855db5bb4e6d60fa2f3359e88d2f
+            args:
+            - --mode=install
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+            resources:
+              requests:
+                cpu: 25m
+                memory: 32Mi
+                ephemeral-storage: 16Mi
+              limits:
+                cpu: 250m
+                memory: 128Mi
+                ephemeral-storage: 32Mi
+            volumeMounts:
+            - name: tools
+              mountPath: /tools
+          containers:
+          - name: registrar
+            image: clamav/clamav:1.4.7@sha256:ac15046e610610347c459afabea6683a52cd041c7a10adf5f050ebb05525d62d
+            command:
+            - /init-unprivileged
+            args:
+            - /tools/clamav-signatures
+            - --mode=register
+            - --max-age=$(FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS)s
+            - --store=/signatures
+            - --registrations=/registrations
+            env:
+            - name: FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: nchat-config
+                  key: FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              value: /pg-trust/ca.crt
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: nchat-file-db-registrar
+                  key: DATABASE_URL
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+                ephemeral-storage: 64Mi
+              limits:
+                cpu: 1
+                memory: 2Gi
+                ephemeral-storage: 1120Mi
+            volumeMounts:
+            - name: tools
+              mountPath: /tools
+              readOnly: true
+            - name: signatures
+              mountPath: /signatures
+              readOnly: true
+            - name: registrations
+              mountPath: /registrations
+              subPath: registrations
+            - name: pg-trust
+              mountPath: /pg-trust
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          volumes:
+          - name: tools
+            emptyDir:
+              sizeLimit: 32Mi
+          - name: tmp
+            emptyDir:
+              sizeLimit: 1Gi
+          - name: pg-trust
+            configMap:
+              name: nchat-receipt-postgres-trust
+              items:
+              - key: ca.crt
+                path: ca.crt
+          - name: signatures
+            persistentVolumeClaim:
+              claimName: clamav-signatures
+              readOnly: true
+          - name: registrations
+            persistentVolumeClaim:
+              claimName: clamav-signatures
+          nodeSelector:
+            kubernetes.io/hostname: vm-k3s-prod-01
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: clamav-registrar
+automountServiceAccountToken: false

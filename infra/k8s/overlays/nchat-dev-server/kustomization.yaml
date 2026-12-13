@@ -1,210 +1,217 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-namespace: nchat-dev
 components:
-  - ../../components/least-privilege-network-policies
-resources:
-  - ../../base
-  # ClamAV is referenced here and only here. It lives under base/services/ so
-  # that one clamd.conf serves both Compose and Kubernetes, but it is not a
-  # resource of base/kustomization.yaml: k3s-dev and k3s-staging do not enable
-  # uploads and must not render a 1 GiB scanner they never call.
-  - ../../base/services/clamav
-  - ../../secrets/sealed/nchat-dev
-  - certificate.yaml
-  - ingress.yaml
-  - media.yaml
+- ../../components/least-privilege-network-policies
 configMapGenerator:
-  - name: nchat-dev-topology
-    envs:
-      - topology.env
+- envs:
+  - topology.env
+  name: nchat-dev-topology
 generatorOptions:
   disableNameSuffixHash: true
-patches:
-  - target:
-      kind: Namespace
-      name: nchat
-    patch: |-
-      - op: replace
-        path: /metadata/name
-        value: nchat-dev
-  - path: configmap-patch.yaml
-  - path: quota-patch.yaml
-  - path: patches/web.yaml
-  - path: patches/auth-service.yaml
-  - path: patches/chat-service.yaml
-  - path: patches/file-service.yaml
-  - path: patches/notification-service.yaml
-  - path: patches/admin-service.yaml
-  - path: patches/search-service.yaml
-  - path: patches/media-service.yaml
-  - target:
-      kind: Deployment
-      annotationSelector: nchat.nicrepository.io/image-placeholder=true
-    patch: |-
-      - op: add
-        path: /spec/template/spec/imagePullSecrets
-        value:
-          - name: ghcr-pull
 images:
-  - name: ghcr.io/nicrepository/nchat/web
-    newTag: sha-placeholder
-  - name: ghcr.io/nicrepository/nchat/admin-web
-    newTag: sha-placeholder
-  - name: ghcr.io/nicrepository/nchat/auth-service
-    newTag: sha-placeholder
-  - name: ghcr.io/nicrepository/nchat/chat-service
-    newTag: sha-placeholder
-  - name: ghcr.io/nicrepository/nchat/document-converter
-    newTag: sha-placeholder
-  - name: ghcr.io/nicrepository/nchat/file-service
-    newTag: sha-placeholder
-  - name: ghcr.io/nicrepository/nchat/notification-service
-    newTag: sha-placeholder
-  - name: ghcr.io/nicrepository/nchat/admin-service
-    newTag: sha-placeholder
-  - name: ghcr.io/nicrepository/nchat/search-service
-    newTag: sha-placeholder
-  - name: ghcr.io/nicrepository/nchat/media-service
-    newTag: sha-placeholder
+- name: ghcr.io/nicrepository/nchat/web
+  newTag: sha-placeholder
+- name: ghcr.io/nicrepository/nchat/admin-web
+  newTag: sha-placeholder
+- name: ghcr.io/nicrepository/nchat/auth-service
+  newTag: sha-placeholder
+- name: ghcr.io/nicrepository/nchat/chat-service
+  newTag: sha-placeholder
+- name: ghcr.io/nicrepository/nchat/document-converter
+  newTag: sha-placeholder
+- digest: sha256:8a507579b0b12632bcd9958c721201d55067905c5050c87fbf3673072147b0b5
+  name: ghcr.io/nicrepository/nchat/file-service
+- name: ghcr.io/nicrepository/nchat/notification-service
+  newTag: sha-placeholder
+- name: ghcr.io/nicrepository/nchat/admin-service
+  newTag: sha-placeholder
+- name: ghcr.io/nicrepository/nchat/search-service
+  newTag: sha-placeholder
+- name: ghcr.io/nicrepository/nchat/media-service
+  newTag: sha-placeholder
+kind: Kustomization
 labels:
-  - includeSelectors: false
-    includeTemplates: true
-    pairs:
-      app.kubernetes.io/instance: nchat-dev
-# NOTE: a replacement target's select.kind/select.name match the resource's
-# exact Kind and metadata.name (resid.ResId.IsSelectedBy does a plain string
-# comparison, not a regex) — so `kind: Ingress` cannot match `IngressRoute`
-# and `name: nchat-dev` cannot match `nchat-dev-uploads`. Anchoring these
-# values (e.g. `^Ingress$`) would instead break the match: it compares the
-# literal anchored string against the unanchored Kind/name and never equals.
+- includeSelectors: false
+  includeTemplates: true
+  pairs:
+    app.kubernetes.io/instance: nchat-dev
+namespace: nchat-dev
+patches:
+- patch: "- op: replace\n  path: /metadata/name\n  value: nchat-dev"
+  target:
+    kind: Namespace
+    name: nchat
+- path: configmap-patch.yaml
+- path: quota-patch.yaml
+- path: patches/web.yaml
+- path: patches/auth-service.yaml
+- path: patches/chat-service.yaml
+- path: patches/file-service.yaml
+- path: patches/notification-service.yaml
+- path: patches/admin-service.yaml
+- path: patches/search-service.yaml
+- path: patches/media-service.yaml
+- patch: "- op: add\n  path: /spec/template/spec/imagePullSecrets\n  value:\n    -\
+    \ name: ghcr-pull"
+  target:
+    annotationSelector: nchat.nicrepository.io/image-placeholder=true
+    kind: Deployment
+- path: guardian-consumer-patch.yaml
+- path: guardian-rollout-policy-patch.yaml
+- path: guardian-service-patch.yaml
+- path: guardian-scanner-patch.yaml
+- path: guardian-preview-patch.yaml
+- patch: "- op: replace\n  path: /spec/podSelector/matchLabels/app.kubernetes.io~1component\n\
+    \  value: file-scan-worker\n"
+  target:
+    kind: NetworkPolicy
+    name: nchat-allow-file-clamav-egress
+- patch: "- op: replace\n  path: /spec/ingress/0/from/0/podSelector/matchLabels/app.kubernetes.io~1component\n\
+    \  value: file-scan-worker\n"
+  target:
+    kind: NetworkPolicy
+    name: nchat-allow-clamav
+- patch: "- op: add\n  path: /spec/hard/requests.ephemeral-storage\n  value: 16Gi\n"
+  target:
+    kind: ResourceQuota
+    name: nchat-dev-quota
+- patch: "- op: add\n  path: /spec/limits/0/defaultRequest/ephemeral-storage\n  value:\
+    \ 32Mi\n"
+  target:
+    kind: LimitRange
+- path: guardian-ingest-patch.yaml
 replacements:
-  - source:
+- source:
+    fieldPath: data.NCHAT_DEV_HOST
+    kind: ConfigMap
+    name: nchat-dev-topology
+  targets:
+  - fieldPaths:
+    - spec.dnsNames.0
+    select:
+      kind: Certificate
+      name: nchat-dev-tls
+  - fieldPaths:
+    - spec.tls.0.hosts.0
+    - spec.rules.0.host
+    select:
+      kind: Ingress
+      name: nchat-dev
+  - fieldPaths:
+    - spec.routes.0.match
+    options:
+      delimiter: '`'
+      index: 1
+    select:
+      kind: IngressRoute
+      name: nchat-dev-uploads
+  - fieldPaths:
+    - spec.tls.0.hosts.0
+    - spec.rules.0.host
+    select:
+      kind: Ingress
+      name: nchat-dev-livekit
+  - fieldPaths:
+    - spec.rules.0.host
+    select:
+      kind: Ingress
+      name: nchat-dev-http
+- source:
+    fieldPath: data.NCHAT_DEV_HOST
+    kind: ConfigMap
+    name: nchat-dev-topology
+  targets:
+  - fieldPaths:
+    - spec.dnsNames.1
+    options:
+      delimiter: .
+      index: 1
+    select:
+      kind: Certificate
+      name: nchat-dev-tls
+  - fieldPaths:
+    - spec.tls.0.hosts.0
+    - spec.rules.0.host
+    options:
+      delimiter: .
+      index: 1
+    select:
+      kind: Ingress
+      name: nchat-dev-admin
+  - fieldPaths:
+    - spec.rules.1.host
+    options:
+      delimiter: .
+      index: 1
+    select:
+      kind: Ingress
+      name: nchat-dev-http
+- source:
+    fieldPath: data.NCHAT_DEV_PUBLIC_URL
+    kind: ConfigMap
+    name: nchat-dev-topology
+  targets:
+  - fieldPaths:
+    - data.AUTH_PUBLIC_WEB_BASE_URL
+    select:
       kind: ConfigMap
-      name: nchat-dev-topology
-      fieldPath: data.NCHAT_DEV_HOST
-    targets:
-      - select:
-          kind: Certificate
-          name: nchat-dev-tls
-        fieldPaths:
-          - spec.dnsNames.0
-      - select:
-          kind: Ingress
-          name: nchat-dev
-        fieldPaths:
-          - spec.tls.0.hosts.0
-          - spec.rules.0.host
-      - select:
-          kind: IngressRoute
-          name: nchat-dev-uploads
-        fieldPaths:
-          - spec.routes.0.match
-        options:
-          delimiter: "`"
-          index: 1
-      - select:
-          kind: Ingress
-          name: nchat-dev-livekit
-        fieldPaths:
-          - spec.tls.0.hosts.0
-          - spec.rules.0.host
-      - select:
-          kind: Ingress
-          name: nchat-dev-http
-        fieldPaths:
-          - spec.rules.0.host
-  # The administrative console host (issue #578): the fixed label "admin" under
-  # the deployment host, so it cannot drift from the deployment's own domain and
-  # no operator has to restate it.
-  #
-  # The targets below hold "admin.REPLACE_ME_ADMIN_HOST"; the delimiter splits
-  # that on the first dot and replaces only the second segment, leaving the
-  # label intact. Deriving it here rather than in the deploy shell is what makes
-  # every renderer — the CI contract checks included — produce the same host.
-  - source:
-      kind: ConfigMap
-      name: nchat-dev-topology
-      fieldPath: data.NCHAT_DEV_HOST
-    targets:
-      - select:
-          kind: Certificate
-          name: nchat-dev-tls
-        fieldPaths:
-          - spec.dnsNames.1
-        options:
-          delimiter: "."
-          index: 1
-      - select:
-          kind: Ingress
-          name: nchat-dev-admin
-        fieldPaths:
-          - spec.tls.0.hosts.0
-          - spec.rules.0.host
-        options:
-          delimiter: "."
-          index: 1
-      - select:
-          kind: Ingress
-          name: nchat-dev-http
-        fieldPaths:
-          - spec.rules.1.host
-        options:
-          delimiter: "."
-          index: 1
-  - source:
-      kind: ConfigMap
-      name: nchat-dev-topology
-      fieldPath: data.NCHAT_DEV_PUBLIC_URL
-    targets:
-      - select:
-          kind: ConfigMap
-          name: nchat-config
-        fieldPaths:
-          - data.AUTH_PUBLIC_WEB_BASE_URL
-  - source:
-      kind: ConfigMap
-      name: nchat-dev-topology
-      fieldPath: data.LIVEKIT_API_PORT
-    targets:
-      - select:
-          kind: Service
-          name: livekit
-        fieldPaths:
-          - spec.ports.[name=http].port
-      - select:
-          kind: Deployment
-          name: livekit
-        fieldPaths:
-          - spec.template.spec.containers.[name=livekit].ports.[name=http].containerPort
-  - source:
-      kind: ConfigMap
-      name: nchat-dev-topology
-      fieldPath: data.LIVEKIT_RTC_TCP_PORT
-    targets:
-      - select:
-          kind: Deployment
-          name: livekit
-        fieldPaths:
-          - spec.template.spec.containers.[name=livekit].ports.[name=rtc-tcp].containerPort
-  - source:
-      kind: ConfigMap
-      name: nchat-dev-topology
-      fieldPath: data.LIVEKIT_RTC_UDP_PORT
-    targets:
-      - select:
-          kind: Deployment
-          name: livekit
-        fieldPaths:
-          - spec.template.spec.containers.[name=livekit].ports.[name=rtc-udp].containerPort
-  - source:
-      kind: ConfigMap
-      name: nchat-dev-topology
-      fieldPath: data.TURN_LISTEN_PORT
-    targets:
-      - select:
-          kind: Deployment
-          name: coturn
-        fieldPaths:
-          - spec.template.spec.containers.[name=coturn].ports.[name=turn-tcp].containerPort
-          - spec.template.spec.containers.[name=coturn].ports.[name=turn-udp].containerPort
+      name: nchat-config
+- source:
+    fieldPath: data.LIVEKIT_API_PORT
+    kind: ConfigMap
+    name: nchat-dev-topology
+  targets:
+  - fieldPaths:
+    - spec.ports.[name=http].port
+    select:
+      kind: Service
+      name: livekit
+  - fieldPaths:
+    - spec.template.spec.containers.[name=livekit].ports.[name=http].containerPort
+    select:
+      kind: Deployment
+      name: livekit
+- source:
+    fieldPath: data.LIVEKIT_RTC_TCP_PORT
+    kind: ConfigMap
+    name: nchat-dev-topology
+  targets:
+  - fieldPaths:
+    - spec.template.spec.containers.[name=livekit].ports.[name=rtc-tcp].containerPort
+    select:
+      kind: Deployment
+      name: livekit
+- source:
+    fieldPath: data.LIVEKIT_RTC_UDP_PORT
+    kind: ConfigMap
+    name: nchat-dev-topology
+  targets:
+  - fieldPaths:
+    - spec.template.spec.containers.[name=livekit].ports.[name=rtc-udp].containerPort
+    select:
+      kind: Deployment
+      name: livekit
+- source:
+    fieldPath: data.TURN_LISTEN_PORT
+    kind: ConfigMap
+    name: nchat-dev-topology
+  targets:
+  - fieldPaths:
+    - spec.template.spec.containers.[name=coturn].ports.[name=turn-tcp].containerPort
+    - spec.template.spec.containers.[name=coturn].ports.[name=turn-udp].containerPort
+    select:
+      kind: Deployment
+      name: coturn
+resources:
+- ../../base
+- ../../base/services/clamav
+- ../../secrets/sealed/nchat-dev
+- certificate.yaml
+- ingress.yaml
+- media.yaml
+- file-workers.yaml
+- file-workers-network-policies.yaml
+- guardian-updater.yaml
+- guardian-storage.yaml
+- guardian-network-policy.yaml
+- guardian-receipt-verifier.yaml
+- guardian-registrar.yaml

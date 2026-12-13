@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: clamav-signatures
+  annotations:
+    nchat.nicrepository.io/storage-qualification-sha256: 72e4b3479b18531699b56817826c86cb0d71aa83cd3532f7a51d993fc29ca725
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 8Gi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: clamav-updater
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: clamav-consumer
+automountServiceAccountToken: false

@@ -1150,10 +1150,13 @@ python3 "$ROOT_DIR/scripts/ci/test_file_worker_isolation.py"
 
 if [[ -z "${K8S_OVERLAY:-}" ]]; then
   PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT_DIR/scripts/ci/test_guardian_gitops.py"
-  PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT_DIR/scripts/ci/test_clamav_guardian_fixtures.py"
   # RWO signature storage is accepted only with its same-node qualification record(s), colon-separated.
+  # The records of the qualification runs on vm-dev-01 and vm-k3s-prod-01 are the default.
+  qualified="$ROOT_DIR/infra/k8s/storage-qualification"
+  export GUARDIAN_STORAGE_EVIDENCE="${GUARDIAN_STORAGE_EVIDENCE:-$qualified/nchat-dev.json:$qualified/nchat-prod.json}"
+  PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT_DIR/scripts/ci/test_clamav_guardian_fixtures.py"
   storage_evidence=()
-  IFS=: read -ra evidence_files <<<"${GUARDIAN_STORAGE_EVIDENCE:-}"
+  IFS=: read -ra evidence_files <<<"$GUARDIAN_STORAGE_EVIDENCE"
   for evidence_file in "${evidence_files[@]}"; do
     storage_evidence+=(--storage-evidence "$evidence_file")
   done
