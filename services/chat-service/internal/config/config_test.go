@@ -442,3 +442,20 @@ func TestLoad_ManualPresenceGate(t *testing.T) {
 		t.Fatalf("validate = %v", err)
 	}
 }
+
+// The meeting.updated writer (issue #1056) is closed unless a deployment opens
+// it once no pre-#1056 slot shares the bus, and a malformed value refuses to
+// start.
+func TestLoad_MeetingRealtimeGate(t *testing.T) {
+	if Load().MeetingRealtimeEnabled {
+		t.Fatal("the meeting realtime writer is open by default")
+	}
+	t.Setenv("CHAT_MEETING_REALTIME_ENABLED", "true")
+	if cfg := Load(); !cfg.MeetingRealtimeEnabled || cfg.Validate() != nil {
+		t.Fatalf("enabled = %v, validate = %v", cfg.MeetingRealtimeEnabled, cfg.Validate())
+	}
+	t.Setenv("CHAT_MEETING_REALTIME_ENABLED", "maybe")
+	if err := Load().Validate(); err == nil || err.Error() != "CHAT_MEETING_REALTIME_ENABLED must be a valid boolean" {
+		t.Fatalf("validate = %v", err)
+	}
+}

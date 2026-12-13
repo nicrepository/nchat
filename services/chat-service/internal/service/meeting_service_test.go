@@ -144,6 +144,11 @@ type msStore struct {
 	patch            storage.MeetingPatch
 	updates          int
 	next             domain.MeetingStatus
+	conversation     *domain.MeetingConversation
+	routeErr         error
+	routeLookups     int
+	invited          int64
+	invitedSet       bool
 }
 
 func (s *msStore) CreateMeetingWithParticipants(_ context.Context, in storage.MeetingCreation) (storage.MeetingCreationResult, error) {

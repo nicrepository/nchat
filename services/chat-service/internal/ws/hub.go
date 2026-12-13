@@ -2843,6 +2843,8 @@ var typedPayloadCanonicalizers = map[EventType]func(Event) (Event, bool){
 	EventTypeTypingUpdated:    canonicalizeTypingEvent,
 	// A user telling their own sessions to re-read their settings (#798).
 	EventTypePresenceSettingsChanged: canonicalizePresenceSettingsEvent,
+	// A meeting or its roster changed (#1056); route plus meeting id only.
+	EventTypeMeetingUpdated: canonicalizeMeetingEvent,
 }
 
 func canonicalizeTypedPayload(evt Event) (Event, bool) {
@@ -2868,6 +2870,9 @@ func stripUnrelatedBlocks(evt Event) Event {
 	}
 	if evt.Type != EventTypeTypingUpdated {
 		evt.Typing = nil
+	}
+	if evt.Type != EventTypeMeetingUpdated {
+		evt.MeetingID = ""
 	}
 	return evt
 }
@@ -2915,7 +2920,8 @@ func canonicalizeRemoteEnvelope(evt Event) (Event, bool) {
 		EventTypeConversationEvent, EventTypeAcknowledgementUpdated, EventTypeAttachmentStatus,
 		EventTypePresenceUpdated, EventTypeTypingUpdated, EventTypePresenceSettingsChanged,
 		EventTypeCallRinging, EventTypeCallAccepted, EventTypeCallDeclined,
-		EventTypeCallCancelled, EventTypeCallTimedOut, EventTypeCallEnded:
+		EventTypeCallCancelled, EventTypeCallTimedOut, EventTypeCallEnded,
+		EventTypeMeetingUpdated:
 		// OK
 	default:
 		return Event{}, false
@@ -3046,10 +3052,14 @@ func canonicalizeRecipientScopedIDs(evt Event) (Event, bool) {
 // channel.updated joins them for the strictest version of the same reason: it is
 // about the channel row itself and carries no payload whatsoever, so there is
 // nothing on it that could name a message.
+//
+// meeting.updated is about a meeting attached to the target, which names its
+// meeting and never a message (issue #1056).
 func isTargetScopedEventWithoutMessage(eventType EventType) bool {
 	switch eventType {
 	case EventTypeMembersAdded, EventTypeAttachmentStatus,
-		EventTypePresenceUpdated, EventTypeTypingUpdated, EventTypeConversationUpdated:
+		EventTypePresenceUpdated, EventTypeTypingUpdated, EventTypeConversationUpdated,
+		EventTypeMeetingUpdated:
 		return true
 	default:
 		return false

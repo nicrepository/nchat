@@ -43,7 +43,12 @@ func (s *MeetingService) AddMeetingParticipant(ctx context.Context, scope storag
 	if !assignableMeetingParticipantRole(role) {
 		return domain.MeetingParticipant{}, domain.ErrInvalidInput
 	}
-	return s.store.AddMeetingParticipant(ctx, scope, id, role)
+	participant, err := s.store.AddMeetingParticipant(ctx, scope, id, role)
+	if err != nil {
+		return domain.MeetingParticipant{}, err
+	}
+	s.announceRoster(ctx, scope)
+	return participant, nil
 }
 
 func (s *MeetingService) ChangeMeetingParticipantRole(ctx context.Context, scope storage.MeetingScope, userID string, role domain.MeetingRole) (domain.MeetingParticipant, error) {
@@ -51,7 +56,12 @@ func (s *MeetingService) ChangeMeetingParticipantRole(ctx context.Context, scope
 	if err != nil || !assignableMeetingParticipantRole(role) {
 		return domain.MeetingParticipant{}, domain.ErrInvalidInput
 	}
-	return s.store.ChangeMeetingParticipantRole(ctx, scope, id, role)
+	participant, err := s.store.ChangeMeetingParticipantRole(ctx, scope, id, role)
+	if err != nil {
+		return domain.MeetingParticipant{}, err
+	}
+	s.announceRoster(ctx, scope)
+	return participant, nil
 }
 
 func assignableMeetingParticipantRole(role domain.MeetingRole) bool {
@@ -63,9 +73,22 @@ func (s *MeetingService) RemoveMeetingParticipant(ctx context.Context, scope sto
 	if err != nil {
 		return domain.ErrInvalidInput
 	}
-	return s.store.RemoveMeetingParticipant(ctx, scope, id)
+	if err := s.store.RemoveMeetingParticipant(ctx, scope, id); err != nil {
+		return err
+	}
+	// The removed participant still reads the conversation, so the hint reaches
+	// them too and their refetch learns whether the meeting is still visible.
+	s.announceRoster(ctx, scope)
+	return nil
 }
 
 func (s *MeetingService) InviteAllMeetingParticipants(ctx context.Context, scope storage.MeetingScope) (int64, error) {
-	return s.store.InviteAllMeetingParticipants(ctx, scope)
+	added, err := s.store.InviteAllMeetingParticipants(ctx, scope)
+	if err != nil {
+		return 0, err
+	}
+	if added > 0 {
+		s.announceRoster(ctx, scope)
+	}
+	return added, nil
 }

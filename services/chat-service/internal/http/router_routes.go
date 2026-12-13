@@ -333,6 +333,7 @@ func (r *routeSet) registerMeetingRoutes(meetings *MeetingHandler) {
 	r.handle("POST "+RouteMeetingParticipantsAll, nil, meetings.InviteAllParticipants)
 	r.handle("GET "+RouteMeetingCandidates, nil, meetings.Candidates)
 	r.handle("POST "+RouteMeetings, nil, meetings.Create)
+	r.handle("GET "+RouteMeeting, nil, meetings.Get)
 	r.handle("PATCH "+RouteMeeting, nil, meetings.Update)
 	r.handle("POST "+RouteMeetingCancel, nil, meetings.Cancel)
 }
