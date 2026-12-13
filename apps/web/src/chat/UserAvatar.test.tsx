@@ -117,6 +117,7 @@ describe("UserAvatar", () => {
     expect(screen.getByTestId("presence-dot")).toHaveAttribute("data-presence", "online");
     expect(screen.getByTestId("presence-dot")).toHaveClass("presence-dot--lg");
     expect(screen.getByTestId("presence-dot")).toHaveStyle({ borderColor: "rgb(1, 2, 3)" });
-    expect(container.querySelector("svg")).not.toBeInTheDocument();
+    // A photo, not a generated avatar: the only SVG is the presence glyph.
+    expect(container.querySelector("svg:not(.presence-dot__glyph)")).not.toBeInTheDocument();
   });
 });

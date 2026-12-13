@@ -42,6 +42,20 @@ export const manualPresenceLabels: Record<ManualPresenceState, string> = {
   appear_offline: "Aparecer offline",
 };
 
+/**
+ * What each choice means, under its name in the status menu (issue #1300): a
+ * short line that tells the states apart in words, for anyone the colour and
+ * the glyph do not reach.
+ */
+export const manualPresenceDescriptions: Record<ManualPresenceState, string> = {
+  available: "Online e disponível",
+  busy: "Em chamada ou reunião",
+  dnd: "Não receber notificações",
+  brb: "Breve ausência",
+  away: "Sem atividade no momento",
+  appear_offline: "Aparecer como offline",
+};
+
 /** The dot each manual state is drawn with. Appearing offline looks offline. */
 export const manualDotState: Record<ManualPresenceState, PresenceState> = {
   available: "online",
