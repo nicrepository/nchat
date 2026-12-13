@@ -2,6 +2,7 @@ import {
   invalidateConversationDetails,
   invalidateOpenConversationDetails,
 } from "./detailsInvalidation";
+import { withdrawConversationNotifications } from "../notifications/withdrawConversationNotifications";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 
@@ -945,6 +946,12 @@ export function useChatSidebar() {
     // A conversation the user was just added to. They are not subscribed to it,
     // so this is the only way they hear about it before a reload.
     onConversationAvailable: refreshSidebar,
+    // Read in another tab or on another device: the badge follows the server's
+    // read state, and this device stops showing notifications for it.
+    onConversationRead: (event) => {
+      refreshSidebar();
+      void withdrawConversationNotifications(event.target_type, event.target_id);
+    },
     // #947 fires this only after subscriptions are ready, including reconnect
     // and recovery on the existing shared socket. Missed hints need a fresh read.
     onSubscribed: () => {

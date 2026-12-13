@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  closeBrowserMessageNotification,
   getBrowserNotificationPermission,
   isBrowserNotificationSecureContext,
   requestBrowserNotificationPermission,
@@ -14,6 +15,7 @@ class MockNotification {
   static instances: MockNotification[] = [];
 
   onclick: (() => void) | null = null;
+  onclose: (() => void) | null = null;
   close = vi.fn();
   title: string;
   options?: NotificationOptions;
@@ -181,6 +183,23 @@ describe("browserNotification", () => {
         tag: `nchat-message-channel-${baseInput.targetId}`,
         icon: "/assets/nic-labs-icon.png",
       });
+    });
+
+    it("withdraws the notification it showed for a conversation, and only that one", () => {
+      stubNotification("granted");
+      showBrowserMessageNotification({ ...baseInput, onNavigate: vi.fn() });
+      showBrowserMessageNotification({
+        ...baseInput,
+        targetId: "other-channel",
+        onNavigate: vi.fn(),
+      });
+      const [first, second] = MockNotification.instances;
+
+      closeBrowserMessageNotification("channel", baseInput.targetId);
+      closeBrowserMessageNotification("channel", baseInput.targetId);
+
+      expect(first.close).toHaveBeenCalledTimes(1);
+      expect(second.close).not.toHaveBeenCalled();
     });
 
     it("falls back to a generic title when the sender has no display name", () => {

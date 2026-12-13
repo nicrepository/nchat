@@ -763,6 +763,11 @@ func (b *hubBroadcaster) PublishConversationAvailable(ctx context.Context, works
 	b.hub.PublishConversationAvailable(ctx, workspaceID, ws.TargetType(targetType), targetID, userIDs)
 }
 
+// PublishConversationRead adapts the hub's user-scoped read signal.
+func (b *hubBroadcaster) PublishConversationRead(ctx context.Context, workspaceID, targetType, targetID, userID string) {
+	b.hub.PublishConversationRead(ctx, workspaceID, ws.TargetType(targetType), targetID, userID)
+}
+
 // wireAcknowledgements attaches the issue #824 endpoints when a database was
 // available to build them from, and leaves them answering 503 when it was not.
 //

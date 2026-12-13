@@ -85,6 +85,33 @@ export interface ShowBrowserMessageNotificationResult {
 }
 
 /**
+ * The notifications this page is showing, by conversation tag. A page-created
+ * Notification can only be closed through the object that created it, so it is
+ * kept until it closes; the tag already replaces an older one for the same
+ * conversation, so there is at most one entry per conversation.
+ */
+const shownByTag = new Map<string, Notification>();
+
+function conversationTag(targetKind: string, targetId: string): string {
+  return `nchat-message-${targetKind}-${targetId}`;
+}
+
+/** Closes the notification this page shows for a conversation, if any. */
+export function closeBrowserMessageNotification(
+  targetKind: "channel" | "dm",
+  targetId: string,
+): void {
+  const tag = conversationTag(targetKind, targetId);
+  const notification = shownByTag.get(tag);
+  shownByTag.delete(tag);
+  try {
+    notification?.close();
+  } catch {
+    // Already closed — nothing to withdraw.
+  }
+}
+
+/**
  * Whether the event may alert at all was decided by the central policy engine
  * and consumed by the caller via shouldExecuteSound — this function only knows
  * how to render and wire up one native notification, never why.
@@ -98,12 +125,17 @@ export function showBrowserMessageNotification(
   try {
     notification = new window.Notification(input.senderDisplayName || "Nova mensagem", {
       body: buildMessagePreview(input.bodyText),
-      tag: `nchat-message-${input.targetKind}-${input.targetId}`,
+      tag: conversationTag(input.targetKind, input.targetId),
       icon: NOTIFICATION_ICON,
     });
   } catch {
     return { shown: false };
   }
+  const tag = conversationTag(input.targetKind, input.targetId);
+  shownByTag.set(tag, notification);
+  notification.onclose = () => {
+    if (shownByTag.get(tag) === notification) shownByTag.delete(tag);
+  };
 
   notification.onclick = () => {
     try {
