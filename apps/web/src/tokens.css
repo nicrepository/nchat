@@ -89,13 +89,17 @@
      "volto já", red busy and do-not-disturb, neutral offline — red now means
      "do not interrupt", which is why away moved to amber.
      Colour is never the only carrier: every indicator is accompanied by its
-     word, and do-not-disturb, volto já and offline also differ in shape. */
+     word, and every state draws its own glyph (issue #1300). Volto já takes
+     a brighter amber than Ausente, with a dark glyph; offline is a slate dark
+     enough for a white glyph at 3:1 or more. */
   --presence-online: var(--color-success);
   --presence-busy: var(--color-danger);
   --presence-away: #b45309;
   --presence-away-tint: #fef3c7;
   --presence-away-ink: #92400e;
-  --presence-offline: var(--color-muted-2);
+  --presence-brb: #f59e0b;
+  --presence-brb-ink: #451a03;
+  --presence-offline: #64748b;
 
   /* Radii */
   --radius-sm: 4px;

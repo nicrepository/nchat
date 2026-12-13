@@ -33,6 +33,7 @@ import PresenceDot from "./PresenceDot";
 import {
   formatPresenceUntil,
   manualDotState,
+  manualPresenceDescriptions,
   manualPresenceLabels,
   manualPresenceStates,
   MIN_PRESENCE_DURATION_MS,
@@ -352,6 +353,9 @@ function StateList(props: StatusPopupProps) {
 
 function StateChoices({ controller, setStep, close }: StatusPopupProps) {
   const current = controller.settings?.state ?? null;
+  // The name is the state's word and the meaning is its description: without
+  // aria-labelledby the button's name would be both, read as one phrase.
+  const choiceId = useId();
   return (
     <>
       {manualPresenceStates.map((state) => (
@@ -360,12 +364,19 @@ function StateChoices({ controller, setStep, close }: StatusPopupProps) {
           type="button"
           role="menuitemradio"
           aria-checked={current === state}
+          aria-labelledby={`${choiceId}-${state}-label`}
+          aria-describedby={`${choiceId}-${state}-description`}
           tabIndex={-1}
           className="chat-sidebar__actions-item presence-status__item"
           onClick={() => setStep({ kind: "duration", state })}
         >
           <PresenceDot state={manualDotState[state]} inline />
-          <span className="chat-sidebar__actions-label">{manualPresenceLabels[state]}</span>
+          <span id={`${choiceId}-${state}-label`} className="chat-sidebar__actions-label">
+            {manualPresenceLabels[state]}
+          </span>
+          <span id={`${choiceId}-${state}-description`} className="presence-status__description">
+            {manualPresenceDescriptions[state]}
+          </span>
         </button>
       ))}
       {current && (
