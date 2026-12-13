@@ -915,7 +915,11 @@ describe("useChatWebSocket", () => {
       }),
     );
     expect(onConversationRead).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "conversation.read", target_type: "dm", target_id: "dm-read-elsewhere" }),
+      expect.objectContaining({
+        type: "conversation.read",
+        target_type: "dm",
+        target_id: "dm-read-elsewhere",
+      }),
     );
     expect(onConversationAvailable).not.toHaveBeenCalled();
   });

@@ -97,7 +97,10 @@ function conversationTag(targetKind: string, targetId: string): string {
 }
 
 /** Closes the notification this page shows for a conversation, if any. */
-export function closeBrowserMessageNotification(targetKind: "channel" | "dm", targetId: string): void {
+export function closeBrowserMessageNotification(
+  targetKind: "channel" | "dm",
+  targetId: string,
+): void {
   const tag = conversationTag(targetKind, targetId);
   const notification = shownByTag.get(tag);
   shownByTag.delete(tag);

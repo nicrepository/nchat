@@ -188,7 +188,11 @@ describe("browserNotification", () => {
     it("withdraws the notification it showed for a conversation, and only that one", () => {
       stubNotification("granted");
       showBrowserMessageNotification({ ...baseInput, onNavigate: vi.fn() });
-      showBrowserMessageNotification({ ...baseInput, targetId: "other-channel", onNavigate: vi.fn() });
+      showBrowserMessageNotification({
+        ...baseInput,
+        targetId: "other-channel",
+        onNavigate: vi.fn(),
+      });
       const [first, second] = MockNotification.instances;
 
       closeBrowserMessageNotification("channel", baseInput.targetId);
