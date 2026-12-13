@@ -2,6 +2,7 @@ package signatureguard
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +16,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nicrepository/nchat/libs/go/platform/httpserver"
+	"github.com/nicrepository/nchat/services/file-service/internal/guardiantls"
 	"github.com/nicrepository/nchat/services/file-service/internal/scanner"
+	"github.com/nicrepository/nchat/services/file-service/internal/scanreceipt"
 	"github.com/nicrepository/nchat/services/file-service/internal/signatures"
 )
 
@@ -25,15 +29,62 @@ var ErrGenerationChanged = errors.New("signature generation changed")
 // activation is permitted only in an explicitly approved isolated test context.
 const SyntheticPayload = `X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*`
 
-// Serve runs one generation, exits on publication change, and lets the container
-// restart with a new snapshot. No hot reload, second engine or Kubernetes token.
+type binding struct {
+	address       string
+	identity      *tls.Config
+	receiptSigner *scanreceipt.Signer
+	probePort     int
+}
+
+func (b binding) listen() (net.Listener, error) {
+	if b.identity != nil {
+		return tls.Listen("tcp", b.address, b.identity)
+	}
+	return net.Listen("tcp", b.address)
+}
+
+// Serve is the isolated test transport on literal loopback.
 func Serve(ctx context.Context, store signatures.Store, baseConfig, listen string, age time.Duration) error {
+	if !guardiantls.Loopback(listen) {
+		return guardiantls.ErrIdentity
+	}
+	return serve(ctx, store, baseConfig, binding{address: listen}, age)
+}
+
+// ServeAuthenticated runs the same generation lifecycle with a mutually authenticated listener.
+func ServeAuthenticated(ctx context.Context, store signatures.Store, baseConfig, listen string, age time.Duration, identity guardiantls.Identity) error {
+	return serveAuthenticated(ctx, store, baseConfig, age, ReceiptEndpoint{Address: listen, Identity: identity})
+}
+
+type ReceiptEndpoint struct {
+	Address   string
+	ProbePort int
+	Identity  guardiantls.Identity
+	Signer    *scanreceipt.Signer
+}
+
+func ServeWithReceipts(ctx context.Context, store signatures.Store, baseConfig string, age time.Duration, endpoint ReceiptEndpoint) error {
+	if endpoint.Signer == nil {
+		return scanreceipt.ErrReceipt
+	}
+	return serveAuthenticated(ctx, store, baseConfig, age, endpoint)
+}
+
+func serveAuthenticated(ctx context.Context, store signatures.Store, baseConfig string, age time.Duration, endpoint ReceiptEndpoint) error {
+	options, err := endpoint.Identity.Server()
+	if err != nil {
+		return err
+	}
+	return serve(ctx, store, baseConfig, binding{address: endpoint.Address, identity: options, receiptSigner: endpoint.Signer, probePort: endpoint.ProbePort}, age)
+}
+
+func serve(ctx context.Context, store signatures.Store, baseConfig string, endpoint binding, age time.Duration) error {
 	for {
 		floor, err := waitClock(ctx, store)
 		if err != nil {
 			return err
 		}
-		err = serveCycle(ctx, store, baseConfig, listen, age, floor)
+		err = serveCycle(ctx, store, baseConfig, endpoint, age, floor)
 		if !errors.Is(err, signatures.ErrClockRollback) {
 			return err
 		}
@@ -41,7 +92,7 @@ func Serve(ctx context.Context, store signatures.Store, baseConfig, listen strin
 	}
 }
 
-func serveCycle(ctx context.Context, store signatures.Store, baseConfig, listen string, age time.Duration, floor time.Time) error {
+func serveCycle(ctx context.Context, store signatures.Store, baseConfig string, endpoint binding, age time.Duration, floor time.Time) error {
 	release, err := store.ConsumerLock()
 	if err != nil {
 		return err
@@ -85,8 +136,9 @@ func serveCycle(ctx context.Context, store signatures.Store, baseConfig, listen 
 	if err != nil {
 		return err
 	}
+	guard.ReceiptSigner = endpoint.receiptSigner
 	release()
-	return serveGeneration(ctx, store, guard, listen, done)
+	return serveGeneration(ctx, store, guard, endpoint, done)
 }
 
 func activateGuard(ctx context.Context, store signatures.Store, local *scanner.Clamd, state signatures.State, manifest signatures.Manifest, age time.Duration, floor time.Time) (*Guard, error) {
@@ -192,24 +244,35 @@ func synthetic(ctx context.Context, local scanner.Scanner) error {
 	return nil
 }
 
-func serveGeneration(ctx context.Context, store signatures.Store, guard *Guard, listen string, engineDone <-chan struct{}) error {
-	listener, err := net.Listen("tcp", listen)
+func serveGeneration(ctx context.Context, store signatures.Store, guard *Guard, endpoint binding, engineDone <-chan struct{}) error {
+	listener, err := endpoint.listen()
 	if err != nil {
 		return err
 	}
+	stopProbes, err := startGuardianProbes(endpoint.probePort, guard)
+	if err != nil {
+		_ = listener.Close()
+		return err
+	}
+
 	server := &http.Server{Handler: guard, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 300 * time.Second, WriteTimeout: 305 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 4096}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
+	defer shutdownGuard(server, guard)
+	defer stopProbes()
+	return waitForGeneration(ctx, store, guard, server, done, engineDone)
+}
+
+func waitForGeneration(ctx context.Context, store signatures.Store, guard *Guard, server *http.Server, done <-chan error, engineDone <-chan struct{}) error {
 	fault := guard.faultSignal()
 	clockPoll := time.NewTicker(time.Second)
 	defer clockPoll.Stop()
 	poll := time.NewTicker(30 * time.Second)
 	defer poll.Stop()
-	defer shutdownGuard(server, guard)
 
 	for {
 		select {
-		case err = <-done:
+		case err := <-done:
 			return err
 		case <-fault:
 			_ = server.Close() // Invalidate request contexts before orderly child cleanup.
@@ -221,11 +284,27 @@ func serveGeneration(ctx context.Context, store signatures.Store, guard *Guard, 
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-poll.C:
-			if err = checkPublication(store, guard); err != nil {
+			if err := checkPublication(store, guard); err != nil {
 				return err
 			}
 		}
 	}
+}
+
+func startGuardianProbes(port int, guard *Guard) (func(), error) {
+	if port == 0 {
+		return func() {}, nil
+	}
+	server, err := httpserver.ListenLocalProbes(port, func(_ context.Context, path string) bool {
+		if path == "/readyz" {
+			return guard.ready()
+		}
+		return guard.failure() == nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return func() { _ = server.Close() }, nil
 }
 
 func shutdownGuard(server *http.Server, guard *Guard) {

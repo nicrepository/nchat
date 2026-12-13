@@ -8,8 +8,8 @@ import (
 )
 
 // These values belong to the pinned engine, not to an updater-selected release.
-const Engine = "1.4.6"
-const FunctionalityLevel = 216
+const Engine = "1.4.7"
+const FunctionalityLevel = 217
 
 var ErrUntrusted = errors.New("scanner: signature generation is not authorized")
 

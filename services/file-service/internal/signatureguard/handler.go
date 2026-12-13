@@ -3,32 +3,36 @@ package signatureguard
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/nicrepository/nchat/services/file-service/internal/scanner"
+	"github.com/nicrepository/nchat/services/file-service/internal/scanreceipt"
 	"github.com/nicrepository/nchat/services/file-service/internal/signatures"
 )
 
 // Guard is constructed only after snapshot verification, VERSION and synthetic
 // detection. Its generation never changes for the lifetime of the child clamd.
 type Guard struct {
-	Scanner    scanner.Scanner
-	Evidence   signatures.Evidence
-	MaxAge     time.Duration
-	LastUpdate time.Time
-	mu         sync.Mutex
-	closed     bool
-	lastClock  int64
-	now        func() time.Time
-	checkpoint func(time.Time) error
-	terminal   error
-	fault      chan struct{}
+	Scanner       scanner.Scanner
+	ReceiptSigner *scanreceipt.Signer
+	Evidence      signatures.Evidence
+	MaxAge        time.Duration
+	LastUpdate    time.Time
+	mu            sync.Mutex
+	closed        bool
+	lastClock     int64
+	now           func() time.Time
+	checkpoint    func(time.Time) error
+	terminal      error
+	fault         chan struct{}
 }
 
 func (g *Guard) Close() { g.mu.Lock(); defer g.mu.Unlock(); g.closed = true }
@@ -92,11 +96,15 @@ func (g *Guard) serveGet(w http.ResponseWriter, path string) {
 // cannot produce evidence, even when a daemon misbehaves.
 type completionReader struct {
 	io.Reader
-	eof bool
+	eof    bool
+	count  int64
+	digest hash.Hash
+	claim  scanreceipt.Claim
 }
 
 func (c *completionReader) Read(p []byte) (int, error) {
 	n, err := c.Reader.Read(p)
+	c.count += int64(n)
 	if err == io.EOF {
 		c.eof = true
 	}
@@ -108,7 +116,11 @@ func (g *Guard) scan(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	content := &completionReader{Reader: http.MaxBytesReader(w, r.Body, 512<<20)}
+	content, err := g.requestStream(w, r)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 	verdict, err := g.Scanner.Scan(r.Context(), content)
 	if err != nil {
 		w.WriteHeader(scanFailureStatus(err))
@@ -127,12 +139,41 @@ func (g *Guard) scan(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	result := "clean"
-	if verdict == scanner.VerdictInfected {
-		result = "infected"
+	g.writeReply(w, content, verdict, evidence)
+}
+
+func (g *Guard) requestStream(w http.ResponseWriter, r *http.Request) (*completionReader, error) {
+	content := &completionReader{Reader: http.MaxBytesReader(w, r.Body, 512<<20)}
+	if g.ReceiptSigner == nil {
+		return content, nil
 	}
-	_ = json.NewEncoder(w).Encode(scanner.GuardedReply{Result: result, Evidence: evidence})
+	claim, err := scanreceipt.ReadHeaders(r.Header)
+	if err != nil {
+		return nil, err
+	}
+	content.claim = claim
+	content.digest = sha256.New()
+	content.Reader = io.TeeReader(content.Reader, content.digest)
+	return content, nil
+}
+
+func (g *Guard) writeReply(w http.ResponseWriter, content *completionReader, verdict scanner.Verdict, evidence signatures.Evidence) {
+	reply := scanner.GuardedReply{Result: "clean", Evidence: evidence}
+	signedVerdict := "clean"
+	if verdict == scanner.VerdictInfected {
+		reply.Result = "infected"
+		signedVerdict = "rejected"
+	}
+	if g.ReceiptSigner != nil {
+		receipt, err := g.ReceiptSigner.Sign(content.claim, signedVerdict, content.digest.Sum(nil), content.count, evidence)
+		if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		reply.Receipt = receipt
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(reply)
 }
 
 func scanFailureStatus(err error) int {

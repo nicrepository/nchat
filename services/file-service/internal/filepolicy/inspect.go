@@ -3,6 +3,7 @@ package filepolicy
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net/http"
@@ -40,10 +41,10 @@ func Inspect(ctx context.Context, source io.ReadSeeker, size int64, filename, de
 		return unknown(filename, f, declared), nil
 	}
 	if f.Decision != Allow {
-		return outcome(f, f.Decision, Opaque, declared), nil
+		return withDetail(outcome(f, f.Decision, Opaque, declared), "format not allowed"), nil
 	}
 	if !enabled(f, profiles) {
-		return outcome(f, Restricted, Disabled, declared), nil
+		return withDetail(outcome(f, Restricted, Disabled, declared), "profile disabled"), nil
 	}
 	if size <= 0 {
 		return outcome(f, Reject, Invalid, declared), nil
@@ -56,7 +57,7 @@ func Inspect(ctx context.Context, source io.ReadSeeker, size int64, filename, de
 		return Result{}, err
 	}
 	if dangerousHead(head) {
-		return outcome(f, Reject, Active, declared), nil
+		return withDetail(outcome(f, Reject, Active, declared), "dangerous file header"), nil
 	}
 	if _, err := source.Seek(0, io.SeekStart); err != nil {
 		return Result{}, err
@@ -68,16 +69,38 @@ func Inspect(ctx context.Context, source io.ReadSeeker, size int64, filename, de
 func unknown(filename string, f Format, declared string) Result {
 	ext := strings.ToLower(path.Ext(filename))
 	if slices.Contains(blocked, ext) {
-		return outcome(f, Reject, Active, declared)
+		return withDetail(outcome(f, Reject, Active, declared), "blocked extension")
 	}
 	if family, ok := restricted[ext]; ok {
 		f.Family = family
-		return outcome(f, Restricted, Opaque, declared)
+		return withDetail(outcome(f, Restricted, Opaque, declared), "restricted extension")
 	}
 	return outcome(f, Indeterminate, Unsupported, declared)
 }
 
 func inspectionResult(f Format, declared string, err error) (Result, error) {
+	result, failure := classify(f, declared, err)
+	if err != nil && failure == nil {
+		result.Detail = detail(err)
+	}
+	return result, failure
+}
+
+func withDetail(r Result, d string) Result {
+	r.Detail = d
+	return r
+}
+
+// detail bounds an inspection error message for logs.
+func detail(err error) string {
+	s := err.Error()
+	if len(s) > 160 {
+		s = s[:160]
+	}
+	return s
+}
+
+func classify(f Format, declared string, err error) (Result, error) {
 	switch {
 	case err == nil:
 		result := outcome(f, Allow, Recognized, declared)
@@ -138,6 +161,9 @@ func inspectSignature(ctx context.Context, r io.ReadSeeker, size int64, head []b
 	if f.ID == IDAVI {
 		return inspectAVI(ctx, head)
 	}
+	if f.ID == IDMP4 && hasM4ABrand(head) {
+		return ctx.Err()
+	}
 	detected := http.DetectContentType(head)
 	detected, _, _ = strings.Cut(detected, ";")
 	if detected != f.MIME && !slices.Contains(f.Aliases, detected) {
@@ -147,6 +173,15 @@ func inspectSignature(ctx context.Context, r io.ReadSeeker, size int64, head []b
 		return inspectPDF(ctx, r, size)
 	}
 	return ctx.Err()
+}
+
+// Go's MP4 sniffer requires an mp4 brand, which ordinary M4A files can omit.
+func hasM4ABrand(head []byte) bool {
+	if len(head) < 16 || string(head[4:12]) != "ftypM4A " {
+		return false
+	}
+	size := binary.BigEndian.Uint32(head[:4])
+	return size >= 16 && size%4 == 0 && int64(size) <= int64(len(head))
 }
 
 func inspectMOV(ctx context.Context, head []byte) error {
@@ -183,7 +218,7 @@ func inspectPDF(ctx context.Context, r io.ReadSeeker, size int64) error {
 	if _, err := r.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return rejectTokens(ctx, r, [][]byte{[]byte("/Encrypt"), []byte("/JavaScript"), []byte("/JS"), []byte("/Launch"), []byte("/EmbeddedFile"), []byte("/OpenAction"), []byte("/AA"), []byte("/RichMedia"), []byte("/XFA"), []byte("#")})
+	return inspectPDFNames(ctx, r)
 }
 
 type contextReader struct {
@@ -196,27 +231,6 @@ func (r contextReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return r.source.Read(p)
-}
-
-func rejectTokens(ctx context.Context, source io.Reader, tokens [][]byte) error {
-	r := contextReader{ctx, source}
-	buffer := make([]byte, 64<<10)
-	var tail []byte
-	for {
-		n, err := r.Read(buffer)
-		tail = append(tail, buffer[:n]...)
-		window := tail
-		if containsToken(window, tokens) {
-			return errActive
-		}
-		tail = append(tail[:0], window[max(0, len(window)-32):]...)
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-	}
 }
 
 func containsToken(b []byte, tokens [][]byte) bool {

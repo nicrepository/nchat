@@ -3,6 +3,7 @@ package scanner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -11,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/nicrepository/nchat/services/file-service/internal/guardiantls"
+	"github.com/nicrepository/nchat/services/file-service/internal/scanreceipt"
 	"github.com/nicrepository/nchat/services/file-service/internal/signatures"
 )
 
@@ -44,7 +48,7 @@ func guardedFixture(t *testing.T, result string) (*Guarded, signatures.Evidence)
 
 func guardedClient(t *testing.T, endpoint string) *Guarded {
 	t.Helper()
-	client, err := NewGuarded(strings.TrimPrefix(endpoint, "http://"), time.Second, 2*time.Hour)
+	client, err := newIsolatedGuarded(strings.TrimPrefix(endpoint, "http://"), time.Second, 2*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,13 +96,13 @@ func TestGuardedNegativeResponses(t *testing.T) {
 }
 
 func TestGuardedInvalidConfigurationAndUnavailableScanner(t *testing.T) {
-	if _, err := NewGuarded("", time.Second, time.Hour); err == nil {
+	if _, err := newIsolatedGuarded("", time.Second, time.Hour); err == nil {
 		t.Fatal("empty target accepted")
 	}
-	if _, err := NewGuarded("localhost:3310", time.Second, 0); err == nil {
+	if _, err := newIsolatedGuarded("127.0.0.1:3310", time.Second, 0); err == nil {
 		t.Fatal("missing policy accepted")
 	}
-	client, err := NewGuarded("127.0.0.1:1", time.Second, time.Hour)
+	client, err := newIsolatedGuarded("127.0.0.1:1", time.Second, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,5 +153,22 @@ func TestGuardedRejectsOversizedReplyEvenAfterValidJSON(t *testing.T) {
 	defer server.Close()
 	if _, err := guardedClient(t, server.URL).Scan(context.Background(), strings.NewReader("test")); err == nil {
 		t.Fatal("truncated reply accepted a valid prefix")
+	}
+}
+
+// Plaintext fixtures may bind only to literal loopback.
+func newIsolatedGuarded(address string, timeout, maxAge time.Duration) (*Guarded, error) {
+	if !guardiantls.Loopback(address) {
+		return nil, ErrGuardianUnavailable
+	}
+	return newGuarded(address, timeout, maxAge, "http", nil)
+}
+
+func TestGuardedRejectsUnsignedVerdictInReceiptMode(t *testing.T) {
+	claim := scanreceipt.Claim{Attachment: uuid.New(), Workspace: uuid.New(), Token: uuid.New(), Format: 1}
+	client, _ := guardedFixture(t, "clean")
+	verdict, receipt, err := client.ScanWithReceipt(context.Background(), strings.NewReader("complete object"), claim)
+	if !errors.Is(err, scanreceipt.ErrReceipt) || verdict == VerdictClean || receipt != "" {
+		t.Fatalf("unsigned verdict was accepted: %v", err)
 	}
 }

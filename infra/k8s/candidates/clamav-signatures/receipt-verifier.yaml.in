@@ -1,0 +1,136 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: receipt-verifier
+spec:
+  replicas: 0
+  selector:
+    matchLabels: { app.kubernetes.io/component: receipt-verifier }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/component: receipt-verifier }
+    spec:
+      serviceAccountName: nchat-receipt-verifier
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets:
+        - name: ghcr-pull
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: receipt-verifier
+          image: __FILE_IMAGE__
+          command: ["/service"]
+          ports:
+            - { name: https, containerPort: 8083 }
+          env:
+            - { name: FILE_BOOT_MODE, value: receipt-verifier }
+            - { name: PORT, value: "8083" }
+            - { name: FILE_MALWARE_RECEIPT_VERIFIER_TLS_DIR, value: /identity }
+            - { name: FILE_MALWARE_RECEIPT_VERIFIER_TLS_PEER_DNS, value: __SCANNER_VERIFIER_SAN__ }
+            - { name: PGSSLMODE, value: verify-full }
+            - { name: PGSSLROOTCERT, value: /pg-trust/ca.crt }
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: nchat-file-db-verifier, key: DATABASE_URL }
+          volumeMounts:
+            - { name: verifier-tls, mountPath: /identity, readOnly: true }
+            - { name: pg-trust, mountPath: /pg-trust, readOnly: true }
+          startupProbe:
+            exec: { command: ["/service", "--receipt-probe=/healthz"] }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 18
+          readinessProbe:
+            exec: { command: ["/service", "--receipt-probe=/readyz"] }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec: { command: ["/service", "--receipt-probe=/healthz"] }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests: { cpu: __VERIFIER_CPU_REQUEST__, memory: __VERIFIER_MEMORY_REQUEST__, ephemeral-storage: __VERIFIER_DISK_REQUEST__ }
+            limits: { cpu: __VERIFIER_CPU_LIMIT__, memory: __VERIFIER_MEMORY_LIMIT__, ephemeral-storage: __VERIFIER_DISK_LIMIT__ }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: pg-trust
+          configMap:
+            name: nchat-receipt-postgres-trust
+            items: [{ key: ca.crt, path: ca.crt }]
+        - name: verifier-tls
+          secret:
+            secretName: nchat-verifier-server-tls
+            defaultMode: 288
+            items:
+              - { key: ca.crt, path: ca.crt }
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nchat-receipt-verifier
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: receipt-verifier
+spec:
+  type: ClusterIP
+  selector: { app.kubernetes.io/component: receipt-verifier }
+  ports:
+    - { name: https, port: 8083, targetPort: https, protocol: TCP, appProtocol: https }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nchat-receipt-verifier-isolation
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/component: receipt-verifier } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/component: file-scan-worker } }
+      ports: [{ protocol: TCP, port: 8083 }]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/component: postgres } }
+      ports: [{ protocol: TCP, port: 5432 }]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ protocol: TCP, port: 53 }, { protocol: UDP, port: 53 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nchat-allow-receipt-verifier-postgres
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/component: postgres } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/component: receipt-verifier } }
+      ports: [{ protocol: TCP, port: 5432 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nchat-allow-scan-worker-verifier
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/component: file-scan-worker } }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/component: receipt-verifier } }
+      ports: [{ protocol: TCP, port: 8083 }]

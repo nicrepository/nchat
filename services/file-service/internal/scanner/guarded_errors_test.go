@@ -30,7 +30,7 @@ func TestGuardedPreservesTransportCauses(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	client, err := NewGuarded("127.0.0.1:1", time.Second, time.Hour)
+	client, err := newIsolatedGuarded("127.0.0.1:1", time.Second, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

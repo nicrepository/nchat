@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nicrepository/nchat/services/file-service/internal/scanner"
+	"github.com/nicrepository/nchat/services/file-service/internal/scanreceipt"
 	"github.com/nicrepository/nchat/services/file-service/internal/signatures"
 )
 
@@ -106,7 +108,7 @@ func TestGuardMetricsDescribeLoadedDatabase(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal("metrics unavailable")
 	}
-	for _, metric := range []string{"nchat_clamav_signature_version 1", "nchat_clamav_signatures_ready 1", "nchat_clamav_signature_age_seconds", "nchat_clamav_engine_info{version=\"1.4.6\"}"} {
+	for _, metric := range []string{"nchat_clamav_signature_version 1", "nchat_clamav_signatures_ready 1", "nchat_clamav_signature_age_seconds", "nchat_clamav_engine_info{version=\"" + signatures.Engine + "\"}"} {
 		if !strings.Contains(w.Body.String(), metric) {
 			t.Fatal("missing", metric)
 		}
@@ -181,17 +183,17 @@ func TestUnavailablePublicationAndInvalidRuntimeConfiguration(t *testing.T) {
 	if _, err := privateConfig("missing", t.TempDir()); err == nil {
 		t.Fatal("missing scan limits accepted")
 	}
-	if serveGeneration(context.Background(), store, testGuard(), "bad listen address", make(chan struct{})) == nil {
+	if serveGeneration(context.Background(), store, testGuard(), binding{address: "bad listen address"}, make(chan struct{})) == nil {
 		t.Fatal("invalid listener accepted")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := serveGeneration(ctx, store, testGuard(), "127.0.0.1:0", make(chan struct{})); err != context.Canceled {
+	if err := serveGeneration(ctx, store, testGuard(), binding{address: "127.0.0.1:0"}, make(chan struct{})); err != context.Canceled {
 		t.Fatal("shutdown did not propagate")
 	}
 	died := make(chan struct{})
 	close(died)
-	if serveGeneration(context.Background(), store, testGuard(), "127.0.0.1:0", died) == nil {
+	if serveGeneration(context.Background(), store, testGuard(), binding{address: "127.0.0.1:0"}, died) == nil {
 		t.Fatal("dead engine served")
 	}
 }
@@ -228,5 +230,31 @@ func TestUnsafeOrIncompleteScanLimitsCannotStartDaemon(t *testing.T) {
 	requireSuccess(t, os.WriteFile(source, []byte("Foreground yes\n"), 0600))
 	if _, err := privateConfig(source, t.TempDir()); err == nil {
 		t.Fatal("defaults could authorize incomplete scans")
+	}
+}
+
+func TestGuardianRefusesReceiptWithoutClaimOrWithIncompleteBody(t *testing.T) {
+	guard := testGuard()
+	var err error
+	guard.ReceiptSigner, err = scanreceipt.NewSigner("fixture", make([]byte, 32), 1)
+	requireSuccess(t, err)
+	claim := scanreceipt.Claim{Attachment: uuid.New(), Workspace: uuid.New(), Token: uuid.New(), Format: 1}
+	req := httptest.NewRequest(http.MethodPost, "/scan", strings.NewReader("buffer"))
+	w := httptest.NewRecorder()
+	guard.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatal("missing claim accepted")
+	}
+	for _, body := range []string{"", "buffer"} {
+		req = httptest.NewRequest(http.MethodPost, "/scan", strings.NewReader(body))
+		claim.SetHeaders(req.Header)
+		if body != "" {
+			guard.Scanner = scanFunc(func(context.Context, io.Reader) (scanner.Verdict, error) { return scanner.VerdictClean, nil })
+		}
+		w = httptest.NewRecorder()
+		guard.ServeHTTP(w, req)
+		if w.Code != http.StatusServiceUnavailable || w.Body.Len() != 0 {
+			t.Fatal("receipt emitted without a complete nonempty read")
+		}
 	}
 }

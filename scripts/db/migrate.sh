@@ -209,7 +209,13 @@ with_migration_lock() {
   acquire_migration_lock
   trap release_migration_lock EXIT INT TERM
   set +e
-  "$@"
+  # errexit must stay active for the locked command: a failed statement has to
+  # abort before the command records the migration as applied or rolled back.
+  # The subshell keeps set -e effective even though the caller disabled it.
+  (
+    set -e
+    "$@"
+  )
   local status=$?
   set -e
   release_migration_lock

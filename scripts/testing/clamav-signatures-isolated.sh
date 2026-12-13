@@ -2,8 +2,8 @@
 # Local only. No pull, external network, published ports, credentials or cluster.
 set -Eeuo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
-image="${CLAMAV_SIGNATURE_TEST_IMAGE:-clamav/clamav:1.4@sha256:d97f5ef70fbe9f1f8e5490278082067f16f5824eca2eb4176f4df3748a45a4c2}"
-if [[ ! "$image" =~ ^clamav/clamav(:1\.4(\.6)?)?@sha256:[a-f0-9]{64}$ ]]; then exit 2; fi
+image="${CLAMAV_SIGNATURE_TEST_IMAGE:-clamav/clamav:1.4.7@sha256:ac15046e610610347c459afabea6683a52cd041c7a10adf5f050ebb05525d62d}"
+if [[ ! "$image" =~ ^clamav/clamav(:1\.4(\.[67])?)?@sha256:[a-f0-9]{64}$ ]]; then exit 2; fi
 work_dir="$(mktemp -d /tmp/nchat-signatures-test.XXXXXXXX)"
 chain_container=""
 chain_volume=""
@@ -19,19 +19,20 @@ cd "$root_dir"
 docker image inspect "$image" >/dev/null
 chmod 0755 "$work_dir"
 cp "$root_dir/infra/k8s/base/services/clamav/clamd.conf" "$work_dir/clamd.conf"
-cp "$root_dir/migrations/files/000020_signature_freshness.up.sql" "$work_dir/signature-policy.up.sql"
+cat "$root_dir/migrations/files/000020_signature_freshness.up.sql" \
+  "$root_dir/migrations/files/000024_clamav_engine_1_4_7.up.sql" > "$work_dir/signature-policy.up.sql"
 mkdir "$work_dir/output"
 chmod 0777 "$work_dir/output"
-# Optional second official signed snapshot proves an actual recurring upgrade.
-if [[ -n "${CLAMAV_SIGNATURE_NEXT_IMAGE:-}" ]]; then
-  if [[ ! "$CLAMAV_SIGNATURE_NEXT_IMAGE" =~ ^clamav/clamav(:1\.4(\.6)?)?@sha256:[a-f0-9]{64}$ ]]; then exit 2; fi
-  docker image inspect "$CLAMAV_SIGNATURE_NEXT_IMAGE" >/dev/null
+# An older signed CVD snapshot proves recurring upgrade without running an old engine.
+if [[ -n "${CLAMAV_SIGNATURE_PREVIOUS_IMAGE:-}" ]]; then
+  if [[ ! "$CLAMAV_SIGNATURE_PREVIOUS_IMAGE" =~ ^clamav/clamav(:1\.4(\.[67])?)?@sha256:[a-f0-9]{64}$ ]]; then exit 2; fi
+  docker image inspect "$CLAMAV_SIGNATURE_PREVIOUS_IMAGE" >/dev/null
   fixture_container="nchat-signature-fixture-${work_dir##*.}"
-  docker create --name "$fixture_container" --network none --entrypoint /bin/true "$CLAMAV_SIGNATURE_NEXT_IMAGE" >/dev/null
-  mkdir "$work_dir/next-databases"
+  docker create --name "$fixture_container" --network none --entrypoint /bin/true "$CLAMAV_SIGNATURE_PREVIOUS_IMAGE" >/dev/null
+  mkdir "$work_dir/previous-databases"
   for name in main daily bytecode; do
-    docker cp "$fixture_container:/var/lib/clamav/$name.cvd" "$work_dir/next-databases/$name.cvd"
-    chmod 0444 "$work_dir/next-databases/$name.cvd"
+    docker cp "$fixture_container:/var/lib/clamav/$name.cvd" "$work_dir/previous-databases/$name.cvd"
+    chmod 0444 "$work_dir/previous-databases/$name.cvd"
   done
   docker rm "$fixture_container" >/dev/null
   fixture_container=""
@@ -59,7 +60,7 @@ chain_container="nchat-signature-chain-${work_dir##*.}"
 chain_volume="$chain_container-socket"
 docker volume create "$chain_volume" >/dev/null
 docker run -d --pull=never --name "$chain_container" --network none   --memory 512m --cpus 1 --pids-limit 128   --tmpfs /var/lib/postgresql/data:rw,nosuid,size=256m   --mount "type=volume,source=$chain_volume,target=/var/run/postgresql"   -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=signature_chain_test "$postgres_image" >/dev/null
-for attempt in {1..100}; do
+for _ in {1..100}; do
   if docker exec "$chain_container" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
   sleep 0.1
 done

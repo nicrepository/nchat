@@ -26,7 +26,8 @@ func TestDatabaseHeaderBoundaries(t *testing.T) {
 		valid  bool
 	}{
 		{"ClamAV-VDB:date:42:1:216:hash:sig:builder:100", true},
-		{"ClamAV-VDB:date:42:1:217:hash:sig:builder:100", false},
+		{"ClamAV-VDB:date:42:1:217:hash:sig:builder:100", true},
+		{"ClamAV-VDB:date:42:1:218:hash:sig:builder:100", false},
 		{"ClamAV-VDB:date:0:1:90:hash:sig:builder:100", false},
 		{"ClamAV-VDB:date:42:1:90:hash:sig:builder:0", false},
 		{"ClamAV-VDB:date:bad:1:90:hash:sig:builder:100", false},

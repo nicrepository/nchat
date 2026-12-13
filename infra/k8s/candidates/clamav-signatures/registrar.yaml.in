@@ -1,0 +1,110 @@
+# Registers verified ClamAV generations in PostgreSQL so the receipt verifier
+# accepts them before the updater activates them. CronJob, not a Deployment: the
+# work is a short bounded check every 5 minutes and the database credential is
+# only present while it runs. No Internet: egress is PostgreSQL and DNS only
+# (NetworkPolicy owned by the infrastructure candidates).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: clamav-signature-registrar
+  annotations:
+    nchat.nicrepository.io/policy-approval: __APPROVAL__
+spec:
+  suspend: true
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/component: clamav-signature-registrar
+        spec:
+          restartPolicy: Never
+          serviceAccountName: clamav-registrar
+          imagePullSecrets: [{ name: ghcr-pull }]
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            runAsGroup: 101
+            fsGroup: 101
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: install-guardian
+              image: __HELPER_IMAGE__
+              args: ["--mode=install"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: { cpu: 25m, memory: 32Mi, ephemeral-storage: 16Mi }
+                limits: { cpu: 250m, memory: 128Mi, ephemeral-storage: 32Mi }
+              volumeMounts:
+                - { name: tools, mountPath: /tools }
+          containers:
+            # sigtool, clamscan and clamd --version come from the pinned engine image.
+            - name: registrar
+              image: clamav/clamav:1.4.7@sha256:ac15046e610610347c459afabea6683a52cd041c7a10adf5f050ebb05525d62d
+              command: ["/init-unprivileged"]
+              args:
+                - /tools/clamav-signatures
+                - --mode=register
+                - --max-age=$(FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS)s
+                - --store=/signatures
+                - --registrations=/registrations
+              env:
+                - name: FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS
+                  valueFrom:
+                    configMapKeyRef: { name: nchat-config, key: FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS }
+                - { name: PGSSLMODE, value: verify-full }
+                - { name: PGSSLROOTCERT, value: /pg-trust/ca.crt }
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef: { name: nchat-file-db-registrar, key: DATABASE_URL }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              # Verification loads the full official database once per new generation.
+              resources:
+                requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 64Mi }
+                # tmp (1Gi) + tools (32Mi) + container logs (64Mi): a full /tmp must hit sizeLimit, not the Pod limit.
+                limits: { cpu: 1, memory: 2Gi, ephemeral-storage: 1120Mi }
+              volumeMounts:
+                - { name: tools, mountPath: /tools, readOnly: true }
+                - { name: signatures, mountPath: /signatures, readOnly: true }
+                - { name: registrations, mountPath: /registrations, subPath: registrations }
+                - { name: pg-trust, mountPath: /pg-trust, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: tools
+              emptyDir: { sizeLimit: 32Mi }
+            - name: tmp
+              emptyDir: { sizeLimit: 1Gi }
+            - name: pg-trust
+              configMap:
+                name: nchat-receipt-postgres-trust
+                items:
+                  - { key: ca.crt, path: ca.crt }
+            - name: signatures
+              persistentVolumeClaim: { claimName: clamav-signatures, readOnly: true }
+            - name: registrations
+              persistentVolumeClaim: { claimName: clamav-signatures }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: clamav-registrar
+automountServiceAccountToken: false

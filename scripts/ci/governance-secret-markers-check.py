@@ -74,6 +74,8 @@ def is_safe_reference(value: str) -> bool:
         SHELL_VARIABLE_PATTERN.fullmatch(normalized)
         or GITHUB_EXPRESSION_PATTERN.fullmatch(normalized)
         or PLACEHOLDER_PATTERN.fullmatch(normalized)
+        # SQL that clears a column to NULL assigns no secret value.
+        or normalized.upper() in {"NULL", "NULL,"}
     )
 
 
