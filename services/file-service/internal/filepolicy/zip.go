@@ -381,7 +381,8 @@ func inspectOfficePart(ctx context.Context, name string, b []byte, formatID Form
 		return fmt.Errorf("%w: office part %s", errActive, partLabel(name))
 	}
 	// ODF packages carry an RDF/XML metadata manifest (manifest.rdf).
-	if strings.HasSuffix(lower, ".xml") || strings.HasSuffix(lower, ".rels") || strings.HasSuffix(lower, ".rdf") {
+	// VML (legacy drawings and cell comments in xl/drawings/) is XML too.
+	if strings.HasSuffix(lower, ".xml") || strings.HasSuffix(lower, ".rels") || strings.HasSuffix(lower, ".rdf") || strings.HasSuffix(lower, ".vml") {
 		return inspectOfficeXML(ctx, name, b, formatID, exists)
 	}
 	if lower == "mimetype" {
@@ -406,6 +407,10 @@ func inspectOfficePart(ctx context.Context, name string, b []byte, formatID Form
 func inertOfficePart(lower string) bool {
 	full := "/" + lower
 	switch ext := path.Ext(lower); ext {
+	case ".dat":
+		// Parts Office discarded but kept in the package ([trash]/0001.dat);
+		// nothing references them.
+		return strings.HasPrefix(lower, "[trash]/")
 	case ".bin":
 		return strings.Contains(full, "/printersettings/")
 	case ".odttf", ".fntdata", ".ttf", ".otf":
