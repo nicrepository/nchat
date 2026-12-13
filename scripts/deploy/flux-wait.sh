@@ -9,7 +9,8 @@
 # their health checks, failed when they did not. This asks the Git server for
 # those statuses -- the only view of the cluster a runner outside it has --
 # and returns once every named one is success. A failed one fails at once;
-# none arriving within the timeout fails too.
+# none arriving within the timeout fails too. A read the server refuses fails
+# at once; one that cannot connect is retried until the timeout.
 #
 # Required environment:
 #   FLUX_STATUS_TOKEN  read_api on that repository only
@@ -52,9 +53,19 @@ deadline=$((SECONDS + timeout))
 echo "waiting for Flux to report $* on ${commit:0:12}"
 while :; do
   # The token reaches curl through a header file, never through argv.
+  rc=0
   curl --silent --show-error --fail --max-time 20 "${resolve[@]}" \
-    --header @<(printf 'PRIVATE-TOKEN: %s\n' "$FLUX_STATUS_TOKEN") "$url" >"$statuses" ||
-    fail "could not read the commit status of ${commit:0:12}"
+    --header @<(printf 'PRIVATE-TOKEN: %s\n' "$FLUX_STATUS_TOKEN") "$url" >"$statuses" || rc=$?
+  # An HTTP error (a revoked token, a refusal) will not heal: fail at once. A
+  # connection that does not complete is retried until the deadline: the
+  # server's reply to a cloud runner is now and then lost on the way back.
+  ((rc != 22)) || fail "the Git server refused the commit status read of ${commit:0:12}"
+  if ((rc != 0)); then
+    ((SECONDS < deadline)) || fail "could not read the commit status of ${commit:0:12} within ${timeout}s"
+    echo "could not reach the Git server (curl exit $rc), trying again" >&2
+    sleep "$poll"
+    continue
+  fi
   done_all=1
   for name in "$@"; do
     state="$(jq -r --arg name "$name" '[.[] | select(.name == $name)][0].status // "pending"' "$statuses")"
