@@ -50,7 +50,7 @@ func notificationColumnNames() []string {
 	return []string{
 		"id", "workspace_id", "recipient_user_id", "kind", "priority",
 		"source_type", "message_id", "origin", "dedupe_key", "attempts", "occurred_at",
-		"muted", "notification_level", "do_not_disturb", "presentation",
+		"muted", "notification_level", "do_not_disturb", "already_read", "conversation", "presentation",
 	}
 }
 
@@ -60,7 +60,7 @@ func notificationColumnNames() []string {
 func preferenceNotificationRows(muted bool, level string) *pgxmock.Rows {
 	return pgxmock.NewRows(notificationColumnNames()).
 		AddRow("n1", "ws-1", "user-1", "mention", "high",
-			"message", "msg-1", "live", "message:msg-1:mention", 2, time.Now(), muted, level, false,
+			"message", "msg-1", "live", "message:msg-1:mention", 2, time.Now(), muted, level, false, false, "",
 			// NULL: the presentation is absent unless a test is about it, which
 			// is also what the projection returns for every notification whose
 			// message the recipient may not see (issue #870).
@@ -74,8 +74,7 @@ func preferenceNotificationRows(muted bool, level string) *pgxmock.Rows {
 func TestListPendingProjectsTheRecipientsMute(t *testing.T) {
 	for _, muted := range []bool{true, false} {
 		mock := newNotificationMock(t)
-		mock.ExpectQuery(`FROM chat\.notification_outbox`).
-			WithArgs(10).
+		mock.ExpectQuery(`FROM chat\.notification_outbox`).WithArgs(10, 0.0).
 			WillReturnRows(mutedNotificationRows(muted))
 
 		events, err := storage.NewPGXNotificationOutboxStore(mock, false).ListPending(context.Background(), 10)
@@ -101,8 +100,7 @@ func TestListPendingProjectsTheRecipientsMute(t *testing.T) {
 func TestListPendingProjectsTheConversationLevel(t *testing.T) {
 	for _, level := range []string{"all", "mentions_replies"} {
 		mock := newNotificationMock(t)
-		mock.ExpectQuery(`FROM chat\.notification_outbox`).
-			WithArgs(10).
+		mock.ExpectQuery(`FROM chat\.notification_outbox`).WithArgs(10, 0.0).
 			WillReturnRows(preferenceNotificationRows(false, level))
 
 		events, err := storage.NewPGXNotificationOutboxStore(mock, false).ListPending(context.Background(), 10)
@@ -125,7 +123,7 @@ func TestListPendingProjectsTheConversationLevel(t *testing.T) {
 // mentions, and reading its presence as a mute would silence every one of them.
 func TestMuteProjectionTestsTheTimestampAndNotTheRow(t *testing.T) {
 	mock := newNotificationMock(t)
-	mock.ExpectQuery(`p\.muted_at IS NOT NULL`).WithArgs(10).WillReturnRows(notificationRows())
+	mock.ExpectQuery(`p\.muted_at IS NOT NULL`).WithArgs(10, 0.0).WillReturnRows(notificationRows())
 	if _, err := storage.NewPGXNotificationOutboxStore(mock, false).ListPending(context.Background(), 10); err != nil {
 		t.Fatalf("ListPending: %v", err)
 	}
@@ -140,8 +138,7 @@ func TestMuteProjectionTestsTheTimestampAndNotTheRow(t *testing.T) {
 // recipient — which is almost all of them.
 func TestLevelProjectionDefaultsToAll(t *testing.T) {
 	mock := newNotificationMock(t)
-	mock.ExpectQuery(`COALESCE\(\(\s*SELECT p\.notification_level`).
-		WithArgs(10).
+	mock.ExpectQuery(`COALESCE\(\(\s*SELECT p\.notification_level`).WithArgs(10, 0.0).
 		WillReturnRows(notificationRows())
 	events, err := storage.NewPGXNotificationOutboxStore(mock, false).ListPending(context.Background(), 10)
 	if err != nil {
@@ -174,7 +171,7 @@ func TestMuteProjectionIsScopedToRecipientWorkspaceAndConversation(t *testing.T)
 		`p\.channel_id = m\.channel_id`,
 		`p\.dm_conversation_id = m\.dm_conversation_id`,
 	} {
-		mock.ExpectQuery(predicate).WithArgs(10).WillReturnRows(notificationRows())
+		mock.ExpectQuery(predicate).WithArgs(10, 0.0).WillReturnRows(notificationRows())
 		if _, err := storage.NewPGXNotificationOutboxStore(mock, false).ListPending(context.Background(), 10); err != nil {
 			t.Fatalf("ListPending (%s): %v", predicate, err)
 		}
@@ -193,11 +190,11 @@ func TestListPendingResolvesEveryMuteInOneQuery(t *testing.T) {
 	const batch = 25
 	for i := 0; i < batch; i++ {
 		rows.AddRow("n"+strconv.Itoa(i), "ws-1", "user-1", "mention", "high",
-			"message", "msg-1", "live", "", 1, time.Now(), i%2 == 0, "all", false, nil)
+			"message", "msg-1", "live", "", 1, time.Now(), i%2 == 0, "all", false, false, "", nil)
 	}
 	// Exactly one ExpectQuery is registered. pgxmock fails any further query,
 	// so a per-event lookup could not pass this test.
-	mock.ExpectQuery(`FROM chat\.notification_outbox`).WithArgs(batch).WillReturnRows(rows)
+	mock.ExpectQuery(`FROM chat\.notification_outbox`).WithArgs(batch, 0.0).WillReturnRows(rows)
 
 	events, err := storage.NewPGXNotificationOutboxStore(mock, false).ListPending(context.Background(), batch)
 	if err != nil {
@@ -218,8 +215,7 @@ func TestListPendingResolvesEveryMuteInOneQuery(t *testing.T) {
 
 func TestListPendingReadsTheEventContract(t *testing.T) {
 	mock := newNotificationMock(t)
-	mock.ExpectQuery(`FROM chat\.notification_outbox`).
-		WithArgs(10).
+	mock.ExpectQuery(`FROM chat\.notification_outbox`).WithArgs(10, 0.0).
 		WillReturnRows(notificationRows())
 
 	events, err := storage.NewPGXNotificationOutboxStore(mock, false).ListPending(context.Background(), 10)
@@ -244,8 +240,7 @@ func TestListPendingReadsTheEventContract(t *testing.T) {
 // all of them.
 func TestListPendingProjectsTheOrigin(t *testing.T) {
 	mock := newNotificationMock(t)
-	mock.ExpectQuery(`FROM chat\.notification_outbox`).
-		WithArgs(10).
+	mock.ExpectQuery(`FROM chat\.notification_outbox`).WithArgs(10, 0.0).
 		WillReturnRows(notificationRows())
 
 	events, err := storage.NewPGXNotificationOutboxStore(mock, false).ListPending(context.Background(), 10)
@@ -557,7 +552,7 @@ func TestClaimDueDecodesTheApprovedPresentation(t *testing.T) {
 	mock := newNotificationMock(t)
 	rows := pgxmock.NewRows(notificationColumnNames()).
 		AddRow("n1", "ws-1", "user-1", "mention", "high",
-			"message", "msg-1", "live", "message:msg-1:mention", 2, time.Now(), false, "all", false,
+			"message", "msg-1", "live", "message:msg-1:mention", 2, time.Now(), false, "all", false, false, "dm:dm-1",
 			[]byte(`{"sender":"Ana Ribeiro","context":"#geral","body":"subiu o hotfix","attachment":true}`))
 	mock.ExpectQuery(`FOR UPDATE SKIP LOCKED`).WithArgs(10, 60.0, 5, true).WillReturnRows(rows)
 
@@ -577,8 +572,7 @@ func TestClaimDueDecodesTheApprovedPresentation(t *testing.T) {
 // ListPending deliberately returns no presentation before policy evaluation.
 func TestListPendingReadsAnAbsentPresentationAsNothing(t *testing.T) {
 	mock := newNotificationMock(t)
-	mock.ExpectQuery(`FROM chat\.notification_outbox`).
-		WithArgs(10).WillReturnRows(notificationRows())
+	mock.ExpectQuery(`FROM chat\.notification_outbox`).WithArgs(10, 0.0).WillReturnRows(notificationRows())
 
 	events, err := storage.NewPGXNotificationOutboxStore(mock, false).ListPending(context.Background(), 10)
 	if err != nil {
@@ -642,8 +636,8 @@ func TestListPendingProjectsTheRecipientsDoNotDisturb(t *testing.T) {
 		mock := newNotificationMock(t)
 		rows := pgxmock.NewRows(notificationColumnNames()).
 			AddRow("n1", "ws-1", "user-1", "mention", "high",
-				"message", "msg-1", "live", "", 1, time.Now(), false, "all", dnd, nil)
-		mock.ExpectQuery(`chat\.user_presence`).WithArgs(10).WillReturnRows(rows)
+				"message", "msg-1", "live", "", 1, time.Now(), false, "all", dnd, false, "", nil)
+		mock.ExpectQuery(`chat\.user_presence`).WithArgs(10, 0.0).WillReturnRows(rows)
 
 		events, err := storage.NewPGXNotificationOutboxStore(mock, true).ListPending(context.Background(), 10)
 		if err != nil {

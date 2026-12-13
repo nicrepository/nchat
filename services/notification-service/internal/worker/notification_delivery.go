@@ -74,6 +74,9 @@ type Notification struct {
 	// DoNotDisturb is the recipient's Do Not Disturb (issue #798), from the
 	// same projection and carried for the same reason as Muted.
 	DoNotDisturb bool
+	// AlreadyRead and Conversation: see storage.NotificationEvent.
+	AlreadyRead  bool
+	Conversation string
 	// Presentation is the one exception to "references only" above, and it is a
 	// narrow one (issue #870).
 	//
@@ -125,6 +128,8 @@ func notificationFrom(event storage.NotificationEvent) Notification {
 		Muted:             event.Muted,
 		NotificationLevel: event.NotificationLevel,
 		DoNotDisturb:      event.DoNotDisturb,
+		AlreadyRead:       event.AlreadyRead,
+		Conversation:      event.Conversation,
 		Presentation:      event.Presentation,
 	}
 }
