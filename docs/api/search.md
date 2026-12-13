@@ -35,7 +35,8 @@ mostra "N resultados" apenas quando a lista esta completa (`has_more = false`).
 - **v2/messages**: `id`, `conversation_kind` (`channel` | `dm`), `conversation_id`,
   `conversation_type` (`public` | `private` | `direct` | `group`),
   `conversation_name`, `sender_id`, `sender_display_name`, `sender_avatar_url?`,
-  `body_text`, `created_at`, `score`. A rota do cliente e
+  `body_text`, `created_at`, `score`. Ordem: mais recente primeiro (#1303);
+  `score` continua no contrato, mas nao ordena mais. A rota do cliente e
   `/chat/{conversation_kind}/{conversation_id}?message={id}`.
 - **messages** (legado, contrato anterior a #900): `id`, `channel_id`,
   `channel_name`, `sender_id`, `sender_display_name`, `body_text`,
@@ -76,16 +77,51 @@ a fronteira de acesso e a consulta, nao o indice.
 
 ## Cursores
 
-Versionados, tipados (`messages`, `messages.v2`, `users`, `channels`, `groups`,
-`files`, `links`) e presos ao hash da consulta: um cursor de outra consulta ou de outro
-tipo e recusado com `400`. O de `messages.v2` carrega o instante em que a
-primeira pagina foi ranqueada, porque o score tem fator de recencia: sem ele, as
-paginas seguintes seriam ranqueadas contra outro relogio e repetiriam ou
-pulariam linhas. O de `messages` (legado) e byte a byte o formato anterior a
+Versionados, tipados (`messages`, `messages.v2.recent`, `users`, `channels`,
+`groups`, `files`, `links`) e presos ao hash da consulta: um cursor de outra
+consulta ou de outro tipo e recusado com `400`. O de `messages.v2.recent` (#1303)
+e `(created_at, id)`, como o de arquivos. Ele substituiu o `messages.v2`, que
+paginava por score e relogio de ranking: um cursor de uma ordem nao nomeia
+posicao na outra, entao cada versao recusa o da outra, e a busca recomeca da
+primeira pagina. O de `messages` (legado) e byte a byte o formato anterior a
 #900, para que servico antigo e novo aceitem os cursores um do outro enquanto
 convivem; por isso ele mantem o ranking contra `now()` da versao anterior.
 Nenhum dos dois aceita o cursor do outro. O de `links` carrega
 `(rank, created_at, message_id, target_key)` -- a chave do alvo, nunca a URL.
+
+## Ordem, caixa e acentos (#1303)
+
+- **Mensagens recentes primeiro.** O V2 ordenava por `ts_rank`, com recencia
+  limitada a +10%. Uma mensagem antiga que repete o termo vencia uma recente que
+  o cita uma vez, e a aba **Tudo** (5 resultados) deixava as recentes de fora.
+  Agora todo resultado contem o termo, e a ordem e `created_at DESC, id DESC`.
+- **Caixa e acentos nao importam.** `João`, `Joao`, `joao`, `joão`, `JOAO` e
+  `JoAo` encontram o mesmo. Uma unica normalizacao, `chat.search_fold` (chat
+  000072), faz `lower(unaccent(...))` com o dicionario nomeado e e usada pelas
+  duas pontas:
+  - mensagens: `search_vector_unaccented =
+to_tsvector('portuguese', chat.search_fold(body_text))`, mantido pelo mesmo
+    trigger, com indice GIN parcial proprio; a consulta e
+    `plainto_tsquery('portuguese', chat.search_fold(q))`;
+  - pessoas, canais (nome e slug), grupos e arquivos:
+    `chat.search_fold(campo) LIKE chat.search_fold(padrao)`, com `%` e `_` da
+    consulta ainda escapados;
+  - links ficam como estao: URLs canonicas.
+- **Web.** Destaque e trecho usam a mesma regra (NFD sem marcas, minusculas),
+  mapeada de volta aos caracteres originais: buscar `joao` marca `João`.
+- **`unaccent`** e extensao trusted. O `nchat_migrator` (sem superuser, com
+  `CREATE` no banco) a instala como ja faz com `pgcrypto` e `citext`. Isso foi
+  verificado na imagem de producao (`postgres:16.10-alpine`) e e cobrido por
+  `scripts/db/postgres-restore-test.sh`.
+- **Blue/Green (#948).** A migration so expande: `search_vector`, o indice dele
+  e o endpoint legado nao mudam, e o trigger mantem os dois vetores, entao um
+  search-service anterior a #1303 continua correto sobre o schema novo. A
+  remocao de `search_vector` e uma migration contract-phase futura, depois que
+  nenhum slot ler a coluna. O backfill e o indice rodam dentro da migration e
+  seguram escritas em `chat.messages` enquanto ela roda, como na 000027 e na 000059.
+- **Medido.** 50k mensagens, 1.003 contendo o termo: Bitmap Index Scan em
+  `idx_messages_search_vector_unaccented` e top-N heapsort por data, cerca de
+  10 ms para a pagina de 21 linhas.
 
 ## Mensagens: legado e V2
 
