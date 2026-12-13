@@ -10,10 +10,12 @@ import type { WSNotificationPolicy } from "./useChatWebSocket";
 
 const {
   mockPlayNotificationSound,
+  mockCanPlayNotificationSounds,
   mockShowBrowserMessageNotification,
   mockGetSoundNotificationMode,
 } = vi.hoisted(() => ({
   mockPlayNotificationSound: vi.fn(),
+  mockCanPlayNotificationSounds: vi.fn(() => true),
   mockShowBrowserMessageNotification: vi.fn(() => ({ shown: true })),
   mockGetSoundNotificationMode: vi.fn(
     () => "all" as "off" | "all" | "mentions" | "mentions_and_dms",
@@ -22,6 +24,7 @@ const {
 
 vi.mock("../notifications/notificationSound", () => ({
   playNotificationSound: mockPlayNotificationSound,
+  canPlayNotificationSounds: mockCanPlayNotificationSounds,
 }));
 vi.mock("./browserNotification", () => ({
   showBrowserMessageNotification: mockShowBrowserMessageNotification,
@@ -157,6 +160,7 @@ function resetEnvironment() {
   vi.unstubAllGlobals();
   mockShowBrowserMessageNotification.mockReturnValue({ shown: true });
   mockGetSoundNotificationMode.mockReturnValue("all");
+  mockCanPlayNotificationSounds.mockReturnValue(true);
   Reflect.deleteProperty(navigator, "locks");
 }
 
@@ -1424,6 +1428,56 @@ describe("notificationPresentation — memory belongs to a session", () => {
     const disposition = await present(event({ eventId: "message-1" }), context(), surfaces);
 
     expect(disposition).toBe("repeat");
+    expect(surfaces.showInApp).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a tab the browser will not let play steps back (autoplay policy)", () => {
+  beforeEach(() => {
+    resetEnvironment();
+    vi.useFakeTimers();
+    installLockManager();
+    setFocused(false);
+  });
+  afterEach(resetEnvironment);
+
+  it("lets a tab that can play announce, even when the muted tab heard first", async () => {
+    const { presentLiveMessageNotification: mutedTab, UNPLAYABLE_CLAIM_DELAY_MS } = await loadTab();
+    const { presentLiveMessageNotification: audibleTab } = await loadTab();
+
+    mockCanPlayNotificationSounds.mockReturnValue(false);
+    const muted = mutedTab(event(), context(), sinks());
+    mockCanPlayNotificationSounds.mockReturnValue(true);
+    const audible = audibleTab(event(), context(), sinks());
+
+    await flush();
+    expect(mockPlayNotificationSound).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(UNPLAYABLE_CLAIM_DELAY_MS);
+    expect(await muted).toBe("contended");
+    expect(mockPlayNotificationSound).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await audible).toBe("acquired");
+  });
+
+  it("still announces when no tab can play", async () => {
+    const { presentLiveMessageNotification, UNPLAYABLE_CLAIM_DELAY_MS } = await loadTab();
+    mockCanPlayNotificationSounds.mockReturnValue(false);
+
+    void presentLiveMessageNotification(event(), context(), sinks());
+    await flush();
+    expect(mockPlayNotificationSound).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(UNPLAYABLE_CLAIM_DELAY_MS);
+    expect(mockPlayNotificationSound).toHaveBeenCalledTimes(1);
+  });
+
+  it("never delays the focused tab, which alone can show the toast", async () => {
+    const { presentLiveMessageNotification } = await loadTab();
+    mockCanPlayNotificationSounds.mockReturnValue(false);
+    setFocused(true);
+    const surfaces = sinks();
+
+    void presentLiveMessageNotification(event(), context(), surfaces);
+    await flush();
     expect(surfaces.showInApp).toHaveBeenCalledTimes(1);
   });
 });

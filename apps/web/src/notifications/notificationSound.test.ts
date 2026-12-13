@@ -373,3 +373,70 @@ describe("notificationSound", () => {
     });
   });
 });
+
+describe("blocked by the autoplay policy", () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(navigator, "userActivation");
+  });
+
+  it("remembers a refusal and tells its subscribers, and a played chime clears it", async () => {
+    const refusal = Object.assign(new Error("play() needs a gesture"), { name: "NotAllowedError" });
+    const audio = { ...fakeAudio(), play: vi.fn((): Promise<void> => Promise.reject(refusal)) };
+    stubAudio(() => audio);
+    const player = await loadPlayer();
+    const listener = vi.fn();
+    player.subscribeNotificationSoundBlocked(listener);
+
+    player.playNotificationSound("message");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(player.isNotificationSoundBlocked()).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    audio.play.mockImplementation(() => Promise.resolve());
+    player.playNotificationSound("message");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(player.isNotificationSoundBlocked()).toBe(false);
+  });
+
+  it("does not treat an interrupted load as a block", async () => {
+    const abort = Object.assign(new Error("interrupted"), { name: "AbortError" });
+    stubAudio(() => ({ ...fakeAudio(), play: vi.fn(() => Promise.reject(abort)) }));
+    const player = await loadPlayer();
+    player.playNotificationSound("message");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(player.isNotificationSoundBlocked()).toBe(false);
+  });
+
+  it("asks the browser whether the page may play, when it can answer", async () => {
+    stubAudio(fakeAudio);
+    const player = await loadPlayer();
+    Object.defineProperty(navigator, "userActivation", { value: { hasBeenActive: false }, configurable: true });
+    expect(player.canPlayNotificationSounds()).toBe(false);
+    Object.defineProperty(navigator, "userActivation", { value: { hasBeenActive: true }, configurable: true });
+    expect(player.canPlayNotificationSounds()).toBe(true);
+  });
+
+  it("unlocks and warms every sound on the first gesture, once", async () => {
+    const elements: ReturnType<typeof fakeAudio>[] = [];
+    stubAudio(() => {
+      const audio = { ...fakeAudio(), load: vi.fn() };
+      elements.push(audio);
+      return audio;
+    });
+    const player = await loadPlayer();
+    const remove = player.installNotificationSoundUnlock();
+
+    window.dispatchEvent(new Event("pointerdown"));
+    window.dispatchEvent(new Event("keydown"));
+    expect(elements).toHaveLength(EXPECTED_SOUNDS.length);
+    for (const audio of elements) expect((audio as unknown as { load: ReturnType<typeof vi.fn> }).load).toHaveBeenCalledTimes(1);
+    remove();
+  });
+});

@@ -166,11 +166,110 @@ export function playNotificationSound(
   try {
     // The rejection is consumed here and nowhere else: an unhandled one
     // surfaces as `unhandledrejection`, which is a page-level event for what is
-    // routinely just a tab that has not been clicked yet.
-    audio.play()?.catch(() => undefined);
+    // routinely just a tab that has not been clicked yet. It is no longer
+    // silent, though: a refusal by the autoplay policy is remembered, so the
+    // page can say so instead of staying mute (see "Blocked by the browser").
+    audio.play()?.then(
+      () => setBlocked(false),
+      (error: unknown) => {
+        if (error instanceof Error && error.name === "NotAllowedError") setBlocked(true);
+      },
+    );
   } catch {
     // A synchronous throw from play() must never reach message handling.
   }
+}
+
+/*
+ * ## Blocked by the browser
+ *
+ * Browsers let a page start audio only after the person has clicked, tapped or
+ * typed in it since it loaded (sticky user activation). Until then every chime
+ * is refused — which is how a reloaded or restored tab stayed mute "most of the
+ * time" with nothing on screen to explain it. Two things follow:
+ *
+ *   - which tab announces an event should prefer one that is able to play
+ *     (canPlayNotificationSounds), and
+ *   - when a chime is refused anyway, the page shows how to fix it
+ *     (subscribeNotificationSoundBlocked), and the first gesture both unlocks
+ *     and warms every sound so the next one starts without a fetch
+ *     (installNotificationSoundUnlock).
+ *
+ * Nothing here bypasses the policy; there is no way to, and no attempt to.
+ */
+let blocked = false;
+const blockedListeners = new Set<() => void>();
+
+function setBlocked(value: boolean): void {
+  if (blocked === value) return;
+  blocked = value;
+  for (const listener of blockedListeners) {
+    try {
+      listener();
+    } catch {
+      // A listener's failure is its own.
+    }
+  }
+}
+
+/** Whether the last chime was refused by the browser's autoplay policy. */
+export function isNotificationSoundBlocked(): boolean {
+  return blocked;
+}
+
+/** Subscribes to changes of isNotificationSoundBlocked; returns the unsubscribe. */
+export function subscribeNotificationSoundBlocked(listener: () => void): () => void {
+  blockedListeners.add(listener);
+  return () => blockedListeners.delete(listener);
+}
+
+interface UserActivationState {
+  readonly hasBeenActive: boolean;
+}
+
+/**
+ * Whether this page may start audio now: the browser's own answer when it has
+ * one (navigator.userActivation), otherwise "not refused so far".
+ */
+export function canPlayNotificationSounds(): boolean {
+  try {
+    const activation = (navigator as Navigator & { userActivation?: UserActivationState }).userActivation;
+    if (activation && typeof activation.hasBeenActive === "boolean") return activation.hasBeenActive;
+  } catch {
+    // An inaccessible navigator reads as unknown.
+  }
+  return !blocked;
+}
+
+const UNLOCK_EVENTS = ["pointerdown", "keydown", "touchstart"] as const;
+let unlockInstalled = false;
+
+/**
+ * On the first gesture in this page: clear the blocked state and load every
+ * sound, so the next chime starts from a warm element at the moment the message
+ * arrives. Idempotent; returns a function that removes the listeners.
+ */
+export function installNotificationSoundUnlock(): () => void {
+  if (unlockInstalled || typeof window === "undefined") return () => undefined;
+  unlockInstalled = true;
+  const unlock = () => {
+    remove();
+    setBlocked(false);
+    for (const sound of NOTIFICATION_SOUNDS) {
+      const audio = playerFor(sound);
+      try {
+        audio?.load();
+      } catch {
+        // Warming is an optimisation; a sound that cannot load still plays later.
+      }
+    }
+  };
+  const remove = () => {
+    for (const type of UNLOCK_EVENTS) window.removeEventListener(type, unlock, true);
+    unlockInstalled = false;
+  };
+  for (const type of UNLOCK_EVENTS) window.addEventListener(type, unlock, { capture: true, passive: true });
+  return remove;
 }
 
 /** Silences one sound, if it has ever been played. */
