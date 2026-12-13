@@ -189,7 +189,8 @@ function readPushPayload(event) {
 }
 
 /** "channel:<uuid>" or "dm:<uuid>", as notification-service writes it. */
-const CONVERSATION_REF = /^(channel|dm):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CONVERSATION_REF =
+  /^(channel|dm):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function notificationOptionsFor(payload, v2Title) {
   const options = {
