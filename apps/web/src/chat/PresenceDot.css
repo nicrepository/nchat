@@ -1,94 +1,90 @@
-/* PresenceDot (RF-58).
+/* PresenceDot (RF-58, glyphs by issue #1300).
 
    Positioned against the nearest positioned ancestor — the avatar — at its
    bottom-right corner, outside the normal flow. Nothing here participates in
    layout, so an avatar's size and a row's height are the same whether the
    person is online, offline or not yet known.
 
-   The ring is what keeps the dot legible on top of a photo: without it a green
-   dot on a green shirt is invisible. Its colour is the surface behind the
-   avatar, which callers override where that is not the panel background. */
+   The ring is what keeps the badge legible on top of a photo: without it a
+   green badge on a green shirt is invisible. Its colour is the surface behind
+   the avatar, which callers override where that is not the panel background.
+
+   Each state is a filled badge with its own glyph (see PresenceDot.tsx), so
+   the state reads from the shape as well as from the colour. The ink is chosen
+   per fill for at least 3:1 against it (WCAG 1.4.11). */
 
 .presence-dot {
   position: absolute;
   right: -1px;
   bottom: -1px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 50%;
   border: 2px solid var(--color-surface, #fff);
-  /* The dot never shrinks inside a flex avatar. */
+  color: #fff;
+  /* The badge never shrinks inside a flex avatar. */
   flex: none;
-  /* The avatar may clip its image; the dot must not be clipped with it. */
+  /* The avatar may clip its image; the badge must not be clipped with it. */
   pointer-events: auto;
 }
 
+.presence-dot__glyph {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
 .presence-dot--sm {
-  width: 9px;
-  height: 9px;
+  width: 12px;
+  height: 12px;
 }
 
 .presence-dot--md {
-  width: 11px;
-  height: 11px;
+  width: 14px;
+  height: 14px;
 }
 
 .presence-dot--lg {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   border-width: 3px;
-  right: 4px;
-  bottom: 4px;
+  right: 2px;
+  bottom: 2px;
 }
 
 .presence-dot--online {
   background: var(--presence-online);
 }
 
-.presence-dot--busy {
-  background: var(--presence-busy);
-}
-
-/* Do Not Disturb: the Busy colour with a bar across it, so the two differ in
-   shape and not only in meaning. */
+.presence-dot--busy,
 .presence-dot--dnd {
   background: var(--presence-busy);
 }
 
-.presence-dot--dnd::after {
-  content: "";
-  position: absolute;
-  left: 20%;
-  right: 20%;
-  top: 50%;
-  height: 2px;
-  margin-top: -1px;
-  border-radius: 1px;
-  background: var(--color-surface, #fff);
+.presence-dot--brb {
+  background: var(--presence-brb);
+  color: var(--presence-brb-ink);
 }
 
 .presence-dot--away {
   background: var(--presence-away);
 }
 
-/* Volto já: the Away colour with a hollow centre — an intentional, short
-   absence, told apart from idleness by shape. */
-.presence-dot--brb {
-  background: var(--color-surface, #fff);
-  box-shadow: inset 0 0 0 3px var(--presence-away);
-}
-
-/* Offline is an outline: nothing is lit. */
 .presence-dot--offline {
-  background: var(--color-surface, #fff);
-  box-shadow: inset 0 0 0 2px var(--presence-offline);
+  background: var(--presence-offline);
 }
 
-/* In a line of text, beside the word it repeats. Still positioned, so the
-   Do Not Disturb bar has a box to sit in. */
+/* In a line of text, beside the word it repeats: a larger badge with no ring,
+   in the flow. */
 .presence-dot--inline {
   position: relative;
   right: auto;
   bottom: auto;
-  display: inline-block;
-  border-color: transparent;
+  width: 16px;
+  height: 16px;
+  border: 0;
+  padding: 2px;
   vertical-align: middle;
 }

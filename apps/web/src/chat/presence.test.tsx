@@ -1074,6 +1074,24 @@ describe("PresenceDot", () => {
     }
   });
 
+  // Issue #1300: colour is never the only carrier. Every state draws its own
+  // glyph, so states that share a colour (Ocupado and Não perturbe) and readers
+  // who cannot tell colours apart still see different shapes.
+  it("draws a distinct, decorative glyph for every state", () => {
+    const states = ["online", "busy", "dnd", "brb", "away", "offline"] as const;
+    const shapes = new Set<string>();
+    for (const presence of states) {
+      const view = render(<PresenceDot state={presence} />);
+      const glyph = screen.getByTestId("presence-dot").querySelector("svg.presence-dot__glyph");
+      expect(glyph).not.toBeNull();
+      expect(glyph).toHaveAttribute("focusable", "false");
+      expect(glyph?.innerHTML).not.toBe("");
+      shapes.add(glyph?.innerHTML ?? "");
+      view.unmount();
+    }
+    expect(shapes.size).toBe(states.length);
+  });
+
   it("renders nothing at all while the state is unknown", () => {
     render(<PresenceDot state="unknown" />);
     expect(screen.queryByTestId("presence-dot")).not.toBeInTheDocument();

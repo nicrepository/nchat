@@ -443,3 +443,71 @@ test.describe("presença em tela de toque (#798)", () => {
     expect(server.state).toBe("brb");
   });
 });
+
+// Issue #1300: colour is never the only carrier. Each choice draws its own
+// glyph and says what it means, and the badge stays inside the screen and on its
+// avatar at the smallest supported width.
+test.describe("ícones de status acessíveis (#1300)", () => {
+  test.use({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+
+  test("cada estado tem ícone próprio e descrição, sem depender de cor", async ({
+    page,
+  }, testInfo) => {
+    const server = createPresenceSettingsServer();
+    await openDM(page, testInfo, server);
+
+    // On a phone the sidebar is a drawer behind the "Conversas" toggle.
+    await page.getByRole("button", { name: "Conversas" }).tap();
+    const row = dmRow(page);
+    const badge = row.getByTestId("presence-dot");
+    await expect(badge.locator("svg.presence-dot__glyph")).toHaveCount(1);
+    // The drawer slides in: wait until it has settled, then read the badge and
+    // its avatar in one frame.
+    await expect.poll(async () => (await row.boundingBox())?.x ?? -1).toBeGreaterThanOrEqual(0);
+    const geometry = await row.evaluate((element) => {
+      const badgeRect = element
+        .querySelector("[data-testid=presence-dot]")!
+        .getBoundingClientRect();
+      const avatarRect = element.querySelector(".chat-sidebar__avatar")!.getBoundingClientRect();
+      return {
+        badgeRight: badgeRect.right,
+        badgeCentreX: badgeRect.left + badgeRect.width / 2,
+        badgeCentreY: badgeRect.top + badgeRect.height / 2,
+        avatarCentreX: avatarRect.left + avatarRect.width / 2,
+        avatarCentreY: avatarRect.top + avatarRect.height / 2,
+        avatarRight: avatarRect.right,
+        avatarBottom: avatarRect.bottom,
+      };
+    });
+    // Inside the screen, and pinned over the avatar's bottom-right quarter.
+    expect(geometry.badgeRight).toBeLessThanOrEqual(360);
+    expect(geometry.badgeCentreX).toBeGreaterThan(geometry.avatarCentreX);
+    expect(geometry.badgeCentreY).toBeGreaterThan(geometry.avatarCentreY);
+    expect(geometry.badgeCentreX).toBeLessThanOrEqual(geometry.avatarRight);
+    expect(geometry.badgeCentreY).toBeLessThanOrEqual(geometry.avatarBottom);
+
+    await statusTrigger(page).tap();
+    const sheet = page.getByRole("menu", { name: "Status" });
+    for (const [name, description] of [
+      ["Disponível", "Online e disponível"],
+      ["Ocupado", "Em chamada ou reunião"],
+      ["Não perturbe", "Não receber notificações"],
+      ["Volto já", "Breve ausência"],
+      ["Ausente", "Sem atividade no momento"],
+      ["Aparecer offline", "Aparecer como offline"],
+    ]) {
+      const item = sheet.getByRole("menuitemradio", { name, exact: true });
+      await expect(item).toHaveAccessibleDescription(description);
+      await expect(item.getByText(description)).toBeVisible();
+      await expect(item.locator("svg.presence-dot__glyph")).toHaveCount(1);
+    }
+    const glyphs = await sheet
+      .locator("[role=menuitemradio] svg.presence-dot__glyph")
+      .evaluateAll((nodes) => nodes.map((node) => node.innerHTML));
+    expect(new Set(glyphs).size).toBe(6);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
+  });
+});
