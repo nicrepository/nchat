@@ -69,6 +69,8 @@ func TestPolicyEvaluatorDecidesFromTheEventItWasGiven(t *testing.T) {
 		{"a call is delivered", eventType(notificationevent.EventTypeCall), true, ""},
 		{"a recipient in do not disturb is not", func(n *Notification) { n.DoNotDisturb = true },
 			false, string(notificationpolicy.ReasonDoNotDisturb)},
+		{"a message already read on another device is not", func(n *Notification) { n.AlreadyRead = true },
+			false, string(notificationpolicy.ReasonAlreadyRead)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

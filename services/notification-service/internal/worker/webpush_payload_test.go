@@ -370,3 +370,17 @@ func TestPushPayloadV1BytesRemainUnchanged(t *testing.T) {
 		t.Fatal("legacy payload bytes changed")
 	}
 }
+
+// The conversation travels so the browser can withdraw a notification once the
+// conversation is read on any device; absent when there is none.
+func TestPushPayloadCarriesTheConversationWhenKnown(t *testing.T) {
+	notification := payloadNotification()
+	notification.Conversation = "dm:0f8fad5b-d9cb-469f-a165-70867728950e"
+	encoded, err := buildPushPayload(notification, true)
+	if err != nil {
+		t.Fatalf("buildPushPayload: %v", err)
+	}
+	if got := decodePayload(t, encoded)["conversation"]; got != notification.Conversation {
+		t.Fatalf("conversation = %v, want %q", got, notification.Conversation)
+	}
+}

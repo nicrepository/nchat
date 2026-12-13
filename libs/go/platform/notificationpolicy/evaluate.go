@@ -118,6 +118,7 @@ var rules = []rule{
 	{ReasonHistoricalOrImported, denyHistorical},
 	{ReasonSilentEventType, denySilentEventType},
 	{ReasonConversationOpen, denyConversationOpen},
+	{ReasonAlreadyRead, denyAlreadyRead},
 	{ReasonPreferencesUnavailable, denyUnresolvedPreferences},
 	{ReasonDoNotDisturb, denyDoNotDisturb},
 	{ReasonMuted, denyMuted},
@@ -231,6 +232,15 @@ func denyUnresolvedPreferences(c Context) channelSet {
 // exception list exists yet, and the issue leaves which events may break
 // through to a later policy. Like every rule here it only subtracts, so a
 // corporate rule that already silenced the event keeps its reason.
+// denyAlreadyRead suppresses everything for a message the recipient has
+// already read. There is nothing left to tell them.
+func denyAlreadyRead(c Context) channelSet {
+	if c.AlreadyRead {
+		return setAll
+	}
+	return 0
+}
+
 func denyDoNotDisturb(c Context) channelSet {
 	if c.Preferences.DoNotDisturb {
 		return setAll

@@ -365,6 +365,10 @@ func (b *bootstrap) broadcaster() *hubBroadcaster { return &hubBroadcaster{hub: 
 // interface parameter is a non-nil interface holding a nil pointer.
 func (b *bootstrap) buildMessageHandler() {
 	cfg, st, rt := b.cfg, b.stores, &b.realtime
+	if rt.hub != nil {
+		// Reads reach the reader's other tabs and devices (badges, notifications).
+		b.services.sidebar.WithConversationReadPublisher(b.broadcaster())
+	}
 	b.handlers.sidebar = httpapi.NewSidebarHandler(b.services.sidebar).
 		WithMessageAttachmentLimits(cfg.MaxMessageAttachments, cfg.MaxMessageAttachmentBytes)
 	handler := httpapi.NewMessageHandler(st.workspaces, b.services.message, nil)

@@ -350,6 +350,32 @@ servidor exatamente como pediria a partir de um clique na sidebar. Deep-link nao
 e autorizacao. A v2 nao adicionou referencia nenhuma: `title` carrega o _nome_ de
 uma conversa, que e texto e nao referencia.
 
+### `conversation` — opcional nas duas versoes
+
+```json
+{ "conversation": "dm:0f8fad5b-d9cb-469f-a165-70867728950e" }
+```
+
+`channel:<uuid>` ou `dm:<uuid>` da mensagem, `omitempty` quando nao ha
+mensagem. Como `source_id`, nomeia e nao concede nada. O Service Worker so o
+guarda em `notification.data.conversation`, e apenas no formato exato acima,
+para que uma leitura em qualquer dispositivo (evento `conversation.read`) feche
+as notificacoes daquela conversa. Um Service Worker anterior ao campo o ignora:
+so os campos obrigatorios sao validados, entao nao ha versao nova de payload.
+
+## Leitura em outro dispositivo e espera de assentamento
+
+O worker le, na mesma consulta do lote, se o destinatario ja leu a mensagem
+(`chat.conversation_read_state`, pela regra do chat-service: limite legado ou
+cursor). A policy (`denyAlreadyRead`, versao 4) suprime todos os canais com o
+motivo `already_read`: uma mensagem lida no computador nao faz o celular tocar.
+
+`NOTIFICATION_WORKER_SETTLE_MILLIS` (default 0, maximo 10000) segura um evento
+pendente ate ter essa idade antes de avalia-lo, para que a leitura no outro
+dispositivo (janela de ~400 ms mais um round trip) chegue antes da decisao. Com
+`NOTIFICATION_WORKER_POLL_SECONDS=1` e espera de 1500 ms, o push chega 1,5 a 2,5 s
+depois da mensagem, salvo se ela ja tiver sido lida.
+
 ## De onde vem o titulo e o preview (#870)
 
 ```text

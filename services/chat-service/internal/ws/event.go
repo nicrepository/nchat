@@ -149,7 +149,7 @@ const (
 	// EventTypeConversationAvailable tells one user that a conversation they can
 	// now see exists (issue #398).
 	//
-	// It is the only user-scoped event in this protocol, and it has to be: a
+	// It is user-scoped (as is conversation.read), and it has to be: a
 	// person who has just been added to a private channel or a group is by
 	// definition not subscribed to it, so a room broadcast reaches everyone
 	// except the one who needs it. It is delivered straight to that user's
@@ -160,6 +160,18 @@ const (
 	// a client that receives this for a conversation it cannot read still sees
 	// nothing.
 	EventTypeConversationAvailable EventType = "conversation.available"
+
+	// EventTypeConversationRead tells a reader's own sessions that they read a
+	// conversation somewhere else: another tab, another device.
+	//
+	// User-scoped like conversation.available, for the same reason in reverse:
+	// it concerns one person and nobody else in the room, so it goes straight to
+	// that user's sessions. It names the conversation and nothing more — no
+	// cursor, no count. A session that receives it refetches its read state
+	// (the server stays the only source of truth) and withdraws the
+	// notifications it is still showing for that conversation, which is how a
+	// message read on one device stops calling for attention on the others.
+	EventTypeConversationRead EventType = "conversation.read"
 
 	// EventTypeConversationUpdated tells the subscribers of a channel or group
 	// that its metadata changed — today, that it was renamed (issue #527).
