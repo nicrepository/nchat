@@ -70,6 +70,9 @@ vi.mock("./chatApi", () => ({
 }));
 vi.mock("../notifications/notificationSound", () => ({
   playNotificationSound: mockPlayNotificationSound,
+  // These tests are about which events chime, not about the autoplay policy:
+  // every tab here is one the browser lets play.
+  canPlayNotificationSounds: () => true,
 }));
 vi.mock("./soundPreference", () => ({
   getSoundNotificationMode: mockGetSoundNotificationMode,

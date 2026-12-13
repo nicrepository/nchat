@@ -123,7 +123,10 @@ import { showBrowserMessageNotification } from "./browserNotification";
 import type { MessagePriority } from "./chatTypes";
 import type { InAppAlert } from "./InAppMessageAlert";
 import { buildMessagePreview } from "./messagePreview";
-import { playNotificationSound } from "../notifications/notificationSound";
+import {
+  canPlayNotificationSounds,
+  playNotificationSound,
+} from "../notifications/notificationSound";
 import { sessionScoped } from "../lib/sessionScoped";
 import { createBurstGate } from "./notificationBurst";
 import {
@@ -149,6 +152,19 @@ import type { WSNotificationPolicy } from "./useChatWebSocket";
  * dropped upstream by message id.
  */
 export const PRESENTATION_CLAIM_HOLD_MS = 5_000;
+
+/**
+ * How long a tab that cannot play a chime waits before claiming an event.
+ *
+ * The claim is first come, first served, so without this the announcing tab was
+ * whichever socket delivered first — often a restored or reloaded tab the
+ * browser will not let make a sound, while another tab that could was left
+ * silent by the lock. A tab that is able to play claims at once; one that is
+ * not steps back for this long and claims only if nobody else did, so the event
+ * is still announced (toast, or the "sounds are blocked" notice) when no tab can
+ * play. Well inside PRESENTATION_CLAIM_HOLD_MS, so a winner's hold covers it.
+ */
+export const UNPLAYABLE_CLAIM_DELAY_MS = 400;
 
 /** Its own namespace, never the call ringtone's (see the module comment). */
 const CLAIM_LOCK_PREFIX = "nchat.notifications.presentation.";
@@ -499,6 +515,11 @@ export async function presentLiveMessageNotification(
     namesRecipient: isNamedRecipient(event.policy, context.currentUserId),
     attention,
   });
+  // A focused tab shows the toast, which only it can, so it never steps back.
+  if (surfaces.sound && !surfaces.inApp && !canPlayNotificationSounds()) {
+    await new Promise<void>((resolve) => globalThis.setTimeout(resolve, UNPLAYABLE_CLAIM_DELAY_MS));
+    if (presentationMemory().hasPresented(event.eventId)) return "repeat";
+  }
   return await claimAndPresent(event.eventId, () =>
     presentOnce(event, notificationClass, surfaces, sinks),
   );
