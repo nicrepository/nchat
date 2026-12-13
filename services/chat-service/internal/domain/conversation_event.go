@@ -56,6 +56,14 @@ const (
 	// timeout, none of which describe a call anyone actually joined. Payload:
 	// call_id, call_type, call_duration_seconds.
 	ConversationEventCallEnded ConversationEventType = "call_ended"
+	// ConversationEventMeetingScheduled anchors a meeting's card in the
+	// conversation it was scheduled in (issue #1057). Written once, in the
+	// transaction that created the meeting; editing or cancelling the meeting
+	// never writes another, so the card is unique and cancellation stays in the
+	// history. Payload: meeting_id only — the card reads everything else through
+	// the authorized meeting read, so the row never becomes a second source of
+	// truth for title, time or status.
+	ConversationEventMeetingScheduled ConversationEventType = "meeting_scheduled"
 )
 
 // ErrUnknownConversationEvent rejects an event type this build does not
@@ -71,7 +79,7 @@ func ValidConversationEventType(value ConversationEventType) bool {
 	switch value {
 	case ConversationEventRenamed, ConversationEventMemberLeft, ConversationEventCreated,
 		ConversationEventArchived, ConversationEventMemberAdded, ConversationEventMemberRemoved,
-		ConversationEventCallStarted, ConversationEventCallEnded:
+		ConversationEventCallStarted, ConversationEventCallEnded, ConversationEventMeetingScheduled:
 		return true
 	default:
 		return false
@@ -124,4 +132,7 @@ type ConversationEventPayload struct {
 	CallID              string `json:"call_id,omitempty"`
 	CallType            string `json:"call_type,omitempty"`
 	CallDurationSeconds int64  `json:"call_duration_seconds,omitempty"`
+
+	// meeting_scheduled
+	MeetingID string `json:"meeting_id,omitempty"`
 }

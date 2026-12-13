@@ -33,7 +33,11 @@ func TestMeetingViewConvergesToTheCommittedStatePostgreSQL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("attendee view: %v", err)
 	}
-	mtSameMeeting(t, "attendee view", read, m)
+	mtSameMeeting(t, "attendee view", read.Meeting, m)
+	// Issue #1057: organizer, cohost and attendee.
+	if read.ParticipantCount != 3 {
+		t.Fatalf("participant count = %d, want 3", read.ParticipantCount)
+	}
 
 	// Unauthorized viewers: a channel outsider, a channel reader not invited to an
 	// invited_only meeting, and another workspace's member. All the same 404.
@@ -59,7 +63,11 @@ func TestMeetingViewConvergesToTheCommittedStatePostgreSQL(t *testing.T) {
 	if read, err = store.ViewMeeting(ctx, mtScope(mtCohost, m.ID)); err != nil {
 		t.Fatalf("view after cancel: %v", err)
 	}
-	mtSameMeeting(t, "view after cancel", read, cancelled)
+	mtSameMeeting(t, "view after cancel", read.Meeting, cancelled)
+	// The roster change is what the count reads too: the removed attendee is gone.
+	if read.ParticipantCount != 2 {
+		t.Fatalf("participant count after removal = %d, want 2", read.ParticipantCount)
+	}
 }
 
 // MeetingConversation only addresses a post-commit hint: it must name the

@@ -23,7 +23,7 @@ type meetingProvider interface {
 	CreateMeeting(context.Context, service.CreateMeetingInput) (service.CreateMeetingResult, error)
 	UpdateMeeting(context.Context, service.UpdateMeetingInput) (domain.Meeting, error)
 	CancelMeeting(context.Context, storage.MeetingScope, int64) (domain.Meeting, error)
-	GetMeeting(context.Context, storage.MeetingScope) (domain.Meeting, error)
+	GetMeeting(context.Context, storage.MeetingScope) (storage.MeetingView, error)
 }
 
 // meetingReadRateLimit bounds the authorized refetch of issue #1056. Readers
@@ -84,12 +84,12 @@ func (h *MeetingHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scope.MeetingID = r.PathValue("meetingID")
-	m, err := h.meetings.GetMeeting(r.Context(), scope)
+	view, err := h.meetings.GetMeeting(r.Context(), scope)
 	if err != nil {
 		writeMeetingError(w, err)
 		return
 	}
-	writeMeeting(w, http.StatusOK, m)
+	writeMeetingView(w, view)
 }
 
 func (h *MeetingHandler) Update(w http.ResponseWriter, r *http.Request) {
@@ -206,6 +206,16 @@ func writeMeeting(w http.ResponseWriter, status int, m domain.Meeting) {
 	w.Header().Set("ETag", `"`+strconv.FormatInt(m.Version, 10)+`"`)
 	w.Header().Set("Cache-Control", "no-store")
 	httputil.WriteJSON(w, status, mapMeetingJSON(m))
+}
+
+// writeMeetingView answers the read with the meeting and its roster size
+// (issue #1057). The ETag stays the meeting's version: it is the precondition a
+// mutation sends, and the roster has never been part of it.
+func writeMeetingView(w http.ResponseWriter, view storage.MeetingView) {
+	w.Header().Set("ETag", `"`+strconv.FormatInt(view.Meeting.Version, 10)+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	httputil.WriteJSON(w, http.StatusOK, meetingViewJSON{meetingJSON: mapMeetingJSON(view.Meeting),
+		ParticipantCount: view.ParticipantCount})
 }
 
 func writeMeetingError(w http.ResponseWriter, err error) {

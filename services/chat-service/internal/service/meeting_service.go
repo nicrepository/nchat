@@ -24,14 +24,16 @@ type meetingStore interface {
 	CreateMeetingWithParticipants(context.Context, storage.MeetingCreation) (storage.MeetingCreationResult, error)
 	PatchMeeting(context.Context, storage.MeetingScope, int64, storage.MeetingPatch) (domain.Meeting, error)
 	TransitionMeeting(context.Context, storage.MeetingScope, int64, domain.MeetingStatus) (domain.Meeting, error)
-	ViewMeeting(context.Context, storage.MeetingScope) (domain.Meeting, error)
+	ViewMeeting(context.Context, storage.MeetingScope) (storage.MeetingView, error)
 	MeetingConversation(ctx context.Context, workspaceID, meetingID string) (*domain.MeetingConversation, error)
 }
 
 type MeetingService struct {
-	store     meetingStore
-	publisher MeetingChangePublisher
-	logger    *slog.Logger
+	store         meetingStore
+	publisher     MeetingChangePublisher
+	logger        *slog.Logger
+	timelineCards bool
+	timeline      MeetingTimelinePublisher
 }
 
 func NewMeetingService(store meetingStore) *MeetingService { return &MeetingService{store: store} }
@@ -57,6 +59,7 @@ func (s *MeetingService) CreateMeeting(ctx context.Context, input CreateMeetingI
 	if err != nil {
 		return CreateMeetingResult{}, err
 	}
+	creation.TimelineAnchor = s.timelineCards
 	result, err := s.store.CreateMeetingWithParticipants(ctx, creation)
 	if err != nil {
 		return CreateMeetingResult{}, err
@@ -64,6 +67,7 @@ func (s *MeetingService) CreateMeeting(ctx context.Context, input CreateMeetingI
 	// A replay committed nothing new; announcing it again would only cost
 	// every reader a refetch.
 	if !result.Replayed {
+		s.announceAnchor(ctx, result.Meeting, result.AnchorMessageID)
 		s.announceMeeting(ctx, result.Meeting)
 	}
 	return CreateMeetingResult{Meeting: result.Meeting, Replayed: result.Replayed}, nil
@@ -163,8 +167,9 @@ func (s *MeetingService) CancelMeeting(ctx context.Context, scope storage.Meetin
 	return m, nil
 }
 
-// GetMeeting returns the meeting as the actor may see it now (issue #1056).
-// It is the authorized read a client refetches after an invalidation.
-func (s *MeetingService) GetMeeting(ctx context.Context, scope storage.MeetingScope) (domain.Meeting, error) {
+// GetMeeting returns the meeting as the actor may see it now (issue #1056),
+// with its roster size (issue #1057). It is the authorized read a client
+// refetches after an invalidation.
+func (s *MeetingService) GetMeeting(ctx context.Context, scope storage.MeetingScope) (storage.MeetingView, error) {
 	return s.store.ViewMeeting(ctx, scope)
 }

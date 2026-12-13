@@ -23,6 +23,7 @@ func TestValidConversationEventType(t *testing.T) {
 		domain.ConversationEventMemberRemoved,
 		domain.ConversationEventCallStarted,
 		domain.ConversationEventCallEnded,
+		domain.ConversationEventMeetingScheduled,
 	} {
 		if !domain.ValidConversationEventType(valid) {
 			t.Fatalf("%q must be a produced event type", valid)
@@ -35,7 +36,7 @@ func TestValidConversationEventType(t *testing.T) {
 		"CONVERSATION_RENAMED",
 		"conversation_renamed ",
 		"member_left",
-		"meeting_scheduled",
+		"meeting_updated",
 	} {
 		if domain.ValidConversationEventType(invalid) {
 			t.Fatalf("%q must not be accepted: the set is closed", invalid)
@@ -106,5 +107,18 @@ func TestConversationEventPayload_CallFieldsOmitUnrelatedFields(t *testing.T) {
 	wantEnded := `{"call_id":"33333333-3333-4333-8333-333333333333","call_type":"video","call_duration_seconds":1083}`
 	if string(ended) != wantEnded {
 		t.Fatalf("payload = %s, want %s", ended, wantEnded)
+	}
+}
+
+// meeting_scheduled (issue #1057) persists the meeting id and nothing else: no
+// title, no time, no status. The card reads those through the authorized
+// meeting read, so the row can never disagree with the meeting.
+func TestConversationEventPayload_MeetingCarriesOnlyItsID(t *testing.T) {
+	out, err := json.Marshal(domain.ConversationEventPayload{MeetingID: "44444444-4444-4444-8444-444444444444"})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if want := `{"meeting_id":"44444444-4444-4444-8444-444444444444"}`; string(out) != want {
+		t.Fatalf("payload = %s, want %s", out, want)
 	}
 }

@@ -22,9 +22,12 @@ func (p *recordingMeetingPublisher) PublishMeetingUpdated(ctx context.Context, w
 	p.ctxErr = append(p.ctxErr, ctx.Err())
 }
 
-func (s *msStore) ViewMeeting(_ context.Context, scope storage.MeetingScope) (domain.Meeting, error) {
+func (s *msStore) ViewMeeting(_ context.Context, scope storage.MeetingScope) (storage.MeetingView, error) {
 	s.scope = scope
-	return s.m, s.err
+	if s.err != nil {
+		return storage.MeetingView{}, s.err
+	}
+	return storage.MeetingView{Meeting: s.m, ParticipantCount: s.participantCount}, nil
 }
 
 func (s *msStore) MeetingConversation(_ context.Context, _, _ string) (*domain.MeetingConversation, error) {
@@ -192,9 +195,9 @@ func TestMeetingAnnouncementOutlivesTheRequestContext(t *testing.T) {
 func TestMeetingServiceGetMeetingDelegatesTheAuthorizedRead(t *testing.T) {
 	m := announcedMeeting(t)
 	scope := storage.MeetingScope{WorkspaceID: msWorkspace, ActorID: msActor, MeetingID: m.ID}
-	store := &msStore{m: m}
+	store := &msStore{m: m, participantCount: 3}
 	got, err := NewMeetingService(store).GetMeeting(t.Context(), scope)
-	if err != nil || got != m || store.scope != scope {
+	if err != nil || got.Meeting != m || got.ParticipantCount != 3 || store.scope != scope {
 		t.Fatalf("get = %+v, %v", got, err)
 	}
 	store.err = domain.ErrNotFound

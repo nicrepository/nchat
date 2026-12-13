@@ -9,20 +9,36 @@ import (
 	"github.com/nicrepository/nchat/services/chat-service/internal/domain"
 )
 
+// MeetingView is a meeting as a reader may see it, plus the size of its roster
+// (issue #1057): enough for a card to say how many take part without paging the
+// roster, whose route stays the only way to learn who.
+type MeetingView struct {
+	Meeting          domain.Meeting
+	ParticipantCount int
+}
+
 // ViewMeeting returns the meeting the actor may see now, without its roster
 // (issue #1056). It is the authorized read a client refetches after a
 // meeting.updated hint or a reconnect; the roster stays on its paginated route.
 // Invisible, foreign and missing meetings are the same ErrNotFound.
-func (s *PGXMeetingStore) ViewMeeting(ctx context.Context, scope MeetingScope) (domain.Meeting, error) {
-	var meeting domain.Meeting
+//
+// The count is read under the same FOR SHARE on the meeting row that every
+// roster change must pass with FOR UPDATE, so it is the roster of the same
+// instant as the meeting returned.
+func (s *PGXMeetingStore) ViewMeeting(ctx context.Context, scope MeetingScope) (MeetingView, error) {
+	var view MeetingView
 	err := s.withMeeting(ctx, scope, meetingRead, "", func(st *meetingTx) error {
 		if err := domain.AuthorizeMeeting(st.meeting, st.actor, domain.MeetingCapabilityView); err != nil {
 			return err
 		}
-		meeting = st.meeting
-		return nil
+		view.Meeting = st.meeting
+		return st.tx.QueryRow(ctx, `SELECT count(*) FROM chat.meeting_participants WHERE meeting_id = $1`,
+			st.meeting.ID).Scan(&view.ParticipantCount)
 	})
-	return meeting, err
+	if err != nil {
+		return MeetingView{}, err
+	}
+	return view, nil
 }
 
 // MeetingConversation returns the conversation a meeting is attached to, or nil
