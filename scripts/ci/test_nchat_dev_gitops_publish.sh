@@ -44,8 +44,19 @@ make_repository() {
   rm -rf "$seed" "$WORK/k3s-dev.git"
   mkdir -p "$seed/nchat-dev" "$seed/nchat-dev-migracoes"
   for image in "${IMAGES[@]}"; do
-    printf 'kind: Deployment\nmetadata:\n  name: %s\nspec:\n  template:\n    spec:\n      containers:\n      - image: ghcr.io/nicrepository/nchat/%s@%s\n' \
-      "$image" "$image" "$(digest 1)" >"$seed/nchat-dev/deployment-$image.yaml"
+    cat >"$seed/nchat-dev/deployment-$image.yaml" <<DEPLOYMENT
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: $image
+  namespace: nchat-dev
+spec:
+  template:
+    spec:
+      containers:
+        - name: $image
+          image: ghcr.io/nicrepository/nchat/$image@$(digest 1)
+DEPLOYMENT
   done
   printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: []\n' \
     >"$seed/nchat-dev-migracoes/kustomization.yaml"
@@ -114,6 +125,109 @@ if publish "$SHA"; then
 else
   fail "republishing the same release failed: $(cat "$WORK/out")"
 fi
+
+write_platform_worker() {
+  local name="$1" file="$2"
+  cat >>"$file" <<DEPLOYMENT
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: $name
+  namespace: nchat-dev
+spec:
+  template:
+    spec:
+      containers:
+        - name: file-service
+          image: ghcr.io/nicrepository/nchat/file-service@$(digest 2)
+DEPLOYMENT
+}
+
+publish_fixture_change() {
+  git -C "$WORK/mutant" add nchat-dev
+  git -C "$WORK/mutant" -c user.name=test -c user.email=test@example.com commit --quiet -m fixture
+  git -C "$WORK/mutant" push --quiet origin main
+}
+
+# Split and colocated platform workloads keep their own digest. The edit
+# must preserve inline comments, YAML quotes, and other image fields.
+for layout in split colocated; do
+  make_repository
+  make_artifacts
+  rm -rf "$WORK/mutant"
+  git clone --quiet "$WORK/k3s-dev.git" "$WORK/mutant"
+  api="$WORK/mutant/nchat-dev/deployment-file-service.yaml"
+  worker="$WORK/mutant/nchat-dev/platform-workers.yaml"
+  if [[ "$layout" == colocated ]]; then worker="$api"; fi
+  sed -i -E 's|( +image: )(.*)|\1"\2" # release API|' "$api"
+  # The fixture is an API with an init container on the platform digest.
+  cat >>"$api" <<DEPLOYMENT
+      initContainers:
+        - name: init
+          image: ghcr.io/nicrepository/nchat/file-service@$(digest 2)
+DEPLOYMENT
+  write_platform_worker file-scan-worker "$worker"
+  write_platform_worker receipt-verifier "$worker"
+  publish_fixture_change
+  if publish "$SHA"; then
+    old_api_pin="ghcr.io/nicrepository/nchat/file-service@$(digest 1)"
+    new_api_pin="ghcr.io/nicrepository/nchat/file-service@$(<"$WORK/artifacts/digest-file-service.txt")"
+    sed "s#$old_api_pin#$new_api_pin#" "$api" >"$WORK/expected-api.yaml"
+    show nchat-dev/deployment-file-service.yaml >"$WORK/actual-api.yaml"
+    cmp -s "$WORK/expected-api.yaml" "$WORK/actual-api.yaml" ||
+      fail "$layout: publishing must edit only the API digest"
+    if [[ "$layout" == split ]]; then
+      show nchat-dev/platform-workers.yaml >"$WORK/actual-workers.yaml"
+      cmp -s "$worker" "$WORK/actual-workers.yaml" ||
+        fail "publishing moved a platform worker in a separate manifest"
+    fi
+  else
+    fail "$layout: API release was refused: $(cat "$WORK/out")"
+  fi
+done
+
+for drift in missing_api duplicate_api duplicate_api_container wrong_namespace duplicate_image_key aliased_image; do
+  make_repository
+  make_artifacts
+  rm -rf "$WORK/mutant"
+  git clone --quiet "$WORK/k3s-dev.git" "$WORK/mutant"
+  api="$WORK/mutant/nchat-dev/deployment-file-service.yaml"
+  worker="$WORK/mutant/nchat-dev/platform-workers.yaml"
+  case "$drift" in
+    missing_api)
+      rm "$api"
+      write_platform_worker receipt-verifier "$worker"
+      ;;
+    duplicate_api)
+      write_platform_worker file-service "$api"
+      ;;
+    duplicate_api_container)
+      sed -n '/        - name: file-service/,$p' "$api" >"$WORK/duplicate-container.yaml"
+      cat "$WORK/duplicate-container.yaml" >>"$api"
+      ;;
+    wrong_namespace)
+      sed -i 's/namespace: nchat-dev/namespace: nchat-prod/' "$api"
+      ;;
+    duplicate_image_key)
+      sed -n '/          image: /p' "$api" >"$WORK/duplicate-image.yaml"
+      cat "$WORK/duplicate-image.yaml" >>"$api"
+      ;;
+    aliased_image)
+      sed -i 's/image: ghcr/image: \&api-pin ghcr/' "$api"
+      cat >>"$api" <<'DEPLOYMENT'
+      initContainers:
+        - name: init
+          image: *api-pin
+DEPLOYMENT
+      ;;
+  esac
+  publish_fixture_change
+  if publish "$SHA"; then
+    fail "$drift: repository drift was not refused"
+  fi
+  [[ "$(commits)" -eq 2 ]] || fail "$drift: a refused release reached the repository"
+done
 
 # A manifest the script does not know how to move is refused, not skipped.
 make_repository

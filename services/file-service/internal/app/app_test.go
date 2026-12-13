@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
-	"github.com/nicrepository/nchat/services/file-service/internal/scanner"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,7 +16,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nicrepository/nchat/services/file-service/internal/config"
 	"github.com/nicrepository/nchat/services/file-service/internal/domain"
+	"github.com/nicrepository/nchat/services/file-service/internal/guardiantest"
 	httpapi "github.com/nicrepository/nchat/services/file-service/internal/http"
+	"github.com/nicrepository/nchat/services/file-service/internal/scanner"
 	"github.com/nicrepository/nchat/services/file-service/internal/service"
 	"github.com/nicrepository/nchat/services/file-service/internal/storage"
 )
@@ -56,6 +57,7 @@ func uploadsEnabledConfig(t *testing.T) config.Config {
 	// Load() always supplies a positive default; a zero here would make every
 	// scanner construction fail for a reason no deployment can have.
 	cfg.MalwareScanTimeoutSeconds = 30
+	_, cfg.MalwareGuardianIdentity = guardiantest.Pair(t)
 	cfg.DBMaxConnections = 10
 	cfg.UploadMaxConcurrent = 4
 	cfg.UploadMaxConcurrentPerUser = 2
@@ -454,6 +456,7 @@ func TestAConfiguredScannerStartsAWorkerThatShutdownStops(t *testing.T) {
 	cfg.MalwareScannerAddress = "127.0.0.1:3310"
 	cfg.MalwareSignatureMaxAgeSeconds = 7200 // Isolated fixture policy only.
 	cfg.MalwareScanTimeoutSeconds = 30
+	_, cfg.MalwareGuardianIdentity = guardiantest.Pair(t)
 
 	pool := &stubPool{}
 	application, err := newApp(cfg, appDependencies{
@@ -835,6 +838,7 @@ func TestPGXDependenciesRefuseANonPGXPool(t *testing.T) {
 
 func TestMalwareScannerRequiresExplicitFreshnessPolicy(t *testing.T) {
 	cfg := config.Config{MalwareScannerAddress: "127.0.0.1:3310", MalwareScanTimeoutSeconds: 300}
+	_, cfg.MalwareGuardianIdentity = guardiantest.Pair(t)
 	if _, err := malwareScanner(cfg); err == nil {
 		t.Fatal("missing policy silently fell back to unproven scans")
 	}
@@ -859,5 +863,16 @@ func TestMissingFreshnessPolicyKeepsAPIUpAndApprovalClosed(t *testing.T) {
 	t.Cleanup(func() { _ = application.Shutdown(context.Background()) })
 	if application.scanCancel != nil || !application.Config.MalwareScanRequired {
 		t.Fatal("missing policy started unproven approvals or disabled the scan gate")
+	}
+}
+
+func TestMalwareScannerRefusesMissingGuardianIdentity(t *testing.T) {
+	cfg := config.Config{
+		MalwareScannerAddress:         "127.0.0.1:3310",
+		MalwareScanTimeoutSeconds:     300,
+		MalwareSignatureMaxAgeSeconds: 7200,
+	}
+	if _, err := malwareScanner(cfg); err == nil {
+		t.Fatal("worker accepted a scanner without Guardian identity or trust roots")
 	}
 }

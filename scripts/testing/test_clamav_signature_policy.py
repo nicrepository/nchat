@@ -130,6 +130,16 @@ class SignaturePolicyTest(unittest.TestCase):
         self.sql("BEGIN; " + down + " COMMIT;")
         self.assertEqual(self.sql("SELECT status FROM files.attachments;").stdout.strip(), "pending_scan")
 
+    def test_engine_patch_refuses_old_proof_and_active_rollback(self):
+        migration = ROOT / "migrations/files/000024_clamav_engine_1_4_7"
+        self.enable()
+        self.sql(self.proof(engine="'1.4.7'"), success=False)
+        self.sql(migration.with_suffix(".up.sql").read_text())
+        self.sql(self.proof(), success=False)
+        self.sql(self.proof(engine="'1.4.7'"))
+        self.sql(migration.with_suffix(".down.sql").read_text(), success=False)
+        self.assertEqual(self.sql("SELECT status FROM files.attachments;").stdout.strip(), "clean")
+
     def test_new_worker_policy_states_have_specific_sqlstate(self):
         for state in ("disabled", "enabled", "missing", "invalid"):
             with self.subTest(state=state):

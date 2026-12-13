@@ -29,6 +29,7 @@ else
     infra/k8s/overlays/k3s-prod/slots/blue
     infra/k8s/overlays/k3s-prod/slots/green
     infra/k8s/overlays/k3s-prod/migrations
+    infra/k8s/overlays/k3s-prod/stateful
     infra/k8s/overlays/k3s-prod
     # The deploy identity's RBAC (issue #1000): applied by an administrator,
     # never by a release, and validated here like everything else it renders.
@@ -355,7 +356,6 @@ selftest_scan_time_ordering() {
 validate_clamav() {
   local application="$1" conf="$ROOT_DIR/infra/k8s/base/services/clamav/clamd.conf"
   local block routing scan_timeout directive value expected
-  local -a images=()
 
   [[ -f "$conf" ]] || { echo "error: missing $conf" >&2; return 1; }
 
@@ -373,8 +373,8 @@ validate_clamav() {
     return 1
   fi
 
-  # The scanner is rendered by the nchat-dev overlay alone; base must not carry
-  # it, or k3s-dev and k3s-staging would inherit a 1 GiB daemon they never call.
+  # The scanner belongs to the overlays that require it. Keeping it out of
+  # base prevents k3s-dev and k3s-staging inheriting an unused daemon.
   if grep -Eq '^[[:space:]]*-[[:space:]]*services/clamav[[:space:]]*$' \
     "$ROOT_DIR/infra/k8s/base/kustomization.yaml"; then
     echo "error: base/kustomization.yaml must not reference services/clamav" >&2
@@ -451,62 +451,18 @@ validate_clamav() {
     fi
   done
 
-  # The database that gets copied must come from the build that scans with it.
-  mapfile -t images < <(grep -Eo 'image: clamav/clamav:[^[:space:]]+' <<<"$block" | sort -u)
-  if [[ "${#images[@]}" -ne 1 ]]; then
-    echo "error: clamav init container and container must use one identical image" >&2
-    printf '%s\n' "${images[@]}" >&2
-    return 1
-  fi
-  [[ "${images[0]}" =~ @sha256:[a-f0-9]{64}$ ]] || {
-    echo "error: the clamav image must be pinned by digest: ${images[0]}" >&2
-    return 1
-  }
-
-  # Probes have to speak the protocol file-service speaks, on its port. The
-  # image's own clamdcheck.sh expects a unix socket this config does not create
-  # and reports failure against a daemon that is answering PONG on 3310.
-  # Two semantic probes — startup and readiness. Liveness stays a plain TCP
-  # check so it cannot restart the pod in the middle of a long scan.
-  if [[ "$(grep -Fc -- '- clamdscan' <<<"$block")" -ne 2 ]] ||
-    [[ "$(grep -Fc -- '- --ping' <<<"$block")" -ne 2 ]]; then
-    echo "error: clamav startup and readiness must validate PING/PONG with clamdscan --ping" >&2
-    return 1
-  fi
-  grep -Fq 'tcpSocket:' <<<"$block" || {
-    echo "error: clamav liveness must be a plain tcpSocket check on the clamd port" >&2
-    return 1
-  }
-  if grep -Eq 'clamdcheck\.sh|LocalSocket' <<<"$block"; then
-    echo "error: clamav probes must not depend on clamdcheck.sh or a LocalSocket" >&2
-    return 1
-  fi
-
-  # Every emptyDir bounded, and the container's ephemeral-storage ceiling at
-  # least as large as the volumes it has to hold.
+  # The runtime and its bounded scratch retain the existing capacity budget.
   if [[ "$(grep -Fc 'emptyDir:' <<<"$block")" -ne "$(grep -Fc 'sizeLimit:' <<<"$block")" ]]; then
     echo "error: every emptyDir in Deployment/clamav needs a sizeLimit" >&2
     return 1
   fi
-  for value in 'sizeLimit: 2Gi' 'sizeLimit: 1Gi'; do
+  # The Guardian candidate bounds its limit by what it can write: tmp 2Gi + tools 32Mi + logs (#1244).
+  local clamav_disk_limit=4Gi
+  if (( ${#guardian_policies[@]} )); then clamav_disk_limit=2144Mi; fi
+  for value in 'sizeLimit: 2Gi' 'ephemeral-storage: 512Mi' "ephemeral-storage: $clamav_disk_limit" \
+    'cpu: 500m' 'memory: 1536Mi' 'cpu: 1250m' 'memory: 3Gi'; do
     grep -Fq "$value" <<<"$block" || {
-      echo "error: Deployment/clamav must declare: $value" >&2
-      return 1
-    }
-  done
-  grep -Fq 'ephemeral-storage: 512Mi' <<<"$block" || {
-    echo "error: Deployment/clamav must request ephemeral-storage" >&2
-    return 1
-  }
-  # 4Gi >= 2Gi + 1Gi, so a full /tmp plus a full signature volume cannot exceed
-  # what the container is allowed to consume before the kubelet evicts it.
-  grep -Fq 'ephemeral-storage: 4Gi' <<<"$block" || {
-    echo "error: limits.ephemeral-storage must cover the sum of the emptyDir sizeLimits" >&2
-    return 1
-  }
-  for value in 'cpu: 500m' 'memory: 1536Mi' 'cpu: 1250m' 'memory: 3Gi'; do
-    grep -Fq "$value" <<<"$block" || {
-      echo "error: Deployment/clamav must declare the ratified resource: $value" >&2
+      echo "error: Deployment/clamav must retain the ClamAV resource budget: $value" >&2
       return 1
     }
   done
@@ -531,23 +487,6 @@ validate_clamav() {
     return 1
   fi
 
-  block="$(yaml_document "$application" NetworkPolicy nchat-allow-clamav)"
-  grep -Fq 'app.kubernetes.io/component: clamav' <<<"$block"
-  grep -Fq 'app.kubernetes.io/component: file' <<<"$block"
-  if [[ "$(grep -Fxc '    - podSelector:' <<<"$block")" -ne 1 ]]; then
-    echo "error: nchat-allow-clamav must authorize exactly one origin pod selector" >&2
-    return 1
-  fi
-  if [[ "$(port_pairs "$block")" != "TCP/3310" ]]; then
-    echo "error: nchat-allow-clamav must allow only TCP/3310" >&2
-    return 1
-  fi
-  # No egress policy for the scanner at all: freshclam is off, so it never
-  # opens a connection, not even to DNS.
-  if grep -Fq 'nchat-allow-clamav-egress' "$application"; then
-    echo "error: clamav must have no egress policy while freshclam is disabled" >&2
-    return 1
-  fi
   # file resolves postgres, valkey, seaweedfs and clamav; upload-guard resolves
   # its upstream when nginx loads its config, so without DNS it never starts.
   block="$(yaml_document "$application" NetworkPolicy nchat-allow-dns-egress)"
@@ -559,7 +498,7 @@ validate_clamav() {
   done
   # The scanner is not on that list, and that is the point.
   if grep -Exq '[[:space:]]*- clamav' <<<"$block"; then
-    echo "error: clamav must not be granted DNS egress while freshclam is disabled" >&2
+    echo "error: the scanner consumer must not be granted DNS egress" >&2
     return 1
   fi
 }
@@ -620,8 +559,13 @@ validate_coturn_template() {
 
 validate_nchat_dev() {
   local application="$1" data="$2" migrations="$3" policy_block egress_block component image_ref
-  local livekit_block coturn_block
-  local -a external_image_refs=()
+  local livekit_block coturn_block quota
+  local -a external_image_refs=() guardian_policies=()
+  if [[ -n "$(yaml_document "$application" Deployment receipt-verifier)" ]]; then
+    guardian_policies=(clamav-consumer-egress-denied clamav-signature-registrar-isolation
+      clamav-updater-isolation nchat-allow-file-preview-worker-egress nchat-allow-file-scan-worker-egress
+      nchat-allow-scan-worker-verifier nchat-receipt-verifier-isolation)
+  fi
   validate_no_duplicate_resources "$application" "$data" "$migrations"
   validate_workload_hardening "$application"
   validate_workload_hardening "$data"
@@ -791,7 +735,10 @@ validate_nchat_dev() {
     nchat-allow-search-postgres-egress \
     nchat-allow-seaweedfs-volume-egress \
     nchat-allow-upload-guard-file-egress \
-    nchat-default-deny-egress | LC_ALL=C sort)" ]]
+    nchat-default-deny-egress "${guardian_policies[@]}" | LC_ALL=C sort)" ]] || {
+    echo "error: unexpected nchat-dev NetworkPolicy egress inventory" >&2
+    return 1
+  }
   for policy_block in \
     nchat-allow-dns-egress nchat-allow-traefik-http nchat-allow-postgres \
     nchat-allow-valkey nchat-allow-admin-postgres-egress nchat-allow-auth-postgres-egress \
@@ -999,7 +946,9 @@ validate_nchat_dev() {
     image_ref="${image_ref#*image: }"
     [[ "$image_ref" =~ @sha256:[a-f0-9]{64}$ ]]
   done
-  [[ "${#external_image_refs[@]}" -eq 8 ]]
+  # With the Guardian candidate the two legacy references become Guardian and updater, plus the
+  # generation registrar that runs on the same pinned engine image.
+  [[ "${#external_image_refs[@]}" -eq $(( ${#guardian_policies[@]} ? 9 : 8 )) ]]
 
   for component in auth chat file notification admin search media web clamav upload-guard; do
     grep -q "app.kubernetes.io/component: $component" "$application"
@@ -1076,8 +1025,11 @@ validate_nchat_dev() {
   # included, so limits.cpu deliberately exceeds the node's 8 vCPUs: it
   # reserves nothing. requests are what the scheduler actually books and stay
   # conservative. Asserted as an exact set so neither half drifts unreviewed.
-  if [[ "$(resource_quota_hard "$(yaml_document "$application" ResourceQuota nchat-dev-quota)")" \
-    != "$(printf '%s\n' \
+  quota="$(resource_quota_hard "$(yaml_document "$application" ResourceQuota nchat-dev-quota)")"
+  if (( ${#guardian_policies[@]} )); then
+    quota="$(sed '/^requests\.ephemeral-storage /d' <<<"$quota")"
+  fi
+  if [[ "$quota" != "$(printf '%s\n' \
       'limits.cpu 16' 'limits.memory 24Gi' 'persistentvolumeclaims 8' 'pods 40' \
       'requests.cpu 6' 'requests.memory 12Gi' 'requests.storage 110Gi' 'services 25' | LC_ALL=C sort)" ]]; then
     echo "error: the nchat-dev ResourceQuota must keep the headroom validated in the cluster" >&2
@@ -1195,5 +1147,23 @@ if [[ -z "${K8S_OVERLAY:-}" ]]; then
 fi
 
 python3 "$ROOT_DIR/scripts/ci/test_file_worker_isolation.py"
+
+if [[ -z "${K8S_OVERLAY:-}" ]]; then
+  PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT_DIR/scripts/ci/test_guardian_gitops.py"
+  PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT_DIR/scripts/ci/test_clamav_guardian_fixtures.py"
+  # RWO signature storage is accepted only with its same-node qualification record(s), colon-separated.
+  storage_evidence=()
+  IFS=: read -ra evidence_files <<<"${GUARDIAN_STORAGE_EVIDENCE:-}"
+  for evidence_file in "${evidence_files[@]}"; do
+    storage_evidence+=(--storage-evidence "$evidence_file")
+  done
+  python3 "$ROOT_DIR/scripts/ci/test_clamav_guardian_contract.py" "${storage_evidence[@]}" \
+    --dev "${rendered_by_overlay[infra/k8s/overlays/nchat-dev-server]}" \
+    --shared "${rendered_by_overlay[infra/k8s/overlays/k3s-prod/shared]}" \
+    --dev-data "${rendered_by_overlay[infra/k8s/overlays/nchat-dev-server/data]}" \
+    --prod-data "${rendered_by_overlay[infra/k8s/overlays/k3s-prod/stateful]}" \
+    --blue "${rendered_by_overlay[infra/k8s/overlays/k3s-prod/slots/blue]}" \
+    --green "${rendered_by_overlay[infra/k8s/overlays/k3s-prod/slots/green]}"
+fi
 
 echo "K8s manifests CI check passed."

@@ -73,3 +73,12 @@ id = "generic-api-key"
   paths = [
     '^infra/k8s/secrets/sealed/[^/]+/[^/]+\.ya?ml$',
   ]
+
+  [[rules.allowlists]]
+  description = "Notification outbox promotion tests name their idempotency keys with readable fixture ids (notify-741-…); they are test data, not credentials."
+  condition = "AND"
+  regexTarget = "line"
+  regexes = ['''idempotencyKey:\s*"notify-[0-9]+-[a-z-]+"''']
+  paths = [
+    '^services/chat-service/internal/storage/notification_outbox_promotion_postgres_test\.go$',
+  ]

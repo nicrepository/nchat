@@ -214,7 +214,7 @@ func TestIsolatedTimestampHeaderCannotRefreshOldDatabase(t *testing.T) {
 
 func testMirrorUpgrade(t *testing.T, ctx context.Context, store Store, config string, now time.Time, age time.Duration, advanced *atomic.Bool) {
 	t.Helper()
-	if _, err := os.Stat("/test/next-databases/daily.cvd"); os.IsNotExist(err) {
+	if _, err := os.Stat("/test/previous-databases/daily.cvd"); os.IsNotExist(err) {
 		return
 	}
 	before, err := store.State()
@@ -254,8 +254,11 @@ func serveOfficialCVD(w http.ResponseWriter, r *http.Request, allowed map[string
 		return
 	}
 	dir := "/var/lib/clamav"
-	if advanced {
-		dir = "/test/next-databases"
+	previous := "/test/previous-databases"
+	if !advanced {
+		if _, err := os.Stat(previous); err == nil {
+			dir = previous
+		}
 	}
 	http.FileServer(http.Dir(dir)).ServeHTTP(w, r)
 }

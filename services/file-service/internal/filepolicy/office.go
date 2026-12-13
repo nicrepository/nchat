@@ -3,6 +3,7 @@ package filepolicy
 import (
 	"context"
 	"encoding/xml"
+	"fmt"
 	"path"
 	"strings"
 
@@ -13,8 +14,10 @@ const (
 	contentTypesNS = "http://schemas.openxmlformats.org/package/2006/content-types"
 	packageRelsNS  = "http://schemas.openxmlformats.org/package/2006/relationships"
 	officeRelsNS   = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
-	odfOfficeNS    = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
-	odfManifestNS  = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+	// ISO strict spelling of the relationships namespace.
+	strictOfficeRelsNS = "http://purl.oclc.org/ooxml/officeDocument/relationships"
+	odfOfficeNS        = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+	odfManifestNS      = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
 )
 
 type officeMain struct{ part, contentType, root, namespace string }
@@ -156,6 +159,7 @@ type contentTypeIndex struct {
 	main      officeMain
 	seen      map[string]bool
 	mainFound bool
+	xmlType   string
 }
 
 func (z *zipInspection) contentTypes(ctx context.Context, main officeMain) error {
@@ -171,10 +175,25 @@ func (z *zipInspection) contentTypes(ctx context.Context, main officeMain) error
 	if err = validateXML(ctx, b, index.visit); err != nil {
 		return err
 	}
-	if !index.mainFound || !index.seen["xml"] || !index.seen["rels"] {
+	if !index.seen["xml"] || !index.seen["rels"] || !index.validMain() {
 		return errStructure
 	}
 	return nil
+}
+
+func (c *contentTypeIndex) validMain() bool {
+	if c.xmlType != c.main.contentType {
+		return c.mainFound
+	}
+	for _, f := range c.archive.order {
+		if f.Name == c.main.part || f.Name == "[Content_Types].xml" {
+			continue
+		}
+		if strings.EqualFold(path.Ext(f.Name), ".xml") && !c.seen["/"+f.Name] {
+			return false
+		}
+	}
+	return c.mainFound || !c.seen["/"+c.main.part]
 }
 
 func (c *contentTypeIndex) visit(e xml.StartElement, depth int) error {
@@ -190,28 +209,38 @@ func (c *contentTypeIndex) visit(e xml.StartElement, depth int) error {
 	if depth != 2 {
 		return errStructure
 	}
-	key, err := c.archive.contentTypeEntry(e)
+	key, err := c.archive.contentTypeEntry(e, c.main)
 	if err != nil {
 		return err
 	}
+	return c.record(key, strings.ToLower(attr(e, "ContentType")))
+}
+
+func (c *contentTypeIndex) record(key, t string) error {
 	if c.seen[key] {
 		return errStructure
 	}
 	c.seen[key] = true
-	if key == "/"+c.main.part && attr(e, "ContentType") == c.main.contentType {
+	if key == "xml" {
+		c.xmlType = t
+	}
+	if key == "/"+c.main.part && t == c.main.contentType {
 		c.mainFound = true
+	}
+	if t == c.main.contentType && key != "xml" && key != "/"+c.main.part {
+		return errStructure
 	}
 	return nil
 }
 
-func (z *zipInspection) contentTypeEntry(e xml.StartElement) (string, error) {
+func (z *zipInspection) contentTypeEntry(e xml.StartElement, main officeMain) (string, error) {
 	t := strings.ToLower(attr(e, "ContentType"))
 	if activeContentType(t) {
-		return "", errActive
+		return "", fmt.Errorf("%w: content type", errActive)
 	}
 	switch e.Name.Local {
 	case "Default":
-		return defaultContentType(e, t)
+		return defaultContentType(e, t, main)
 	case "Override":
 		return z.overrideContentType(e)
 	default:
@@ -228,16 +257,17 @@ func activeContentType(t string) bool {
 	return t == ""
 }
 
-func defaultContentType(e xml.StartElement, t string) (string, error) {
-	ext := attr(e, "Extension")
+func defaultContentType(e xml.StartElement, t string, main officeMain) (string, error) {
+	ext := strings.ToLower(attr(e, "Extension"))
 	expected := map[string]string{"xml": "application/xml", "rels": "application/vnd.openxmlformats-package.relationships+xml"}
-	if expected[ext] != "" && t != expected[ext] {
+	workbookDefault := ext == "xml" && main.part == officeMains[IDXLSX].part && t == main.contentType
+	if expected[ext] != "" && t != expected[ext] && !workbookDefault {
 		return "", errStructure
 	}
 	if ext == "" || strings.ContainsAny(ext, "/\\.") {
 		return "", errStructure
 	}
-	return strings.ToLower(ext), nil
+	return ext, nil
 }
 
 func (z *zipInspection) overrideContentType(e xml.StartElement) (string, error) {
@@ -341,18 +371,64 @@ func (r *relationshipIndex) rootRelationship(e xml.StartElement, target string) 
 func activeRelationship(t string) bool { return documentguard.ActiveRelationship(t) }
 
 func (z *zipInspection) relationshipTarget(name string, e xml.StartElement) (string, error) {
+	if t := attr(e, "Type"); (t == officeRelsNS+"package" || t == strictOfficeRelsNS+"/package") && attr(e, "TargetMode") != "External" {
+		// Embedded Office documents (chart data workbooks) are inspected as
+		// packages of their own in inspectEntry; anything else is refused.
+		base := path.Join(path.Dir(path.Dir(name)), "source.xml")
+		target, err := documentguard.ResolveRelationship(base, attr(e, "Target"), t, z.hasPart)
+		if err != nil || !documentguard.EmbeddedOfficePackage(target) {
+			return "", fmt.Errorf("%w: relationship type package", errActive)
+		}
+		return target, nil
+	}
 	if activeRelationship(attr(e, "Type")) {
-		return "", errActive
+		return "", fmt.Errorf("%w: relationship type %s", errActive, logToken(path.Base(attr(e, "Type"))))
+	}
+	if attr(e, "TargetMode") == "External" {
+		// Only clickable web/mail links point outside the package; they name
+		// no part, so there is nothing further to resolve or inspect.
+		if !documentguard.ExternalHyperlink(attr(e, "Type"), attr(e, "Target")) {
+			return "", fmt.Errorf("%w: external relationship %s", errActive, logToken(path.Base(attr(e, "Type"))))
+		}
+		if err := z.recordExternalLink(name, attr(e, "Id")); err != nil {
+			return "", err
+		}
+		return "", nil
 	}
 	base := path.Join(path.Dir(path.Dir(name)), "source.xml")
 	if strings.EqualFold(name, "_rels/.rels") {
 		base = ""
 	}
-	target, err := documentguard.Resolve(base, attr(e, "Target"), false, z.hasPart)
+	target, err := documentguard.ResolveRelationship(base, attr(e, "Target"), attr(e, "Type"), z.hasPart)
 	if err != nil {
-		return "", errActive
+		return "", fmt.Errorf("%w: relationship target %s", errActive, logToken(path.Base(attr(e, "Type"))))
 	}
 	return target, nil
+}
+
+// Package part names compare case-insensitively, so links are keyed by the
+// lower-cased source part, and a relationship part whose source does not exist
+// fails closed.
+func (z *zipInspection) recordExternalLink(relsPart, id string) error {
+	lower := strings.ToLower(relsPart)
+	source := ""
+	if lower != "_rels/.rels" {
+		if path.Base(path.Dir(lower)) != "_rels" || !strings.HasSuffix(lower, ".rels") {
+			return errStructure
+		}
+		source = path.Join(path.Dir(path.Dir(lower)), strings.TrimSuffix(path.Base(lower), ".rels"))
+		if z.files[source] == nil {
+			return errStructure
+		}
+	}
+	if z.externalLinks == nil {
+		z.externalLinks = map[string]map[string]bool{}
+	}
+	if z.externalLinks[source] == nil {
+		z.externalLinks[source] = map[string]bool{}
+	}
+	z.externalLinks[source][id] = true
+	return nil
 }
 
 func (z *zipInspection) hasPart(name string) bool {
@@ -469,18 +545,19 @@ func (z *zipInspection) odfManifestEntry(name string) error {
 	return nil
 }
 
-// Only Transitional worksheets are supported. Namespace rebinding cannot hide
-// formulas; legacy preview renderers independently read cached values only.
+// Worksheet namespace checks also apply to parts reached through relationships.
 func validateWorksheet(ctx context.Context, b []byte) error {
-	return validateXML(ctx, b, func(e xml.StartElement, depth int) error {
-		if e.Name.Space != documentguard.SpreadsheetNS {
+	formulaParent := [4]string{"worksheet", "sheetData", "row", "c"}
+	var ancestors [4]string
+	return validateSpreadsheetXML(ctx, b, func(e xml.StartElement, depth int) error {
+		if e.Name.Space != documentguard.SpreadsheetNS || depth == 1 && e.Name.Local != "worksheet" {
 			return errStructure
 		}
-		if depth == 1 && e.Name.Local != "worksheet" {
+		if strings.EqualFold(e.Name.Local, "f") && (depth != 5 || ancestors != formulaParent) {
 			return errStructure
 		}
-		if e.Name.Local == "f" {
-			return errActive
+		if depth <= len(ancestors) {
+			ancestors[depth-1] = e.Name.Local
 		}
 		return nil
 	})

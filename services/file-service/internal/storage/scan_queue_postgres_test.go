@@ -341,7 +341,7 @@ func (e *scanPG) deleted(t *testing.T) {
 }
 func freshScanProof() *signatures.Evidence {
 	now := time.Now().UTC().Add(-time.Second)
-	return &signatures.Evidence{Generation: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Engine: "1.4.6", DailyVersion: 1, DatabaseTime: now.Add(-time.Hour), LoadedAt: now.Add(-time.Minute), CompletedAt: now}
+	return &signatures.Evidence{Generation: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Engine: signatures.Engine, DailyVersion: 1, DatabaseTime: now.Add(-time.Hour), LoadedAt: now.Add(-time.Minute), CompletedAt: now}
 }
 func (e *scanPG) proof(t *testing.T) {
 	e.exec(t, "UPDATE files.signature_policy SET enabled=true,max_age_seconds=86400,approval_reference='synthetic-only' WHERE id=1")

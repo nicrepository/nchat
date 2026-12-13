@@ -1,5 +1,7 @@
 \set ON_ERROR_STOP on
 
+BEGIN;
+
 REVOKE ALL ON SCHEMA auth, chat, files FROM nchat_app;
 GRANT USAGE ON SCHEMA auth, chat, files TO nchat_app;
 
@@ -38,7 +40,7 @@ BEGIN
   SELECT string_agg(format('%I',attname),',' ORDER BY attnum) INTO writable
   FROM pg_attribute WHERE attrelid='files.attachments'::regclass AND attnum>0 AND NOT attisdropped
    AND attname NOT IN ('scan_signature_generation','scan_engine_version','scan_signature_version',
-                      'scan_database_time','scan_loaded_at','scan_completed_at');
+                      'scan_database_time','scan_loaded_at','scan_completed_at','scan_content_sha256');
   REVOKE INSERT,UPDATE ON files.attachments FROM nchat_app;
   EXECUTE format('GRANT INSERT (%s), UPDATE (%s) ON files.attachments TO nchat_app',writable,writable);
   GRANT EXECUTE ON FUNCTION files.persist_proven_scan TO nchat_app;
@@ -62,3 +64,12 @@ DO $$ BEGIN
   REVOKE ALL ON FUNCTION files.release_terminal_scan_capacity() FROM nchat_app;
  END IF;
 END $$;
+
+
+-- Restore exclusions inside the same transaction as the broad runtime grants.
+DO $$ BEGIN
+ IF to_regclass('files.scan_receipt_policy') IS NOT NULL THEN
+  PERFORM files.apply_scan_receipt_grants();
+ END IF;
+END $$;
+COMMIT;

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -118,7 +119,7 @@ func databaseHash(path string) (string, error) {
 	if !info.Mode().IsRegular() || info.Size() < 512 || info.Size() > maxDatabaseBytes {
 		return "", ErrUntrusted
 	}
-	f, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+	f, err := openDatabase(path)
 	if err != nil {
 		return "", err
 	}
@@ -131,7 +132,7 @@ func databaseHash(path string) (string, error) {
 }
 
 func databaseHeader(path string) (int64, time.Time, error) {
-	f, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+	f, err := openDatabase(path)
 	if err != nil {
 		return 0, time.Time{}, err
 	}
@@ -178,7 +179,7 @@ func CopyDatabases(src, dst string) error {
 }
 
 func copyDatabase(src, dst string) error {
-	in, err := os.OpenInRoot(filepath.Dir(src), filepath.Base(src))
+	in, err := openDatabase(src)
 	if err != nil {
 		return err
 	}
@@ -195,6 +196,27 @@ func copyDatabase(src, dst string) error {
 	_, copyErr := io.Copy(out, io.LimitReader(in, maxDatabaseBytes+1))
 	syncErr := out.Sync()
 	return errors.Join(copyErr, syncErr, out.Close())
+}
+
+// openDatabase checks the opened descriptor, not the earlier Lstat: a file
+// swapped for a FIFO, device or oversized file after the check is refused
+// without blocking. In-root symlink swaps are caught by recomputing the identity.
+func openDatabase(path string) (*os.File, error) {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.OpenFile(filepath.Base(path), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 512 || info.Size() > maxDatabaseBytes {
+		_ = f.Close()
+		return nil, ErrUntrusted
+	}
+	return f, nil
 }
 
 func boundedHeaderNumber(value string, minValue, maxValue int64) (int64, error) {

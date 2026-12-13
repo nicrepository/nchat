@@ -3,6 +3,7 @@ package service_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"testing"
@@ -301,5 +302,41 @@ func TestRangedReadFailsWhenSeekingIntoACorruptChunk(t *testing.T) {
 	}
 	if _, err := download.Content.Read(make([]byte, 16)); !errors.Is(err, crypto.ErrCiphertext) {
 		t.Fatalf("expected a ciphertext failure, got %v", err)
+	}
+}
+
+func TestVerifiedRangeUsesTheCapturedOriginalAfterStorageChanges(t *testing.T) {
+	f, payload := rangeFixture(t, crypto.ChunkSize*2+500)
+	digest := sha256.Sum256(payload)
+	f.store.authorized.ContentDigest = digest[:]
+	f.store.authorized.IntegrityRequired = true
+	object, ciphertext := f.objects.only(t)
+	ctx := t.Context()
+	input := downloadInput(f.store.authorized.ID)
+	download, err := f.service.Download(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = download.Content.Close() }()
+
+	f.objects.replace(object, ciphertext[:len(ciphertext)-1])
+	const offset = crypto.ChunkSize + 11
+	if _, err := download.Content.Seek(offset, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(download.Content)
+	if err != nil || !bytes.Equal(got, payload[offset:]) {
+		t.Fatal("range was not served from the verified snapshot")
+	}
+	if _, err := f.service.Download(ctx, input); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("new download did not reject truncation before delivery: %v", err)
+	}
+}
+
+func TestVerifiedDeliveryRequiresAScanSeal(t *testing.T) {
+	f, _ := rangeFixture(t, 32)
+	f.store.authorized.IntegrityRequired = true
+	if _, err := f.service.Download(t.Context(), downloadInput(f.store.authorized.ID)); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("missing seal did not withhold delivery: %v", err)
 	}
 }

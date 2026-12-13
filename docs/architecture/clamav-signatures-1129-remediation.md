@@ -150,7 +150,17 @@ nenhuma verificação na aprovação.
 
 ## SEC-B-002 — fronteira de confiança ainda bloqueante
 
-Fatos: worker e guardian falam HTTP plaintext, sem autenticação mútua e sem
+A candidata da quarta rodada verifica JWS Ed25519 em um processo mTLS com
+identidade SQL própria. O banco recebe apenas chaves públicas e confere o
+digest e contexto sob fencing. O Filer 4.29 recusou escrita e exclusão com a
+chave de leitura em um ambiente descartável. Download e Range validam o
+original integralmente antes de liberar bytes, usando um snapshot NCF1 local.
+O ambiente ativo precisa homologar certificados, ACLs de rede, isolamento de
+identidades e capacidade dos snapshots antes do cutover.
+[ADR-0006](../adr/0006-clamav-guardian-trust.md)
+· [Handoff GitOps](../runbooks/clamav-guardian-rollout-1244.md#rodada-4--verificador-ed25519-e-storage-autenticado).
+
+No baseline da Entrega B, worker e guardian falam HTTP plaintext, sem autenticação mútua e sem
 assinatura de recibo. Proxy e redirects são desabilitados; isso não autentica o
 servidor. A evidência identifica snapshot/sessão no processo honesto, mas não é
 recibo criptográfico vinculado a anexo ou desafio imprevisível. A trigger valida

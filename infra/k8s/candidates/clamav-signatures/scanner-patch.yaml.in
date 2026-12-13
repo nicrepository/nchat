@@ -1,0 +1,104 @@
+# Inactive patch. Provision the referenced authority before promotion.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: file-scan-worker
+  namespace: nchat
+spec:
+  template:
+    spec:
+      containers:
+      - name: file-service
+        env:
+        - name: FILE_BOOT_MODE
+          value: scan-worker
+        - name: PGSSLMODE
+          value: verify-full
+        - name: PGSSLROOTCERT
+          value: /pg-trust/ca.crt
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: nchat-file-db-scanner
+              key: DATABASE_URL
+        - name: SEAWEEDFS_FILER_URL
+          value: https://__FILER_DNS__:8888
+        - name: SEAWEEDFS_FILER_TLS_SERVER_NAME
+          value: __FILER_SAN__
+        - name: SEAWEEDFS_FILER_AUTH_DIR
+          value: /filer-auth
+        - name: SSL_CERT_FILE
+          value: /filer-trust/ca.crt
+        - name: FILE_MALWARE_SCAN_RECEIPTS_REQUIRED
+          value: 'true'
+        - name: FILE_MALWARE_GUARDIAN_TLS_DIR
+          value: /guardian-identity
+        - name: FILE_MALWARE_GUARDIAN_TLS_PEER_DNS
+          value: __GUARDIAN_SAN__
+        - name: FILE_MALWARE_RECEIPT_VERIFIER_ADDRESS
+          value: receipt-verifier:8083
+        - name: FILE_MALWARE_RECEIPT_VERIFIER_TLS_DIR
+          value: /verifier-identity
+        - name: FILE_MALWARE_RECEIPT_VERIFIER_TLS_PEER_DNS
+          value: __VERIFIER_SAN__
+        volumeMounts:
+        - name: pg-trust
+          mountPath: /pg-trust
+          readOnly: true
+        - name: filer-auth
+          mountPath: /filer-auth
+          readOnly: true
+        - name: filer-trust
+          mountPath: /filer-trust
+          readOnly: true
+        - name: guardian-identity
+          mountPath: /guardian-identity
+          readOnly: true
+        - name: verifier-identity
+          mountPath: /verifier-identity
+          readOnly: true
+        image: __FILE_IMAGE__
+      volumes:
+      - name: pg-trust
+        configMap:
+          name: nchat-receipt-postgres-trust
+          items:
+          - key: ca.crt
+            path: ca.crt
+      - name: filer-auth
+        projected:
+          defaultMode: 288
+          sources:
+          - secret:
+              name: nchat-filer-read
+              items:
+              - key: read.key
+                path: read.key
+      - name: filer-trust
+        configMap:
+          name: nchat-filer-trust
+          items:
+          - key: ca.crt
+            path: ca.crt
+      - name: guardian-identity
+        secret:
+          secretName: nchat-guardian-scanner-tls
+          defaultMode: 288
+          items:
+          - key: ca.crt
+            path: ca.crt
+          - key: tls.crt
+            path: tls.crt
+          - key: tls.key
+            path: tls.key
+      - name: verifier-identity
+        secret:
+          secretName: nchat-verifier-scanner-tls
+          defaultMode: 288
+          items:
+          - key: ca.crt
+            path: ca.crt
+          - key: tls.crt
+            path: tls.crt
+          - key: tls.key
+            path: tls.key

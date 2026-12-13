@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: clamav
+  namespace: nchat
+spec:
+  ports:
+    - { name: clamd, port: 3310, targetPort: clamd, protocol: TCP, appProtocol: https }

@@ -537,6 +537,12 @@ class ProductionWorkflowContracts(unittest.TestCase):
 
         self.refuses(DEVELOP, mutate, "nchat-dev is single-slot")
 
+    def test_the_dev_deploy_installs_the_yaml_parser(self):
+        def mutate(workflow):
+            workflow["jobs"]["deploy"]["steps"][3]["run"] = "scripts/deploy/nchat-dev/install-kustomize.sh"
+
+        self.refuses(DEV_DEPLOY, mutate, "the File API digest update needs its YAML parser")
+
     def test_the_dev_deploy_may_not_drop_the_flux_wait(self):
         def mutate(workflow):
             del workflow["jobs"]["deploy"]["steps"][6]

@@ -6,11 +6,14 @@ import (
 	"compress/flate"
 	"context"
 	"encoding/binary"
+	"encoding/xml"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"io"
 	"io/fs"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -39,6 +42,9 @@ type zipInspection struct {
 	files     map[string]*zip.File
 	order     []*zip.File
 	directory int64
+	// External hyperlink relationship Ids per source part. They may only be
+	// referenced by click-only elements (see clickOnlyLinks).
+	externalLinks map[string]map[string]bool
 }
 
 func inspectZIP(ctx context.Context, r io.ReadSeeker, size int64, f Format, p Profiles) error {
@@ -150,7 +156,7 @@ func safeEntryName(name string) bool {
 
 func entryMetadata(f *zip.File) error {
 	if unsupportedZIPEncoding(f) {
-		return errOpaque
+		return fmt.Errorf("%w: zip entry encoding flags 0x%04x method %d", errOpaque, f.Flags, f.Method)
 	}
 	if f.Mode().Type() != 0 && !f.Mode().IsDir() {
 		return errActive
@@ -181,10 +187,12 @@ func validateZIPExtra(extra []byte) error {
 		if size > len(extra)-4 {
 			return errStructure
 		}
-		// Timestamp, Unix UID/GID and NTFS timestamps carry no alternate name,
-		// encryption or ZIP64 interpretation. Every other extension is opaque.
-		if kind != 0x5455 && kind != 0x7875 && kind != 0x000a {
-			return errOpaque
+		// Timestamp, Unix UID/GID, NTFS timestamps and the Microsoft Open
+		// Packaging growth hint (0xa220, padding Office reserves to rewrite a
+		// part in place) carry no alternate name, encryption or ZIP64
+		// interpretation. Every other extension is opaque.
+		if kind != 0x5455 && kind != 0x7875 && kind != 0x000a && kind != 0xa220 {
+			return fmt.Errorf("%w: zip extra field 0x%04x", errOpaque, kind)
 		}
 		extra = extra[4+size:]
 	}
@@ -340,11 +348,17 @@ func (z *zipInspection) inspectEntry(ctx context.Context, f *zip.File, format Fo
 	if err != nil {
 		return err
 	}
+	if format.Strategy == OOXML && documentguard.EmbeddedOfficePackage(f.Name) {
+		return inspectEmbeddedPackage(ctx, f.Name, b, p)
+	}
 	if bytes.HasPrefix(b, []byte("PK")) || dangerousHead(b) {
-		return errActive
+		return fmt.Errorf("%w: nested archive or executable in %s", errActive, partLabel(f.Name))
 	}
 	if format.Strategy == OOXML || format.Strategy == ODF {
-		return inspectOfficePart(ctx, f.Name, b, z.hasPart)
+		if err := inspectOfficePart(ctx, f.Name, b, format.ID, z.hasPart); err != nil {
+			return err
+		}
+		return clickOnlyLinks(ctx, b, z.externalLinks[strings.ToLower(f.Name)])
 	}
 	return inspectArchiveLeaf(ctx, f.Name, b, p)
 }
@@ -352,34 +366,108 @@ func (z *zipInspection) inspectEntry(ctx context.Context, f *zip.File, format Fo
 func inspectArchiveLeaf(ctx context.Context, name string, b []byte, p Profiles) error {
 	entryFormat, ok := byName(name)
 	if !ok || containerStrategy(entryFormat.Strategy) {
-		return errOpaque
+		return fmt.Errorf("%w: archive member %s", errOpaque, partLabel(name))
 	}
 	result, err := Inspect(ctx, bytes.NewReader(b), int64(len(b)), name, "", p)
 	if err != nil {
 		return err
 	}
 	if result.Decision != Allow {
-		return errOpaque
+		return fmt.Errorf("%w: archive member %s %s (%s)", errOpaque, partLabel(name), result.Code, result.Detail)
 	}
 	return nil
 }
 
-func inspectOfficePart(ctx context.Context, name string, b []byte, exists func(string) bool) error {
+func inspectOfficePart(ctx context.Context, name string, b []byte, formatID FormatID, exists func(string) bool) error {
 	lower := strings.ToLower(name)
 	if activeOfficePath(lower) {
-		return errActive
+		return fmt.Errorf("%w: office part %s", errActive, partLabel(name))
 	}
-	if strings.HasSuffix(lower, ".xml") || strings.HasSuffix(lower, ".rels") {
-		return inspectOfficeXML(ctx, name, b, exists)
+	// ODF packages carry an RDF/XML metadata manifest (manifest.rdf).
+	if strings.HasSuffix(lower, ".vml") {
+		return inspectCommentVML(ctx, name, b, formatID, exists)
+	}
+	if strings.HasSuffix(lower, ".xml") || strings.HasSuffix(lower, ".rels") || strings.HasSuffix(lower, ".rdf") {
+		return inspectOfficeXML(ctx, name, b, formatID, exists)
 	}
 	if lower == "mimetype" {
 		return nil
 	}
-	f, ok := byName(name)
-	if !ok || f.Family != Image {
-		return errOpaque
+	if f, ok := byName(name); ok && f.Family == Image {
+		return inspectSignature(ctx, bytes.NewReader(b), int64(len(b)), b[:min(512, len(b))], f)
 	}
-	return inspectSignature(ctx, bytes.NewReader(b), int64(len(b)), b[:min(512, len(b))], f)
+	if strings.HasSuffix(lower, ".svg") && strings.Contains("/"+lower, "/media/") {
+		return inspectOfficeSVG(ctx, name, b, exists)
+	}
+	if inertOfficePart(lower) {
+		return nil
+	}
+	return fmt.Errorf("%w: office part %s", errOpaque, partLabel(name))
+}
+
+// Parts Office writes on its own that no viewer executes or fetches: printer
+// settings, embedded fonts and vector or legacy raster pictures. This lexical
+// check cannot read them; like every upload they still go through the malware
+// scan, and previews render them only inside the isolated converter.
+func inertOfficePart(lower string) bool {
+	full := "/" + lower
+	switch ext := path.Ext(lower); ext {
+	case ".dat":
+		// Parts Office discarded but kept in the package ([trash]/0001.dat);
+		// nothing references them.
+		return strings.HasPrefix(lower, "[trash]/")
+	case ".bin":
+		return strings.Contains(full, "/printersettings/")
+	case ".odttf", ".fntdata", ".ttf", ".otf":
+		return strings.Contains(full, "/fonts/")
+	case ".emf", ".wmf", ".tif", ".tiff", ".bmp", ".wdp", ".jxr":
+		return true
+	}
+	return false
+}
+
+// CSS url() in a style element or attribute may only name a same-document
+// fragment (#gradient); anything else would be fetched while rendering.
+var externalCSSURL = regexp.MustCompile(`url\(\s*(?:['"]\s*)?(?:[^#'"\s]|$)`)
+
+// Office inserts icons as SVG pictures. They are admitted only as passive
+// drawings: no DTD, scripts, event handlers, foreign HTML or external references.
+func inspectOfficeSVG(ctx context.Context, name string, b []byte, exists func(string) bool) error {
+	lower := bytes.ToLower(b)
+	if !utf8.Valid(b) || containsToken(lower, [][]byte{[]byte("<!doctype"), []byte("<!entity"), []byte("<script")}) {
+		return errActive
+	}
+	if err := documentguard.Inspect(ctx, b, name, exists); err != nil {
+		return errActive
+	}
+	// Values are checked after XML decoding. Stylesheets are refused outright;
+	// presentation attributes may only use url() for a same-document #fragment,
+	// and no value may carry a CSS escape.
+	// documentguard.Inspect above already bounded and validated the structure;
+	// validateXML is not used because it refuses the svg element itself.
+	d := xml.NewDecoder(contextReader{ctx, bytes.NewReader(b)})
+	for {
+		token, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return errActive
+		}
+		e, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(e.Name.Local, "style") {
+			return errActive
+		}
+		for _, a := range e.Attr {
+			v := strings.ToLower(a.Value)
+			if strings.EqualFold(a.Name.Local, "style") || strings.Contains(v, "\\") || strings.Contains(v, "@import") || externalCSSURL.MatchString(v) {
+				return errActive
+			}
+		}
+	}
 }
 
 func activeOfficePath(name string) bool {
@@ -405,8 +493,16 @@ func matchingLocalSizes(f *zip.File, h []byte) bool {
 
 func containerStrategy(s Strategy) bool { return s == ZIP || s == OOXML || s == ODF }
 
+// Admitted general purpose flags: 0x0008 (sizes in a data descriptor), 0x0800
+// (UTF-8 names) and, for Deflate only, 0x0002|0x0004, which merely record the
+// compression level chosen (Microsoft Office writes them on every part).
+// Encryption and every other flag stay refused.
 func unsupportedZIPEncoding(f *zip.File) bool {
-	return f.Flags & ^uint16(0x808) != 0 || (f.Method != zip.Store && f.Method != zip.Deflate)
+	allowed := uint16(0x808)
+	if f.Method == zip.Deflate {
+		allowed |= 0x0006
+	}
+	return f.Flags&^allowed != 0 || (f.Method != zip.Store && f.Method != zip.Deflate)
 }
 
 func matchingLocalGeometry(name string, start, offset, nameLen, extraLen int64) bool {
@@ -440,22 +536,173 @@ func compressedEnd(offset int64, size uint64, directory int64) (int64, error) {
 	return end, nil
 }
 
-func inspectOfficeXML(ctx context.Context, name string, b []byte, exists func(string) bool) error {
+func inspectOfficeXML(ctx context.Context, name string, b []byte, formatID FormatID, exists func(string) bool) error {
+	b = blankOfficeProcessingInstructions(b)
 	if !passiveText(b) {
-		return errActive
+		return fmt.Errorf("%w: office xml text in %s", errActive, partLabel(name))
 	}
-	if err := officeXMLGrammar(ctx, name, b); err != nil {
+	if err := officeXMLGrammar(ctx, name, b, formatID); err != nil {
 		return err
 	}
 	if err := documentguard.Inspect(ctx, b, name, exists); err != nil {
-		return errActive
+		return fmt.Errorf("%w: %s: %v", errActive, partLabel(name), err)
 	}
 	return nil
 }
 
-func officeXMLGrammar(ctx context.Context, name string, b []byte) error {
-	if strings.HasPrefix(strings.ToLower(name), "xl/worksheets/") {
+type embeddedPackageKey struct{}
+
+// inspectEmbeddedPackage applies the whole policy to an Office document
+// embedded in another (the data workbook behind a chart). One level only: an
+// embedded document carrying embeddings of its own is refused.
+func inspectEmbeddedPackage(ctx context.Context, name string, b []byte, p Profiles) error {
+	if ctx.Value(embeddedPackageKey{}) != nil {
+		return fmt.Errorf("%w: embedded package inside an embedded package", errActive)
+	}
+	r, err := Inspect(context.WithValue(ctx, embeddedPackageKey{}, true), bytes.NewReader(b), int64(len(b)), path.Base(name), "", p)
+	if err != nil {
+		return err
+	}
+	if r.Decision != Allow {
+		return fmt.Errorf("%w: embedded package %s %s (%s)", errActive, partLabel(name), r.Code, r.Detail)
+	}
+	return nil
+}
+
+// VML is admitted only as Excel's cell-comment drawing: every client data
+// block must be a Note, and nothing may name a source to fetch (src, href,
+// image data, CSS url/behavior/expression) or carry control formulas
+// (FmlaMacro, FmlaLink ...), which could run macros or pull other files.
+func inspectCommentVML(ctx context.Context, name string, b []byte, formatID FormatID, exists func(string) bool) error {
+	if err := inspectOfficeXML(ctx, name, b, formatID, exists); err != nil {
+		return err
+	}
+	d := xml.NewDecoder(contextReader{ctx, bytes.NewReader(b)})
+	for {
+		token, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return errStructure
+		}
+		e, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		local := strings.ToLower(e.Name.Local)
+		if local == "imagedata" || strings.HasPrefix(local, "fmla") {
+			return fmt.Errorf("%w: vml element %s", errActive, logToken(local))
+		}
+		if local == "clientdata" && attr(e, "ObjectType") != "Note" {
+			return fmt.Errorf("%w: vml control %s", errActive, logToken(attr(e, "ObjectType")))
+		}
+		for _, a := range e.Attr {
+			n, v := strings.ToLower(a.Name.Local), strings.ToLower(a.Value)
+			if n == "src" || n == "href" || strings.Contains(v, "url(") || strings.Contains(v, "behavior") || strings.Contains(v, "expression") || strings.Contains(v, "\\\\") || strings.Contains(v, "://") {
+				return fmt.Errorf("%w: vml attribute %s", errActive, logToken(n))
+			}
+		}
+	}
+}
+
+// Office and SharePoint write processing instructions of their own before the
+// root element (<?mso-contentType?>, <?mso-application?>); viewers do not act
+// on them. Inside package parts only, those are blanked out before the XML
+// checks. Any other instruction, or one after the root starts, is still refused.
+func blankOfficeProcessingInstructions(b []byte) []byte {
+	d := xml.NewDecoder(bytes.NewReader(b))
+	var out []byte
+	for {
+		start := d.InputOffset()
+		token, err := d.RawToken()
+		if err != nil {
+			return b
+		}
+		switch t := token.(type) {
+		case xml.StartElement:
+			if out == nil {
+				return b
+			}
+			return out
+		case xml.ProcInst:
+			if strings.HasPrefix(t.Target, "mso-") {
+				if out == nil {
+					out = bytes.Clone(b)
+				}
+				for i := start; i < d.InputOffset(); i++ {
+					out[i] = ' '
+				}
+			}
+		}
+	}
+}
+
+// partLabel describes a package part for logs as its top folders and
+// extension, sanitized and bounded: "word/media/*.emf".
+func partLabel(name string) string {
+	parts := strings.Split(path.Dir(name), "/")
+	if len(parts) > 2 {
+		parts = parts[:2]
+	}
+	for i := range parts {
+		parts[i] = logToken(parts[i])
+	}
+	return strings.Join(parts, "/") + "/*" + logToken(path.Ext(name))
+}
+
+// logToken keeps a short [a-z0-9._-[]] token from document-controlled text.
+func logToken(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if b.Len() >= 24 {
+			break
+		}
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || strings.ContainsRune("._-[]", r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func officeXMLGrammar(ctx context.Context, name string, b []byte, formatID FormatID) error {
+	lower := strings.ToLower(name)
+	if strings.HasPrefix(lower, "xl/worksheets/") && strings.HasSuffix(lower, ".xml") {
 		return validateWorksheet(ctx, b)
 	}
+	if formatID == IDXLSX {
+		return validateSpreadsheetXML(ctx, b, nil)
+	}
 	return validateXML(ctx, b, nil)
+}
+
+// clickOnlyLinks refuses a reference to an external hyperlink relationship from
+// anything but a click-only hyperlink element: reused as a picture, frame or
+// template source, the same Id would make the viewer fetch the URL on open.
+func clickOnlyLinks(ctx context.Context, b []byte, ids map[string]bool) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return validateXML(ctx, b, func(e xml.StartElement, _ int) error {
+		if clickOnlyElements[e.Name] {
+			return nil
+		}
+		// Any attribute carrying the Id counts as a reference, whatever its
+		// namespace (r:id, r:link, VML o:relid ...).
+		for _, a := range e.Attr {
+			if ids[a.Value] {
+				return fmt.Errorf("%w: hyperlink id reused", errActive)
+			}
+		}
+		return nil
+	})
+}
+
+var clickOnlyElements = map[xml.Name]bool{
+	{Space: "http://schemas.openxmlformats.org/wordprocessingml/2006/main", Local: "hyperlink"}: true,
+	{Space: "http://purl.oclc.org/ooxml/wordprocessingml/main", Local: "hyperlink"}:             true,
+	{Space: "http://schemas.openxmlformats.org/spreadsheetml/2006/main", Local: "hyperlink"}:    true,
+	{Space: "http://purl.oclc.org/ooxml/spreadsheetml/main", Local: "hyperlink"}:                true,
+	{Space: "http://schemas.openxmlformats.org/drawingml/2006/main", Local: "hlinkClick"}:       true,
+	{Space: "http://purl.oclc.org/ooxml/drawingml/main", Local: "hlinkClick"}:                   true,
 }

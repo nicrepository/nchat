@@ -50,6 +50,7 @@ fail() {
 [[ -d "${ARTIFACTS_DIR:-}" ]] || fail "ARTIFACTS_DIR must name the digest artifacts directory"
 validate_digest_artifacts "$ARTIFACTS_DIR" || fail "the digest artifacts in $ARTIFACTS_DIR are not exactly the eleven images"
 [[ "$(kustomize version)" == "$KUSTOMIZE_VERSION" ]] || fail "kustomize is not $KUSTOMIZE_VERSION"
+python3 -c 'import yaml' 2>/dev/null || fail "python3 with PyYAML is required to pin the File API image"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -86,12 +87,16 @@ ASKPASS
     fail "the infrastructure repository has no nchat-dev or nchat-dev-migracoes folder"
 }
 
-# Each runtime image is pinned by digest in exactly one manifest; anything
-# else means the repository drifted from what this script knows how to move.
+# The file-service repository also supplies independently pinned platform workers.
+# Move only the API Deployment when advancing the application release.
 pin_runtime_images() {
   local image digest files
   for image in "${NCHAT_DEV_RUNTIME_IMAGES[@]}"; do
     digest="$(<"$ARTIFACTS_DIR/digest-$image.txt")"
+    if [[ "$image" == file-service ]]; then
+      python3 "$SCRIPT_DIR/pin-file-api.py" "$WORK/k3s-dev/nchat-dev" "$digest"
+      continue
+    fi
     mapfile -t files < <(grep -lE "image: $IMAGE_PREFIX/$image@sha256:[a-f0-9]{64}" "$WORK"/k3s-dev/nchat-dev/*.yaml || true)
     [[ "${#files[@]}" -eq 1 ]] || fail "expected one manifest pinning $image in nchat-dev, found ${#files[@]}"
     sed -i -E "s#(image: $IMAGE_PREFIX/$image)@sha256:[a-f0-9]{64}#\\1@$digest#" "${files[0]}"

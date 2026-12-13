@@ -11,7 +11,7 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/component: file
+              app.kubernetes.io/component: file-scan-worker
       ports:
         - { protocol: TCP, port: 3310 }
   egress: []
@@ -42,3 +42,50 @@ spec:
             cidr: __MIRROR_CIDR__
       ports:
         - { protocol: TCP, port: 443 }
+---
+# Generation registrar (CronJob labelled clamav-signature-registrar): no ingress, PostgreSQL and DNS only.
+# The preparer rewrites the PostgreSQL peer to the external VM (ipBlock) in production.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: clamav-signature-registrar-isolation
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: clamav-signature-registrar
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: postgres
+      ports:
+        - { protocol: TCP, port: 5432 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nchat-allow-signature-registrar-postgres
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: postgres
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: clamav-signature-registrar
+      ports:
+        - { protocol: TCP, port: 5432 }
