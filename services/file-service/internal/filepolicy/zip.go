@@ -384,6 +384,9 @@ func inspectOfficePart(ctx context.Context, name string, b []byte, formatID Form
 		return fmt.Errorf("%w: office part %s", errActive, partLabel(name))
 	}
 	// ODF packages carry an RDF/XML metadata manifest (manifest.rdf).
+	if strings.HasSuffix(lower, ".vml") {
+		return inspectCommentVML(ctx, name, b, formatID, exists)
+	}
 	if strings.HasSuffix(lower, ".xml") || strings.HasSuffix(lower, ".rels") || strings.HasSuffix(lower, ".rdf") {
 		return inspectOfficeXML(ctx, name, b, formatID, exists)
 	}
@@ -409,6 +412,10 @@ func inspectOfficePart(ctx context.Context, name string, b []byte, formatID Form
 func inertOfficePart(lower string) bool {
 	full := "/" + lower
 	switch ext := path.Ext(lower); ext {
+	case ".dat":
+		// Parts Office discarded but kept in the package ([trash]/0001.dat);
+		// nothing references them.
+		return strings.HasPrefix(lower, "[trash]/")
 	case ".bin":
 		return strings.Contains(full, "/printersettings/")
 	case ".odttf", ".fntdata", ".ttf", ".otf":
@@ -560,6 +567,43 @@ func inspectEmbeddedPackage(ctx context.Context, name string, b []byte, p Profil
 		return fmt.Errorf("%w: embedded package %s %s (%s)", errActive, partLabel(name), r.Code, r.Detail)
 	}
 	return nil
+}
+
+// VML is admitted only as Excel's cell-comment drawing: every client data
+// block must be a Note, and nothing may name a source to fetch (src, href,
+// image data, CSS url/behavior/expression) or carry control formulas
+// (FmlaMacro, FmlaLink ...), which could run macros or pull other files.
+func inspectCommentVML(ctx context.Context, name string, b []byte, formatID FormatID, exists func(string) bool) error {
+	if err := inspectOfficeXML(ctx, name, b, formatID, exists); err != nil {
+		return err
+	}
+	d := xml.NewDecoder(contextReader{ctx, bytes.NewReader(b)})
+	for {
+		token, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return errStructure
+		}
+		e, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		local := strings.ToLower(e.Name.Local)
+		if local == "imagedata" || strings.HasPrefix(local, "fmla") {
+			return fmt.Errorf("%w: vml element %s", errActive, logToken(local))
+		}
+		if local == "clientdata" && attr(e, "ObjectType") != "Note" {
+			return fmt.Errorf("%w: vml control %s", errActive, logToken(attr(e, "ObjectType")))
+		}
+		for _, a := range e.Attr {
+			n, v := strings.ToLower(a.Name.Local), strings.ToLower(a.Value)
+			if n == "src" || n == "href" || strings.Contains(v, "url(") || strings.Contains(v, "behavior") || strings.Contains(v, "expression") || strings.Contains(v, "\\\\") || strings.Contains(v, "://") {
+				return fmt.Errorf("%w: vml attribute %s", errActive, logToken(n))
+			}
+		}
+	}
 }
 
 // Office and SharePoint write processing instructions of their own before the

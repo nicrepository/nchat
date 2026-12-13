@@ -390,3 +390,31 @@ func TestChartDataWorkbooksInspectedAsPackages(t *testing.T) {
 		})
 	}
 }
+
+func TestOfficeTrashAndVMLParts(t *testing.T) {
+	vml := func(attrs string) string {
+		return `<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><v:shape id="_x0000_s1025" type="#_x0000_t202"` + attrs + `><v:fill color2="#ffffe1"/><x:ClientData ObjectType="Note"><x:Row>1</x:Row></x:ClientData></v:shape></xml>`
+	}
+	for _, tc := range []struct {
+		name, part, ext, contentType, body string
+		allow                              bool
+	}{
+		{"discarded part", "[trash]/0001.dat", "dat", "application/octet-stream", string(make([]byte, 64)), true},
+		{"dat outside trash", "word/media/0001.dat", "dat", "application/octet-stream", string(make([]byte, 64)), false},
+		{"comment drawing", "word/drawings/vmlDrawing1.vml", "vml", "application/vnd.openxmlformats-officedocument.vmlDrawing", vml(""), true},
+		{"drawing with an event handler", "word/drawings/vmlDrawing2.vml", "vml", "application/vnd.openxmlformats-officedocument.vmlDrawing", vml(` onclick="x()"`), false},
+		{"drawing fetching an image", "word/drawings/vmlDrawing3.vml", "vml", "application/vnd.openxmlformats-officedocument.vmlDrawing", `<xml xmlns:v="urn:schemas-microsoft-com:vml"><v:shape><v:imagedata src="\\\\host\\share\\x.png"/></v:shape></xml>`, false},
+		{"unc path in an attribute", "word/drawings/vmlDrawing4.vml", "vml", "application/vnd.openxmlformats-officedocument.vmlDrawing", vml(` alt="\\\\host\\share"`), false},
+		{"css behavior", "word/drawings/vmlDrawing5.vml", "vml", "application/vnd.openxmlformats-officedocument.vmlDrawing", vml(` style="behavior:url(#default#VML)"`), false},
+		{"form control with a macro", "word/drawings/vmlDrawing6.vml", "vml", "application/vnd.openxmlformats-officedocument.vmlDrawing", `<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:x="urn:schemas-microsoft-com:office:excel"><v:shape><x:ClientData ObjectType="Button"><x:FmlaMacro>Macro1</x:FmlaMacro></x:ClientData></v:shape></xml>`, false},
+		{"link formula in a note", "word/drawings/vmlDrawing7.vml", "vml", "application/vnd.openxmlformats-officedocument.vmlDrawing", `<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:x="urn:schemas-microsoft-com:office:excel"><v:shape><x:ClientData ObjectType="Note"><x:FmlaLink>[1]Sheet1!A1</x:FmlaLink></x:ClientData></v:shape></xml>`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			types := `<Default Extension="` + tc.ext + `" ContentType="` + tc.contentType + `"/>`
+			r := inspectFixture(t, "report.docx", "", docxPackage(t, `<w:p/>`, "", types, zipEntry{tc.part, tc.body, 0}), allProfiles)
+			if (r.Decision == Allow) != tc.allow {
+				t.Fatalf("got %s/%s %q, want allow=%v", r.Decision, r.Code, r.Detail, tc.allow)
+			}
+		})
+	}
+}
