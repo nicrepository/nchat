@@ -31,6 +31,9 @@ func (s *msStore) RemoveMeetingParticipant(_ context.Context, scope storage.Meet
 }
 func (s *msStore) InviteAllMeetingParticipants(_ context.Context, scope storage.MeetingScope) (int64, error) {
 	s.participantCalls++
+	if s.invitedSet {
+		return s.invited, s.err
+	}
 	return 2, s.err
 }
 

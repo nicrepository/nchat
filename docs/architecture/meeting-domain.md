@@ -203,3 +203,11 @@ policy de join como autorização para enumerar membros. Roster usa meeting:view
 
 [Arquitetura, threat model e validação da UX](meeting-scheduling.md). O frontend
 consome create, candidatos e invite-all sem alterar o domínio nem iniciar mídia.
+
+## Evolução #1056 — convergência realtime
+
+`ViewMeeting` é a leitura autorizada sem roster que os clientes refazem após
+`meeting.updated`, reconexão ou visibilidade. `MeetingConversation` resolve a
+rota de um aviso pós-commit de roster e não autoriza nada; a conversa é imutável.
+Não há outbox: o aviso é best-effort e a convergência é do cliente. Contrato,
+compatibilidade e threat model em [chat-meetings](../api/chat-meetings.md).

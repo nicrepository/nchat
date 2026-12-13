@@ -289,6 +289,13 @@ const (
 	// Ephemeral by design: never persisted to Postgres, backed by a short-TTL
 	// Valkey key that self-clears if no stop is ever sent.
 	EventTypeTypingUpdated EventType = "typing.updated"
+
+	// EventTypeMeetingUpdated tells the subscribers of the conversation a meeting
+	// belongs to that the meeting or its roster changed (issue #1056). It is an
+	// invalidation hint — route plus meeting id — and the client re-reads the
+	// meeting through GET /api/chat/meetings/{id}, which re-authorizes. See
+	// meeting_events.go.
+	EventTypeMeetingUpdated EventType = "meeting.updated"
 )
 
 // CurrentEventSchemaVersion is the version of the outbound WebSocket event
@@ -792,6 +799,9 @@ type Event struct {
 	TargetID      string     `json:"target_id"`
 	// MessageID is populated for message.created events (retained for bus relay).
 	MessageID string `json:"message_id,omitempty"`
+	// MeetingID names the meeting a meeting.updated invalidates (issue #1056).
+	// Set only for that type and stripped from every other one on arrival.
+	MeetingID string `json:"meeting_id,omitempty"`
 	// Payload carries the full message DTO for direct browser insertion.
 	// Omitted on canonicalized remote events (body_text is not re-trusted from bus).
 	Payload       *MessagePayload        `json:"payload,omitempty"`

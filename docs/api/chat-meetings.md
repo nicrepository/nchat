@@ -7,6 +7,7 @@
 | POST   | `/api/chat/meetings`                    | `201` nova criação; `200` replay |
 | PATCH  | `/api/chat/meetings/{meetingID}`        | `200` detalhes persistidos       |
 | POST   | `/api/chat/meetings/{meetingID}/cancel` | `200` cancelamento ou no-op      |
+| GET    | `/api/chat/meetings/{meetingID}`        | `200` estado atual (#1056)       |
 
 Todas exigem Bearer JWT válido, sessão ativa e `Content-Type: application/json`.
 O workspace é resolvido no servidor por `GetDefaultWorkspace`, como nas rotas de
@@ -67,7 +68,8 @@ Replay retorna a identidade **da reunião original** e sua representação atual
 como na criação de canais: uma reunião editada ou cancelada retorna seus dados
 atuais e ETag atual. Não se restaura um snapshot anterior. A resposta inclui
 `Idempotency-Replayed: true` apenas no replay e `Location` com a identidade do
-recurso. Esta issue não implementa GET nem listagem nessa localização.
+recurso. A #1053 não implementava GET; a #1056 acrescentou o GET dessa
+localização (ver abaixo). Não há listagem.
 
 A mesma chave com intenção diferente recebe `409 idempotency_key_reused`.
 O replay revalida acesso na transação e pode retornar `404` após revogação.
@@ -208,3 +210,94 @@ Playwright é não aplicável: não há UI ou consumidor web dessas novas rotas.
 
 A seleção contextual, roster paginado e gestão de participantes estão em
 [Participantes de reuniões — #1054](chat-meeting-participants.md).
+
+## Leitura e convergência realtime — #1056
+
+### GET `/api/chat/meetings/{meetingID}`
+
+Devolve a mesma representação de create/update/cancel, com `ETag: "N"` e
+`Cache-Control: no-store`, sem corpo nem `Content-Type` exigidos. Autoriza com
+`meeting:view` em transação de leitura (`FOR SHARE` na linha da reunião), sem o
+roster, que continua na rota paginada da #1054. Inexistente, de outro workspace,
+invisível ou de participante removido de reunião `invited_only` respondem o
+mesmo `404`. Orçamento de 120 leituras/minuto por usuário (`429`,
+`Retry-After: 60`).
+
+### Evento `meeting.updated`
+
+```json
+{
+  "schema_version": 1,
+  "type": "meeting.updated",
+  "workspace_id": "…",
+  "target_type": "channel",
+  "target_id": "…",
+  "meeting_id": "…",
+  "event_id": "…",
+  "source_instance_id": "…",
+  "created_at": "…"
+}
+```
+
+Somente rota e `meeting_id`: nenhum título, horário, status, versão, roster ou
+actor. É publicado **após o commit** de create (não em replay), update, cancel
+(inclusive no-op), adicionar/alterar/remover participante e invite-all com
+`added > 0`. Vai para os assinantes da conversa da reunião pela rota comum: fila
+local, cópia best-effort no Valkey, reautorização por assinante no fan-out e gap
+da #947 quando a reautorização falha operacionalmente. Reunião sem conversa não
+tem rota realtime; seus leitores convergem pelos demais sinais abaixo.
+
+O cliente (`apps/web/src/meetings/meetingRealtime.ts`, hook `useMeeting`) relê a
+reunião pelo GET em: `meeting.updated`; `subscribed` ou
+`conversation.sync_required` da conversa; reabertura do socket compartilhado
+(reconexão ou troca de identidade); página visível de novo; passe de 5 minutos
+enquanto visível. Uma leitura por reunião em voo; sinais durante ela agendam
+exatamente mais uma. Versão nunca regride; mesma versão é aplicada (roster não
+altera `version`). `404/403` → `unavailable`; falha transitória mantém o último
+estado com backoff (até 5 tentativas; `429` espera 60 s; `401` fica com a
+sessão). Troca de identidade descarta tudo o que a anterior leu. Não há socket
+novo: o store entra no socket compartilhado e declara as conversas como mais um
+dono de assinatura.
+
+### Compatibilidade Blue/Green (#948)
+
+| Superfície        | N → N+1                               | N+1 → N                                                               |
+| ----------------- | ------------------------------------- | --------------------------------------------------------------------- |
+| Valkey/bus        | N não publica o tipo                  | N descarta o tipo desconhecido; por isso o writer nasce desligado     |
+| WebSocket         | cliente N ignora tipo desconhecido    | cliente N+1 converge pelos sinais de reconexão/visibilidade/periódico |
+| HTTP              | GET novo; rotas antigas inalteradas   | sem GET em N: o store fica em `error` e tenta de novo pelos sinais    |
+| PostgreSQL/config | sem migration; flag ausente = `false` | idem                                                                  |
+
+`CHAT_MEETING_REALTIME_ENABLED` (default `false`) controla apenas o writer; o
+reader existe em toda build. Abertura em produção: `make prod-meeting-realtime`
+após o slot anterior não ter pods (runbook, seção 16d). Valor inválido impede o
+start, como os demais gates.
+
+### Threat model
+
+| Ameaça                                | Controle                                                                                          |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Vazamento de metadados pelo broadcast | Evento sem estado; o GET reautoriza por leitor; `invited_only` continua `404` para não convidados |
+| BOLA/IDOR no GET                      | Workspace e actor da sessão; `meeting:view` no domínio; erros uniformes                           |
+| Evento forjado/malformado no bus      | Canonicalização: UUIDs, rota `channel`/`dm`, sem `message_id`/recipient, blocos alheios removidos |
+| Mirar refetch em usuário arbitrário   | Entrega só por assinatura já autorizada e reautorizada no fan-out                                 |
+| Tempestade de refetch                 | Coalescência por reunião, backoff limitado, orçamento 120/min                                     |
+| Dados de outra identidade             | Leitura descartada se a geração de sessão mudou; views zeradas na troca                           |
+| Logs                                  | Sem IDs de reunião, workspace ou alvo nas linhas de falha de publish/rota                         |
+
+### Testes
+
+- Go: hub (conversa certa, leitor não autorizado, duas réplicas, duplicado,
+  falha de autorização remota, canonicalização, falha de bus, cancelamento),
+  serviço (publica só após sucesso, não em replay/erro, rota de roster, contexto
+  desacoplado), HTTP (GET, 404/403, ID inválido, 401, 429), config e adapter.
+- PostgreSQL: `TestMeetingViewConvergesToTheCommittedStatePostgreSQL` e
+  `TestMeetingRealtimeRoutePostgreSQL` (visões não autorizadas, participante
+  removido, cancelamento, rota por workspace).
+- Vitest: store com o `chatSocket` real e WebSocket falso (edição/cancelamento
+  sem F5, duplicado/fora de ordem, reconexão, removido, versão, retries, 429/401,
+  visibilidade/passe periódico, troca de identidade, socket único), validação
+  do GET e hook.
+- Playwright: não aplicável nesta issue. Nenhuma superfície renderiza reuniões
+  ainda; o card (#1057) e os detalhes (#1058) consomem `useMeeting` e trazem as
+  jornadas E2E.

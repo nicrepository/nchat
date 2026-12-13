@@ -1395,6 +1395,51 @@ assert_equals "configured value after cutover" false "$(configured_level "$state
 pass
 
 echo
+echo "--- meeting realtime (issue #1056) ---"
+
+# The shared capability machinery is proven above; these pin that the wrapper
+# drives it on its own key and nothing else.
+MEETING_KEY=CHAT_MEETING_REALTIME_ENABLED
+
+set_meeting_state() {
+  local state="$1" configured="$2"
+  mkdir -p "$state/configmap" "$state/pod-env-blue" "$state/pod-env-green"
+  printf '%s' "$configured" >"$state/configmap/$MEETING_KEY"
+  printf '%s' "$configured" >"$state/pod-env-blue/$MEETING_KEY"
+  printf '%s' "$configured" >"$state/pod-env-green/$MEETING_KEY"
+}
+
+begin "meeting-realtime reports its own key"
+state="$(new_state blue "blue green")"
+set_meeting_state "$state" false
+status=0; run "$state" "$SCRIPTS/meeting-realtime.sh" --status || status=$?
+expect_exit 0 "$status"
+grep -q "$MEETING_KEY=false" "$WORK/out.txt" || fail "the configured value was not reported"
+[[ ! -s "$state/rollout-log" ]] || fail "--status restarted something"
+pass
+
+begin "meeting-realtime opens the writer and restarts both chat slots"
+state="$(new_state blue "blue green")"
+set_meeting_state "$state" false
+printf 'true' >"$state/pod-env-blue/$MEETING_KEY"
+printf 'true' >"$state/pod-env-green/$MEETING_KEY"
+status=0; run "$state" "$SCRIPTS/meeting-realtime.sh" --set true || status=$?
+expect_exit 0 "$status"
+assert_equals "configured value" true "$(cat "$state/configmap/$MEETING_KEY")"
+assert_equals "restarted deployments" "deployment/chat-service-blue
+deployment/chat-service-green" "$(restarted_deployments "$state")"
+[[ "$(configured_level "$state")" == "" ]] || fail "touched the notification-levels key"
+pass
+
+begin "meeting-realtime refuses a value that is not a boolean"
+state="$(new_state blue "blue green")"
+set_meeting_state "$state" false
+status=0; run "$state" "$SCRIPTS/meeting-realtime.sh" --set maybe || status=$?
+[[ "$status" -ne 0 ]] || fail "accepted 'maybe'"
+assert_equals "configured value" false "$(cat "$state/configmap/$MEETING_KEY")"
+pass
+
+echo
 echo "--- manual presence (issue #798) ---"
 
 # The same capability machinery as the notification levels, on its own key: a

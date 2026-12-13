@@ -1,6 +1,12 @@
 import { authenticatedFetch, type RequestSender } from "../lib/authClient";
 import { ApiRequestError, apiFetch } from "../lib/api";
-import type { Candidate, CreateMeetingPayload, MeetingResult, MeetingTarget } from "./meetingTypes";
+import type {
+  Candidate,
+  CreateMeetingPayload,
+  MeetingResult,
+  MeetingSnapshot,
+  MeetingTarget,
+} from "./meetingTypes";
 
 // Match the read-cursor transport: refresh may install another account's token.
 // The caller retries only after the shell confirms identity, retaining its key/ID.
@@ -58,6 +64,81 @@ export async function inviteAll(meetingId: string) {
   if (!Number.isSafeInteger(response?.data?.added) || response.data.added < 0)
     throw new ApiRequestError(0, "invalid_response", "Invalid response");
   return response.data.added;
+}
+
+const MEETING_STATUSES: readonly string[] = ["scheduled", "in_progress", "ended", "cancelled"];
+const JOIN_POLICIES: readonly string[] = [
+  "invited_only",
+  "conversation_members",
+  "workspace_members_with_link",
+];
+const SNAPSHOT_STRINGS = [
+  "workspace_id",
+  "organizer_user_id",
+  "title",
+  "description",
+  "starts_at",
+  "ends_at",
+  "timezone",
+  "created_at",
+  "updated_at",
+] as const;
+
+function isMeetingConversation(value: unknown): value is MeetingSnapshot["conversation"] {
+  if (value === null) return true;
+  if (typeof value !== "object") return false;
+  const { kind, id } = value as Record<string, unknown>;
+  return (kind === "channel" || kind === "dm") && typeof id === "string" && id !== "";
+}
+
+/**
+ * Accepts only the representation this client renders. A response that names
+ * another meeting, an unknown state or a non-positive version is not applied:
+ * the store would otherwise converge to something the server never committed.
+ */
+export function isMeetingSnapshot(value: unknown, meetingId: string): value is MeetingSnapshot {
+  if (typeof value !== "object" || value === null) return false;
+  const data = value as Record<string, unknown>;
+  return isSameMeeting(data["id"], meetingId) && hasKnownState(data) && hasSnapshotShape(data);
+}
+
+function isSameMeeting(id: unknown, meetingId: string): boolean {
+  return typeof id === "string" && id.toLowerCase() === meetingId.toLowerCase();
+}
+
+/** Closed sets and the version: what the store orders and renders by. */
+function hasKnownState(data: Record<string, unknown>): boolean {
+  const { status, join_policy: policy, version } = data;
+  return (
+    typeof status === "string" &&
+    MEETING_STATUSES.includes(status) &&
+    typeof policy === "string" &&
+    JOIN_POLICIES.includes(policy) &&
+    Number.isSafeInteger(version) &&
+    (version as number) > 0
+  );
+}
+
+function hasSnapshotShape(data: Record<string, unknown>): boolean {
+  return (
+    isMeetingConversation(data["conversation"]) &&
+    SNAPSHOT_STRINGS.every((field) => typeof data[field] === "string")
+  );
+}
+
+/**
+ * The authorized read a client converges through (issue #1056). 404 and 403
+ * surface as ApiRequestError; the realtime store reads them as "no longer
+ * visible to this reader".
+ */
+export async function getMeeting(meetingId: string, signal: AbortSignal): Promise<MeetingSnapshot> {
+  const response = await authenticatedFetch<{ data: unknown }>(
+    `${base}/meetings/${encodeURIComponent(meetingId)}`,
+    { signal },
+  );
+  if (!isMeetingSnapshot(response?.data, meetingId))
+    throw new ApiRequestError(0, "invalid_response", "Invalid response");
+  return response.data;
 }
 
 export function meetingError(error: unknown, bulk = false): string {

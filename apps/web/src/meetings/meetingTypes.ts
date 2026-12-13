@@ -48,3 +48,21 @@ export type MeetingOperation =
   | { stage: "inviting"; meeting: MeetingResult; replayed: boolean }
   | { stage: "invite-error"; meeting: MeetingResult; replayed: boolean; message: string }
   | { stage: "complete"; meeting: MeetingResult; replayed: boolean; added?: number };
+export type MeetingStatus = MeetingResult["status"];
+/** The meeting as GET /api/chat/meetings/{id} returns it (issue #1056). */
+export interface MeetingSnapshot {
+  id: string;
+  workspace_id: string;
+  organizer_user_id: string;
+  conversation: { kind: "channel" | "dm"; id: string } | null;
+  title: string;
+  description: string;
+  starts_at: string;
+  ends_at: string;
+  timezone: string;
+  join_policy: JoinPolicy;
+  status: MeetingStatus;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
