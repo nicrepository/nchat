@@ -150,6 +150,24 @@ releases run against it during blue/green:
   Were a position
   sent anyway, the marker makes the old backend refuse it.
 
+## Other sessions of the reader
+
+A committed read is announced to the reader's own sessions — other tabs and
+other devices — as the user-scoped WebSocket event `conversation.read`:
+
+```json
+{"type": "conversation.read", "target_type": "dm", "target_id": "…", "recipient_user_id": "…"}
+```
+
+It names the conversation and nothing more: no cursor and no count. A session
+that receives it refetches its read state (the server stays the only source of
+truth for the badge) and withdraws the notifications it is still showing for
+that conversation, so a message read on one device stops calling for attention
+on the others. It crosses chat-service instances on the Valkey bus like
+`conversation.available`, and a remote instance re-checks that the reader can
+still access the conversation before delivering it. Best-effort: a session that
+misses it converges on its next refetch.
+
 ## Web client
 
 The server is authoritative; the client keeps a projection in between.

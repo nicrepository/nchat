@@ -93,6 +93,23 @@ type SidebarService struct {
 	// below: a build that was never told the gate is open has not been told to
 	// write granular rows.
 	notificationLevelsEnabled bool
+	// readPublisher tells the reader's other sessions about a committed read.
+	// Optional: without it reads still commit, and other sessions converge on
+	// their next refetch.
+	readPublisher ConversationReadPublisher
+}
+
+// ConversationReadPublisher announces a committed read to the reader's own
+// other sessions (tabs and devices), so their badges and notifications follow.
+type ConversationReadPublisher interface {
+	PublishConversationRead(ctx context.Context, workspaceID, targetType, targetID, userID string)
+}
+
+// WithConversationReadPublisher adds the optional announcement of reads to the
+// reader's other sessions.
+func (s *SidebarService) WithConversationReadPublisher(p ConversationReadPublisher) *SidebarService {
+	s.readPublisher = p
+	return s
 }
 
 const (
@@ -275,7 +292,11 @@ func (s *SidebarService) MarkConversationRead(ctx context.Context, userID, targe
 	if s.readState == nil {
 		return domain.ConversationReadState{}, fmt.Errorf("conversation read state unavailable")
 	}
-	return s.readState.MarkRead(ctx, workspace.ID, userID, targetType, targetID, lastReadMessageID)
+	state, err := s.readState.MarkRead(ctx, workspace.ID, userID, targetType, targetID, lastReadMessageID)
+	if err == nil && s.readPublisher != nil {
+		s.readPublisher.PublishConversationRead(ctx, workspace.ID, targetType, targetID, userID)
+	}
+	return state, err
 }
 
 // PinConversation and UnpinConversation always resolve the workspace from the

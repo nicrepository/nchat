@@ -899,3 +899,32 @@ func TestSidebarService_CanRenameIsFalseForTheGeneralChannel(t *testing.T) {
 		t.Fatal("CanRename = true for #geral, which the write path refuses for every role")
 	}
 }
+
+type recordingReadPublisher struct{ calls [][5]string }
+
+func (p *recordingReadPublisher) PublishConversationRead(_ context.Context, workspaceID, targetType, targetID, userID string) {
+	p.calls = append(p.calls, [5]string{workspaceID, targetType, targetID, userID})
+}
+
+func TestSidebarService_MarkConversationReadAnnouncesCommittedReadsOnly(t *testing.T) {
+	publisher := &recordingReadPublisher{}
+	readState := &sidebarFakeReadStateStore{}
+	svc, _, _ := newPinnedSidebarService(nil)
+	svc.WithReadState(readState).WithConversationReadPublisher(publisher)
+
+	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil); err != nil {
+		t.Fatalf("MarkConversationRead: %v", err)
+	}
+	want := [5]string{sidebarWsID, service.ReadTargetDM, "dm-1", sidebarUserID}
+	if len(publisher.calls) != 1 || publisher.calls[0] != want {
+		t.Fatalf("announcements = %#v, want one %#v", publisher.calls, want)
+	}
+
+	readState.markErr = errors.New("write failed")
+	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil); err == nil {
+		t.Fatal("a failed write reported success")
+	}
+	if len(publisher.calls) != 1 {
+		t.Fatalf("a read that did not commit was announced: %#v", publisher.calls)
+	}
+}
