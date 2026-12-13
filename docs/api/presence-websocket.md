@@ -37,6 +37,28 @@ atuais — nada de "estado anterior" guardado para restaurar.
 `appear_offline` é uma escolha de exibição, não de conectividade: as sessões
 continuam conectadas, recebem tudo, e o WebSocket não é fechado.
 
+### Apresentação no web (issue #1300)
+
+Todo indicador de presença é o componente `PresenceDot`. Cada estado tem cor,
+ícone e texto próprios, então nenhum estado depende só de cor. Isso inclui
+pessoas com daltonismo e estados que compartilham a cor, como Ocupado e Não
+perturbe.
+
+| Presença efetiva | Cor      | Ícone      | Descrição no menu de status |
+| ---------------- | -------- | ---------- | --------------------------- |
+| `available`      | verde    | check      | Online e disponível         |
+| `busy`           | vermelho | calendário | Em chamada ou reunião       |
+| `dnd`            | vermelho | barra      | Não receber notificações    |
+| `brb`            | âmbar    | relógio    | Breve ausência              |
+| `away`           | laranja  | xícara     | Sem atividade no momento    |
+| `offline`        | ardósia  | X          | Aparecer como offline       |
+
+O ícone é SVG estático do bundle e decorativo (`aria-hidden`): o nome do estado
+continua no nome acessível ou no texto ao lado. No menu de status, a descrição é
+a `aria-describedby` de cada opção, e o nome acessível continua sendo só o nome
+do estado. O contraste entre o ícone e o fundo do badge é de pelo menos 3:1 (WCAG
+1.4.11). `unknown` não desenha indicador.
+
 ## Comandos
 
 Nenhum comando WebSocket muda presença.
