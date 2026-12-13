@@ -1048,6 +1048,37 @@ func (h *Hub) PublishConversationAvailable(
 	}
 }
 
+// PublishConversationRead tells userID's other sessions, on every instance,
+// that they read the conversation (see EventTypeConversationRead).
+//
+// Best-effort like every publish here: a session that misses it converges on
+// its next read-state refetch, and a failed bus publish costs a stale badge on
+// another device, never the read that was already committed.
+func (h *Hub) PublishConversationRead(
+	ctx context.Context, workspaceID string, targetType TargetType, targetID, userID string,
+) {
+	if userID == "" || targetID == "" {
+		return
+	}
+	evt := Event{
+		SchemaVersion: CurrentEventSchemaVersion, Type: EventTypeConversationRead,
+		WorkspaceID: workspaceID, TargetType: targetType, TargetID: targetID,
+		RecipientUserID:  userID,
+		EventID:          uuid.New().String(),
+		SourceInstanceID: h.presenceInstanceID, CreatedAt: time.Now().UTC(),
+	}
+	data, err := json.Marshal(evt)
+	if err != nil {
+		h.logger.ErrorContext(ctx, "ws: marshal conversation.read event", "error", err)
+		return
+	}
+	h.deliverToLocalUserSessions(evt, data)
+	if err := h.bus.Publish(ctx, evt); err != nil {
+		h.logger.WarnContext(ctx, "ws: conversation.read bus publish failed",
+			"target_type", string(targetType), "error", err)
+	}
+}
+
 // PublishMessageLinkSafetyChanged corrects a published message's link-safety
 // state for everyone who received it (issue #135).
 //
@@ -2732,7 +2763,7 @@ func (h *Hub) handleRemoteBusEvent(evt Event) {
 	// Delivering here also closes the republication loop: this returns without
 	// ever calling bus.Publish, so an event received from the bus is never sent
 	// back to it.
-	if canonical.Type == EventTypeConversationAvailable {
+	if canonical.Type == EventTypeConversationAvailable || canonical.Type == EventTypeConversationRead {
 		if !h.remoteRecipientMayAccess(canonical) {
 			return
 		}
@@ -2911,7 +2942,7 @@ func canonicalizeRemoteEnvelope(evt Event) (Event, bool) {
 	switch evt.Type {
 	case EventTypeMessageBlocked, EventTypeMessageLinkSafetyChanged, EventTypeMessageLinkUpdated,
 		EventTypeMessageCreated, EventTypeMessageUpdated, EventTypeReactionUpdated, EventTypePinUpdated,
-		EventTypeMembersAdded, EventTypeConversationAvailable, EventTypeConversationUpdated,
+		EventTypeMembersAdded, EventTypeConversationAvailable, EventTypeConversationRead, EventTypeConversationUpdated,
 		EventTypeConversationEvent, EventTypeAcknowledgementUpdated, EventTypeAttachmentStatus,
 		EventTypePresenceUpdated, EventTypeTypingUpdated, EventTypePresenceSettingsChanged,
 		EventTypeCallRinging, EventTypeCallAccepted, EventTypeCallDeclined,
@@ -2962,7 +2993,8 @@ func canonicalizeEventIDs(evt Event) (Event, bool) {
 	if !ok {
 		return Event{}, false
 	}
-	if evt.Type == EventTypeConversationAvailable || evt.Type == EventTypePresenceSettingsChanged {
+	if evt.Type == EventTypeConversationAvailable || evt.Type == EventTypeConversationRead ||
+		evt.Type == EventTypePresenceSettingsChanged {
 		return canonicalizeRecipientScopedIDs(evt)
 	}
 	// No other event type may carry a recipient — that field is what makes

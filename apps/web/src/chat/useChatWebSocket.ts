@@ -436,6 +436,19 @@ export interface WSConversationAvailableEvent {
 }
 
 /**
+ * The reader read this conversation in another tab or on another device.
+ *
+ * User-scoped like conversation.available, so it is routed before the
+ * subscription guard too. It names the conversation only: the client refetches
+ * its read state and withdraws the notifications it shows for it.
+ */
+export interface WSConversationReadEvent {
+  type: "conversation.read";
+  target_type: "channel" | "dm";
+  target_id: string;
+}
+
+/**
  * A conversation's own metadata changed — today, it was renamed (issue #527).
  *
  * Carries no payload at all, not even the new name: like members.added it means
@@ -546,6 +559,7 @@ interface UseChatWebSocketOptions {
   onMembersAdded?: (event: WSMembersAddedEvent) => void;
   onAttachmentStatus?: (event: WSAttachmentStatusEvent) => void;
   onConversationAvailable?: (event: WSConversationAvailableEvent) => void;
+  onConversationRead?: (event: WSConversationReadEvent) => void;
   onConversationUpdated?: (event: WSConversationUpdatedEvent) => void;
   onConversationEvent?: (event: WSConversationEventMessage) => void;
   /** Issue #824: one message's acknowledgement changed; re-read just that one. */
@@ -597,6 +611,7 @@ export function useChatWebSocket({
   onMembersAdded,
   onAttachmentStatus,
   onConversationAvailable,
+  onConversationRead,
   onConversationUpdated,
   onConversationEvent,
   onAcknowledgementUpdated,
@@ -632,6 +647,7 @@ export function useChatWebSocket({
   const onMembersRef = useRef(onMembersAdded);
   const onAttachmentStatusRef = useRef(onAttachmentStatus);
   const onConversationAvailableRef = useRef(onConversationAvailable);
+  const onConversationReadRef = useRef(onConversationRead);
   const onConversationUpdatedRef = useRef(onConversationUpdated);
   const onConversationEventRef = useRef(onConversationEvent);
   const onAcknowledgementUpdatedRef = useRef(onAcknowledgementUpdated);
@@ -660,6 +676,7 @@ export function useChatWebSocket({
     onMembersRef.current = onMembersAdded;
     onAttachmentStatusRef.current = onAttachmentStatus;
     onConversationAvailableRef.current = onConversationAvailable;
+    onConversationReadRef.current = onConversationRead;
     onConversationUpdatedRef.current = onConversationUpdated;
     onConversationEventRef.current = onConversationEvent;
     onAcknowledgementUpdatedRef.current = onAcknowledgementUpdated;
@@ -842,6 +859,10 @@ export function useChatWebSocket({
         onConversationAvailableRef.current?.(
           incoming.data as unknown as WSConversationAvailableEvent,
         );
+        return true;
+      }
+      if (d["type"] === "conversation.read" && incoming.id && incoming.type) {
+        onConversationReadRef.current?.(incoming.data as unknown as WSConversationReadEvent);
         return true;
       }
       if (d["type"] === "message.blocked" && typeof d["message_id"] === "string") {

@@ -893,6 +893,37 @@ describe("useChatWebSocket", () => {
     );
   });
 
+  // Read on another tab or device: addressed to the reader, so it is routed
+  // whether or not this client is subscribed to that conversation.
+  it("routes conversation.read without a subscription to its target", () => {
+    const onConversationRead = vi.fn();
+    const onConversationAvailable = vi.fn();
+    renderHook(() =>
+      useChatWebSocket({
+        kind: "channel",
+        targetId: "ch-1",
+        onMessageCreated: vi.fn(),
+        onConversationRead,
+        onConversationAvailable,
+      }),
+    );
+    act(() =>
+      FakeWebSocket.instances[0].simulateMessage({
+        type: "conversation.read",
+        target_type: "dm",
+        target_id: "dm-read-elsewhere",
+      }),
+    );
+    expect(onConversationRead).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "conversation.read",
+        target_type: "dm",
+        target_id: "dm-read-elsewhere",
+      }),
+    );
+    expect(onConversationAvailable).not.toHaveBeenCalled();
+  });
+
   it("routes conversation.available for a dm target too", () => {
     const onConversationAvailable = vi.fn();
     renderHook(() =>
