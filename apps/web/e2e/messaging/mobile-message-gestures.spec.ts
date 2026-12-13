@@ -2450,8 +2450,12 @@ for (const popover of ["com Popover API", "sem Popover API"] as const) {
       });
       const target = messageBubble(page, targetId!);
       // Do anterior até a linha seguinte pelo Tab, atravessando o que houver
-      // de focável dentro da anterior.
-      for (let step = 0; step < 10 && !(await isFocused(target)); step += 1) {
+      // de focável dentro da anterior. O teto cobre o caminho real: uma
+      // mensagem própria tem mais de dez ações focáveis, e com a Popover API a
+      // lista virtualizada pode remontar a linha anterior e devolver o ponto de
+      // partida algumas linhas acima. O laço para assim que a linha recebe o
+      // foco, e a asserção abaixo continua exigindo que ela seja alcançada.
+      for (let step = 0; step < 40 && !(await isFocused(target)); step += 1) {
         await page.keyboard.press("Tab");
       }
       await expect(target).toBeFocused();
