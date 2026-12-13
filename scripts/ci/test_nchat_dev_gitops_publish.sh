@@ -66,8 +66,11 @@ make_artifacts() {
   done
 }
 
+# Nothing pinned unless a case says so (PINNED_FILE), whatever the versioned
+# release-pinned.txt currently lists.
 publish() {
   K3S_DEV_REPOSITORY="file://$WORK/k3s-dev.git" ARTIFACTS_DIR="$WORK/artifacts" \
+    NCHAT_DEV_RELEASE_PINNED_FILE="${PINNED_FILE:-/dev/null}" \
     DEPLOY_SHA="$1" K3S_DEV_TOKEN=test "$PUBLISH" >"$WORK/stdout" 2>"$WORK/out"
 }
 
@@ -130,6 +133,42 @@ fi
 # A SHA that is not a full commit is refused before anything is touched.
 if publish "${SHA:0:12}"; then
   fail "a short SHA was accepted"
+fi
+
+# A release-pinned image keeps every manifest the infrastructure pinned it in
+# (file-service runs as four workloads in nchat-dev), and pinned migrations
+# keep the infrastructure's Job; every other image still moves.
+make_repository
+make_artifacts
+git clone --quiet "$WORK/k3s-dev.git" "$WORK/pinned"
+for worker in file-scan-worker file-preview-worker receipt-verifier; do
+  printf 'kind: Deployment\nmetadata:\n  name: %s\nspec:\n  template:\n    spec:\n      containers:\n      - image: ghcr.io/nicrepository/nchat/file-service@%s\n' \
+    "$worker" "$(digest 1)" >"$WORK/pinned/nchat-dev/deployment-$worker.yaml"
+done
+printf 'kind: Job\nmetadata:\n  name: nchat-migrations-release\n' >"$WORK/pinned/nchat-dev-migracoes/job.yaml"
+git -C "$WORK/pinned" add .
+git -C "$WORK/pinned" -c user.name=test -c user.email=test@example.com commit --quiet -m pinned
+git -C "$WORK/pinned" push --quiet origin main
+printf '# a release outside develop\nfile-service\nmigrations  # schema ahead of develop\n' >"$WORK/release-pinned.txt"
+if PINNED_FILE="$WORK/release-pinned.txt" publish "$SHA"; then
+  for workload in file-service file-scan-worker file-preview-worker receipt-verifier; do
+    show "nchat-dev/deployment-$workload.yaml" | grep -q "nchat/file-service@$(digest 1)" ||
+      fail "the release-pinned $workload manifest was moved"
+  done
+  show nchat-dev/deployment-web.yaml | grep -q "nchat/web@$(<"$WORK/artifacts/digest-web.txt")" ||
+    fail "an image that is not pinned did not move with the release"
+  show nchat-dev-migracoes/job.yaml | grep -q "name: nchat-migrations-release" ||
+    fail "pinned migrations had their Job rewritten"
+else
+  fail "a release with pinned images was refused: $(cat "$WORK/out")"
+fi
+
+# A pinned name the release does not publish is refused rather than ignored.
+make_repository
+make_artifacts
+printf 'file-servce\n' >"$WORK/release-pinned.txt"
+if PINNED_FILE="$WORK/release-pinned.txt" publish "$SHA"; then
+  fail "a misspelt release-pinned name was accepted"
 fi
 
 if [[ "$FAILURES" -gt 0 ]]; then
