@@ -37,7 +37,11 @@ import { isReturnSurface, useConversationBack } from "./conversationBack";
 import { useConversationDrafts, type ConversationDraftsApi } from "./useConversationDrafts";
 import { clearFreshLogin, isFreshLogin, onAuthChange } from "../lib/authSession";
 import { useDocumentReloadEntry } from "../lib/documentEntry";
-import { disposeNotificationSoundPlayer } from "../notifications/notificationSound";
+import {
+  disposeNotificationSoundPlayer,
+  installNotificationSoundUnlock,
+} from "../notifications/notificationSound";
+import SoundUnlockNotice from "../notifications/SoundUnlockNotice";
 import { createCommandRegistry } from "../commands/commandRegistry";
 import KeyboardShortcutsDialog from "../commands/KeyboardShortcutsDialog";
 import { useShortcutManager } from "../commands/useShortcutManager";
@@ -402,6 +406,9 @@ export default function AppShell() {
       }),
     [drafts],
   );
+  // The first click, tap or key press unlocks audio and warms every sound, so
+  // a chime starts the moment its message arrives (see notificationSound).
+  useEffect(() => installNotificationSoundUnlock(), []);
   const {
     state,
     retry,
@@ -690,6 +697,7 @@ export default function AppShell() {
             onDismiss={dismissInAppAlert}
           />
         )}
+        <SoundUnlockNotice />
         {shortcutHelpOpen && <KeyboardShortcutsDialog onClose={() => setShortcutHelpOpen(false)} />}
       </div>
     </MeetingSchedulingProvider>

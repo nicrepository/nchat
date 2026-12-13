@@ -89,6 +89,14 @@ type NotificationEvent struct {
 	// statement. A resolved fact, not a decision: the policy engine is what
 	// silences.
 	DoNotDisturb bool
+	// AlreadyRead is the recipient's read state already covering this event's
+	// message when the batch was read (alreadyReadProjection): read on another
+	// device before the push went out. A resolved fact; the engine decides.
+	AlreadyRead bool
+	// Conversation is "channel:<id>" or "dm:<id>" for a message event, "" when
+	// there is no message. It travels in the push so the browser can withdraw a
+	// conversation's notifications once it is read.
+	Conversation string
 	// Presentation is what a push banner may say about this event (issue #870),
 	// resolved by presentationProjection in the same statement and against this
 	// recipient's access at the claim snapshot. The zero value means "nothing may be said",
@@ -126,6 +134,18 @@ type NotificationOutboxStore interface {
 type PGXNotificationOutboxStore struct {
 	pool           Pool
 	previewEnabled bool
+	// pendingSettle holds an event back from evaluation until it is this old,
+	// so a read on another device has time to commit and suppress the push.
+	pendingSettle time.Duration
+}
+
+// WithPendingSettle sets how old a pending event must be before it is
+// evaluated. Zero, the default, evaluates events as soon as they are seen.
+func (s *PGXNotificationOutboxStore) WithPendingSettle(d time.Duration) *PGXNotificationOutboxStore {
+	if d > 0 {
+		s.pendingSettle = d
+	}
+	return s
 }
 
 // NewPGXNotificationOutboxStore uses the delivery adapter's rollout flag so a
@@ -386,13 +406,46 @@ const presentationProjection = `
 		  )
 	)`
 
+// alreadyReadProjection asks whether the recipient's read state covers this
+// event's message, with the rule chat-service's unread count uses (issue #1082):
+// read when the legacy boundary or the message cursor covers it. One correlated
+// subquery through the (user, target) read-state index, never a query per event.
+const alreadyReadProjection = `
+	EXISTS (
+		SELECT 1
+		FROM chat.messages m
+		JOIN chat.conversation_read_state rs
+		  ON rs.user_id = o.recipient_user_id
+		 AND rs.workspace_id = o.workspace_id
+		 AND ((rs.channel_id IS NOT NULL AND rs.channel_id = m.channel_id)
+		   OR (rs.dm_conversation_id IS NOT NULL AND rs.dm_conversation_id = m.dm_conversation_id))
+		WHERE m.id = o.message_id
+		  AND m.workspace_id = o.workspace_id
+		  AND (m.created_at <= rs.last_read_at
+		    OR (rs.cursor_created_at IS NOT NULL
+		        AND (m.created_at, m.id) <= (rs.cursor_created_at, rs.cursor_message_id)))
+	)`
+
+// conversationProjection names the conversation of a message event as
+// "channel:<id>" or "dm:<id>"; "" for anything else.
+const conversationProjection = `
+	COALESCE((
+		SELECT CASE
+			WHEN m.channel_id IS NOT NULL THEN 'channel:' || m.channel_id::text
+			ELSE 'dm:' || m.dm_conversation_id::text
+		END
+		FROM chat.messages m
+		WHERE m.id = o.message_id AND m.workspace_id = o.workspace_id
+	), '')`
+
 // notificationColumns is the projection both reads share, so a column added to
 // one can never be forgotten in the other.
 const notificationColumns = `
 	o.id::text, o.workspace_id::text, o.recipient_user_id::text,
 	o.kind, o.priority, o.source_type, o.message_id::text, o.origin,
 	COALESCE(o.dedupe_key, ''), o.attempts, o.occurred_at,` +
-	mutedProjection + `,` + levelProjection + `,` + doNotDisturbProjection
+	mutedProjection + `,` + levelProjection + `,` + doNotDisturbProjection + `,` +
+	alreadyReadProjection + `,` + conversationProjection
 
 // listPendingQuery reads events no policy has looked at yet.
 //
@@ -405,6 +458,7 @@ const listPendingQuery = `
 	SELECT` + notificationColumns + `, NULL::jsonb
 	FROM chat.notification_outbox o
 	WHERE o.status = 'pending'
+	  AND o.occurred_at <= now() - make_interval(secs => $2)
 	ORDER BY o.occurred_at, o.id
 	LIMIT $1`
 
@@ -414,7 +468,7 @@ func (s *PGXNotificationOutboxStore) ListPending(ctx context.Context, limit int)
 	if limit <= 0 {
 		return nil, nil
 	}
-	rows, err := s.pool.Query(ctx, listPendingQuery, limit)
+	rows, err := s.pool.Query(ctx, listPendingQuery, limit, s.pendingSettle.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("list pending notifications: %w", err)
 	}
@@ -784,7 +838,8 @@ func scanNotificationEvents(rows pgx.Rows, operation string) ([]NotificationEven
 		if err := rows.Scan(&event.ID, &event.WorkspaceID, &event.RecipientID,
 			&event.EventType, &event.Priority, &event.SourceType, &event.SourceID,
 			&event.Origin, &event.DedupeKey, &event.Attempts, &event.OccurredAt,
-			&event.Muted, &event.NotificationLevel, &event.DoNotDisturb, &presentation); err != nil {
+			&event.Muted, &event.NotificationLevel, &event.DoNotDisturb,
+			&event.AlreadyRead, &event.Conversation, &presentation); err != nil {
 			return nil, fmt.Errorf("%s: %w", operation, err)
 		}
 		if err := decodePresentation(presentation, &event.Presentation); err != nil {

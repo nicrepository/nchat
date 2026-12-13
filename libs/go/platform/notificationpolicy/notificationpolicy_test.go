@@ -131,6 +131,7 @@ var declaredReasons = []notificationpolicy.Reason{
 	notificationpolicy.ReasonHistoricalOrImported,
 	notificationpolicy.ReasonSilentEventType,
 	notificationpolicy.ReasonConversationOpen,
+	notificationpolicy.ReasonAlreadyRead,
 	notificationpolicy.ReasonMuted,
 	notificationpolicy.ReasonConversationLevel,
 	notificationpolicy.ReasonUserPreference,

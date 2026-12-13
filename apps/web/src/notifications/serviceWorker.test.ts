@@ -119,6 +119,23 @@ describe("service worker: push", () => {
     });
   });
 
+  it("tags the notification with the conversation the server named, and nothing else", async () => {
+    const harness = await loadServiceWorker();
+    const conversation = "dm:0f8fad5b-d9cb-469f-a165-70867728950e";
+
+    await dispatchPush(harness, jsonData({ ...validPayload, conversation }));
+    await dispatchPush(
+      harness,
+      jsonData({ ...validPayload, id: "x2", conversation: "javascript:alert(1)" }),
+    );
+
+    const [first, second] = harness.showNotification.mock.calls.map(
+      (call) => call[1] as NotificationOptions,
+    );
+    expect(first.data).toEqual({ url: "/chat", conversation });
+    expect(second.data).toEqual({ url: "/chat" });
+  });
+
   it("shows a notification with no page mounted at all", async () => {
     const harness = await loadServiceWorker();
     expect(document.getElementById("root")).toBeNull();
