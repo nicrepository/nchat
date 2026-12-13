@@ -16,7 +16,7 @@ spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
       imagePullSecrets:
-      - name: ghcr-pull
+        - name: ghcr-pull
       terminationGracePeriodSeconds: 60
       securityContext:
         runAsNonRoot: true
@@ -26,93 +26,93 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-      - name: receipt-verifier
-        image: ghcr.io/nicrepository/nchat/file-service@sha256:8a507579b0b12632bcd9958c721201d55067905c5050c87fbf3673072147b0b5
-        command:
-        - /service
-        ports:
-        - name: https
-          containerPort: 8083
-        env:
-        - name: FILE_BOOT_MODE
-          value: receipt-verifier
-        - name: PORT
-          value: '8083'
-        - name: FILE_MALWARE_RECEIPT_VERIFIER_TLS_DIR
-          value: /identity
-        - name: FILE_MALWARE_RECEIPT_VERIFIER_TLS_PEER_DNS
-          value: scan-verifier.nchat-prod.k3s.nic-labs.com
-        - name: PGSSLMODE
-          value: verify-full
-        - name: PGSSLROOTCERT
-          value: /pg-trust/ca.crt
-        - name: DATABASE_URL
-          valueFrom:
-            secretKeyRef:
-              name: nchat-file-db-verifier
-              key: DATABASE_URL
-        volumeMounts:
-        - name: verifier-tls
-          mountPath: /identity
-          readOnly: true
-        - name: pg-trust
-          mountPath: /pg-trust
-          readOnly: true
-        startupProbe:
-          exec:
-            command:
+        - name: receipt-verifier
+          image: ghcr.io/nicrepository/nchat/file-service@sha256:8a507579b0b12632bcd9958c721201d55067905c5050c87fbf3673072147b0b5
+          command:
             - /service
-            - --receipt-probe=/healthz
-          periodSeconds: 5
-          timeoutSeconds: 3
-          failureThreshold: 18
-        readinessProbe:
-          exec:
-            command:
-            - /service
-            - --receipt-probe=/readyz
-          periodSeconds: 5
-          timeoutSeconds: 3
-        livenessProbe:
-          exec:
-            command:
-            - /service
-            - --receipt-probe=/healthz
-          periodSeconds: 10
-          timeoutSeconds: 3
-        resources:
-          requests:
-            cpu: 50m
-            memory: 64Mi
-            ephemeral-storage: 16Mi
-          limits:
-            cpu: 250m
-            memory: 128Mi
-            ephemeral-storage: 64Mi
-        securityContext:
-          allowPrivilegeEscalation: false
-          readOnlyRootFilesystem: true
-          capabilities:
-            drop:
-            - ALL
+          ports:
+            - name: https
+              containerPort: 8083
+          env:
+            - name: FILE_BOOT_MODE
+              value: receipt-verifier
+            - name: PORT
+              value: "8083"
+            - name: FILE_MALWARE_RECEIPT_VERIFIER_TLS_DIR
+              value: /identity
+            - name: FILE_MALWARE_RECEIPT_VERIFIER_TLS_PEER_DNS
+              value: scan-verifier.nchat-prod.k3s.nic-labs.com
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              value: /pg-trust/ca.crt
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: nchat-file-db-verifier
+                  key: DATABASE_URL
+          volumeMounts:
+            - name: verifier-tls
+              mountPath: /identity
+              readOnly: true
+            - name: pg-trust
+              mountPath: /pg-trust
+              readOnly: true
+          startupProbe:
+            exec:
+              command:
+                - /service
+                - --receipt-probe=/healthz
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 18
+          readinessProbe:
+            exec:
+              command:
+                - /service
+                - --receipt-probe=/readyz
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command:
+                - /service
+                - --receipt-probe=/healthz
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+              ephemeral-storage: 16Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+              ephemeral-storage: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
       volumes:
-      - name: pg-trust
-        configMap:
-          name: nchat-receipt-postgres-trust
-          items:
-          - key: ca.crt
-            path: ca.crt
-      - name: verifier-tls
-        secret:
-          secretName: nchat-verifier-server-tls
-          defaultMode: 288
-          items:
-          - key: ca.crt
-            path: ca.crt
-          - key: tls.crt
-            path: tls.crt
-          - key: tls.key
-            path: tls.key
+        - name: pg-trust
+          configMap:
+            name: nchat-receipt-postgres-trust
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: verifier-tls
+          secret:
+            secretName: nchat-verifier-server-tls
+            defaultMode: 288
+            items:
+              - key: ca.crt
+                path: ca.crt
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -129,11 +129,11 @@ spec:
   selector:
     app.kubernetes.io/component: receipt-verifier
   ports:
-  - name: https
-    port: 8083
-    targetPort: https
-    protocol: TCP
-    appProtocol: https
+    - name: https
+      port: 8083
+      targetPort: https
+      protocol: TCP
+      appProtocol: https
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -144,35 +144,35 @@ spec:
     matchLabels:
       app.kubernetes.io/component: receipt-verifier
   policyTypes:
-  - Ingress
-  - Egress
+    - Ingress
+    - Egress
   ingress:
-  - from:
-    - podSelector:
-        matchLabels:
-          app.kubernetes.io/component: file-scan-worker
-    ports:
-    - protocol: TCP
-      port: 8083
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: file-scan-worker
+      ports:
+        - protocol: TCP
+          port: 8083
   egress:
-  - to:
-    - ipBlock:
-        cidr: 192.168.61.10/32
-    ports:
-    - port: 5432
-      protocol: TCP
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-      podSelector:
-        matchLabels:
-          k8s-app: kube-dns
-    ports:
-    - protocol: TCP
-      port: 53
-    - protocol: UDP
-      port: 53
+    - to:
+        - ipBlock:
+            cidr: 192.168.61.10/32
+      ports:
+        - port: 5432
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: TCP
+          port: 53
+        - protocol: UDP
+          port: 53
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -183,12 +183,12 @@ spec:
     matchLabels:
       app.kubernetes.io/component: file-scan-worker
   policyTypes:
-  - Egress
+    - Egress
   egress:
-  - to:
-    - podSelector:
-        matchLabels:
-          app.kubernetes.io/component: receipt-verifier
-    ports:
-    - protocol: TCP
-      port: 8083
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: receipt-verifier
+      ports:
+        - protocol: TCP
+          port: 8083

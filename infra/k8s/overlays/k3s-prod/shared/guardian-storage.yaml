@@ -6,7 +6,7 @@ metadata:
     nchat.nicrepository.io/storage-qualification-sha256: 73b7c0c41c318ce310b7e70104bb176278905da0961fe5e1a99942f310c129c4
 spec:
   accessModes:
-  - ReadWriteOnce
+    - ReadWriteOnce
   storageClassName: local-path
   resources:
     requests:

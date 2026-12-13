@@ -1,29 +1,29 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 configMapGenerator:
-- files:
-  - postgres-bootstrap.sh
-  name: postgres-bootstrap
+  - files:
+      - postgres-bootstrap.sh
+    name: postgres-bootstrap
 generatorOptions:
   disableNameSuffixHash: true
 images:
-- digest: sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297
-  name: postgres
-  newTag: 16.10-alpine
-- digest: sha256:d827e7f7552cdee40cc7482dbae9da020f42bc47669af6f71182a4ef76a22773
-  name: valkey/valkey
-  newTag: 8.1.3-alpine
-- digest: sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
-  name: chrislusf/seaweedfs
-  newTag: '4.55'
+  - digest: sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297
+    name: postgres
+    newTag: 16.10-alpine
+  - digest: sha256:d827e7f7552cdee40cc7482dbae9da020f42bc47669af6f71182a4ef76a22773
+    name: valkey/valkey
+    newTag: 8.1.3-alpine
+  - digest: sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+    name: chrislusf/seaweedfs
+    newTag: "4.55"
 kind: Kustomization
 labels:
-- includeSelectors: false
-  includeTemplates: true
-  pairs:
-    app.kubernetes.io/instance: nchat-dev
+  - includeSelectors: false
+    includeTemplates: true
+    pairs:
+      app.kubernetes.io/instance: nchat-dev
 namespace: nchat-dev
 patches:
-- path: guardian-filer-patch.yaml
+  - path: guardian-filer-patch.yaml
 resources:
-- resources.yaml
-- postgres-bootstrap-job.yaml
+  - resources.yaml
+  - postgres-bootstrap-job.yaml

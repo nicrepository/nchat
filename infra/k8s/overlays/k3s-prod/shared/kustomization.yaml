@@ -1,248 +1,249 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 components:
-- ../../../components/least-privilege-network-policies
+  - ../../../components/least-privilege-network-policies
 configMapGenerator:
-- envs:
-  - topology.env
-  name: nchat-prod-topology
+  - envs:
+      - topology.env
+    name: nchat-prod-topology
 generatorOptions:
   disableNameSuffixHash: true
 kind: Kustomization
 labels:
-- includeSelectors: false
-  includeTemplates: true
-  pairs:
-    app.kubernetes.io/instance: nchat-prod
+  - includeSelectors: false
+    includeTemplates: true
+    pairs:
+      app.kubernetes.io/instance: nchat-prod
 namespace: nchat-prod
 patches:
-- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: nchat-web\n  namespace:\
-    \ nchat\n$patch: delete"
-- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: nchat-admin-web\n\
-    \  namespace: nchat\n$patch: delete"
-- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: auth-service\n\
-    \  namespace: nchat\n$patch: delete"
-- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: chat-service\n\
-    \  namespace: nchat\n$patch: delete"
-- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: file-service\n\
-    \  namespace: nchat\n$patch: delete"
-- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: document-converter\n\
-    \  namespace: nchat\n$patch: delete"
-- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: notification-service\n\
-    \  namespace: nchat\n$patch: delete"
-- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: admin-service\n\
-    \  namespace: nchat\n$patch: delete"
-- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: search-service\n\
-    \  namespace: nchat\n$patch: delete"
-- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: media-service\n\
-    \  namespace: nchat\n$patch: delete"
-- patch: "- op: add\n  path: /spec/selector/nchat.io~1release-slot\n  value: blue"
-  target:
-    kind: Service
-    name: ^(nchat-web|nchat-admin-web|auth-service|chat-service|file-service|document-converter|notification-service|admin-service|search-service|media-service)$
-- patch: "- op: add\n  path: /spec/storageClassName\n  value: local-hdd-geral\n- op:\
-    \ add\n  path: /spec/volumeName\n  value: nchat-prod-auth-avatars"
-  target:
-    kind: PersistentVolumeClaim
-    name: auth-service-avatars
-- path: configmap-patch.yaml
-- path: quota-patch.yaml
-- patch: "- op: replace\n  path: /metadata/name\n  value: nchat-prod"
-  target:
-    kind: Namespace
-    name: nchat
-- patch: "- op: replace\n  path: /metadata/name\n  value: nchat-prod-quota"
-  target:
-    kind: ResourceQuota
-    name: nchat-dev-quota
-- patch: "- op: replace\n  path: /metadata/name\n  value: nchat-prod-limits"
-  target:
-    kind: LimitRange
-    name: nchat-dev-limits
-- path: guardian-consumer-patch.yaml
-- path: guardian-rollout-policy-patch.yaml
-- path: guardian-service-patch.yaml
-- path: guardian-scanner-patch.yaml
-- path: guardian-preview-patch.yaml
-- patch: "- op: replace\n  path: /spec/podSelector/matchLabels/app.kubernetes.io~1component\n\
-    \  value: file-scan-worker\n"
-  target:
-    kind: NetworkPolicy
-    name: nchat-allow-file-clamav-egress
-- patch: "- op: replace\n  path: /spec/ingress/0/from/0/podSelector/matchLabels/app.kubernetes.io~1component\n\
-    \  value: file-scan-worker\n"
-  target:
-    kind: NetworkPolicy
-    name: nchat-allow-clamav
-- patch: "- op: add\n  path: /spec/hard/requests.ephemeral-storage\n  value: 18Gi\n"
-  target:
-    kind: ResourceQuota
-    name: nchat-prod-quota
-- patch: "- op: add\n  path: /spec/limits/0/defaultRequest/ephemeral-storage\n  value:\
-    \ 32Mi\n"
-  target:
-    kind: LimitRange
+  - patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: nchat-web\n  namespace:\
+      \ nchat\n$patch: delete"
+  - patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: nchat-admin-web\n\
+      \  namespace: nchat\n$patch: delete"
+  - patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: auth-service\n\
+      \  namespace: nchat\n$patch: delete"
+  - patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: chat-service\n\
+      \  namespace: nchat\n$patch: delete"
+  - patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: file-service\n\
+      \  namespace: nchat\n$patch: delete"
+  - patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: document-converter\n\
+      \  namespace: nchat\n$patch: delete"
+  - patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: notification-service\n\
+      \  namespace: nchat\n$patch: delete"
+  - patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: admin-service\n\
+      \  namespace: nchat\n$patch: delete"
+  - patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: search-service\n\
+      \  namespace: nchat\n$patch: delete"
+  - patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: media-service\n\
+      \  namespace: nchat\n$patch: delete"
+  - patch: "- op: add\n  path: /spec/selector/nchat.io~1release-slot\n  value: blue"
+    target:
+      kind: Service
+      name: ^(nchat-web|nchat-admin-web|auth-service|chat-service|file-service|document-converter|notification-service|admin-service|search-service|media-service)$
+  - patch: "- op: add\n  path: /spec/storageClassName\n  value: local-hdd-geral\n- op:\
+      \ add\n  path: /spec/volumeName\n  value: nchat-prod-auth-avatars"
+    target:
+      kind: PersistentVolumeClaim
+      name: auth-service-avatars
+  - path: configmap-patch.yaml
+  - path: quota-patch.yaml
+  - patch: "- op: replace\n  path: /metadata/name\n  value: nchat-prod"
+    target:
+      kind: Namespace
+      name: nchat
+  - patch: "- op: replace\n  path: /metadata/name\n  value: nchat-prod-quota"
+    target:
+      kind: ResourceQuota
+      name: nchat-dev-quota
+  - patch: "- op: replace\n  path: /metadata/name\n  value: nchat-prod-limits"
+    target:
+      kind: LimitRange
+      name: nchat-dev-limits
+  - path: guardian-consumer-patch.yaml
+  - path: guardian-rollout-policy-patch.yaml
+  - path: guardian-service-patch.yaml
+  - path: guardian-scanner-patch.yaml
+  - path: guardian-preview-patch.yaml
+  - patch: "- op: replace\n  path: /spec/podSelector/matchLabels/app.kubernetes.io~1component\n\
+      \  value: file-scan-worker\n"
+    target:
+      kind: NetworkPolicy
+      name: nchat-allow-file-clamav-egress
+  - patch:
+      "- op: replace\n  path: /spec/ingress/0/from/0/podSelector/matchLabels/app.kubernetes.io~1component\n\
+      \  value: file-scan-worker\n"
+    target:
+      kind: NetworkPolicy
+      name: nchat-allow-clamav
+  - patch: "- op: add\n  path: /spec/hard/requests.ephemeral-storage\n  value: 18Gi\n"
+    target:
+      kind: ResourceQuota
+      name: nchat-prod-quota
+  - patch: "- op: add\n  path: /spec/limits/0/defaultRequest/ephemeral-storage\n  value:\
+      \ 32Mi\n"
+    target:
+      kind: LimitRange
 replacements:
-- source:
-    fieldPath: data.NCHAT_PROD_HOST
-    kind: ConfigMap
-    name: nchat-prod-topology
-  targets:
-  - fieldPaths:
-    - spec.dnsNames.0
-    select:
-      kind: Certificate
-      name: nchat-prod-tls
-  - fieldPaths:
-    - spec.tls.0.hosts.0
-    - spec.rules.0.host
-    select:
-      kind: Ingress
-      name: nchat-prod
-  - fieldPaths:
-    - spec.routes.0.match
-    options:
-      delimiter: '`'
-      index: 1
-    select:
-      kind: IngressRoute
-      name: nchat-prod-uploads
-  - fieldPaths:
-    - spec.rules.0.host
-    select:
-      kind: Ingress
-      name: nchat-prod-http
-- source:
-    fieldPath: data.NCHAT_PROD_HOST
-    kind: ConfigMap
-    name: nchat-prod-topology
-  targets:
-  - fieldPaths:
-    - spec.dnsNames.1
-    options:
-      delimiter: .
-      index: 1
-    select:
-      kind: Certificate
-      name: nchat-prod-tls
-  - fieldPaths:
-    - spec.tls.0.hosts.0
-    - spec.rules.0.host
-    options:
-      delimiter: .
-      index: 1
-    select:
-      kind: Ingress
-      name: nchat-prod-admin
-  - fieldPaths:
-    - spec.rules.1.host
-    options:
-      delimiter: .
-      index: 1
-    select:
-      kind: Ingress
-      name: nchat-prod-http
-- source:
-    fieldPath: data.NCHAT_PROD_HOST
-    kind: ConfigMap
-    name: nchat-prod-topology
-  targets:
-  - fieldPaths:
-    - spec.dnsNames.2
-    - spec.dnsNames.3
-    - spec.dnsNames.4
-    - spec.dnsNames.5
-    options:
-      delimiter: .
-      index: 2
-    select:
-      kind: Certificate
-      name: nchat-prod-tls
-  - fieldPaths:
-    - spec.tls.0.hosts.0
-    - spec.rules.0.host
-    options:
-      delimiter: .
-      index: 2
-    select:
-      kind: Ingress
-      name: nchat-prod-preview-blue
-  - fieldPaths:
-    - spec.tls.0.hosts.0
-    - spec.rules.0.host
-    options:
-      delimiter: .
-      index: 2
-    select:
-      kind: Ingress
-      name: nchat-prod-preview-green
-  - fieldPaths:
-    - spec.tls.0.hosts.0
-    - spec.rules.0.host
-    options:
-      delimiter: .
-      index: 2
-    select:
-      kind: Ingress
-      name: nchat-prod-preview-admin-blue
-  - fieldPaths:
-    - spec.tls.0.hosts.0
-    - spec.rules.0.host
-    options:
-      delimiter: .
-      index: 2
-    select:
-      kind: Ingress
-      name: nchat-prod-preview-admin-green
-- source:
-    fieldPath: data.NCHAT_PROD_PUBLIC_URL
-    kind: ConfigMap
-    name: nchat-prod-topology
-  targets:
-  - fieldPaths:
-    - data.AUTH_PUBLIC_WEB_BASE_URL
-    select:
+  - source:
+      fieldPath: data.NCHAT_PROD_HOST
       kind: ConfigMap
-      name: nchat-config
-- source:
-    fieldPath: data.NCHAT_PROD_LIVEKIT_URL
-    kind: ConfigMap
-    name: nchat-prod-topology
-  targets:
-  - fieldPaths:
-    - data.LIVEKIT_API_URL
-    select:
+      name: nchat-prod-topology
+    targets:
+      - fieldPaths:
+          - spec.dnsNames.0
+        select:
+          kind: Certificate
+          name: nchat-prod-tls
+      - fieldPaths:
+          - spec.tls.0.hosts.0
+          - spec.rules.0.host
+        select:
+          kind: Ingress
+          name: nchat-prod
+      - fieldPaths:
+          - spec.routes.0.match
+        options:
+          delimiter: "`"
+          index: 1
+        select:
+          kind: IngressRoute
+          name: nchat-prod-uploads
+      - fieldPaths:
+          - spec.rules.0.host
+        select:
+          kind: Ingress
+          name: nchat-prod-http
+  - source:
+      fieldPath: data.NCHAT_PROD_HOST
       kind: ConfigMap
-      name: nchat-config
-- source:
-    fieldPath: data.NCHAT_PROD_LIVEKIT_CONNECT_SRC
-    kind: ConfigMap
-    name: nchat-prod-topology
-  targets:
-  - fieldPaths:
-    - data.NCHAT_WEB_LIVEKIT_CONNECT_SRC
-    select:
+      name: nchat-prod-topology
+    targets:
+      - fieldPaths:
+          - spec.dnsNames.1
+        options:
+          delimiter: .
+          index: 1
+        select:
+          kind: Certificate
+          name: nchat-prod-tls
+      - fieldPaths:
+          - spec.tls.0.hosts.0
+          - spec.rules.0.host
+        options:
+          delimiter: .
+          index: 1
+        select:
+          kind: Ingress
+          name: nchat-prod-admin
+      - fieldPaths:
+          - spec.rules.1.host
+        options:
+          delimiter: .
+          index: 1
+        select:
+          kind: Ingress
+          name: nchat-prod-http
+  - source:
+      fieldPath: data.NCHAT_PROD_HOST
       kind: ConfigMap
-      name: nchat-config
-- source:
-    fieldPath: data.NCHAT_PROD_PREVIEW_ALLOW_CIDR
-    kind: ConfigMap
-    name: nchat-prod-topology
-  targets:
-  - fieldPaths:
-    - spec.ipAllowList.sourceRange.0
-    select:
-      kind: Middleware
-      name: preview-allowlist
+      name: nchat-prod-topology
+    targets:
+      - fieldPaths:
+          - spec.dnsNames.2
+          - spec.dnsNames.3
+          - spec.dnsNames.4
+          - spec.dnsNames.5
+        options:
+          delimiter: .
+          index: 2
+        select:
+          kind: Certificate
+          name: nchat-prod-tls
+      - fieldPaths:
+          - spec.tls.0.hosts.0
+          - spec.rules.0.host
+        options:
+          delimiter: .
+          index: 2
+        select:
+          kind: Ingress
+          name: nchat-prod-preview-blue
+      - fieldPaths:
+          - spec.tls.0.hosts.0
+          - spec.rules.0.host
+        options:
+          delimiter: .
+          index: 2
+        select:
+          kind: Ingress
+          name: nchat-prod-preview-green
+      - fieldPaths:
+          - spec.tls.0.hosts.0
+          - spec.rules.0.host
+        options:
+          delimiter: .
+          index: 2
+        select:
+          kind: Ingress
+          name: nchat-prod-preview-admin-blue
+      - fieldPaths:
+          - spec.tls.0.hosts.0
+          - spec.rules.0.host
+        options:
+          delimiter: .
+          index: 2
+        select:
+          kind: Ingress
+          name: nchat-prod-preview-admin-green
+  - source:
+      fieldPath: data.NCHAT_PROD_PUBLIC_URL
+      kind: ConfigMap
+      name: nchat-prod-topology
+    targets:
+      - fieldPaths:
+          - data.AUTH_PUBLIC_WEB_BASE_URL
+        select:
+          kind: ConfigMap
+          name: nchat-config
+  - source:
+      fieldPath: data.NCHAT_PROD_LIVEKIT_URL
+      kind: ConfigMap
+      name: nchat-prod-topology
+    targets:
+      - fieldPaths:
+          - data.LIVEKIT_API_URL
+        select:
+          kind: ConfigMap
+          name: nchat-config
+  - source:
+      fieldPath: data.NCHAT_PROD_LIVEKIT_CONNECT_SRC
+      kind: ConfigMap
+      name: nchat-prod-topology
+    targets:
+      - fieldPaths:
+          - data.NCHAT_WEB_LIVEKIT_CONNECT_SRC
+        select:
+          kind: ConfigMap
+          name: nchat-config
+  - source:
+      fieldPath: data.NCHAT_PROD_PREVIEW_ALLOW_CIDR
+      kind: ConfigMap
+      name: nchat-prod-topology
+    targets:
+      - fieldPaths:
+          - spec.ipAllowList.sourceRange.0
+        select:
+          kind: Middleware
+          name: preview-allowlist
 resources:
-- ../../../base
-- ../../../base/services/clamav
-- certificate.yaml
-- ingress.yaml
-- preview.yaml
-- file-workers.yaml
-- file-workers-network-policies.yaml
-- guardian-updater.yaml
-- guardian-storage.yaml
-- guardian-network-policy.yaml
-- guardian-receipt-verifier.yaml
-- guardian-registrar.yaml
+  - ../../../base
+  - ../../../base/services/clamav
+  - certificate.yaml
+  - ingress.yaml
+  - preview.yaml
+  - file-workers.yaml
+  - file-workers-network-policies.yaml
+  - guardian-updater.yaml
+  - guardian-storage.yaml
+  - guardian-network-policy.yaml
+  - guardian-receipt-verifier.yaml
+  - guardian-registrar.yaml

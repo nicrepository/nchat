@@ -7,70 +7,70 @@ spec:
   template:
     spec:
       containers:
-      - name: file-service
-        env:
-        - name: FILE_BOOT_MODE
-          value: preview-worker
-        - name: PGSSLMODE
-          value: verify-full
-        - name: PGSSLROOTCERT
-          value: /pg-trust/ca.crt
-        - name: DATABASE_URL
-          valueFrom:
-            secretKeyRef:
-              name: nchat-file-db-preview
-              key: DATABASE_URL
-        - name: SEAWEEDFS_FILER_URL
-          value: https://seaweedfs.nchat-dev.svc:8888
-        - name: SEAWEEDFS_FILER_TLS_SERVER_NAME
-          value: seaweedfs.nchat-dev.k3s.nic-labs.com
-        - name: SEAWEEDFS_FILER_AUTH_DIR
-          value: /filer-auth
-        - name: SSL_CERT_FILE
-          value: /filer-trust/ca.crt
-        volumeMounts:
-        - name: pg-trust
-          mountPath: /pg-trust
-          readOnly: true
-        - name: filer-auth
-          mountPath: /filer-auth
-          readOnly: true
-        - name: filer-trust
-          mountPath: /filer-trust
-          readOnly: true
-        resources:
-          requests:
-            ephemeral-storage: 2234Mi
-          limits:
-            ephemeral-storage: 2304Mi
-        image: ghcr.io/nicrepository/nchat/file-service@sha256:8a507579b0b12632bcd9958c721201d55067905c5050c87fbf3673072147b0b5
+        - name: file-service
+          env:
+            - name: FILE_BOOT_MODE
+              value: preview-worker
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              value: /pg-trust/ca.crt
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: nchat-file-db-preview
+                  key: DATABASE_URL
+            - name: SEAWEEDFS_FILER_URL
+              value: https://seaweedfs.nchat-dev.svc:8888
+            - name: SEAWEEDFS_FILER_TLS_SERVER_NAME
+              value: seaweedfs.nchat-dev.k3s.nic-labs.com
+            - name: SEAWEEDFS_FILER_AUTH_DIR
+              value: /filer-auth
+            - name: SSL_CERT_FILE
+              value: /filer-trust/ca.crt
+          volumeMounts:
+            - name: pg-trust
+              mountPath: /pg-trust
+              readOnly: true
+            - name: filer-auth
+              mountPath: /filer-auth
+              readOnly: true
+            - name: filer-trust
+              mountPath: /filer-trust
+              readOnly: true
+          resources:
+            requests:
+              ephemeral-storage: 2234Mi
+            limits:
+              ephemeral-storage: 2304Mi
+          image: ghcr.io/nicrepository/nchat/file-service@sha256:8a507579b0b12632bcd9958c721201d55067905c5050c87fbf3673072147b0b5
       volumes:
-      - name: pg-trust
-        configMap:
-          name: nchat-receipt-postgres-trust
-          items:
-          - key: ca.crt
-            path: ca.crt
-      - name: filer-auth
-        projected:
-          defaultMode: 288
-          sources:
-          - secret:
-              name: nchat-filer-read
-              items:
-              - key: read.key
-                path: read.key
-          - secret:
-              name: nchat-filer-write
-              items:
-              - key: write.key
-                path: write.key
-      - name: filer-trust
-        configMap:
-          name: nchat-filer-trust
-          items:
-          - key: ca.crt
-            path: ca.crt
-      - name: tmp
-        emptyDir:
-          sizeLimit: 2204Mi
+        - name: pg-trust
+          configMap:
+            name: nchat-receipt-postgres-trust
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: filer-auth
+          projected:
+            defaultMode: 288
+            sources:
+              - secret:
+                  name: nchat-filer-read
+                  items:
+                    - key: read.key
+                      path: read.key
+              - secret:
+                  name: nchat-filer-write
+                  items:
+                    - key: write.key
+                      path: write.key
+        - name: filer-trust
+          configMap:
+            name: nchat-filer-trust
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2204Mi

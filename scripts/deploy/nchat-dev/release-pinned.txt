@@ -3,9 +3,4 @@
 # repository has them, and for "migrations" it does not rewrite the migrations
 # Job either. Every other image still moves to the release being published.
 #
-# #1244: file-service (API, scan and preview workers, receipt verifier) and the
-# migrations up to files 000026 come from fix/files-1244-clamav-guardian-rollout.
-# Develop images would downgrade them and break the dev receipt chain. Remove
-# both lines when that branch is merged into develop (#1296).
-file-service
-migrations
+# Empty: develop carries every image the dev cluster runs.

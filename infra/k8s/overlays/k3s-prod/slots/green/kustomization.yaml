@@ -2,35 +2,35 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 commonAnnotations:
   nchat.io/release-sha: REPLACE_ME_RELEASE_SHA
 images:
-- name: ghcr.io/nicrepository/nchat/web
-  newTag: sha-placeholder
-- name: ghcr.io/nicrepository/nchat/admin-web
-  newTag: sha-placeholder
-- name: ghcr.io/nicrepository/nchat/auth-service
-  newTag: sha-placeholder
-- name: ghcr.io/nicrepository/nchat/chat-service
-  newTag: sha-placeholder
-- digest: sha256:8a507579b0b12632bcd9958c721201d55067905c5050c87fbf3673072147b0b5
-  name: ghcr.io/nicrepository/nchat/file-service
-- name: ghcr.io/nicrepository/nchat/document-converter
-  newTag: sha-placeholder
-- name: ghcr.io/nicrepository/nchat/notification-service
-  newTag: sha-placeholder
-- name: ghcr.io/nicrepository/nchat/admin-service
-  newTag: sha-placeholder
-- name: ghcr.io/nicrepository/nchat/search-service
-  newTag: sha-placeholder
-- name: ghcr.io/nicrepository/nchat/media-service
-  newTag: sha-placeholder
+  - name: ghcr.io/nicrepository/nchat/web
+    newTag: sha-placeholder
+  - name: ghcr.io/nicrepository/nchat/admin-web
+    newTag: sha-placeholder
+  - name: ghcr.io/nicrepository/nchat/auth-service
+    newTag: sha-placeholder
+  - name: ghcr.io/nicrepository/nchat/chat-service
+    newTag: sha-placeholder
+  - digest: sha256:8a507579b0b12632bcd9958c721201d55067905c5050c87fbf3673072147b0b5
+    name: ghcr.io/nicrepository/nchat/file-service
+  - name: ghcr.io/nicrepository/nchat/document-converter
+    newTag: sha-placeholder
+  - name: ghcr.io/nicrepository/nchat/notification-service
+    newTag: sha-placeholder
+  - name: ghcr.io/nicrepository/nchat/admin-service
+    newTag: sha-placeholder
+  - name: ghcr.io/nicrepository/nchat/search-service
+    newTag: sha-placeholder
+  - name: ghcr.io/nicrepository/nchat/media-service
+    newTag: sha-placeholder
 kind: Kustomization
 labels:
-- includeSelectors: true
-  includeTemplates: true
-  pairs:
-    nchat.io/release-slot: green
+  - includeSelectors: true
+    includeTemplates: true
+    pairs:
+      nchat.io/release-slot: green
 nameSuffix: -green
 namespace: nchat-prod
 patches:
-- path: guardian-ingest-patch.yaml
+  - path: guardian-ingest-patch.yaml
 resources:
-- ../workloads
+  - ../workloads

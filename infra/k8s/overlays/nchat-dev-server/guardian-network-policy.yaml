@@ -7,16 +7,16 @@ spec:
     matchLabels:
       app.kubernetes.io/component: clamav
   policyTypes:
-  - Ingress
-  - Egress
+    - Ingress
+    - Egress
   ingress:
-  - from:
-    - podSelector:
-        matchLabels:
-          app.kubernetes.io/component: file-scan-worker
-    ports:
-    - protocol: TCP
-      port: 3310
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: file-scan-worker
+      ports:
+        - protocol: TCP
+          port: 3310
   egress: []
 ---
 apiVersion: networking.k8s.io/v1
@@ -28,28 +28,28 @@ spec:
     matchLabels:
       app.kubernetes.io/component: clamav-updater
   policyTypes:
-  - Ingress
-  - Egress
+    - Ingress
+    - Egress
   ingress: []
   egress:
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-      podSelector:
-        matchLabels:
-          k8s-app: kube-dns
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
-  - to:
-    - ipBlock:
-        cidr: 10.43.54.232/32
-    ports:
-    - protocol: TCP
-      port: 443
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 10.43.54.232/32
+      ports:
+        - protocol: TCP
+          port: 443
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -60,29 +60,29 @@ spec:
     matchLabels:
       app.kubernetes.io/component: clamav-signature-registrar
   policyTypes:
-  - Ingress
-  - Egress
+    - Ingress
+    - Egress
   ingress: []
   egress:
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-      podSelector:
-        matchLabels:
-          k8s-app: kube-dns
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
-  - to:
-    - podSelector:
-        matchLabels:
-          app.kubernetes.io/component: postgres
-    ports:
-    - protocol: TCP
-      port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -93,12 +93,12 @@ spec:
     matchLabels:
       app.kubernetes.io/component: postgres
   policyTypes:
-  - Ingress
+    - Ingress
   ingress:
-  - from:
-    - podSelector:
-        matchLabels:
-          app.kubernetes.io/component: clamav-signature-registrar
-    ports:
-    - protocol: TCP
-      port: 5432
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: clamav-signature-registrar
+      ports:
+        - protocol: TCP
+          port: 5432

@@ -5,8 +5,8 @@ metadata:
   namespace: nchat
 spec:
   ports:
-  - name: clamd
-    port: 3310
-    targetPort: clamd
-    protocol: TCP
-    appProtocol: https
+    - name: clamd
+      port: 3310
+      targetPort: clamd
+      protocol: TCP
+      appProtocol: https

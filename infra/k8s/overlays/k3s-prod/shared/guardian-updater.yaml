@@ -24,7 +24,7 @@ spec:
           restartPolicy: Never
           serviceAccountName: clamav-updater
           imagePullSecrets:
-          - name: ghcr-pull
+            - name: ghcr-pull
           automountServiceAccountToken: false
           enableServiceLinks: false
           securityContext:
@@ -35,87 +35,87 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           initContainers:
-          - name: install-guardian
-            image: ghcr.io/nicrepository/nchat/clamav-signatures@sha256:5825294714545c4cf9cc8466979ae850b351855db5bb4e6d60fa2f3359e88d2f
-            args:
-            - --mode=install
-            securityContext:
-              allowPrivilegeEscalation: false
-              readOnlyRootFilesystem: true
-              capabilities:
-                drop:
-                - ALL
-            resources:
-              requests:
-                cpu: 25m
-                memory: 32Mi
-                ephemeral-storage: 16Mi
-              limits:
-                cpu: 250m
-                memory: 128Mi
-                ephemeral-storage: 32Mi
-            volumeMounts:
-            - name: tools
-              mountPath: /tools
+            - name: install-guardian
+              image: ghcr.io/nicrepository/nchat/clamav-signatures@sha256:5825294714545c4cf9cc8466979ae850b351855db5bb4e6d60fa2f3359e88d2f
+              args:
+                - --mode=install
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 32Mi
+                  ephemeral-storage: 16Mi
+                limits:
+                  cpu: 250m
+                  memory: 128Mi
+                  ephemeral-storage: 32Mi
+              volumeMounts:
+                - name: tools
+                  mountPath: /tools
           containers:
-          - name: freshclam
-            image: clamav/clamav:1.4.7@sha256:ac15046e610610347c459afabea6683a52cd041c7a10adf5f050ebb05525d62d
-            command:
-            - /init-unprivileged
-            args:
-            - /tools/clamav-signatures
-            - --mode=update
-            - --max-age=$(FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS)s
-            - --mirror=https://clamav-mirror.nchat-prod.k3s.nic-labs.com
-            env:
-            - name: FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS
-              valueFrom:
-                configMapKeyRef:
-                  name: nchat-config
-                  key: FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS
-            - name: CURL_CA_BUNDLE
-              value: /mirror-trust/ca.crt
-            securityContext:
-              allowPrivilegeEscalation: false
-              readOnlyRootFilesystem: true
-              capabilities:
-                drop:
-                - ALL
-            resources:
-              requests:
-                cpu: 100m
-                memory: 256Mi
-                ephemeral-storage: 64Mi
-              limits:
-                cpu: 500m
-                memory: 3Gi
-                ephemeral-storage: 1120Mi
-            volumeMounts:
-            - name: tools
-              mountPath: /tools
-              readOnly: true
-            - name: signatures
-              mountPath: /signatures
-            - name: mirror-trust
-              mountPath: /mirror-trust
-              readOnly: true
-            - name: tmp
-              mountPath: /tmp
+            - name: freshclam
+              image: clamav/clamav:1.4.7@sha256:ac15046e610610347c459afabea6683a52cd041c7a10adf5f050ebb05525d62d
+              command:
+                - /init-unprivileged
+              args:
+                - /tools/clamav-signatures
+                - --mode=update
+                - --max-age=$(FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS)s
+                - --mirror=https://clamav-mirror.nchat-prod.k3s.nic-labs.com
+              env:
+                - name: FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS
+                  valueFrom:
+                    configMapKeyRef:
+                      name: nchat-config
+                      key: FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS
+                - name: CURL_CA_BUNDLE
+                  value: /mirror-trust/ca.crt
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                  ephemeral-storage: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 3Gi
+                  ephemeral-storage: 1120Mi
+              volumeMounts:
+                - name: tools
+                  mountPath: /tools
+                  readOnly: true
+                - name: signatures
+                  mountPath: /signatures
+                - name: mirror-trust
+                  mountPath: /mirror-trust
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
           volumes:
-          - name: mirror-trust
-            configMap:
-              name: nchat-clamav-mirror-trust
-              items:
-              - key: ca.crt
-                path: ca.crt
-          - name: tools
-            emptyDir:
-              sizeLimit: 32Mi
-          - name: tmp
-            emptyDir:
-              sizeLimit: 1Gi
-          - name: signatures
-            persistentVolumeClaim:
-              claimName: clamav-signatures
+            - name: mirror-trust
+              configMap:
+                name: nchat-clamav-mirror-trust
+                items:
+                  - key: ca.crt
+                    path: ca.crt
+            - name: tools
+              emptyDir:
+                sizeLimit: 32Mi
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi
+            - name: signatures
+              persistentVolumeClaim:
+                claimName: clamav-signatures
           nodeSelector:
             kubernetes.io/hostname: vm-k3s-prod-01
