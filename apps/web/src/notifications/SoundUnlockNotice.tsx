@@ -16,7 +16,11 @@ import "./SoundUnlockNotice.css";
  * nothing here guesses that sound might be blocked.
  */
 export default function SoundUnlockNotice() {
-  const blocked = useSyncExternalStore(subscribeNotificationSoundBlocked, isNotificationSoundBlocked, () => false);
+  const blocked = useSyncExternalStore(
+    subscribeNotificationSoundBlocked,
+    isNotificationSoundBlocked,
+    () => false,
+  );
   if (!blocked || getSoundNotificationMode() === "off") return null;
   return (
     <div className="sound-unlock-notice" role="status">

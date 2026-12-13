@@ -123,7 +123,10 @@ import { showBrowserMessageNotification } from "./browserNotification";
 import type { MessagePriority } from "./chatTypes";
 import type { InAppAlert } from "./InAppMessageAlert";
 import { buildMessagePreview } from "./messagePreview";
-import { canPlayNotificationSounds, playNotificationSound } from "../notifications/notificationSound";
+import {
+  canPlayNotificationSounds,
+  playNotificationSound,
+} from "../notifications/notificationSound";
 import { sessionScoped } from "../lib/sessionScoped";
 import { createBurstGate } from "./notificationBurst";
 import {

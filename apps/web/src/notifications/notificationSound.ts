@@ -233,8 +233,10 @@ interface UserActivationState {
  */
 export function canPlayNotificationSounds(): boolean {
   try {
-    const activation = (navigator as Navigator & { userActivation?: UserActivationState }).userActivation;
-    if (activation && typeof activation.hasBeenActive === "boolean") return activation.hasBeenActive;
+    const activation = (navigator as Navigator & { userActivation?: UserActivationState })
+      .userActivation;
+    if (activation && typeof activation.hasBeenActive === "boolean")
+      return activation.hasBeenActive;
   } catch {
     // An inaccessible navigator reads as unknown.
   }
@@ -268,7 +270,8 @@ export function installNotificationSoundUnlock(): () => void {
     for (const type of UNLOCK_EVENTS) window.removeEventListener(type, unlock, true);
     unlockInstalled = false;
   };
-  for (const type of UNLOCK_EVENTS) window.addEventListener(type, unlock, { capture: true, passive: true });
+  for (const type of UNLOCK_EVENTS)
+    window.addEventListener(type, unlock, { capture: true, passive: true });
   return remove;
 }
 

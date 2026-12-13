@@ -417,9 +417,15 @@ describe("blocked by the autoplay policy", () => {
   it("asks the browser whether the page may play, when it can answer", async () => {
     stubAudio(fakeAudio);
     const player = await loadPlayer();
-    Object.defineProperty(navigator, "userActivation", { value: { hasBeenActive: false }, configurable: true });
+    Object.defineProperty(navigator, "userActivation", {
+      value: { hasBeenActive: false },
+      configurable: true,
+    });
     expect(player.canPlayNotificationSounds()).toBe(false);
-    Object.defineProperty(navigator, "userActivation", { value: { hasBeenActive: true }, configurable: true });
+    Object.defineProperty(navigator, "userActivation", {
+      value: { hasBeenActive: true },
+      configurable: true,
+    });
     expect(player.canPlayNotificationSounds()).toBe(true);
   });
 
@@ -436,7 +442,10 @@ describe("blocked by the autoplay policy", () => {
     window.dispatchEvent(new Event("pointerdown"));
     window.dispatchEvent(new Event("keydown"));
     expect(elements).toHaveLength(EXPECTED_SOUNDS.length);
-    for (const audio of elements) expect((audio as unknown as { load: ReturnType<typeof vi.fn> }).load).toHaveBeenCalledTimes(1);
+    for (const audio of elements)
+      expect((audio as unknown as { load: ReturnType<typeof vi.fn> }).load).toHaveBeenCalledTimes(
+        1,
+      );
     remove();
   });
 });
