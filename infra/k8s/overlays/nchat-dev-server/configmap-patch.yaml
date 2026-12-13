@@ -59,6 +59,8 @@ data:
   # from before #798 can run beside it: the gate production opens through
   # make prod-manual-presence after its Blue/Green checks is simply on here.
   CHAT_MANUAL_PRESENCE_ENABLED: "true"
+  # Issue #1056: one release runs here, so no older slot shares the bus.
+  CHAT_MEETING_REALTIME_ENABLED: "true"
   # RF-21 capacity. Stated explicitly per environment rather than left to the
   # application default, because the right numbers depend on the Cloudflare plan
   # this cluster is billed under and no code may assume one.

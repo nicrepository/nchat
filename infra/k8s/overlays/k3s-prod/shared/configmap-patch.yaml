@@ -148,5 +148,10 @@ data:
   # the people it serves. Opened with `make prod-manual-presence` once the
   # previous slot has no pods. See the runbook, section 16c.
   CHAT_MANUAL_PRESENCE_ENABLED: "false"
+  # Issue #1056: the meeting.updated writer. A chat-service from before #1056
+  # drops the unknown event it receives on the shared Valkey channel (#948), so
+  # it opens with `make prod-meeting-realtime` once the previous slot has no
+  # pods. Readers converge on reconnect and visibility with it closed.
+  CHAT_MEETING_REALTIME_ENABLED: "false"
 
   SMTP_WORKER_ENABLED: "true"
