@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"runtime"
 	"testing"
 	"time"
 
@@ -455,4 +456,114 @@ func TestSpoolBudgetMatchesTheDeploySizing(t *testing.T) {
 	if got := service.SpoolBudgetBytesForTest(); got != 2_148_008_048 {
 		t.Fatalf("spool budget = %d, the deploy is sized for 2148008048", got)
 	}
+}
+
+// Issue #1305, the queue: a large original waiting for room must not hold back
+// small ones that fit. With the spool's large room taken and one more large
+// original queued, a small delivery is still served at once — and it does not
+// jump ahead of the large one either: the large one is first in line for the
+// room it waits for.
+func TestALargeOriginalWaitingDoesNotHoldBackSmallOnes(t *testing.T) {
+	largest := service.LargestSpooledObjectForTest()
+	var held []func()
+	t.Cleanup(func() {
+		for _, release := range held {
+			release()
+		}
+	})
+	// Three large originals and one small one in flight: a fourth large one
+	// no longer fits, while another small one still does.
+	for _, size := range []int64{largest, largest, largest, 1 << 20} {
+		release, err := service.AcquireSpoolForTest(t.Context(), size)
+		if err != nil {
+			t.Fatalf("original of %d bytes: %v", size, err)
+		}
+		held = append(held, release)
+	}
+
+	waiting := make(chan func(), 1)
+	go func() {
+		release, err := service.AcquireSpoolForTest(t.Context(), largest)
+		if err != nil {
+			waiting <- nil
+			return
+		}
+		waiting <- release
+	}()
+	select {
+	case <-waiting:
+		t.Fatal("a fourth large original found room it should wait for")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	small, err := service.AcquireSpoolForTest(ctx, 400<<10)
+	if err != nil {
+		t.Fatalf("a small original waited behind a large one: %v", err)
+	}
+	small()
+
+	held[0]()
+	held = held[1:]
+	release := <-waiting
+	if release == nil {
+		t.Fatal("the queued large original never got its room")
+	}
+	held = append(held, release)
+}
+
+// A small original may borrow free room in the large lane when its own lane is
+// full — but never ahead of a large original already waiting there.
+func TestASmallOriginalBorrowsOnlyRoomNobodyIsWaitingFor(t *testing.T) {
+	largest := service.LargestSpooledObjectForTest()
+	var held []func()
+	t.Cleanup(func() {
+		for _, release := range held {
+			release()
+		}
+	})
+	held = append(held, service.HoldSmallSpoolLaneForTest())
+	for range 2 {
+		release, err := service.AcquireSpoolForTest(t.Context(), largest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, release)
+	}
+
+	borrowed, err := service.AcquireSpoolForTest(t.Context(), 1<<20)
+	if err != nil {
+		t.Fatalf("a small original could not borrow free room: %v", err)
+	}
+
+	waiting := make(chan func(), 1)
+	go func() {
+		release, err := service.AcquireSpoolForTest(t.Context(), largest)
+		if err != nil {
+			waiting <- nil
+			return
+		}
+		waiting <- release
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for !service.LargeSpoolLaneHasWaitersForTest() {
+		if time.Now().After(deadline) {
+			t.Fatal("the large original never queued")
+		}
+		runtime.Gosched()
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := service.AcquireSpoolForTest(ctx, 1<<20); err == nil {
+		t.Fatal("a small original overtook a large one waiting for the same room")
+	}
+
+	borrowed()
+	release := <-waiting
+	if release == nil {
+		t.Fatal("the waiting large original never got its room")
+	}
+	held = append(held, release)
 }

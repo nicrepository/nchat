@@ -775,10 +775,21 @@ gravada em `/tmp`, para que o que sai seja exatamente o que foi conferido. Essa
 copia e limitada por **orcamento em bytes**, nao por contagem: cabem 4 originais
 do tamanho maximo (4 x 512 MiB de ciphertext), que e para o que o `/tmp` do pod
 de API esta dimensionado em producao (2204Mi). Cada entrega consome o tamanho
-cifrado do proprio arquivo, entao muitas imagens pequenas cabem ao mesmo tempo.
-A que nao couber **espera** (fila FIFO, dentro do contexto da requisicao) em vez
-de receber `503`. O orcamento volta quando a resposta termina ou falha. Antes,
-4 entregas em voo de qualquer tamanho faziam a quinta responder `503`.
+cifrado do proprio arquivo, e a que nao couber **espera** dentro do contexto da
+requisicao em vez de receber `503`. O orcamento volta quando a resposta termina
+ou falha.
+
+O orcamento tem duas faixas que somam exatamente esse teto, cada uma em fila FIFO:
+
+| Faixa   | Tamanho            | Quem usa                                            |
+| ------- | ------------------ | --------------------------------------------------- |
+| grande  | 3 x maior original | originais acima de 32 MiB cifrados                  |
+| pequena | o restante (1 x)   | originais de ate 32 MiB (imagens, GIFs, documentos) |
+
+Um original grande so espera na faixa grande, entao nunca segura os pequenos. Um
+pequeno usa a propria faixa e, se ela estiver cheia, pode ocupar espaco livre da
+faixa grande, mas so quando ninguem esta esperando la: ele nunca passa na frente
+de um grande que ja esta na fila.
 
 **Cliente.** Para o web, `503`, `429`, `408` e falha de rede sao transitorios: a
 timeline tenta de novo depois de 1, 2 e 4 s, so enquanto a linha esta ativa na
