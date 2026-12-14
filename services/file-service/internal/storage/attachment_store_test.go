@@ -1127,3 +1127,32 @@ func TestProvenCleanPersistsExactEvidenceInOneStatement(t *testing.T) {
 		t.Fatal("missing store accepted")
 	}
 }
+
+func TestRenewPreviewExpiryOnlySlidesAnAvailablePreviewPastHalfItsLife(t *testing.T) {
+	pool := &fakePool{exec: func(sql string, args ...any) (pgconn.CommandTag, error) {
+		for _, fragment := range []string{
+			"SET preview_expires_at = now() + interval '30 days'",
+			"preview_lifecycle_status = 'available'",
+			"preview_expires_at < now() + interval '15 days'",
+			"deleted_at IS NULL",
+		} {
+			if !strings.Contains(sql, fragment) {
+				t.Errorf("renewal query missing %q:\n%s", fragment, sql)
+			}
+		}
+		if strings.Contains(sql, "updated_at") {
+			t.Errorf("renewal must not touch updated_at, which times the regeneration cooldown:\n%s", sql)
+		}
+		if len(args) != 1 || args[0] != testAttachmentID {
+			t.Errorf("arguments = %v", args)
+		}
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+	}}
+	if err := storage.NewPGXAttachmentStore(pool).RenewPreviewExpiry(context.Background(), testAttachmentID); err != nil {
+		t.Fatalf("RenewPreviewExpiry: %v", err)
+	}
+	pool.exec = func(string, ...any) (pgconn.CommandTag, error) { return pgconn.CommandTag{}, errors.New("down") }
+	if err := storage.NewPGXAttachmentStore(pool).RenewPreviewExpiry(context.Background(), testAttachmentID); err == nil {
+		t.Fatal("a failed write was reported as a renewal")
+	}
+}

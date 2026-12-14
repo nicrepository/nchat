@@ -118,3 +118,22 @@ export function canShowOriginalForFailedPreview(attachment: ChannelAttachment): 
     withinInlineOriginalCap(attachment)
   );
 }
+
+/**
+ * Reports whether a visible card should ask the server for a fresh render of
+ * its preview (issue #1310).
+ *
+ * The server expires a preview 30 days after rendering it, and an expired one
+ * reaches the client as "failed": every image older than a month lost its
+ * thumbnail. Only the formats the server renders are asked for (PNG, JPEG,
+ * GIF), and only clean files. The server accepts an expired preview at once
+ * and a genuinely failed one at most once a day, so asking is always safe.
+ */
+export function wantsPreviewRegeneration(attachment: ChannelAttachment): boolean {
+  const type = attachment.contentType.toLowerCase();
+  return (
+    attachment.status === "clean" &&
+    attachment.previewStatus === "failed" &&
+    (type === "image/png" || type === "image/jpeg" || type === "image/gif")
+  );
+}
