@@ -516,3 +516,133 @@ describe("useChatEditor — reconciling with the draft (issue #929, review)", ()
     expect(result.current.canSend).toBe(false);
   });
 });
+
+describe("composer keyboard contract (#1134)", () => {
+  async function editable() {
+    const onActivity = vi.fn();
+    const onTextChange = vi.fn();
+    const { result } = renderHook(() => useChatEditor({ ...defaults, onActivity, onTextChange }));
+    await waitForEditor(result);
+    const editor = result.current.editor!;
+    function press(key: string, options: KeyboardEventInit = {}) {
+      const event = new KeyboardEvent("keydown", {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...options,
+      });
+      act(() => {
+        editor.view.dom.dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    }
+    return { editor, press, onActivity, onTextChange };
+  }
+
+  it("keeps Enter inside code and ignores composition and repeated Enter at submit", async () => {
+    const { editor, press } = await editable();
+    act(() => {
+      editor.chain().toggleCodeBlock().insertContent("foo").run();
+    });
+    press("Enter");
+    expect(editor.getJSON().content?.[0].content?.[0].text).toBe("foo\n");
+    act(() => {
+      editor.commands.toggleCodeBlock();
+    });
+    press("Enter", { isComposing: true });
+    press("Enter", { repeat: true });
+    expect(mockOnSend).not.toHaveBeenCalled();
+  });
+
+  it.each(["bulletList", "orderedList"])(
+    "splits, indents, lifts and exits %s without sending",
+    async (type) => {
+      const { editor, press } = await editable();
+      act(() => {
+        editor.chain().toggleList(type, "listItem").insertContent("first").run();
+      });
+      expect(press("Tab")).toBe(false);
+      press("Enter");
+      act(() => {
+        editor.commands.insertContent("second");
+      });
+      expect(press("Tab")).toBe(true);
+      expect(editor.view.dom.querySelector("li li")).toHaveTextContent("second");
+      expect(press("Tab", { shiftKey: true })).toBe(true);
+      expect(editor.view.dom.querySelectorAll("li")).toHaveLength(2);
+      press("Enter");
+      press("Enter");
+      expect(editor.isActive("listItem")).toBe(false);
+      expect(editor.isActive("paragraph")).toBe(true);
+      expect(press("Tab")).toBe(false);
+      press("Enter", { repeat: true });
+      expect(mockOnSend).not.toHaveBeenCalled();
+      press("Enter");
+      expect(mockOnSend).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("writes formatting to the draft without sending a typing event", async () => {
+    const { editor, onActivity, onTextChange } = await editable();
+    act(() => {
+      editor.commands.insertContent("draft");
+    });
+    onActivity.mockClear();
+    act(() => {
+      editor.chain().selectAll().toggleItalic().run();
+    });
+    expect(onTextChange).toHaveBeenLastCalledWith(editor.getJSON());
+    expect(onActivity).not.toHaveBeenCalled();
+  });
+});
+
+describe("list editing boundaries", () => {
+  it("merges items with Delete or Backspace and keeps both paragraphs when lifting", async () => {
+    const { result } = renderHook(() => useChatEditor(defaults));
+    await waitForEditor(result);
+    const editor = result.current.editor!;
+    const list = "<ol start='5'><li>a</li><li>b</li></ol>";
+    act(() => {
+      editor.commands.setContent(list);
+    });
+    const first = editor.state.doc.firstChild!.firstChild!;
+    const end = first.nodeSize - 1;
+    act(() => {
+      editor.commands.setTextSelection(end);
+      editor.commands.keyboardShortcut("Delete");
+    });
+    expect(editor.view.dom.querySelectorAll("li")).toHaveLength(1);
+    expect(editor.view.dom.querySelector("li")).toHaveTextContent("ab");
+    act(() => {
+      editor.commands.setContent(list);
+      editor.commands.setTextSelection(first.nodeSize + 3);
+      editor.commands.keyboardShortcut("Backspace");
+    });
+    expect(editor.view.dom.querySelectorAll("li")).toHaveLength(1);
+    act(() => {
+      editor.commands.toggleBulletList();
+    });
+    expect(editor.view.dom.querySelector("ul > li")).toHaveTextContent("ab");
+    act(() => {
+      editor.commands.toggleBulletList();
+    });
+    expect(editor.getHTML()).toBe("<p>a</p><p>b</p>");
+    expect(mockOnSend).not.toHaveBeenCalled();
+  });
+
+  it("leaves Tab available for navigation when a subtree is at the nesting limit", async () => {
+    const { result } = renderHook(() => useChatEditor(defaults));
+    await waitForEditor(result);
+    const editor = result.current.editor!;
+    const levels = "<ul><li>a</li><li>b".repeat(6) + "</li></ul>".repeat(6);
+    act(() => {
+      editor.commands.setContent(levels);
+    });
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    act(() => {
+      editor.view.dom.dispatchEvent(tab);
+    });
+    expect(tab.defaultPrevented).toBe(false);
+    expect(editor.view.dom.querySelectorAll("ul")).toHaveLength(6);
+  });
+});

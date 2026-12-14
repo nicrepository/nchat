@@ -34,6 +34,16 @@ Downloaded from:
 - `https://fonts.gstatic.com/s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa1ZL7.woff2`
 - `https://fonts.gstatic.com/s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa25L7SUc.woff2`
 
+### Inter Italic (Google Fonts v21, variable 100–900)
+
+The italic faces use the [same license](OFL-Inter.txt). They load on demand
+from the same origin, without preloading either subset.
+
+| File and source                                                                                                        | SHA-256                                                            |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| [inter-latin-italic.woff2](https://fonts.gstatic.com/s/inter/v21/UcC53FwrK3iLTcvneQg7Ca725JhhKnNqk6L5UUM.woff2)        | `94073473b0d3759d87f0e7553950f69e296c6def2164c83967e3bce5ea404ade` |
+| [inter-latin-ext-italic.woff2](https://fonts.gstatic.com/s/inter/v21/UcC53FwrK3iLTcvneQg7Ca725JhhKnNqk6L3UUMJng.woff2) | `7ebe1c7b50e945491741592799c5bc6095217f8f683e125a7bdd1eda6021d1eb` |
+
 ---
 
 ## Material Symbols Outlined (icon ligature font)

@@ -17,6 +17,8 @@ import {
   INLINE_MARKERS,
   ITALIC_MARKER,
   LEGACY_INLINE_RE,
+  LIST_INDENT,
+  continuation,
   MENTION_TOKEN_RE,
   buildMentionToken,
   escapeRichText,
@@ -29,7 +31,7 @@ import {
   unescapeRichText,
   unescapeRichTextV3,
 } from "./richTextMarkers";
-import type { ListType } from "./richTextMarkers";
+import type { ListType, ParsedListLine } from "./richTextMarkers";
 import type { MessageBodyFormat } from "./chatTypes";
 
 // ── ProseMirror node shape ────────────────────────────────────────────────────
@@ -99,23 +101,34 @@ export function serializeInline(nodes: TTNode[], format: CodecFormat): string {
 
 // ── List item serializer ──────────────────────────────────────────────────────
 
-/**
- * Serializes all content blocks within a list item.
- * A listItem may contain multiple paragraphs (e.g. from paste). They are joined
- * with a space since RichTextRenderer expects single-line list items.
- * Direct content blocks are joined with a space. Child lists are serialized
- * recursively with two-space indentation, so no pasted list content is lost.
- */
-function serializeListItemContent(item: TTNode, format: CodecFormat): string {
-  return (item.content ?? [])
-    .filter((block) => block.type !== "bulletList" && block.type !== "orderedList")
-    .map((block) => {
-      if (block.type === "codeBlock")
-        throw new Error("codeBlock inside listItem is not supported by the chat schema");
-      return serializeInline(block.content ?? [], format);
+function serializeItemParagraph(block: TTNode, format: CodecFormat, prefix: string) {
+  if (block.type === "codeBlock")
+    throw new Error("codeBlock inside listItem is not supported by the chat schema");
+  return serializeInline(block.content ?? [], format).replaceAll(
+    "\n",
+    "\n" + prefix + continuation.hardBreak,
+  );
+}
+
+function isList(node: TTNode) {
+  return node.type === "bulletList" || node.type === "orderedList";
+}
+
+function serializeItem(item: TTNode, depth: number, format: CodecFormat) {
+  const blocks = item.content ?? [];
+  const prefix = LIST_INDENT.repeat(depth + 1);
+  return blocks
+    .map((block, index) => {
+      if (isList(block)) {
+        const restart = blocks[index - 1]?.type === block.type ? continuation.restart : "";
+        return restart + serializeList(block, depth + 1, format);
+      }
+      const text = serializeItemParagraph(block, format, prefix);
+      if (index > 0) return prefix + continuation.paragraph + text;
+      // The service trims the body. Keep the space after a final bare marker.
+      return text || continuation.empty;
     })
-    .filter(Boolean)
-    .join(" ");
+    .join("\n");
 }
 
 function textContent(node: TTNode): string {
@@ -126,21 +139,11 @@ function textContent(node: TTNode): string {
 function serializeList(node: TTNode, depth: number, format: CodecFormat): string {
   const type: ListType = node.type === "orderedList" ? "ol" : "ul";
   const requestedStart = Number(node.attrs?.start ?? 1);
-  const start = Number.isInteger(requestedStart) && requestedStart > 0 ? requestedStart : 1;
+  const start = Number.isSafeInteger(requestedStart) ? requestedStart : 1;
   return (node.content ?? [])
-    .map((item, index) => {
-      const line = formatListLine(
-        type,
-        depth,
-        index,
-        serializeListItemContent(item, format),
-        start,
-      );
-      const children = (item.content ?? [])
-        .filter((block) => block.type === "bulletList" || block.type === "orderedList")
-        .map((child) => serializeList(child, depth + 1, format));
-      return [line, ...children].join("\n");
-    })
+    .map((item, index) =>
+      formatListLine(type, depth, index, serializeItem(item, depth, format), start),
+    )
     .join("\n");
 }
 
@@ -162,8 +165,11 @@ function serializeBlock(node: TTNode, format: CodecFormat): string {
     case "orderedList":
       return serializeList(node, 0, format);
     default:
-      // paragraph and any other block
-      return serializeInline(node.content ?? [], format);
+      // Leading whitespace in an italic run ("* text*") resembles a bullet.
+      return serializeInline(node.content ?? [], format)
+        .split("\n")
+        .map((line) => (parseListLine(line) ? continuation.literal + line : line))
+        .join("\n");
   }
 }
 
@@ -174,7 +180,12 @@ function serializeBlock(node: TTNode, format: CodecFormat): string {
  * stored in body_text.
  */
 export function tiptapDocToMarkdown(doc: TTNode, format: CodecFormat): string {
-  return (doc.content ?? []).map((node) => serializeBlock(node, format)).join("\n");
+  return (doc.content ?? [])
+    .map((node, index, blocks) => {
+      const restart = isList(node) && blocks[index - 1]?.type === node.type;
+      return (restart ? continuation.restart : "") + serializeBlock(node, format);
+    })
+    .join("\n");
 }
 
 // ── Stored body → TipTap document ────────────────────────────────────────────
@@ -201,52 +212,53 @@ function legacyInline(text: string): TTNode[] {
   });
 }
 
-function canonicalInline(text: string, format: "v2" | "v3"): TTNode[] {
+function readInlineToken(text: string, index: number, format: CodecFormat) {
+  if (format === "v3" && text.startsWith("@[", index)) {
+    const mention = MENTION_TOKEN_RE.exec(text.slice(index));
+    if (mention) {
+      const attrs = {
+        label: unescapeRichTextV3(mention[1]),
+        mentionType: mention[2].toLowerCase(),
+        id: mention[3].toLowerCase(),
+      };
+      return { node: { type: "mention", attrs }, next: index + mention[0].length };
+    }
+  }
+  const opening = INLINE_MARKERS.find(({ marker }) => text.startsWith(marker, index));
+  if (!opening) return null;
+  const start = index + opening.marker.length;
+  const end = findUnescapedMarker(text, opening.marker, start);
+  if (end <= start) return null;
+  const unescape = format === "v3" ? unescapeRichTextV3 : unescapeRichText;
+  return {
+    node: {
+      type: "text",
+      text: unescape(text.slice(start, end)),
+      marks: markerMarks(opening.type),
+    },
+    next: end + opening.marker.length,
+  };
+}
+
+function canonicalInline(text: string, format: CodecFormat): TTNode[] {
   const nodes: TTNode[] = [];
   const unescape = format === "v3" ? unescapeRichTextV3 : unescapeRichText;
-  let plain = "";
+  let plainStart = 0;
   let index = 0;
-  const flush = () => {
-    nodes.push(...textNode(unescape(plain)));
-    plain = "";
-  };
-
   while (index < text.length) {
-    if (text[index] === "\\" && index + 1 < text.length) {
-      plain += text.slice(index, index + 2);
+    if (text[index] === "\\") {
       index += 2;
       continue;
     }
-    if (format === "v3") {
-      const mention = MENTION_TOKEN_RE.exec(text.slice(index));
-      if (mention) {
-        flush();
-        nodes.push({
-          type: "mention",
-          attrs: {
-            label: unescapeRichTextV3(mention[1]),
-            mentionType: mention[2],
-            id: mention[3].toLowerCase(),
-          },
-        });
-        index += mention[0].length;
-        continue;
-      }
+    const token = readInlineToken(text, index, format);
+    if (!token) {
+      index++;
+      continue;
     }
-    const opening = INLINE_MARKERS.find(({ marker }) => text.startsWith(marker, index));
-    if (opening) {
-      const start = index + opening.marker.length;
-      const end = findUnescapedMarker(text, opening.marker, start);
-      if (end > start) {
-        flush();
-        nodes.push(...textNode(unescape(text.slice(start, end)), markerMarks(opening.type)));
-        index = end + opening.marker.length;
-        continue;
-      }
-    }
-    plain += text[index++];
+    nodes.push(...textNode(unescape(text.slice(plainStart, index))), token.node);
+    index = plainStart = token.next;
   }
-  flush();
+  nodes.push(...textNode(unescape(text.slice(plainStart))));
   return nodes;
 }
 
@@ -254,43 +266,75 @@ function parseInline(text: string, format: MessageBodyFormat): TTNode[] {
   return format === "v1" ? legacyInline(text) : canonicalInline(text, format);
 }
 
-function parseList(
+function extendItem(blocks: TTNode[], line: string, depth: number, format: MessageBodyFormat) {
+  if (format === "v1") return false;
+  const prefix = LIST_INDENT.repeat(depth + 1);
+  if (line.startsWith(prefix + continuation.paragraph)) {
+    const text = line.slice(prefix.length + continuation.paragraph.length);
+    blocks.push({ type: "paragraph", content: parseInline(text, format) });
+    return true;
+  }
+  const last = blocks.at(-1);
+  if (last?.type !== "paragraph" || !line.startsWith(prefix + continuation.hardBreak)) return false;
+  const text = line.slice(prefix.length + continuation.hardBreak.length);
+  last.content!.push({ type: "hardBreak" }, ...parseInline(text, format));
+  return true;
+}
+
+function readItem(
   lines: string[],
-  startAt: number,
-  depth: number,
+  index: number,
+  item: ParsedListLine,
   format: MessageBodyFormat,
 ): [TTNode, number] {
   const parseLine = format === "v1" ? parseLegacyListLine : parseListLine;
-  const first = parseLine(lines[startAt])!;
-  const type = first.type;
-  const items: TTNode[] = [];
-  let index = startAt;
-
+  const text = format !== "v1" && item.text === continuation.empty ? "" : item.text;
+  const blocks: TTNode[] = [{ type: "paragraph", content: parseInline(text, format) }];
+  index++;
   while (index < lines.length) {
-    const line = parseLine(lines[index]);
-    if (!line || line.depth < depth) break;
-    if (line.depth > depth) {
-      if (!items.length) break;
-      const [child, next] = parseList(lines, index, line.depth, format);
-      items.at(-1)!.content!.push(child);
-      index = next;
+    if (extendItem(blocks, lines[index], item.depth, format)) {
+      index++;
       continue;
     }
-    if (line.type !== type) break;
-    items.push({
-      type: "listItem",
-      content: [{ type: "paragraph", content: parseInline(line.text, format) }],
-    });
-    index++;
+    const nested = parseLine(lines[index]);
+    if (!nested || nested.depth <= item.depth) break;
+    const [child, next] = parseList(lines, index, nested, format);
+    blocks.push(child);
+    index = next;
   }
+  return [{ type: "listItem", content: blocks }, index];
+}
 
+function parseList(
+  lines: string[],
+  index: number,
+  first: ParsedListLine,
+  format: MessageBodyFormat,
+): [TTNode, number] {
+  const parseLine = format === "v1" ? parseLegacyListLine : parseListLine;
+  const items: TTNode[] = [];
+  let line: ParsedListLine | null = first;
+  do {
+    const [item, next] = readItem(lines, index, line, format);
+    items.push(item);
+    index = next;
+    line = index < lines.length ? parseLine(lines[index]) : null;
+  } while (line && line.depth === first.depth && line.type === first.type && !line.restart);
+
+  const list: TTNode = { type: first.type === "ol" ? "orderedList" : "bulletList", content: items };
+  if (first.type === "ol") list.attrs = { start: format === "v1" ? 1 : first.index };
+  return [list, index];
+}
+
+function readCode(lines: string[], index: number, format: MessageBodyFormat): [TTNode, number] {
+  const code: string[] = [];
+  index++;
+  while (index < lines.length && !isCodeFence(lines[index])) code.push(lines[index++]);
+  const unescape = format === "v3" ? unescapeRichTextV3 : unescapeRichText;
+  const text = code.join("\n");
   return [
-    {
-      type: type === "ol" ? "orderedList" : "bulletList",
-      ...(type === "ol" ? { attrs: { start: first.index } } : {}),
-      content: items,
-    },
-    index,
+    { type: "codeBlock", content: textNode(format === "v1" ? text : unescape(text)) },
+    index + 1,
   ];
 }
 
@@ -303,26 +347,25 @@ export function richTextToTiptapDoc(text: string, format: MessageBodyFormat): TT
 
   while (index < lines.length) {
     if (isCodeFence(lines[index])) {
-      const code: string[] = [];
-      index++;
-      while (index < lines.length && !isCodeFence(lines[index])) code.push(lines[index++]);
-      if (index < lines.length) index++;
-      const unescape = format === "v3" ? unescapeRichTextV3 : unescapeRichText;
-      content.push({
-        type: "codeBlock",
-        content: textNode(format === "v1" ? code.join("\n") : unescape(code.join("\n"))),
-      });
+      const [block, next] = readCode(lines, index, format);
+      content.push(block);
+      index = next;
       continue;
     }
     const listLine = parseLine(lines[index]);
     if (listLine) {
-      const [list, next] = parseList(lines, index, listLine.depth, format);
+      const [list, next] = parseList(lines, index, listLine, format);
       content.push(list);
       index = next;
       continue;
     }
-    content.push({ type: "paragraph", content: parseInline(lines[index], format) });
+    const line = lines[index];
+    const plain =
+      format !== "v1" && line.startsWith(continuation.literal)
+        ? line.slice(continuation.literal.length)
+        : line;
+    content.push({ type: "paragraph", content: parseInline(plain, format) });
     index++;
   }
-  return { type: "doc", content: content.length ? content : [{ type: "paragraph" }] };
+  return { type: "doc", content };
 }

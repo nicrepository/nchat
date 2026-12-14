@@ -6,6 +6,7 @@
  * inputs (typing, recording) are never both live at once.
  */
 
+import ComposerButton from "./ComposerButton";
 import AudioPlayer from "./AudioPlayer";
 import { formatTime } from "./audioTimeFormat";
 import type { VoiceRecorderControls, VoiceRecorderPhase } from "./useVoiceRecorder";
@@ -36,7 +37,7 @@ export default function VoiceRecorderPanel({
   /** A send of the recording under review is still open elsewhere — see displayedPhase. */
   sendPending?: boolean;
 }) {
-  const { elapsedMs, previewUrl, error, uploadProgress } = recorder;
+  const { elapsedMs, previewUrl, error } = recorder;
   const phase = displayedPhase(recorder.phase, sendPending);
 
   if (phase === "idle") return null;
@@ -60,7 +61,7 @@ export default function VoiceRecorderPanel({
             Permissão de microfone negada. Permita o acesso ao microfone nas configurações do
             navegador para gravar uma mensagem de voz.
           </p>
-          <button
+          <ComposerButton
             type="button"
             className="chat-msg-area__voice-btn"
             aria-label="Fechar"
@@ -68,52 +69,18 @@ export default function VoiceRecorderPanel({
             onClick={recorder.discard}
           >
             <Icon name="close" />
-          </button>
+          </ComposerButton>
         </>
       )}
 
       {(phase === "recording" || phase === "paused") && (
-        <>
-          <span
-            className={`chat-msg-area__voice-dot${phase === "recording" ? " chat-msg-area__voice-dot--live" : ""}`}
-            aria-hidden="true"
-          />
-          <span className="chat-msg-area__voice-elapsed" data-testid="chat-voice-elapsed">
-            {formatTime(elapsedMs / 1000)}
-          </span>
-          <button
-            type="button"
-            className="chat-msg-area__voice-btn"
-            aria-label="Descartar gravação"
-            data-testid="chat-voice-discard"
-            onClick={recorder.discard}
-          >
-            <Icon name="delete" />
-          </button>
-          <button
-            type="button"
-            className="chat-msg-area__voice-btn"
-            aria-label={phase === "recording" ? "Pausar gravação" : "Retomar gravação"}
-            data-testid="chat-voice-pauseresume"
-            onClick={phase === "recording" ? recorder.pause : recorder.resume}
-          >
-            <Icon name={phase === "recording" ? "pause" : "fiber_manual_record"} />
-          </button>
-          <button
-            type="button"
-            className="chat-msg-area__voice-btn chat-msg-area__voice-btn--primary"
-            aria-label="Parar gravação e revisar"
-            data-testid="chat-voice-stop"
-            onClick={recorder.stop}
-          >
-            <Icon name="check" />
-          </button>
-        </>
+        <RecordingControls recorder={recorder} live={phase === "recording"} />
       )}
 
       {phase === "reviewing" && (
         <>
           <AudioPlayer
+            controlButton={ComposerButton}
             label="Pré-visualização da gravação"
             src={previewUrl}
             loading={false}
@@ -122,7 +89,7 @@ export default function VoiceRecorderPanel({
             durationHint={elapsedMs / 1000}
             testIdPrefix="chat-voice-preview"
           />
-          <button
+          <ComposerButton
             type="button"
             className="chat-msg-area__voice-btn"
             aria-label="Descartar gravação"
@@ -130,8 +97,8 @@ export default function VoiceRecorderPanel({
             onClick={recorder.discard}
           >
             <Icon name="delete" />
-          </button>
-          <button
+          </ComposerButton>
+          <ComposerButton
             type="button"
             className="chat-msg-area__voice-btn chat-msg-area__voice-btn--primary"
             aria-label="Enviar mensagem de voz"
@@ -139,10 +106,71 @@ export default function VoiceRecorderPanel({
             onClick={recorder.send}
           >
             <Icon name="send" />
-          </button>
+          </ComposerButton>
         </>
       )}
 
+      <RecordingStatus phase={phase} recorder={recorder} />
+      {phase === "reviewing" && error && (
+        <p className="chat-msg-area__voice-status" role="alert" data-testid="chat-voice-error">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function RecordingControls({ recorder, live }: { recorder: VoiceRecorderControls; live: boolean }) {
+  return (
+    <>
+      <span
+        className={`chat-msg-area__voice-dot${live ? " chat-msg-area__voice-dot--live" : ""}`}
+        aria-hidden="true"
+      />
+      <span className="chat-msg-area__voice-elapsed" data-testid="chat-voice-elapsed">
+        {formatTime(recorder.elapsedMs / 1000)}
+      </span>
+      <ComposerButton
+        type="button"
+        className="chat-msg-area__voice-btn"
+        aria-label="Descartar gravação"
+        data-testid="chat-voice-discard"
+        onClick={recorder.discard}
+      >
+        <Icon name="delete" />
+      </ComposerButton>
+      <ComposerButton
+        type="button"
+        className="chat-msg-area__voice-btn"
+        aria-label={live ? "Pausar gravação" : "Retomar gravação"}
+        data-testid="chat-voice-pauseresume"
+        onClick={live ? recorder.pause : recorder.resume}
+      >
+        <Icon name={live ? "pause" : "fiber_manual_record"} />
+      </ComposerButton>
+      <ComposerButton
+        type="button"
+        className="chat-msg-area__voice-btn chat-msg-area__voice-btn--primary"
+        aria-label="Parar gravação e revisar"
+        data-testid="chat-voice-stop"
+        onClick={recorder.stop}
+      >
+        <Icon name="check" />
+      </ComposerButton>
+    </>
+  );
+}
+
+function RecordingStatus({
+  phase,
+  recorder,
+}: {
+  phase: VoiceRecorderPhase;
+  recorder: VoiceRecorderControls;
+}) {
+  const { error, uploadProgress } = recorder;
+  return (
+    <>
       {phase === "uploading" && (
         <p className="chat-msg-area__voice-status" role="status">
           Enviando mensagem de voz…
@@ -150,13 +178,12 @@ export default function VoiceRecorderPanel({
             ` ${Math.floor((uploadProgress.loaded / uploadProgress.total) * 100)}%`}
         </p>
       )}
-
       {phase === "failed" && (
         <>
           <p className="chat-msg-area__voice-status" role="alert" data-testid="chat-voice-error">
             {error ?? "Não foi possível gravar a mensagem de voz."}
           </p>
-          <button
+          <ComposerButton
             type="button"
             className="chat-msg-area__voice-btn"
             aria-label="Fechar"
@@ -164,15 +191,9 @@ export default function VoiceRecorderPanel({
             onClick={recorder.discard}
           >
             <Icon name="close" />
-          </button>
+          </ComposerButton>
         </>
       )}
-
-      {phase === "reviewing" && error && (
-        <p className="chat-msg-area__voice-status" role="alert" data-testid="chat-voice-error">
-          {error}
-        </p>
-      )}
-    </div>
+    </>
   );
 }

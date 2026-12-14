@@ -229,7 +229,8 @@ describe("voice recording vs pending attachments", () => {
     await screen.findByTestId("chat-composer-pending-attachment");
 
     expect(recordButton()).toHaveAttribute("disabled");
-    expect(recordButton().title).toMatch(/anexo/i);
+    expect(recordButton()).toHaveAttribute("aria-description", expect.stringMatching(/anexo/i));
+    expect(recordButton()).not.toHaveAttribute("title");
     // The action name itself stays stable — a screen reader still announces
     // what the control is for, not just that it is unavailable.
     expect(recordButton()).toHaveAccessibleName("Gravar mensagem de voz");

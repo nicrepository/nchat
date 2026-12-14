@@ -10,12 +10,13 @@
  * what happens after a choice differs, and that belongs to the caller.
  *
  * RF-11: all formatting commands are direct Material Symbols buttons.
- *        link/attach/mic: removed — add back when the backing RF lands.
  */
 
+import ComposerButton from "./ComposerButton";
 import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Editor } from "@tiptap/core";
+import { findParentNode, isMacOS, isiOS, type Editor } from "@tiptap/core";
+import { useEditorState } from "@tiptap/react";
 
 import { useAnchoredPicker } from "./emoji/useAnchoredPicker";
 import { emptyEmojiUsage, type EmojiUsage } from "./emoji/emojiUsage";
@@ -38,7 +39,14 @@ const EmojiPicker = lazy(() => import("./emoji/EmojiPicker"));
 
 interface ToolbarItem {
   name: string;
-  run: (editor: Editor) => void;
+  command:
+    | "toggleBold"
+    | "toggleItalic"
+    | "toggleCode"
+    | "toggleCodeBlock"
+    | "toggleBulletList"
+    | "toggleOrderedList";
+  shortcut?: string;
   label: string;
   testId: string;
   icon: string; // Material Symbols ligature name
@@ -47,47 +55,82 @@ interface ToolbarItem {
 const FORMAT_ITEMS: ToolbarItem[] = [
   {
     name: "bold",
-    run: (e) => e.chain().focus().toggleBold().run(),
+    command: "toggleBold",
+    shortcut: "B",
     label: "Negrito",
     testId: "fmt-bold",
     icon: "format_bold",
   },
   {
     name: "italic",
-    run: (e) => e.chain().focus().toggleItalic().run(),
+    command: "toggleItalic",
+    shortcut: "I",
     label: "Itálico",
     testId: "fmt-italic",
     icon: "format_italic",
   },
   {
     name: "code",
-    run: (e) => e.chain().focus().toggleCode().run(),
+    command: "toggleCode",
     label: "Código",
     testId: "fmt-code",
     icon: "code",
   },
   {
     name: "codeBlock",
-    run: (e) => e.chain().focus().toggleCodeBlock().run(),
+    command: "toggleCodeBlock",
     label: "Bloco de código",
     testId: "fmt-codeblock",
     icon: "code_blocks",
   },
   {
     name: "bulletList",
-    run: (e) => e.chain().focus().toggleBulletList().run(),
+    command: "toggleBulletList",
     label: "Lista não ordenada",
     testId: "fmt-ul",
     icon: "format_list_bulleted",
   },
   {
     name: "orderedList",
-    run: (e) => e.chain().focus().toggleOrderedList().run(),
+    command: "toggleOrderedList",
     label: "Lista ordenada",
     testId: "fmt-ol",
     icon: "format_list_numbered",
   },
 ];
+
+const parentList = findParentNode(
+  (node) => node.type.name === "orderedList" || node.type.name === "bulletList",
+);
+
+function formatState(editor: Editor | null, item: ToolbarItem) {
+  if (!editor) return { active: false, available: false };
+  const listAction = item.name === "orderedList" || item.name === "bulletList";
+  if (listAction && editor.isActive("listItem")) {
+    const list = parentList(editor.state.selection);
+    // TipTap 2 only checks switching list types when dispatch is present.
+    // Its dry run checks wrapping the selection in another list instead.
+    if (list && list.node.type.name !== item.name) {
+      return {
+        active: false,
+        available: editor.schema.nodes[item.name].validContent(list.node.content),
+      };
+    }
+  }
+  const blocked =
+    item.name === "codeBlock" ? editor.isActive("listItem") : editor.isActive("codeBlock");
+  return {
+    active: editor.isActive(item.name),
+    available: !blocked && editor.can()[item.command](),
+  };
+}
+
+function formatHint(item: ToolbarItem, active: boolean, available: boolean) {
+  if (!available) return "Indisponível nesta seleção";
+  const action = active ? "Remover" : "Aplicar";
+  if (!item.shortcut) return action;
+  return action + " (" + (isMacOS() || isiOS() ? "⌘" : "Ctrl+") + item.shortcut + ")";
+}
 
 // ── Icons ─────────────────────────────────────────────────────────────────────
 
@@ -193,7 +236,7 @@ function ComposerPriorityControl({
 
   return (
     <>
-      <button
+      <ComposerButton
         ref={triggerRef}
         type="button"
         className={`composer-toolbar__btn${
@@ -202,7 +245,7 @@ function ComposerPriorityControl({
         // The whole applied state, in words: a screen reader hears the priority
         // and the options that came with it, never the tint that also marks them.
         aria-label={priorityTriggerLabel(intent)}
-        title={priorityTriggerLabel(intent)}
+        hint="Configurar opções da mensagem"
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={disabled}
@@ -212,7 +255,7 @@ function ComposerPriorityControl({
         <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 18 }}>
           error
         </span>
-      </button>
+      </ComposerButton>
       {open && (
         <MessagePriorityDialog
           intent={intent}
@@ -255,8 +298,13 @@ export default function ComposerToolbar(props: ComposerToolbarProps) {
     align: "start",
   });
 
+  const formats = useEditorState({
+    editor,
+    selector: () => FORMAT_ITEMS.map((item) => formatState(editor, item)),
+  });
+
   function handleFormat(item: ToolbarItem) {
-    if (editor) item.run(editor);
+    if (editor && formatState(editor, item).available) editor.chain().focus()[item.command]().run();
     setOpen(false);
   }
 
@@ -276,23 +324,25 @@ export default function ComposerToolbar(props: ComposerToolbarProps) {
 
   return (
     <div className="composer-toolbar" ref={containerRef}>
-      {FORMAT_ITEMS.map((item) => {
-        const active = editor?.isActive(item.name) ?? false;
+      {FORMAT_ITEMS.map((item, index) => {
+        const { active, available } = formats?.[index] ?? formatState(editor, item);
         return (
-          <button
+          <ComposerButton
             key={item.testId}
             type="button"
             className={`composer-toolbar__btn${active ? " composer-toolbar__btn--active" : ""}`}
             aria-label={item.label}
             aria-pressed={active}
-            disabled={disabled}
+            hint={disabled ? undefined : formatHint(item, active, available)}
+            disabled={disabled || !available}
+            onMouseDown={(event) => event.preventDefault()}
             data-testid={item.testId}
             onClick={() => handleFormat(item)}
           >
             <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 18 }}>
               {item.icon}
             </span>
-          </button>
+          </ComposerButton>
         );
       })}
 
@@ -314,7 +364,7 @@ export default function ComposerToolbar(props: ComposerToolbarProps) {
 
       {/* ── Emoji button + picker ── */}
       <div className="composer-toolbar__wrap">
-        <button
+        <ComposerButton
           ref={emojiBtnRef}
           type="button"
           className="composer-toolbar__btn"
@@ -327,7 +377,7 @@ export default function ComposerToolbar(props: ComposerToolbarProps) {
           onClick={() => (open ? closeEmoji(true) : setOpen(true))}
         >
           <IconEmoji />
-        </button>
+        </ComposerButton>
 
         {open &&
           createPortal(
