@@ -237,6 +237,18 @@ export function useCallSession(): CallSessionContextValue {
   return value;
 }
 
+/**
+ * The call session, or null where none is mounted — for an optional entry
+ * point such as a meeting's Entrar (issue #1060), which is simply not offered
+ * without one.
+ */
+// The hook must live beside its private context, as useCallSession above does;
+// exporting the context instead would need the same exception.
+// eslint-disable-next-line react-refresh/only-export-components
+export function useOptionalCallSession(): CallSessionContextValue | null {
+  return useContext(CallSessionContext);
+}
+
 export default function CallSessionProvider({ children }: { children?: ReactNode }) {
   const location = useLocation();
   const dedicated = location.pathname.startsWith("/call/");

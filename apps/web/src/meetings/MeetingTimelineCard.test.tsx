@@ -278,23 +278,45 @@ describe("MeetingTimelineCard", () => {
       expect(screen.queryByRole("button")).toBeNull();
     });
 
-    it("offers details while readable, and entry only in the meeting's window", () => {
+    // Issue #1060: Entrar follows the window the server told this reader, and
+    // the card's one timer wakes at its edges — never by polling.
+    it("offers details while readable, and entry only inside the reader's join window", () => {
       const openDetails = vi.fn();
       const join = vi.fn();
+      const window = {
+        join_opens_at: "2026-11-03T12:00:00Z",
+        join_closes_at: "2026-11-03T14:30:00Z",
+      };
+      showing({ state: "ready", meeting: snapshot(window) });
       const { rerender } = renderCard({ openDetails, join });
       expect(screen.queryByRole("button", { name: /Entrar/ })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Detalhes da reunião Planejamento" }));
       expect(openDetails).toHaveBeenCalledWith(MEETING);
 
-      act(() => vi.setSystemTime(Date.parse("2026-11-03T12:50:00Z")));
-      showing({ state: "ready", meeting: snapshot({ version: 2 }) });
+      // A host's window opens an hour early, before the countdown: the timer
+      // is armed for that edge.
+      act(() => vi.setSystemTime(Date.parse("2026-11-03T11:59:59Z")));
+      showing({ state: "ready", meeting: snapshot({ ...window, version: 2 }) });
       rerender();
       act(() => vi.advanceTimersByTime(0));
+      expect(screen.queryByRole("button", { name: /Entrar/ })).toBeNull();
+      act(() => vi.advanceTimersByTime(1_000));
       fireEvent.click(screen.getByRole("button", { name: "Entrar na reunião Planejamento" }));
       expect(join).toHaveBeenCalledWith(MEETING);
 
-      showing({ state: "ready", meeting: snapshot({ status: "cancelled", version: 3 }) });
+      // Past the end, until the grace closes.
+      act(() => vi.setSystemTime(Date.parse("2026-11-03T14:29:59Z")));
+      showing({ state: "ready", meeting: snapshot({ ...window, version: 3 }) });
       rerender();
+      act(() => vi.advanceTimersByTime(0));
+      expect(screen.getByRole("button", { name: /Entrar/ })).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(1_000));
+      expect(screen.queryByRole("button", { name: /Entrar/ })).toBeNull();
+    });
+
+    it("offers no entry without a window, whatever the time", () => {
+      act(() => vi.setSystemTime(Date.parse("2026-11-03T13:10:00Z")));
+      renderCard({ join: vi.fn() });
       expect(screen.queryByRole("button", { name: /Entrar/ })).toBeNull();
     });
 

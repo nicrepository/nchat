@@ -25,8 +25,13 @@ export async function issueCallToken(
   return response.data;
 }
 
-/** RF-24 resource room kind. Never "call" — a direct call keeps using issueCallToken. */
-export type ResourceCallKind = "channel" | "dm";
+/**
+ * RF-24 resource room kind. Never "call" — a direct call keeps using
+ * issueCallToken. "meeting" (issue #1060) is a scheduled meeting's call: its
+ * token is only ever issued by call_id, so issueResourceCallToken below never
+ * takes it.
+ */
+export type ResourceCallKind = "channel" | "dm" | "meeting";
 
 /**
  * Issues a LiveKit token for a channel or group resource room (RF-24). The
@@ -34,7 +39,7 @@ export type ResourceCallKind = "channel" | "dm";
  * so a later joiner always lands in the same room as everyone already in it.
  */
 export async function issueResourceCallToken(
-  kind: ResourceCallKind,
+  kind: Exclude<ResourceCallKind, "meeting">,
   resourceId: string,
 ): Promise<{ token: string; expiresAt: string; serverUrl: string }> {
   const response = await authenticatedFetch<CallTokenEnvelope>(

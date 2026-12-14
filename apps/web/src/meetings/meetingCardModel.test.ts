@@ -8,6 +8,7 @@ import {
   MEETING_STARTING_SOON_MS,
   meetingCardPhase,
   meetingCardWhen,
+  meetingJoinOpen,
   meetingZoneLabel,
   minutesUntilStart,
   nextMeetingCardChange,
@@ -100,5 +101,36 @@ describe("meetingZoneLabel", () => {
       "America/Sao Paulo (GMT-3)",
     );
     expect(meetingZoneLabel("Europe/Berlin", "2026-07-01T10:00:00Z")).toBe("Europe/Berlin (GMT+2)");
+  });
+});
+
+// Issue #1060: the reader's join window, as the server told it.
+describe("join window", () => {
+  const window = { join_opens_at: "2026-11-03T12:00:00Z", join_closes_at: "2026-11-03T14:30:00Z" };
+  const OPENS = Date.parse(window.join_opens_at);
+  const CLOSES = Date.parse(window.join_closes_at);
+
+  it("is open from its first instant until just before it closes", () => {
+    expect(meetingJoinOpen(window, OPENS - 1)).toBe(false);
+    expect(meetingJoinOpen(window, OPENS)).toBe(true);
+    expect(meetingJoinOpen(window, CLOSES - 1)).toBe(true);
+    expect(meetingJoinOpen(window, CLOSES)).toBe(false);
+  });
+
+  it("is never open without a window", () => {
+    expect(meetingJoinOpen({}, START)).toBe(false);
+    expect(meetingJoinOpen({ join_opens_at: window.join_opens_at }, START)).toBe(false);
+  });
+
+  it("wakes the card at its edges as well as at the phases", () => {
+    const meeting = { ...scheduled, ...window };
+    // A host's window opens before the countdown does.
+    expect(nextMeetingCardChange(meeting, OPENS - 60_000)).toBe(OPENS);
+    expect(nextMeetingCardChange(meeting, OPENS)).toBe(START - MEETING_STARTING_SOON_MS);
+    // After the end, the grace is the only thing left to wait for.
+    expect(nextMeetingCardChange(meeting, END)).toBe(CLOSES);
+    expect(nextMeetingCardChange(meeting, CLOSES)).toBeNull();
+    // A cancelled meeting's window still closes; nothing else moves.
+    expect(nextMeetingCardChange({ ...meeting, status: "cancelled" }, END)).toBe(CLOSES);
   });
 });

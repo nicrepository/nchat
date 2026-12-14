@@ -1,0 +1,10 @@
+/* A meeting's stable address while it resolves (issue #1060). */
+.meeting-link {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  padding: 24px;
+}
+.meeting-link p {
+  margin: 0;
+}

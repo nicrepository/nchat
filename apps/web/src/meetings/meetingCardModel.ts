@@ -39,15 +39,40 @@ export function minutesUntilStart(meeting: MeetingTimes, now: number): number {
   return Math.max(1, Math.ceil((Date.parse(meeting.starts_at) - now) / MINUTE_MS));
 }
 
+type MeetingJoinTimes = Pick<MeetingSnapshot, "join_opens_at" | "join_closes_at">;
+
+/**
+ * Whether this reader may enter the meeting's call at `now` (issue #1060), as
+ * the window the server told them says. No window — the reader may not join,
+ * or calls are closed — is never open.
+ */
+export function meetingJoinOpen(meeting: MeetingJoinTimes, now: number): boolean {
+  if (!meeting.join_opens_at || !meeting.join_closes_at) return false;
+  return now >= Date.parse(meeting.join_opens_at) && now < Date.parse(meeting.join_closes_at);
+}
+
 /**
  * The next instant at which what the card shows about time can change, or null
  * when it cannot change by time alone (only a server change moves it then).
  *
  * This is what replaces polling: a card waits for exactly one timer, to its
  * next boundary — the start of the countdown, each minute of it, the start, the
- * end — and nothing ticks in between.
+ * end, and the edges of the reader's join window — and nothing ticks in between.
  */
-export function nextMeetingCardChange(meeting: MeetingTimes, now: number): number | null {
+export function nextMeetingCardChange(
+  meeting: MeetingTimes & MeetingJoinTimes,
+  now: number,
+): number | null {
+  const joinEdges = [meeting.join_opens_at, meeting.join_closes_at]
+    .filter((edge): edge is string => Boolean(edge))
+    .map((edge) => Date.parse(edge));
+  const upcoming = [nextPhaseChange(meeting, now), ...joinEdges].filter(
+    (instant): instant is number => instant !== null && instant > now,
+  );
+  return upcoming.length ? Math.min(...upcoming) : null;
+}
+
+function nextPhaseChange(meeting: MeetingTimes, now: number): number | null {
   if (meeting.status !== "scheduled") return null;
   const start = Date.parse(meeting.starts_at);
   const end = Date.parse(meeting.ends_at);

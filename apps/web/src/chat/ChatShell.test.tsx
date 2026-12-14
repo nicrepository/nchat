@@ -1228,6 +1228,8 @@ describe("ChatShell — #642 review, blocker 5 (leave rejection)", () => {
       expires_at: "2024-01-01T13:00:00.000Z",
     };
     vi.doMock("../calls/CallSessionProvider", () => ({
+      // AppShell's meeting Entrar (#1060) reads the session optionally.
+      useOptionalCallSession: () => null,
       useCallSession: () => ({
         calls: { call: null, start: vi.fn() },
         resource: {
@@ -1320,6 +1322,8 @@ describe("ChatShell — #642 review, blocker 5 (leave rejection)", () => {
       expires_at: "2024-01-01T13:00:00.000Z",
     };
     vi.doMock("../calls/CallSessionProvider", () => ({
+      // AppShell's meeting Entrar (#1060) reads the session optionally.
+      useOptionalCallSession: () => null,
       useCallSession: () => ({
         calls: { call: null, start: vi.fn() },
         resource: {
@@ -1407,6 +1411,8 @@ describe("ChatShell — #673 directCallSession derivation", () => {
 
   function mockUseCallSession(overrides: Record<string, unknown> = {}, sidebar = sidebarStub()) {
     vi.doMock("../calls/CallSessionProvider", () => ({
+      // AppShell's meeting Entrar (#1060) reads the session optionally.
+      useOptionalCallSession: () => null,
       useCallSession: () => ({
         calls: { call: null, start: vi.fn(), end: vi.fn() },
         resource: { active: null, callId: null, status: "idle", error: null },

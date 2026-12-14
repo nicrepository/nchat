@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { useMeetingCardActions } from "./meetingCardActions";
-import { meetingCardPhase } from "./meetingCardModel";
+import { meetingJoinOpen } from "./meetingCardModel";
 import { canMeeting, meetingDetailsHref } from "./meetingDetailsModel";
 import type { MeetingSnapshot } from "./meetingTypes";
 import { useMeetingCardNow } from "./useMeetingCardNow";
@@ -9,8 +9,8 @@ import { useMeetingCardNow } from "./useMeetingCardNow";
 /**
  * What the reader may do with the meeting, and only that: each action is the
  * server's capability for this reader (Editar, Cancelar, Entrar) or needs none
- * (Copiar link). Entrar also needs someone to provide joining (#1060) and the
- * meeting's time window, as on the card. Adicionar ao calendário (#1061) and
+ * (Copiar link). Entrar also needs someone to provide joining and the join
+ * window the server told this reader (#1060), as on the card. Adicionar ao calendário (#1061) and
  * RSVP (#1059) appear once those exist.
  */
 export default function MeetingDetailsActions({
@@ -20,9 +20,7 @@ export default function MeetingDetailsActions({
 }: Readonly<{ meeting: MeetingSnapshot; onEdit: () => void; onCancel: () => void }>) {
   const { join } = useMeetingCardActions();
   const now = useMeetingCardNow(meeting);
-  const phase = meetingCardPhase(meeting, now);
-  const joinable =
-    (phase === "starting_soon" || phase === "in_progress") && canMeeting(meeting, "meeting:join");
+  const joinable = meetingJoinOpen(meeting, now);
   const href = meetingDetailsHref(meeting);
   return (
     <div className="meeting-actions meeting-details__actions">

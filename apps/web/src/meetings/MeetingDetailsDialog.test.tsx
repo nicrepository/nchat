@@ -218,21 +218,39 @@ describe("actions follow the server's capabilities", () => {
       expect(screen.queryByRole("button", { name })).toBeNull();
   });
 
-  it("offers Entrar only in the meeting's window, when joining exists and is allowed", () => {
+  // Issue #1060: inside the window the server told this reader, and only
+  // when someone provides joining.
+  it("offers Entrar only inside the reader's join window, when joining exists", () => {
     const join = vi.fn();
-    const soon = Date.now() + 5 * 60_000;
-    const window = {
-      starts_at: new Date(soon).toISOString(),
-      ends_at: new Date(soon + HOUR).toISOString(),
+    const open = {
+      join_opens_at: new Date(Date.now() - 60_000).toISOString(),
+      join_closes_at: new Date(Date.now() + HOUR).toISOString(),
     };
-    view = { state: "ready", meeting: snapshot(window) };
+    view = { state: "ready", meeting: snapshot(open) };
     const { showing } = renderDetails({ join });
     fireEvent.click(screen.getByRole("button", { name: "Entrar" }));
     expect(join).toHaveBeenCalledWith(MEETING);
-    showing({ state: "ready", meeting: snapshot({ ...window, capabilities: ["meeting:update"] }) });
+    // Not yet open.
+    const later = {
+      join_opens_at: new Date(Date.now() + HOUR).toISOString(),
+      join_closes_at: new Date(Date.now() + 2 * HOUR).toISOString(),
+    };
+    showing({ state: "ready", meeting: snapshot(later) });
     expect(screen.queryByRole("button", { name: "Entrar" })).toBeNull();
-    // Two days away: not yet.
+    // No window: the reader may not join, or calls are closed.
     showing({ state: "ready", meeting: snapshot() });
+    expect(screen.queryByRole("button", { name: "Entrar" })).toBeNull();
+  });
+
+  it("offers no Entrar where nobody provides joining", () => {
+    view = {
+      state: "ready",
+      meeting: snapshot({
+        join_opens_at: new Date(Date.now() - 60_000).toISOString(),
+        join_closes_at: new Date(Date.now() + HOUR).toISOString(),
+      }),
+    };
+    renderDetails();
     expect(screen.queryByRole("button", { name: "Entrar" })).toBeNull();
   });
 

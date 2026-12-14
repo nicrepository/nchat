@@ -14,6 +14,7 @@ import ResetPasswordPage from "./auth/ResetPasswordPage";
 import AppShell from "./chat/AppShell";
 import ChatPlaceholder from "./chat/ChatPlaceholder";
 import ChatShell from "./chat/ChatShell";
+import MeetingLinkPage from "./meetings/MeetingLinkPage";
 import { DocumentRouter } from "./lib/DocumentRouter";
 import ProfileSettingsShell from "./profile/ProfileSettingsShell";
 
@@ -102,6 +103,9 @@ export default function App() {
                 }
               />
             </Route>
+
+            {/* ── A meeting's stable address (issue #1060) ─────────────── */}
+            <Route path="/meet/:meetingId" element={<MeetingLinkPage />} />
 
             {/* ── Profile (authenticated) ─────────────────────────────── */}
             <Route path="/profile" element={<ProfileSettingsShell />}>

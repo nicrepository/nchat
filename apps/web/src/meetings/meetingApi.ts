@@ -148,11 +148,18 @@ function hasDetailsShape(data: Record<string, unknown>): boolean {
     (summary === undefined || isRSVPSummary(summary)) &&
     (organizer === undefined || typeof organizer === "string") &&
     (capabilities === undefined || isStringList(capabilities)) &&
-    (own === undefined || isRSVP(own))
+    (own === undefined || isRSVP(own)) &&
+    isOptionalInstant(data["join_opens_at"]) &&
+    isOptionalInstant(data["join_closes_at"])
   );
 }
 
 const RSVP_ANSWERS = ["accepted", "tentative", "declined", "pending"] as const;
+
+/** Absent, or an instant Date can read. */
+function isOptionalInstant(value: unknown): boolean {
+  return value === undefined || (typeof value === "string" && !Number.isNaN(Date.parse(value)));
+}
 
 function isRSVP(value: unknown): value is MeetingRSVP {
   return (RSVP_ANSWERS as readonly unknown[]).includes(value);

@@ -314,6 +314,23 @@ describe("useResourceCallSession", () => {
     expect(media.stop).not.toHaveBeenCalled();
   });
 
+  // Issue #1060: a meeting outside its join window says so; every other
+  // refusal keeps the one generic message.
+  it("tells a meeting that is not open yet apart from any other refused join", async () => {
+    const meetingTarget = { kind: "meeting" as const, id: channelTarget.id, name: "Planejamento" };
+    vi.mocked(startResourceCall)
+      .mockRejectedValueOnce(new ResourceCallSignalingError("call.start", "call_not_open"))
+      .mockRejectedValueOnce(new ResourceCallSignalingError("call.start", "call_not_found"));
+    const view = renderHook(() => useResourceCallSession(fakeMedia()));
+
+    await act(() => view.result.current.join(meetingTarget, "fresh"));
+    expect(startResourceCall).toHaveBeenLastCalledWith(meetingTarget);
+    expect(view.result.current.error).toBe("A reunião ainda não está aberta para entrar.");
+
+    await act(() => view.result.current.join(meetingTarget, "fresh"));
+    expect(view.result.current.error).toBe("Não foi possível entrar na chamada.");
+  });
+
   it("restores an existing same-target session when stale server state rejects its rejoin as busy", async () => {
     const media = fakeMedia();
     const view = renderHook(() => useResourceCallSession(media));
