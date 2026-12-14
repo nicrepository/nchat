@@ -4,7 +4,7 @@
   font-family: var(--font-sans);
   color: var(--color-ink);
   background: var(--color-bg);
-  font-synthesis: none;
+  font-synthesis: style;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;

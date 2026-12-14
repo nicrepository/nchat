@@ -9,6 +9,7 @@ const MAX_STORED_DEPTH = Math.ceil(Math.sqrt(MAX_BODY_RUNES));
 export const BOLD_ITALIC_MARKER = "***" as const;
 export const BOLD_MARKER = "**" as const;
 export const ITALIC_MARKER = "*" as const;
+export const STRIKE_MARKER = "~~" as const;
 export const CODE_MARKER = "`" as const;
 export const CODE_BLOCK_MARKER = "```" as const;
 export const LIST_INDENT = "  " as const;

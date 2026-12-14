@@ -19,6 +19,7 @@ import {
 } from "../chatTypes";
 import { safeAvatarUrl } from "../chatApi";
 import { parseMessageLinks } from "../messageLinks";
+import { parseWebhookAttachments } from "../webhookAttachments";
 import type { WSMessagePayload, WSQuotePayload } from "../useChatWebSocket";
 
 /** A message the server has already withdrawn carries no content to render. */
@@ -90,10 +91,14 @@ export function messageFromCreatedPayload(payload: WSMessagePayload): Message {
  */
 function contentFromPayload(
   payload: WSMessagePayload,
-): Pick<Message, "quoted" | "attachments" | "links"> {
+): Pick<Message, "quoted" | "attachments" | "links" | "webhookAttachments"> {
   return {
     quoted: payload.quoted ? quotedFromPayload(payload.quoted) : undefined,
     attachments: parseMessageAttachments(payload.attachments),
     links: parseMessageLinks(payload.links),
+    webhookAttachments:
+      payload.is_integration === true
+        ? parseWebhookAttachments(payload.webhook_attachments)
+        : undefined,
   };
 }

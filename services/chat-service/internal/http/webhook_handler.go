@@ -124,9 +124,11 @@ type consentWebhookRequest struct {
 }
 
 type incomingWebhookRequest struct {
-	Text       string            `json:"text"`
-	ExternalID string            `json:"external_id"`
-	Metadata   map[string]string `json:"metadata"`
+	SchemaVersion string                     `json:"schema_version"`
+	Text          string                     `json:"text"`
+	ExternalID    string                     `json:"external_id"`
+	Metadata      map[string]string          `json:"metadata"`
+	Attachments   []domain.WebhookAttachment `json:"attachments"`
 }
 
 type testWebhookResponse struct {
@@ -261,9 +263,11 @@ func (h *WebhookHandler) parseIncomingInput(w http.ResponseWriter, r *http.Reque
 	return service.IncomingWebhookInput{
 		WebhookID:       webhookID,
 		PresentedSecret: secret,
+		SchemaVersion:   req.SchemaVersion,
 		Text:            req.Text,
 		ExternalID:      externalID,
 		Metadata:        req.Metadata,
+		Attachments:     req.Attachments,
 	}, true
 }
 

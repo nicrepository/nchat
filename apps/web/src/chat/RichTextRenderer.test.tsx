@@ -301,4 +301,89 @@ describe("RichTextRenderer", () => {
     // No block or inline elements — just an empty fragment.
     expect(container.querySelector("strong, em, code, pre, ul, ol")).toBeNull();
   });
+
+  describe("Markdown evolution (issue #1322 Phase 1)", () => {
+    it("renders safe Markdown links when allowMarkdownLinks is enabled and rejects dangerous schemes", () => {
+      const text =
+        "Veja [o relatório](https://ci.example.com/runs/10) e [xss](javascript:alert(1)) e [data](data:text/html,x)";
+      const { container } = render(
+        <RichTextRenderer text={text} bodyFormat="v2" allowMarkdownLinks />,
+      );
+      const anchors = container.querySelectorAll("a.rtr-link");
+      expect(anchors).toHaveLength(1);
+      expect(anchors[0]).toHaveTextContent("o relatório");
+      expect(anchors[0]).toHaveAttribute("href", "https://ci.example.com/runs/10");
+      expect(anchors[0]).toHaveAttribute("rel", "noopener noreferrer");
+      expect(container.textContent).toContain("[xss](javascript:alert(1))");
+      expect(container.textContent).toContain("[data](data:text/html,x)");
+    });
+
+    it("keeps #807 link-safety authoritative when allowMarkdownLinks is false", () => {
+      const { container } = render(
+        <RichTextRenderer
+          text="Leia [aqui](https://unverified.example.com/a)"
+          bodyFormat="v2"
+          links={{ links: [] }}
+        />,
+      );
+      expect(container.querySelector("a")).toBeNull();
+      expect(container.textContent).toContain("[aqui](https://unverified.example.com/a)");
+    });
+
+    it("renders headings, horizontal rules, blockquotes, strikethrough, nested lists, checklists, and tables", () => {
+      const md = [
+        "## Resumo do Deploy",
+        "",
+        "Status: ~~falhando~~ **ok**",
+        "",
+        "---",
+        "",
+        "> Pipeline executado em staging",
+        "",
+        "- [x] Build concluído",
+        "- [ ] Smoke tests",
+        "  - Item aninhado",
+        "",
+        "| Serviço | Status |",
+        "| --- | --- |",
+        "| chat-service | ativo |",
+      ].join("\n");
+
+      const { container } = render(
+        <RichTextRenderer text={md} bodyFormat="v2" allowMarkdownLinks />,
+      );
+
+      expect(container.querySelector(".rtr-heading--h2")).toHaveTextContent("Resumo do Deploy");
+      expect(container.querySelector("del.rtr-strike")).toHaveTextContent("falhando");
+      expect(container.querySelector("hr.rtr-hr")).not.toBeNull();
+      expect(container.querySelector("blockquote.rtr-blockquote")).toHaveTextContent(
+        "Pipeline executado em staging",
+      );
+      const checkboxes = container.querySelectorAll<HTMLInputElement>("input.rtr-checkbox");
+      expect(checkboxes).toHaveLength(2);
+      expect(checkboxes[0].checked).toBe(true);
+      expect(checkboxes[1].checked).toBe(false);
+      expect(container.querySelectorAll("ul.rtr-list")).toHaveLength(2);
+      expect(container.querySelectorAll("table.rtr-table th")).toHaveLength(2);
+      expect(container.querySelectorAll("table.rtr-table td")[0]).toHaveTextContent("chat-service");
+    });
+
+    it("supports bare https links in integration messages while blocking javascript URLs inside tables", () => {
+      const md = [
+        "Acesse https://status.example.com",
+        "",
+        "| Link | Ação |",
+        "| --- | --- |",
+        "| ok | [abrir](https://status.example.com/inc) |",
+        "| xss | [rodar](javascript:alert(1)) |",
+      ].join("\n");
+      const { container } = render(
+        <RichTextRenderer text={md} bodyFormat="v2" allowMarkdownLinks />,
+      );
+      const anchors = container.querySelectorAll("a.rtr-link");
+      expect(anchors).toHaveLength(2);
+      expect(anchors[0]).toHaveAttribute("href", "https://status.example.com");
+      expect(anchors[1]).toHaveAttribute("href", "https://status.example.com/inc");
+    });
+  });
 });

@@ -78,33 +78,118 @@ Enviar o segredo obtido na criação/rotação em um dos headers:
 No banco é armazenado somente o hash SHA-256 (`credential_hash`), comparado em
 tempo constante.
 
-### Payload aceito
+### Payload aceito (`schema_version: "1"`)
 
 ```json
 {
-  "text": "Deploy finalizado com sucesso",
+  "schema_version": "1",
+  "text": "Deploy finalizado com sucesso — veja [o log](https://ci.example.com/runs/123)",
   "external_id": "deploy-12345",
   "metadata": {
     "source": "ci"
-  }
+  },
+  "attachments": [
+    {
+      "type": "card",
+      "title": "Pipeline v2.4.0",
+      "severity": "success",
+      "description": "Artefatos publicados em **produção**.",
+      "fields": [
+        { "label": "Ambiente", "value": "production" },
+        { "label": "Commit", "value": "`a1b2c3d`" }
+      ],
+      "actions": [
+        { "type": "link", "label": "Ver execução", "url": "https://ci.example.com/runs/123" }
+      ],
+      "footer": "CI/CD Integrado"
+    }
+  ]
 }
 ```
 
 Regras e limites:
 
 - Corpo máximo: **64 KiB**, `Content-Type: application/json`.
-- `text`: obrigatório, 1 a **4.000** caracteres.
+- `schema_version`: opcional; omitido equivale a `"1"`. Valores diferentes de `"1"` retornam HTTP `400`.
+- `text`: até **4.000** caracteres. Obrigatório quando `attachments` estiver vazio; quando `attachments` tiver ao menos 1 card e `text` for omitido, o backend gera automaticamente um texto de fallback resumido a partir do primeiro card (garantindo compatibilidade com clientes antigos, busca e prévias).
 - `external_id`: opcional, até 128 caracteres.
-- `metadata`: opcional, até **10** chaves (chave até 40 caracteres, valor até
-  200 caracteres).
-- Campos desconhecidos (incluindo tentativas de impersonation como `user_id`,
-  `sender_id`, `username`, `role`, `avatar_url`) são recusados com HTTP `400`.
-- Mensagens criadas são marcadas com `is_integration: true` e `sender_id` igual
-  ao UUID do webhook (nunca um `auth.users.id`), sendo renderizadas com badge
-  `Integração`.
-- Nesta primeira versão, mensagens recebidas via incoming webhook atualizam o
-  histórico, WebSocket e marcadores de leitura normalmente, mas não geram
-  enfileiramento de push notifications (`chat.notification_outbox`).
+- `metadata`: opcional, até **10** chaves (chave até 40 caracteres, valor até 200 caracteres).
+- `attachments`: opcional, até **5** cards (`type: "card"`):
+  - `title` (até **160** caracteres) ou `description` (até **2.000** caracteres): ao menos um é obrigatório.
+  - `severity`: `"info"` (padrão), `"success"`, `"warning"` ou `"error"`.
+  - `fields`: até **10** itens com `label` (1–64 caracteres) e `value` (1–300 caracteres, com suporte inline a Markdown).
+  - `actions`: até **5** botões de link (`type: "link"`), `label` (1–48 caracteres) e `url` apenas `http://` ou `https://` sem credenciais embutidas (até **2.048** bytes). URLs `javascript:`, `data:`, `file:` ou relativas são recusadas com `400`. Ações interativas com callback pertencem à Fase 3 ([RFC e modelo de ameaças](../architecture/webhook-interactive-messages-rfc.md)).
+  - `footer`: opcional, até **160** caracteres.
+  - **Imagens externas**: propositalmente não suportadas em `card` nesta versão para evitar vazamento de IP de usuários, tracking por pixel, CSP `img-src` externa e vetores de SSRF; suporte futuro deverá passar por proxy autenticado e sanitização dedicada.
+- Campos desconhecidos (incluindo tentativas de impersonation como `user_id`, `sender_id`, `username`, `role`, `avatar_url`) são recusados com HTTP `400`.
+- Mensagens criadas são gravadas em `body_format: "v2"`, marcadas com `is_integration: true` e `sender_id` igual ao UUID do webhook (nunca um `auth.users.id`), sendo renderizadas com badge `Integração`.
+- Mensagens recebidas via incoming webhook atualizam o histórico, WebSocket e marcadores de leitura normalmente, mas não geram enfileiramento de push notifications (`chat.notification_outbox`).
+
+### Formatação Markdown suportada e limitações (#1322 Fase 1)
+
+O renderizador compartilhado (`RichTextRenderer`) suporta para mensagens de integração (`body_format: "v2"`) e descrições de cards:
+
+- **Suportado**: **negrito** (`**texto**`), _itálico_ (`*texto*`), **_negrito+itálico_** (`***texto***`), ~~tachado~~ (`~~texto~~`), código inline (`` `código` ``), blocos de código (` ``` `), links Markdown explícitos `[rótulo](https://...)` (somente `http:`/`https:`, abertos com `rel="noopener noreferrer"`), separadores horizontais (`---`, `***`, `___`), cabeçalhos (`#`, `##`, `###`), blockquotes (`> texto`), listas ordenadas, não ordenadas, aninhadas (indentação de 2 espaços), checklists (`- [x] ` / `- [ ] `) e tabelas GFM com pipes (`| col | col |`).
+- **Não suportado explicitamente (mantido como texto literal)**: HTML bruto (`<b>`, `<script>`, etc.), imagens Markdown (`![alt](url)`), notas de rodapé, fórmulas LaTeX, highlight de sintaxe por linguagem em blocos de código e atributos/estilos inline arbitrários.
+
+### Exemplos genéricos de uso (CI/CD e Monitoramento)
+
+**CI/CD (notificação de deploy com card rico):**
+
+```bash
+curl -sS -X POST "https://chat.exemplo.interno/api/chat/integrations/webhooks/incoming/${WEBHOOK_ID}" \
+  -H "Authorization: Bearer ${NCHAT_WEBHOOK_SECRET}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "schema_version": "1",
+    "external_id": "deploy-app-2026-12-14-01",
+    "text": "## Deploy em Produção\nStatus: ~~pendente~~ **concluído**",
+    "attachments": [
+      {
+        "type": "card",
+        "title": "Release v2.4.0 publicada",
+        "severity": "success",
+        "description": "Rollback automático configurado — consulte o [runbook](https://docs.exemplo.interno/runbooks/deploy).",
+        "fields": [
+          { "label": "Serviço", "value": "`api-gateway`" },
+          { "label": "Versão", "value": "v2.4.0" }
+        ],
+        "actions": [
+          { "type": "link", "label": "Abrir pipeline", "url": "https://ci.exemplo.interno/pipelines/42" }
+        ],
+        "footer": "CI/CD"
+      }
+    ]
+  }'
+```
+
+**Monitoramento / Alertas (card sem `text`, usando fallback automático):**
+
+```bash
+curl -sS -X POST "https://chat.exemplo.interno/api/chat/integrations/webhooks/incoming/${WEBHOOK_ID}" \
+  -H "X-NChat-Webhook-Secret: ${NCHAT_WEBHOOK_SECRET}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "schema_version": "1",
+    "external_id": "alert-high-latency-901",
+    "attachments": [
+      {
+        "type": "card",
+        "title": "Latência p95 acima do SLO",
+        "severity": "error",
+        "description": "Serviço `chat-service` registrou **620ms** nos últimos 5 minutos.",
+        "fields": [
+          { "label": "Cluster", "value": "prod-sa-east-1" },
+          { "label": "Severidade", "value": "Crítica" }
+        ],
+        "actions": [
+          { "type": "link", "label": "Ver métricas", "url": "https://metrics.exemplo.interno/d/slo" }
+        ],
+        "footer": "Alertmanager"
+      }
+    ]
+  }'
+```
 
 ### Idempotência
 

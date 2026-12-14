@@ -1414,3 +1414,20 @@ func TestDomainMessageToWSPayloadCarriesPersistentNotifications(t *testing.T) {
 		}
 	}
 }
+
+func TestDomainMessageToWSPayloadCarriesAndRedactsWebhookAttachments(t *testing.T) {
+	cards := []domain.WebhookAttachment{{Type: domain.WebhookAttachmentTypeCard, Title: "Build", Severity: domain.WebhookSeveritySuccess}}
+	active := domainMessageToWSPayload(domain.Message{
+		ID: "message-1", SenderID: "wh-1", IsIntegration: true, BodyText: "ok", WebhookAttachments: cards,
+	})
+	if len(active.WebhookAttachments) != 1 || active.WebhookAttachments[0].Title != "Build" {
+		t.Fatalf("expected active webhook attachments, got %+v", active.WebhookAttachments)
+	}
+	removed := domainMessageToWSPayload(domain.Message{
+		ID: "message-1", SenderID: "wh-1", IsIntegration: true, BodyText: "ok",
+		Status: domain.MessageStatusDeleted, WebhookAttachments: cards,
+	})
+	if !removed.IsRemoved || len(removed.WebhookAttachments) != 0 {
+		t.Fatalf("removed message must withhold webhook_attachments, got %+v", removed.WebhookAttachments)
+	}
+}

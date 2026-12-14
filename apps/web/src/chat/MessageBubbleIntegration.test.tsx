@@ -84,4 +84,35 @@ describe("MessageBubble integration identity", () => {
     expect(screen.getByTestId("chat-msg-sender").tagName).toBe("BUTTON");
     expect(screen.queryByTestId("chat-msg-integration-badge")).toBeNull();
   });
+
+  it("renders integration Markdown links, italic, horizontal rules, and webhook rich cards", () => {
+    const { container } = renderBubble({
+      message: makeMessage({
+        bodyFormat: "v2",
+        bodyText: "Deploy *produção*\n---\nVeja [detalhes](https://ci.example.com/1)",
+        webhookAttachments: [
+          {
+            type: "card",
+            title: "Build #99",
+            severity: "success",
+            fields: [{ label: "Commit", value: "`abc123`" }],
+            actions: [{ type: "link", label: "Artifacts", url: "https://ci.example.com/art" }],
+          },
+        ],
+      }),
+    });
+
+    expect(screen.getByTestId("chat-msg-integration-badge")).toHaveTextContent("Integração");
+    expect(container.querySelector("em")).toHaveTextContent("produção");
+    expect(container.querySelector("hr.rtr-hr")).not.toBeNull();
+    expect(screen.getByRole("link", { name: "detalhes" })).toHaveAttribute(
+      "href",
+      "https://ci.example.com/1",
+    );
+    expect(screen.getByTestId("webhook-card")).toHaveTextContent("Build #99");
+    expect(screen.getByRole("link", { name: /Artifacts/ })).toHaveAttribute(
+      "href",
+      "https://ci.example.com/art",
+    );
+  });
 });

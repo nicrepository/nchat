@@ -25,6 +25,7 @@ import {
 } from "./messageLinks";
 import RichTextRenderer from "./RichTextRenderer";
 import type { MentionInteraction } from "./RichTextRenderer";
+import WebhookAttachments from "./WebhookAttachments";
 import type { CodecFormat } from "./tiptapSerializer";
 
 /**
@@ -537,6 +538,7 @@ function MessageBodyContent({
       bodyFormat={message.bodyFormat}
       links={rendering}
       mention={mentionInteraction}
+      allowMarkdownLinks={Boolean(message.isIntegration)}
     />
   );
 }
@@ -637,6 +639,7 @@ export default function MessageContent(props: MessageContentProps) {
           the same message, and hidden for a removed one along with everything
           else the placeholder replaces. Editing does not touch attachments, so
           they stay visible while the body is being edited. */}
+      {!message.isRemoved && <WebhookAttachments attachments={message.webhookAttachments} />}
       {!message.isRemoved && <MessageAttachments attachments={message.attachments} />}
     </>
   );
