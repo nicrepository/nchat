@@ -421,3 +421,137 @@ func TestWebhookIncomingService_AuthIdempotencyAndNoImpersonation(t *testing.T) 
 		t.Fatalf("disabled webhook must fail with ErrWebhookInactive, got %v", err)
 	}
 }
+
+type fakeWebhookMetrics struct {
+	accepted        int
+	rejected        []string
+	rateLimited     []string
+	enqueued        int
+	delivered       int
+	failedPermanent int
+	retried         int
+	autoDisabled    int
+	backlogCalls    int
+}
+
+func (f *fakeWebhookMetrics) IncomingAccepted()              { f.accepted++ }
+func (f *fakeWebhookMetrics) IncomingRejected(reason string) { f.rejected = append(f.rejected, reason) }
+func (f *fakeWebhookMetrics) IncomingRateLimited(scope string) {
+	f.rateLimited = append(f.rateLimited, scope)
+}
+func (f *fakeWebhookMetrics) OutgoingEnqueued(_ string, n int) { f.enqueued += n }
+func (f *fakeWebhookMetrics) OutgoingDelivered(time.Duration)  { f.delivered++ }
+func (f *fakeWebhookMetrics) OutgoingFailed(perm bool) {
+	if perm {
+		f.failedPermanent++
+	}
+}
+func (f *fakeWebhookMetrics) OutgoingRetried()                     { f.retried++ }
+func (f *fakeWebhookMetrics) OutgoingAutoDisabled()                { f.autoDisabled++ }
+func (f *fakeWebhookMetrics) ObserveBacklog(_, _ int64, _ float64) { f.backlogCalls++ }
+
+type denyWorkspaceLimiter struct{}
+
+func (denyWorkspaceLimiter) AllowActionWithLimit(context.Context, string, string, int, int) (bool, error) {
+	return false, nil
+}
+
+func TestWebhookServices_UpdatesRateLimitAndEnqueuerMetrics(t *testing.T) {
+	store := newFakeWebhookStore()
+	metrics := &fakeWebhookMetrics{}
+	svc := NewWebhookService(store, newTestSecretBox(t), nil)
+	target := domain.WebhookTarget{WorkspaceID: "ws-1", ChannelID: "ch-1"}
+	store.actors[actorKey(target, "admin-1")] = domain.WebhookActor{UserID: "admin-1", Kind: domain.WebhookConversationPublicChannel, WorkspaceRole: domain.WorkspaceRoleAdmin}
+	scope := WebhookConversationScope{WorkspaceID: "ws-1", ChannelID: "ch-1", ActorID: "admin-1"}
+
+	// Create incoming webhook and update name + avatar.
+	inHook, err := svc.CreateWebhook(context.Background(), CreateWebhookInput{
+		Scope: scope, Direction: domain.WebhookDirectionIncoming, Name: "BotA",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newName := "BotB"
+	avatar := "https://cdn.example.com/a.png"
+	updated, err := svc.UpdateWebhook(context.Background(), UpdateWebhookInput{
+		Scope: scope, WebhookID: inHook.Webhook.Webhook.ID, Name: &newName, AvatarURL: &avatar,
+	})
+	if err != nil || updated.Webhook.Name != "BotB" || updated.Webhook.AvatarURL != avatar {
+		t.Fatalf("update incoming failed: %+v %v", updated, err)
+	}
+
+	// Workspace rate limiter denies incoming delivery and records metrics.
+	incoming := NewWebhookIncomingService(store, nil, metrics, nil).WithRateLimiter(denyWorkspaceLimiter{})
+	if _, err := incoming.Deliver(context.Background(), IncomingWebhookInput{
+		WebhookID: inHook.Webhook.Webhook.ID, PresentedSecret: inHook.Secret, Text: "blocked",
+	}); !errors.Is(err, ErrWebhookRateLimited) || len(metrics.rateLimited) != 1 {
+		t.Fatalf("expected rate limit error & metric, got %v %+v", err, metrics.rateLimited)
+	}
+
+	// Create outgoing webhook and update target URL + events.
+	outHook, err := svc.CreateWebhook(context.Background(), CreateWebhookInput{
+		Scope: scope, Direction: domain.WebhookDirectionOutgoing, Name: "OutA",
+		TargetURL: "https://hooks.example.com/a", Events: []string{string(domain.WebhookEventMessageCreated)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newURL := "https://hooks.example.com/b"
+	updatedOut, err := svc.UpdateWebhook(context.Background(), UpdateWebhookInput{
+		Scope: scope, WebhookID: outHook.Webhook.Webhook.ID,
+		TargetURL: &newURL, HasEvents: true, Events: []string{string(domain.WebhookEventReactionAdded)},
+	})
+	if err != nil || updatedOut.Webhook.TargetURL != newURL {
+		t.Fatalf("update outgoing failed: %+v %v", updatedOut, err)
+	}
+
+	// Enqueuer emits metrics and handles nil Data cleanly.
+	enqueuer := NewOutboxWebhookEnqueuer(store, nil, metrics)
+	enqueuer.EnqueueConversationEvent(context.Background(), EnqueueConversationWebhookInput{
+		WorkspaceID: "ws-1", ChannelID: "ch-1", EventType: domain.WebhookEventMessageCreated, Data: nil,
+	})
+	if metrics.enqueued != 1 || len(store.outbox) != 1 {
+		t.Fatalf("expected enqueued metric & outbox item, got metrics=%+v outbox=%d", metrics, len(store.outbox))
+	}
+
+	// Non-manager cannot view webhooks list but sees active count; scope validation errors.
+	memberScope := WebhookConversationScope{WorkspaceID: "ws-1", ChannelID: "ch-1", ActorID: "member-1"}
+	store.actors[actorKey(target, "member-1")] = domain.WebhookActor{UserID: "member-1", Kind: domain.WebhookConversationPublicChannel, WorkspaceRole: domain.WorkspaceRoleMember}
+	listOut, err := svc.ListWebhooks(context.Background(), memberScope)
+	if err != nil || listOut.CanManage || len(listOut.Webhooks) != 0 || listOut.ActiveCount == 0 {
+		t.Fatalf("non-manager ListWebhooks got %+v %v", listOut, err)
+	}
+	if _, err := svc.ListWebhooks(context.Background(), WebhookConversationScope{}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("empty scope got %v", err)
+	}
+	if _, err := svc.ListWebhooks(context.Background(), WebhookConversationScope{WorkspaceID: "ws-1", ActorID: "admin-1"}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("missing target got %v", err)
+	}
+
+	// Validation guards across direction updates and consent on channels.
+	if _, err := svc.DecideConsent(context.Background(), scope, inHook.Webhook.Webhook.ID, true); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("channel DecideConsent got %v", err)
+	}
+	badURL := "http://insecure.example.com"
+	if _, err := svc.UpdateWebhook(context.Background(), UpdateWebhookInput{Scope: scope, WebhookID: outHook.Webhook.Webhook.ID, AvatarURL: &avatar}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("outgoing avatar update got %v", err)
+	}
+	if _, err := svc.UpdateWebhook(context.Background(), UpdateWebhookInput{Scope: scope, WebhookID: inHook.Webhook.Webhook.ID, TargetURL: &badURL}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("incoming target update got %v", err)
+	}
+	if _, err := svc.UpdateWebhook(context.Background(), UpdateWebhookInput{Scope: scope, WebhookID: inHook.Webhook.Webhook.ID, HasEvents: true, Events: []string{"message.created"}}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("incoming events update got %v", err)
+	}
+	if err := svc.DeleteWebhook(context.Background(), memberScope, inHook.Webhook.Webhook.ID); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("member DeleteWebhook got %v", err)
+	}
+
+	// Incoming delivery not_found + invalid_payload rejection metrics.
+	if _, err := incoming.Deliver(context.Background(), IncomingWebhookInput{WebhookID: "missing", PresentedSecret: "x", Text: "hi"}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("missing incoming got %v", err)
+	}
+	incomingUnlimited := NewWebhookIncomingService(store, nil, metrics, nil)
+	if _, err := incomingUnlimited.Deliver(context.Background(), IncomingWebhookInput{WebhookID: inHook.Webhook.Webhook.ID, PresentedSecret: inHook.Secret, Text: "   "}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("empty text got %v", err)
+	}
+}

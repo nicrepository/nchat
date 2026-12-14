@@ -115,6 +115,57 @@ func TestWebhookWorker_DeliveryRetriesPermanentAndConcurrency(t *testing.T) {
 			t.Fatalf("maxInFlight=%d outcomes=%d", maxInFlight.Load(), len(store.outcomes))
 		}
 	})
+
+	t.Run("metrics, backlog, run loop, jitter and permanent failure", func(t *testing.T) {
+		store := newFakeWebhookStore()
+		metrics := &fakeWebhookMetrics{}
+		badSealed := "invalid-envelope"
+		store.claimed = []storage.OutboxDeliveryTask{{
+			OutboxID: "ob-bad", EventID: "evt-bad", WebhookID: "wh-1", WorkspaceID: "ws-1",
+			EventType: domain.WebhookEventMessageCreated, TargetURL: "https://hooks.example.com/1",
+			SigningKeyEnvelope: badSealed, PayloadJSON: payload, AttemptCount: 0, MaxAttempts: 5,
+		}}
+		w := NewWebhookWorker(store, box, &fakeDeliverer{}, metrics, nil)
+		w.pollInterval = 5 * time.Millisecond
+		w.maxConcurrency = 2
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			w.Run(ctx)
+		}()
+		deadline := time.After(time.Second)
+		for {
+			store.mu.Lock()
+			outcomesLen := len(store.outcomes)
+			store.mu.Unlock()
+			if outcomesLen == 1 {
+				break
+			}
+			select {
+			case <-deadline:
+				cancel()
+				<-done
+				t.Fatal("timed out waiting for worker Run to process task")
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		cancel()
+		<-done
+		if metrics.failedPermanent == 0 || metrics.backlogCalls == 0 {
+			t.Fatalf("expected permanent failure and backlog metrics, got %+v", metrics)
+		}
+		j := cryptoJitter()
+		if j < 0 || j >= 1 {
+			t.Fatalf("unexpected jitter %v", j)
+		}
+		w.recordDeliveryMetrics(storage.OutboxDeliveryOutcome{Status: "delivered"}, time.Millisecond, false)
+		w.recordDeliveryMetrics(storage.OutboxDeliveryOutcome{Status: "pending"}, time.Millisecond, false)
+		w.recordDeliveryMetrics(storage.OutboxDeliveryOutcome{Status: "dead_letter"}, time.Millisecond, true)
+		if metrics.delivered != 1 || metrics.retried != 1 || metrics.autoDisabled != 1 {
+			t.Fatalf("unexpected metrics counts: %+v", metrics)
+		}
+	})
 }
 
 func TestOutboxWebhookEnqueuer_RecordsEnvelope(t *testing.T) {

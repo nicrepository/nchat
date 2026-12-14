@@ -329,4 +329,222 @@ func TestPGXWebhookStore_OutboxEnqueueClaimAndOutcome(t *testing.T) {
 		}
 		checkExpectations(t, mock)
 	})
+
+	t.Run("getters, update, audit, manual test and stats", func(t *testing.T) {
+		target := domain.WebhookTarget{WorkspaceID: "ws-1", ChannelID: "ch-1"}
+		store := storage.NewPGXWebhookStore
+
+		// GetByIDInConversation found and not found.
+		mock := newMock(t)
+		mock.ExpectQuery(`SELECT`).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1").
+			WillReturnRows(pgxmock.NewRows(webhookPublicCols()).AddRow(webhookPublicRow("wh-1", "ws-1", "ch-1", "", "outgoing", now)...))
+		if got, err := store(mock).GetByIDInConversation(context.Background(), target, "wh-1"); err != nil || got.ID != "wh-1" {
+			t.Fatalf("GetByIDInConversation: %+v %v", got, err)
+		}
+		checkExpectations(t, mock)
+
+		mock = newMock(t)
+		mock.ExpectQuery(`SELECT`).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "missing").
+			WillReturnError(pgx.ErrNoRows)
+		if _, err := store(mock).GetByIDInConversation(context.Background(), target, "missing"); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("expected ErrNotFound, got %v", err)
+		}
+		checkExpectations(t, mock)
+
+		// GetOutgoingForTest found and not found.
+		mock = newMock(t)
+		mock.ExpectQuery(`SELECT`).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1").
+			WillReturnRows(pgxmock.NewRows(append(webhookPublicCols(), "signing_key_envelope")).
+				AddRow(append(webhookPublicRow("wh-1", "ws-1", "ch-1", "", "outgoing", now), "sealed-env")...))
+		if rec, err := store(mock).GetOutgoingForTest(context.Background(), target, "wh-1"); err != nil || rec.SigningKeyEnvelope != "sealed-env" {
+			t.Fatalf("GetOutgoingForTest: %+v %v", rec, err)
+		}
+		checkExpectations(t, mock)
+
+		mock = newMock(t)
+		mock.ExpectQuery(`SELECT`).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "missing").
+			WillReturnError(pgx.ErrNoRows)
+		if _, err := store(mock).GetOutgoingForTest(context.Background(), target, "missing"); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("expected ErrNotFound, got %v", err)
+		}
+		checkExpectations(t, mock)
+
+		// GetIncomingRecord found and not found.
+		mock = newMock(t)
+		mock.ExpectQuery(`SELECT`).
+			WithArgs("wh-in").
+			WillReturnRows(pgxmock.NewRows(append(webhookPublicCols(), "credential_hash")).
+				AddRow(append(webhookPublicRow("wh-in", "ws-1", "ch-1", "", "incoming", now), "hash-abc")...))
+		if rec, err := store(mock).GetIncomingRecord(context.Background(), "wh-in"); err != nil || rec.CredentialHash != "hash-abc" {
+			t.Fatalf("GetIncomingRecord: %+v %v", rec, err)
+		}
+		checkExpectations(t, mock)
+
+		mock = newMock(t)
+		mock.ExpectQuery(`SELECT`).
+			WithArgs("missing").
+			WillReturnError(pgx.ErrNoRows)
+		if _, err := store(mock).GetIncomingRecord(context.Background(), "missing"); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("expected ErrNotFound, got %v", err)
+		}
+		checkExpectations(t, mock)
+
+		// UpdateWebhook success.
+		mock = newMock(t)
+		mock.ExpectBegin()
+		mock.ExpectQuery(`UPDATE chat\.conversation_webhooks`).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1", "Renamed", "", "https://hooks.example.com/2", []string{"message.updated"}, false, "not_required", true).
+			WillReturnRows(pgxmock.NewRows(webhookPublicCols()).AddRow(webhookPublicRow("wh-1", "ws-1", "ch-1", "", "outgoing", now)...))
+		mock.ExpectExec(`INSERT INTO chat\.webhook_audit_logs`).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1", pgxmock.AnyArg(), "updated", "{}").
+			WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		mock.ExpectCommit()
+		if _, err := store(mock).UpdateWebhook(context.Background(), storage.UpdateWebhookRecord{
+			Target: target, WebhookID: "wh-1", ActorID: "user-1",
+			Name: "Renamed", TargetURL: "https://hooks.example.com/2",
+			Events:  []domain.WebhookEventType{domain.WebhookEventMessageUpdated},
+			Enabled: false, ConsentStatus: domain.WebhookConsentNotRequired, ResetHealth: true,
+			AuditAction: domain.WebhookAuditUpdated,
+		}); err != nil {
+			t.Fatalf("UpdateWebhook: %v", err)
+		}
+		checkExpectations(t, mock)
+
+		// RecordAuditLog, RecordManualTestResult, OutboxStats.
+		mock = newMock(t)
+		mock.ExpectExec(`INSERT INTO chat\.webhook_audit_logs`).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1", pgxmock.AnyArg(), "created", `{"k":"v"}`).
+			WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		if err := store(mock).RecordAuditLog(context.Background(), storage.WebhookAuditInput{
+			Target: target, WebhookID: "wh-1", ActorID: "user-1",
+			Action: domain.WebhookAuditCreated, Summary: map[string]any{"k": "v"},
+		}); err != nil {
+			t.Fatalf("RecordAuditLog: %v", err)
+		}
+		checkExpectations(t, mock)
+
+		mock = newMock(t)
+		mock.ExpectBegin()
+		mock.ExpectExec(`UPDATE chat\.conversation_webhooks`).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1", pgxmock.AnyArg(), "timeout").
+			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+		mock.ExpectExec(`INSERT INTO chat\.webhook_audit_logs`).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1", pgxmock.AnyArg(), "tested", pgxmock.AnyArg()).
+			WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		mock.ExpectCommit()
+		if err := store(mock).RecordManualTestResult(context.Background(), target, "wh-1", "user-1", 504, "timeout", 42); err != nil {
+			t.Fatalf("RecordManualTestResult: %v", err)
+		}
+		checkExpectations(t, mock)
+
+		mock = newMock(t)
+		mock.ExpectQuery(`SELECT`).
+			WillReturnRows(pgxmock.NewRows([]string{"active", "pending", "age"}).AddRow(int64(3), int64(5), 9.5))
+		if stats, err := store(mock).OutboxStats(context.Background()); err != nil || stats.ActiveWebhooks != 3 || stats.PendingEvents != 5 {
+			t.Fatalf("OutboxStats: %+v %v", stats, err)
+		}
+		checkExpectations(t, mock)
+	})
+
+	t.Run("not found branches, idempotency race, and non-dead-letter outcomes", func(t *testing.T) {
+		target := domain.WebhookTarget{WorkspaceID: "ws-1", ChannelID: "ch-1"}
+		store := storage.NewPGXWebhookStore
+
+		// UpdateWebhook not found.
+		mock := newMock(t)
+		mock.ExpectBegin()
+		mock.ExpectQuery(`UPDATE chat\.conversation_webhooks`).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-404", "N", "", "", []string{}, true, "not_required", false).
+			WillReturnError(pgx.ErrNoRows)
+		mock.ExpectRollback()
+		if _, err := store(mock).UpdateWebhook(context.Background(), storage.UpdateWebhookRecord{
+			Target: target, WebhookID: "wh-404", ActorID: "u1", Name: "N", Enabled: true, ConsentStatus: domain.WebhookConsentNotRequired,
+		}); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("UpdateWebhook 404 got %v", err)
+		}
+		checkExpectations(t, mock)
+
+		// RotateSecret not found.
+		mock = newMock(t)
+		mock.ExpectBegin()
+		mock.ExpectQuery(`UPDATE chat\.conversation_webhooks`).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-404", "h", "", "hint").
+			WillReturnError(pgx.ErrNoRows)
+		mock.ExpectRollback()
+		if _, err := store(mock).RotateSecret(context.Background(), target, "wh-404", "u1", "h", "", "hint"); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("RotateSecret 404 got %v", err)
+		}
+		checkExpectations(t, mock)
+
+		// DeleteWebhook not found.
+		mock = newMock(t)
+		mock.ExpectBegin()
+		mock.ExpectExec(`DELETE FROM chat\.conversation_webhooks`).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-404").
+			WillReturnResult(pgxmock.NewResult("DELETE", 0))
+		mock.ExpectRollback()
+		if err := store(mock).DeleteWebhook(context.Background(), target, "wh-404", "u1"); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("DeleteWebhook 404 got %v", err)
+		}
+		checkExpectations(t, mock)
+
+		// CreateIncomingMessage concurrent idempotency collision falls back to replay.
+		mock = newMock(t)
+		mock.ExpectQuery(`FROM chat\.webhook_incoming_deliveries`).
+			WithArgs("wh-1", "race-1").
+			WillReturnError(pgx.ErrNoRows)
+		mock.ExpectBegin()
+		mock.ExpectQuery(`INSERT INTO chat\.messages`).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1", "hi").
+			WillReturnRows(pgxmock.NewRows(messageCols()).AddRow(messageRow("msg-1", "ws-1", "ch-1", "", now)...))
+		mock.ExpectExec(`INSERT INTO chat\.message_webhook_origins`).
+			WithArgs("msg-1", "ws-1", "wh-1", "Bot", "", "race-1", "{}").
+			WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		mock.ExpectExec(`INSERT INTO chat\.webhook_incoming_deliveries`).
+			WithArgs("wh-1", "race-1", "msg-1").
+			WillReturnResult(pgxmock.NewResult("INSERT", 0))
+		mock.ExpectRollback()
+		replayRow := append(messageRow("msg-0", "ws-1", "ch-1", "", now), "Bot", "", "", true, false)
+		replayRow = append(replayRow, emptyQuoteRow()...)
+		mock.ExpectQuery(`FROM chat\.webhook_incoming_deliveries`).
+			WithArgs("wh-1", "race-1").
+			WillReturnRows(pgxmock.NewRows(listMessageWithQuoteCols()).AddRow(replayRow...))
+		res, err := store(mock).CreateIncomingMessage(context.Background(), storage.CreateIncomingMessageInput{
+			WebhookID: "wh-1", WorkspaceID: "ws-1", ChannelID: "ch-1", IntegrationName: "Bot", BodyText: "hi", ExternalID: "race-1",
+		})
+		if err != nil || !res.Replayed || res.Message.ID != "msg-0" {
+			t.Fatalf("idempotency collision got %+v %v", res, err)
+		}
+		checkExpectations(t, mock)
+
+		// RecordOutboxDeliveryOutcome for "delivered" and "pending" paths.
+		for _, statusName := range []string{"delivered", "pending"} {
+			mock = newMock(t)
+			sc := 200
+			if statusName == "pending" {
+				sc = 502
+			}
+			mock.ExpectBegin()
+			mock.ExpectExec(`UPDATE chat\.webhook_outbox_events`).
+				WithArgs("ob-1", statusName, 1, pgxmock.AnyArg(), &sc, "", 15, pgxmock.AnyArg()).
+				WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+			mock.ExpectQuery(`UPDATE chat\.conversation_webhooks`).
+				WithArgs("wh-1", &sc, "", pgxmock.AnyArg(), statusName == "delivered", domain.WebhookAutoDisableFailures).
+				WillReturnRows(pgxmock.NewRows([]string{"auto_disabled"}).AddRow(false))
+			mock.ExpectCommit()
+			autoDis, err := store(mock).RecordOutboxDeliveryOutcome(context.Background(), storage.OutboxDeliveryOutcome{
+				OutboxID: "ob-1", WebhookID: "wh-1", WorkspaceID: "ws-1", Target: target,
+				Status: statusName, AttemptCount: 1, StatusCode: &sc, LatencyMs: 15,
+				NextAttemptAt: now.Add(time.Minute), ResetFailures: statusName == "delivered",
+			})
+			if err != nil || autoDis {
+				t.Fatalf("outcome %s got %v %v", statusName, autoDis, err)
+			}
+			checkExpectations(t, mock)
+		}
+	})
 }

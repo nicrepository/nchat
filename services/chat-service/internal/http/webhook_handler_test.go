@@ -319,3 +319,152 @@ func TestWebhookRoutes_IncomingSecurityIdempotencyAndRateLimits(t *testing.T) {
 		t.Fatalf("rate limit got %d retry-after=%q", rec.Code, rec.Header().Get("Retry-After"))
 	}
 }
+
+func TestWebhookRoutes_DMAndErrorMappings(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	view := sampleWebhookView()
+	view.Webhook.LastDeliveryAt = now
+	view.Webhook.LastDeliveryStatus = 200
+	view.Webhook.LastDeliveryError = "none"
+	view.Webhook.NextRetryAt = now.Add(time.Minute)
+
+	mgr := &fakeWebhookManager{
+		listOut:   service.ListWebhooksOutput{CanManage: true, IsDM: true, Webhooks: []service.WebhookView{view}},
+		createOut: service.CreateWebhookOutput{Webhook: view, Secret: service.WebhookSecretPrefix + "dmsec"},
+		viewOut:   view,
+		testOut:   service.ManualWebhookTestResult{Success: true, StatusCode: 204, LatencyMs: 12},
+	}
+	limiter := &keyedWebhookLimiter{}
+	router, auth := newWebhookRouteEnv(t, mgr, &fakeIncomingDeliverer{}, limiter)
+	dmBase := "/api/chat/dm/" + webhookTestDMID + "/webhooks"
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+		want   int
+	}{
+		{http.MethodGet, dmBase, "", http.StatusOK},
+		{http.MethodPost, dmBase, `{"direction":"incoming","name":"DM Hook"}`, http.StatusCreated},
+		{http.MethodPatch, dmBase + "/" + webhookTestHookID, `{"name":"Renamed","enabled":true}`, http.StatusOK},
+		{http.MethodPost, dmBase + "/" + webhookTestHookID + "/rotate-secret", "", http.StatusOK},
+		{http.MethodPost, dmBase + "/" + webhookTestHookID + "/test", "", http.StatusOK},
+		{http.MethodPost, dmBase + "/" + webhookTestHookID + "/consent", `{"approved":false}`, http.StatusOK},
+		{http.MethodDelete, dmBase + "/" + webhookTestHookID, "", http.StatusNoContent},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", auth)
+		if tc.body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != tc.want {
+			t.Fatalf("%s %s got %d, want %d (%s)", tc.method, tc.path, w.Code, tc.want, w.Body.String())
+		}
+	}
+
+	// Missing approved field in DecideDMConsent -> 400.
+	req := httptest.NewRequest(http.MethodPost, dmBase+"/"+webhookTestHookID+"/consent", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", auth)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing approved got %d, want 400", rec.Code)
+	}
+
+	// writeWebhookError status mappings across error types.
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{domain.ErrNotFound, http.StatusNotFound},
+		{domain.ErrForbidden, http.StatusForbidden},
+		{domain.ErrConflict, http.StatusConflict},
+		{domain.ErrInvalidInput, http.StatusBadRequest},
+		{service.ErrWebhookEncryptionUnavailable, http.StatusServiceUnavailable},
+		{errors.New("unexpected"), http.StatusInternalServerError},
+	} {
+		mgr.err = tc.err
+		r := httptest.NewRequest(http.MethodGet, dmBase, nil)
+		r.Header.Set("Authorization", auth)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("mgr err %v got %d, want %d", tc.err, w.Code, tc.want)
+		}
+	}
+	mgr.err = nil
+
+	// Manage rate limit -> 429.
+	limiter.limits = map[string]int{"webhook_list": 0}
+	req = httptest.NewRequest(http.MethodGet, dmBase, nil)
+	req.Header.Set("Authorization", auth)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("manage rate limit got %d, want 429", rec.Code)
+	}
+	limiter.limits = nil
+
+	// Validation & error branches across update/delete/rotate/test/incoming.
+	for _, tc := range []struct {
+		method string
+		path   string
+		ct     string
+		body   string
+		want   int
+	}{
+		{http.MethodPatch, dmBase + "/not-a-uuid", "application/json", `{}`, http.StatusBadRequest},
+		{http.MethodPatch, dmBase + "/" + webhookTestHookID, "text/plain", `{}`, http.StatusUnsupportedMediaType},
+		{http.MethodPatch, dmBase + "/" + webhookTestHookID, "application/json", `{"bad_field":1}`, http.StatusBadRequest},
+		{http.MethodDelete, dmBase + "/not-a-uuid", "", "", http.StatusBadRequest},
+		{http.MethodPost, dmBase + "/not-a-uuid/rotate-secret", "", "", http.StatusBadRequest},
+		{http.MethodPost, dmBase + "/not-a-uuid/test", "", "", http.StatusBadRequest},
+		{http.MethodPost, dmBase + "/not-a-uuid/consent", "application/json", `{"approved":true}`, http.StatusBadRequest},
+		{http.MethodPost, "/api/chat/integrations/webhooks/incoming/not-a-uuid", "application/json", `{"text":"hi"}`, http.StatusBadRequest},
+		{http.MethodPost, "/api/chat/integrations/webhooks/incoming/" + webhookTestHookID, "text/plain", `{"text":"hi"}`, http.StatusUnsupportedMediaType},
+		{http.MethodPost, "/api/chat/integrations/webhooks/incoming/" + webhookTestHookID, "application/json", `{"text":"hi"}{"extra":1}`, http.StatusBadRequest},
+	} {
+		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		r.Header.Set("Authorization", auth)
+		if tc.ct != "" {
+			r.Header.Set("Content-Type", tc.ct)
+		}
+		if strings.Contains(tc.path, "/incoming/") {
+			r.Header.Set("X-NChat-Webhook-Secret", "nchat_whk_123")
+			r.RemoteAddr = "198.51.100.10"
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%s %s got %d, want %d (%s)", tc.method, tc.path, w.Code, tc.want, w.Body.String())
+		}
+	}
+
+	// Handler errors propagated from Update/Delete/Rotate/Test/Consent.
+	mgr.err = domain.ErrNotFound
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPatch, dmBase + "/" + webhookTestHookID, `{"name":"x"}`},
+		{http.MethodDelete, dmBase + "/" + webhookTestHookID, ""},
+		{http.MethodPost, dmBase + "/" + webhookTestHookID + "/rotate-secret", ""},
+		{http.MethodPost, dmBase + "/" + webhookTestHookID + "/test", ""},
+		{http.MethodPost, dmBase + "/" + webhookTestHookID + "/consent", `{"approved":true}`},
+	} {
+		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		r.Header.Set("Authorization", auth)
+		if tc.body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s %s err propagation got %d, want 404", tc.method, tc.path, w.Code)
+		}
+	}
+}
