@@ -19,3 +19,17 @@ func TestGuardianBodyTimeoutKeepsItsOperationalCategory(t *testing.T) {
 		}
 	}
 }
+
+func TestGuardianNeverReachedHasItsOwnCategory(t *testing.T) {
+	unreached := errors.Join(scanner.ErrNotReached, scanner.ErrGuardianUnavailable)
+	if got := scanErrorKind(unreached); got != scanErrorClamdUnreached {
+		t.Fatalf("never reached category=%s", got)
+	}
+	if got := scanErrorKind(scanner.ErrGuardianUnavailable); got != scanErrorClamdUnavailable {
+		t.Fatalf("reached but unavailable category=%s", got)
+	}
+	// A cancelled or expired dial keeps the context's category, as before.
+	if got := scanErrorKind(errors.Join(unreached, context.Canceled)); got != scanErrorCanceled {
+		t.Fatalf("cancelled dial category=%s", got)
+	}
+}

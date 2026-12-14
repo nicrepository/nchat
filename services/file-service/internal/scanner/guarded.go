@@ -25,6 +25,13 @@ type ProvenScanner interface {
 
 var ErrGuardianUnavailable = errors.New("scanner: guardian unavailable")
 
+// ErrNotReached marks a connection to the Guardian that was never established.
+// No byte reached the Guardian or the daemon behind it, so no scan can be left
+// running there: the one retry that may give its global capacity back at once.
+// Anything later — a 503, a dropped stream, a timeout — may follow work the
+// daemon is still doing, and keeps the capacity until it expires.
+var ErrNotReached = errors.New("scanner: guardian never reached")
+
 type ReceiptScanner interface {
 	ScanWithReceipt(context.Context, io.Reader, scanreceipt.Claim) (Verdict, string, error)
 }
@@ -98,6 +105,9 @@ func (g *Guarded) scanReply(ctx context.Context, content io.Reader, claim *scanr
 	}
 	response, err := g.client.Do(request)
 	if err != nil {
+		if neverConnected(err) {
+			return VerdictInfected, reply, fmt.Errorf("%w: %w: %w", ErrNotReached, ErrGuardianUnavailable, err)
+		}
 		return VerdictInfected, reply, fmt.Errorf("%w: %w", ErrGuardianUnavailable, err)
 	}
 	defer func() { _ = response.Body.Close() }()
@@ -160,4 +170,11 @@ func decodeGuardedReply(bodyReader io.Reader) (GuardedReply, error) {
 		return reply, ErrProtocol
 	}
 	return reply, nil
+}
+
+// neverConnected reports a failure to establish the TCP connection itself. The
+// request body is only written on an established connection, so nothing was sent.
+func neverConnected(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
 }

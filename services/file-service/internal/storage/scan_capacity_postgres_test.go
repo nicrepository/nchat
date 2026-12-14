@@ -44,6 +44,7 @@ func (e *scanPG) capacityGrants(t *testing.T) {
 		"DELETE FROM files.scan_capacity_reservations",
 		"INSERT INTO files.scan_capacity_reservations VALUES(gen_random_uuid(),gen_random_uuid(),now())",
 		"SELECT files.release_terminal_scan_capacity()",
+		"SELECT files.release_unreached_scan_capacity(gen_random_uuid(),gen_random_uuid())",
 	} {
 		if _, err := e.app.Exec(e.ctx, sql); scanCode(err) != "42501" {
 			t.Fatalf("runtime capacity bypass %s: %v", sql, err)
@@ -106,6 +107,7 @@ func (e *scanPG) capacityRecovery(t *testing.T) {
 	for _, reason := range []string{"timeout", "canceled", "clamd_unavailable", "storage_read"} {
 		t.Run(reason, func(t *testing.T) { e.capacityRetryRecovery(t, reason) })
 	}
+	t.Run("clamd_unreached releases at once", e.capacityUnreachedRelease)
 	e.clear(t)
 	e.seed(t)
 	j := e.claim(t)
@@ -252,5 +254,28 @@ func (e *scanPG) capacityMissingPolicy(t *testing.T) {
 		t.Fatalf("missing capacity policy fallback: %v", err)
 	}
 	requireScanPG(t, tx.Rollback(e.ctx))
+	e.clear(t)
+}
+
+// A retry whose connection was never established gives its capacity back at
+// once (issue #1308): no orphaned stream can be left on the daemon.
+func (e *scanPG) capacityUnreachedRelease(t *testing.T) {
+	e.clear(t)
+	e.seed(t)
+	j := e.claim(t)
+	e.seed(t)
+	e.noCapacityClaim(t)
+	requireScanPG(t, e.queue.RetryScan(e.ctx, j, 10*time.Second, "clamd_unreached"))
+	next := e.claim(t)
+	if next.AttachmentID == j.AttachmentID {
+		t.Fatal("the retried job ran before its own backoff")
+	}
+	var left int
+	if err := e.admin.QueryRow(e.ctx, "SELECT count(*) FROM files.scan_capacity_reservations WHERE attempt_id=$1", j.ClaimToken).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatalf("unreached attempt kept %d reservation(s)", left)
+	}
 	e.clear(t)
 }

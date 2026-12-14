@@ -145,6 +145,10 @@ func (e *scanPG) preparation(t *testing.T) {
 	e.exec(t, readFilesMigration(t, "000021_scan_queue_fencing.down.sql"))
 	e.exec(t, readFilesMigration(t, "000021_scan_queue_fencing.up.sql"))
 	e.exec(t, readFilesMigration(t, "000022_scan_global_capacity.up.sql"))
+	// 000021 up recreated retry_scan; later migrations that replace it come back
+	// too, through their own down first, which also exercises it.
+	e.exec(t, readFilesMigration(t, "000027_scan_unreached_capacity.down.sql"))
+	e.exec(t, readFilesMigration(t, "000027_scan_unreached_capacity.up.sql"))
 	e.clear(t)
 }
 func (e *scanPG) grants(t *testing.T) {
