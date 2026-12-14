@@ -31,10 +31,18 @@ type ToggleReactionInput struct {
 	Emoji       string
 }
 
-type ReactionService struct{ reactions storage.ReactionStore }
+type ReactionService struct {
+	reactions       storage.ReactionStore
+	webhookEnqueuer WebhookEventEnqueuer
+}
 
 func NewReactionService(reactions storage.ReactionStore) *ReactionService {
 	return &ReactionService{reactions: reactions}
+}
+
+// SetWebhookEnqueuer attaches the best-effort outgoing webhook outbox enqueuer.
+func (s *ReactionService) SetWebhookEnqueuer(enqueuer WebhookEventEnqueuer) {
+	s.webhookEnqueuer = enqueuer
 }
 
 func (s *ReactionService) ToggleReaction(ctx context.Context, input ToggleReactionInput) (storage.ToggleReactionResult, error) {
@@ -47,10 +55,32 @@ func (s *ReactionService) ToggleReaction(ctx context.Context, input ToggleReacti
 	if !IsAllowedReactionEmoji(input.Emoji) {
 		return storage.ToggleReactionResult{}, fmt.Errorf("%w: unsupported emoji", domain.ErrInvalidInput)
 	}
-	return s.reactions.ToggleReaction(ctx, storage.ToggleReactionInput{
+	res, err := s.reactions.ToggleReaction(ctx, storage.ToggleReactionInput{
 		WorkspaceID: input.WorkspaceID,
 		UserID:      input.UserID,
 		MessageID:   input.MessageID,
 		Emoji:       input.Emoji,
 	})
+	if err != nil {
+		return storage.ToggleReactionResult{}, err
+	}
+	if s.webhookEnqueuer != nil {
+		eventType := domain.WebhookEventReactionRemoved
+		if res.Added {
+			eventType = domain.WebhookEventReactionAdded
+		}
+		s.webhookEnqueuer.EnqueueConversationEvent(ctx, EnqueueConversationWebhookInput{
+			WorkspaceID:      input.WorkspaceID,
+			ChannelID:        res.ChannelID,
+			DMConversationID: res.DMID,
+			EventType:        eventType,
+			OriginMessageID:  res.MessageID,
+			Data: map[string]any{
+				"message_id": res.MessageID,
+				"user_id":    input.UserID,
+				"emoji":      input.Emoji,
+			},
+		})
+	}
+	return res, nil
 }

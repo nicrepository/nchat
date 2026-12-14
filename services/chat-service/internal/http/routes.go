@@ -191,5 +191,15 @@ const (
 	// workspace setting, gated by workspace RBAC, and file-service reads it from
 	// the same database rather than from a client.
 	RouteWorkspaceUploadLimit = "/api/chat/workspaces/{workspaceID}/upload-limit"
+	RouteChannelWebhooks      = "/api/chat/channels/{channelID}/webhooks"
+	RouteChannelWebhook       = "/api/chat/channels/{channelID}/webhooks/{webhookID}"
+	RouteChannelWebhookRotate = "/api/chat/channels/{channelID}/webhooks/{webhookID}/rotate-secret"
+	RouteChannelWebhookTest   = "/api/chat/channels/{channelID}/webhooks/{webhookID}/test"
+	RouteDMWebhooks           = "/api/chat/dm/{conversationID}/webhooks"
+	RouteDMWebhook            = "/api/chat/dm/{conversationID}/webhooks/{webhookID}"
+	RouteDMWebhookRotate      = "/api/chat/dm/{conversationID}/webhooks/{webhookID}/rotate-secret"
+	RouteDMWebhookTest        = "/api/chat/dm/{conversationID}/webhooks/{webhookID}/test"
+	RouteDMWebhookConsent     = "/api/chat/dm/{conversationID}/webhooks/{webhookID}/consent"
+	RouteIncomingWebhook      = "/api/chat/integrations/webhooks/incoming/{webhookID}"
 	RouteWS                   = "/api/chat/ws"
 )

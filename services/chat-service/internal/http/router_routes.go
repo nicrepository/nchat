@@ -338,3 +338,28 @@ func (r *routeSet) registerMeetingRoutes(meetings *MeetingHandler) {
 	r.handle("POST "+RouteMeetingCancel, nil, meetings.Cancel)
 	r.handle("PUT "+RouteMeetingRSVP, nil, meetings.RSVP)
 }
+
+func (r *routeSet) registerWebhookRoutes(messages *MessageHandler) {
+	if messages == nil || messages.webhooks == nil {
+		return
+	}
+	wh := messages.webhooks
+	r.handle("GET "+RouteChannelWebhooks, r.list, wh.ListChannel)
+	r.handle("POST "+RouteChannelWebhooks, nil, wh.CreateChannel)
+	r.handle("PATCH "+RouteChannelWebhook, nil, wh.UpdateChannel)
+	r.handle("DELETE "+RouteChannelWebhook, nil, wh.DeleteChannel)
+	r.handle("POST "+RouteChannelWebhookRotate, nil, wh.RotateChannelSecret)
+	r.handle("POST "+RouteChannelWebhookTest, nil, wh.TestChannel)
+
+	r.handle("GET "+RouteDMWebhooks, r.list, wh.ListDM)
+	r.handle("POST "+RouteDMWebhooks, nil, wh.CreateDM)
+	r.handle("PATCH "+RouteDMWebhook, nil, wh.UpdateDM)
+	r.handle("DELETE "+RouteDMWebhook, nil, wh.DeleteDM)
+	r.handle("POST "+RouteDMWebhookRotate, nil, wh.RotateDMSecret)
+	r.handle("POST "+RouteDMWebhookTest, nil, wh.TestDM)
+	r.handle("POST "+RouteDMWebhookConsent, nil, wh.DecideDMConsent)
+
+	// Incoming webhook deliveries authenticate with the per-webhook secret, not
+	// a user JWT, and enforce IP, webhook, and workspace rate limits.
+	r.mux.HandleFunc("POST "+RouteIncomingWebhook, wh.ReceiveIncoming)
+}

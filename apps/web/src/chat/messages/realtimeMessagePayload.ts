@@ -49,6 +49,7 @@ export function messageFromCreatedPayload(payload: WSMessagePayload): Message {
     senderDisplayName: payload.sender_display_name,
     senderEmail: payload.sender_email ?? "",
     senderAvatarUrl: safeAvatarUrl(payload.sender_avatar_url),
+    ...(payload.is_integration === true ? { isIntegration: true } : {}),
     kind: payload.kind as Message["kind"],
     bodyText: removed ? "" : payload.body_text,
     bodyFormat: normalizeBodyFormat(payload.body_format),

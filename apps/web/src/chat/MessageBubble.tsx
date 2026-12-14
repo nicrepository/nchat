@@ -144,9 +144,10 @@ function MessageMeta({
   if (isGrouped && !message.isEdited) return null;
   const showSender = !isGrouped && !isMine;
   const label = senderLabel(message);
+  const canOpenDM = showSender && Boolean(onOpenAuthorDM) && !message.isIntegration;
   return (
     <div className="chat-msg-area__msg-meta">
-      {showSender && onOpenAuthorDM && (
+      {canOpenDM && onOpenAuthorDM && (
         <button
           type="button"
           className="chat-msg-area__msg-sender chat-msg-area__msg-sender-action"
@@ -160,9 +161,14 @@ function MessageMeta({
           {openingAuthorDM && <span className="sr-only">Abrindo conversa</span>}
         </button>
       )}
-      {showSender && !onOpenAuthorDM && (
+      {showSender && !canOpenDM && (
         <span className="chat-msg-area__msg-sender" data-testid="chat-msg-sender">
           {label}
+        </span>
+      )}
+      {showSender && message.isIntegration && (
+        <span className="chat-msg-area__integration-badge" data-testid="chat-msg-integration-badge">
+          Integração
         </span>
       )}
       {/* The dot next to the avatar is decorative and lives inside an
@@ -172,7 +178,7 @@ function MessageMeta({
           their state once per group rather than once per message — and says
           nothing at all when the server has not answered yet, since "unknown"
           is the absence of a state and not a fourth one. */}
-      {showSender && senderPresence !== "unknown" && (
+      {showSender && !message.isIntegration && senderPresence !== "unknown" && (
         <span className="sr-only" data-testid="chat-msg-sender-presence">
           {`Status: ${presenceLabel(senderPresence)}`}
         </span>
@@ -209,6 +215,16 @@ function MessageAvatar({
   presence: PresenceState;
   workspaceId: string;
 }) {
+  if (message.isIntegration && !message.senderAvatarUrl) {
+    return (
+      <div
+        className="chat-msg-area__msg-avatar chat-msg-area__integration-avatar"
+        aria-hidden="true"
+      >
+        <span className="material-symbols-outlined">webhook</span>
+      </div>
+    );
+  }
   return (
     <div className="chat-msg-area__msg-avatar" aria-hidden="true">
       <UserAvatar
@@ -216,7 +232,7 @@ function MessageAvatar({
         workspaceId={workspaceId}
         displayName={message.senderDisplayName || message.senderEmail || ""}
         avatarUrl={message.senderAvatarUrl}
-        presence={presence}
+        presence={message.isIntegration ? "unknown" : presence}
         size="sm"
         imageClassName="chat-msg-area__msg-avatar-img"
       />

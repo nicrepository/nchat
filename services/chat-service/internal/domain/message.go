@@ -371,7 +371,11 @@ type Message struct {
 	// defaulted or fetched from elsewhere, so a message says nothing about an
 	// avatar the sender never configured.
 	SenderAvatarURL string
-	Reactions       []MessageReaction
+	// IsIntegration is true only when chat.message_webhook_origins identifies
+	// this message as sent by an incoming webhook (issue #499). Never set from
+	// client input.
+	IsIntegration bool
+	Reactions     []MessageReaction
 
 	// IsFavorited reports whether the requesting user favorited this message.
 	// Always scoped to the caller — never exposes other users' favorites.

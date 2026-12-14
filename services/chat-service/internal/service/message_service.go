@@ -452,6 +452,7 @@ type MessageService struct {
 	admissionMetrics          *urlsafety.PipelineMetrics
 	maxMessageAttachments     int
 	maxMessageAttachmentBytes int64
+	webhookEnqueuer           WebhookEventEnqueuer
 }
 
 // SetMentionLabelCache enables the optional read-through cache. Configure it
@@ -505,6 +506,11 @@ func (s *MessageService) getPublisher() MessageEventPublisher {
 	s.publisherMu.RLock()
 	defer s.publisherMu.RUnlock()
 	return s.publisher
+}
+
+// SetWebhookEnqueuer attaches the best-effort outgoing webhook outbox enqueuer.
+func (s *MessageService) SetWebhookEnqueuer(enqueuer WebhookEventEnqueuer) {
+	s.webhookEnqueuer = enqueuer
 }
 
 // DroppedPublishCount returns how many post-persist broadcasts were dropped
@@ -1008,6 +1014,11 @@ func (s *MessageService) announceCreatedMessage(
 		msg = created[0]
 	}
 	s.publishMessageCreated(ctx, workspaceID, targetType, targetID, msg)
+	s.enqueueMessageWebhook(ctx, domain.WebhookEventMessageCreated, msg, map[string]any{
+		"message_id": msg.ID,
+		"sender_id":  msg.SenderID,
+		"text":       msg.BodyText,
+	})
 	// A published reply resolves its author's own pending request on the parent
 	// (issue #824), so the person who asked is exactly the one holding a summary
 	// that just went stale. Empty for a message that answers nothing, which the
@@ -1814,6 +1825,12 @@ func (s *MessageService) commitEdit(ctx context.Context, edit editRequest, persi
 		return domain.Message{}, err
 	}
 	s.publishMessageUpdated(ctx, updatedMessages[0])
+	s.enqueueMessageWebhook(ctx, domain.WebhookEventMessageUpdated, updatedMessages[0], map[string]any{
+		"message_id": updatedMessages[0].ID,
+		"sender_id":  updatedMessages[0].SenderID,
+		"text":       updatedMessages[0].BodyText,
+		"edited_at":  updatedMessages[0].EditedAt,
+	})
 	return updatedMessages[0], nil
 }
 
@@ -1847,8 +1864,31 @@ func (s *MessageService) DeleteMessage(ctx context.Context, input DeleteMessageI
 		// Deleting withdrew every pending request on this message (issue #824),
 		// which changes what its sender is shown.
 		s.publishAcknowledgementUpdated(ctx, deleted, deleted.ID)
+		s.enqueueMessageWebhook(ctx, domain.WebhookEventMessageDeleted, deleted, map[string]any{
+			"message_id": deleted.ID,
+			"deleted_at": deleted.DeletedAt,
+		})
 	}
 	return deleted, nil
+}
+
+func (s *MessageService) enqueueMessageWebhook(
+	ctx context.Context, eventType domain.WebhookEventType, msg domain.Message, data map[string]any,
+) {
+	if s.webhookEnqueuer == nil || msg.IsIntegration {
+		return
+	}
+	if eventType == domain.WebhookEventMessageCreated && msg.Status != domain.MessageStatusActive {
+		return
+	}
+	s.webhookEnqueuer.EnqueueConversationEvent(ctx, EnqueueConversationWebhookInput{
+		WorkspaceID:      msg.WorkspaceID,
+		ChannelID:        msg.ChannelID,
+		DMConversationID: msg.DMConversationID,
+		EventType:        eventType,
+		OriginMessageID:  msg.ID,
+		Data:             data,
+	})
 }
 
 // isGroupDM carries the same meaning as resolveOutgoingMentions': ignored for
