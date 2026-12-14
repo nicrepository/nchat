@@ -3,7 +3,13 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { _resetListeners, clearTokens, setTokens } from "../lib/authSession";
+import {
+  _resetListeners,
+  beginLogoutIntent,
+  clearTokens,
+  getAccessToken,
+  setTokens,
+} from "../lib/authSession";
 import RequireAuth from "./RequireAuth";
 
 const { mockRefresh, mockSetTokens } = vi.hoisted(() => ({
@@ -165,5 +171,24 @@ describe("RequireAuth", () => {
     await waitFor(() => {
       expect(screen.getByText("login-from:/protected")).toBeInTheDocument();
     });
+  });
+
+  it("never resurrects session if logout starts while silent refresh is in flight", async () => {
+    let resolveRefresh!: (value: { accessToken: string }) => void;
+    mockRefresh.mockReturnValue(new Promise((r) => (resolveRefresh = r)));
+    renderWithRouter();
+
+    await vi.waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
+    act(() => {
+      beginLogoutIntent();
+      clearTokens();
+    });
+    await act(async () => {
+      resolveRefresh({ accessToken: "resurrected_at" });
+    });
+
+    expect(getAccessToken()).toBeNull();
+    expect(screen.getByText("Login page")).toBeInTheDocument();
+    expect(screen.queryByText("Protected content")).not.toBeInTheDocument();
   });
 });

@@ -160,4 +160,26 @@ describe("SidebarUserMenu", () => {
     // opensAbove: 300 (top) - 6 (gap) - 120 (fallback height) = 174, >= the 8px margin.
     expect(screen.getByRole("menu")).toHaveStyle({ top: "174px" });
   });
+
+  it("prevents double logout requests while Sair is already in flight and supports keyboard activation", async () => {
+    let resolveLogout!: () => void;
+    vi.mocked(authApi.logout).mockImplementation(
+      () => new Promise<void>((resolve) => (resolveLogout = resolve)),
+    );
+    const user = userEvent.setup();
+    renderMenu();
+
+    const trigger = screen.getByRole("button", { name: /menu da conta/i });
+    await user.click(trigger);
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: "Sair" })).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    expect(authApi.logout).toHaveBeenCalledTimes(1);
+    expect(trigger).toBeDisabled();
+    expect(trigger).toHaveAttribute("aria-busy", "true");
+
+    resolveLogout();
+    await waitFor(() => expect(trigger).not.toBeDisabled());
+  });
 });

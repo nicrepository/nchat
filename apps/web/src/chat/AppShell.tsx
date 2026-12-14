@@ -36,6 +36,7 @@ import {
 import { useChatSidebar } from "./useChatSidebar";
 import { isReturnSurface, useConversationBack } from "./conversationBack";
 import { useConversationDrafts, type ConversationDraftsApi } from "./useConversationDrafts";
+import { clearUserViewportPersistence } from "./chatViewportPersistence";
 import { clearFreshLogin, isFreshLogin, onAuthChange } from "../lib/authSession";
 import { useDocumentReloadEntry } from "../lib/documentEntry";
 import {
@@ -387,22 +388,26 @@ export default function AppShell() {
     login already produces.
   */
   const currentUserId = sidebar.state.status === "ready" ? sidebar.state.currentUserId : "";
+  const activeUserIdRef = useRef("");
+  useEffect(() => {
+    if (currentUserId) activeUserIdRef.current = currentUserId;
+  }, [currentUserId]);
   const drafts = useConversationDrafts(currentUserId);
   // Issue #769, "FASE 14 — LOGOUT": draft text/attachments/voice are
   // sensitive content. A logout, or a fresh login over a stale session,
   // both fire this — clearing on either direction is what keeps a second
   // user signing in on the same tab from ever seeing the first user's
   // drafts, without this component needing to know which direction fired.
-  //
-  // The sound player is released on the same boundary (#827) and for the
-  // weaker of the two reasons: its elements hold no content, but a session
-  // that has ended has no business still owning decoded audio, and this is
-  // the identity boundary the app already has — no global handler is added
-  // for it.
+  // Silent token refreshes ("refresh") keep the active session and drafts intact.
   useEffect(
     () =>
-      onAuthChange(() => {
+      onAuthChange((change) => {
+        if (change === "refresh") return;
         drafts.clearAllDrafts();
+        if (activeUserIdRef.current) {
+          clearUserViewportPersistence(activeUserIdRef.current);
+          activeUserIdRef.current = "";
+        }
         disposeNotificationSoundPlayer();
       }),
     [drafts],

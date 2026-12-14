@@ -2,7 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiRequestError } from "./api";
 import { AUTH_SKIP_PREFIXES, _resetState, authenticatedFetch } from "./authClient";
-import { clearTokens, getAccessToken, onAuthChange, setTokens } from "./authSession";
+import {
+  _resetListeners,
+  beginLogoutIntent,
+  clearTokens,
+  getAccessToken,
+  onAuthChange,
+  setTokens,
+} from "./authSession";
 
 const mockApiFetch = vi.fn();
 vi.mock("./api", async () => {
@@ -21,6 +28,7 @@ vi.mock("../auth/authApi", () => ({
 beforeEach(() => {
   sessionStorage.clear();
   vi.clearAllMocks();
+  _resetListeners();
   _resetState();
 });
 
@@ -600,5 +608,33 @@ describe("authenticatedFetch with an injected sender", () => {
     const [, retryInit] = send.mock.calls[1] as [string, RequestInit];
     expect(new Headers(retryInit.headers).get("authorization")).toBe("Bearer new_at");
     expect(mockApiFetch).not.toHaveBeenCalled();
+  });
+
+  it("blocks authenticatedFetch immediately once logout intent starts and prevents late refresh commit", async () => {
+    setTokens("expired_at");
+    beginLogoutIntent();
+
+    await expect(authenticatedFetch("/api/resource", { method: "GET" })).rejects.toMatchObject({
+      status: 401,
+      code: "session_logging_out",
+    });
+    expect(mockApiFetch).not.toHaveBeenCalled();
+
+    _resetListeners();
+    setTokens("expired_at");
+    let resolveRefresh!: (val: ReturnType<typeof makeTokenPair>) => void;
+    mockRefresh.mockReturnValueOnce(new Promise((r) => (resolveRefresh = r)));
+    mockApiFetch.mockRejectedValueOnce(make401());
+
+    const inFlight = authenticatedFetch("/api/resource", { method: "GET" });
+    await vi.waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
+
+    // Logout begins mid-refresh: refresh must NOT write new_at into sessionStorage.
+    beginLogoutIntent();
+    clearTokens();
+    resolveRefresh(makeTokenPair());
+
+    await expect(inFlight).rejects.toBeInstanceOf(ApiRequestError);
+    expect(getAccessToken()).toBeNull();
   });
 });
