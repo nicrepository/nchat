@@ -11,7 +11,7 @@ import (
 
 func TestMessageCursorRoundTripAndBinding(t *testing.T) {
 	created := time.Date(2026, 8, 18, 12, 0, 0, 123, time.UTC)
-	raw, err := EncodeMessageCursor("mensagem segura", 0.75, created, "11111111-1111-4111-8111-111111111111", created)
+	raw, err := EncodeMessageCursor("mensagem segura", created, "11111111-1111-4111-8111-111111111111")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,7 +19,7 @@ func TestMessageCursorRoundTripAndBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Score != 0.75 || !got.CreatedAt.Equal(created) || got.ID != "11111111-1111-4111-8111-111111111111" {
+	if got.Type != CursorMessagesRecent || !got.CreatedAt.Equal(created) || got.ID != "11111111-1111-4111-8111-111111111111" {
 		t.Fatalf("unexpected cursor: %+v", got)
 	}
 	if _, err := DecodeMessageCursor(raw, "outra consulta"); err == nil {
@@ -78,7 +78,7 @@ func TestFileCursorRoundTripAndBinding(t *testing.T) {
 	if _, err := DecodeNameCursor(raw, CursorGroups, "backup"); err == nil {
 		t.Fatal("file cursor accepted as a name cursor")
 	}
-	msg, _ := EncodeMessageCursor("backup", 1, created, id, created)
+	msg, _ := EncodeMessageCursor("backup", created, id)
 	if _, err := DecodeFileCursor(msg, "backup"); err == nil {
 		t.Fatal("message cursor accepted as a file cursor")
 	}
@@ -90,22 +90,38 @@ func TestFileCursorRoundTripAndBinding(t *testing.T) {
 	}
 }
 
-func TestMessageCursorRequiresRankingClock(t *testing.T) {
+// Issue #1303: messages page newest first. A cursor of the relevance order the
+// previous release issued ("messages.v2", score plus ranking clock) names no
+// position in this order and is refused, as is a legacy one; and a recent-order
+// cursor is never taken for a file cursor with the same shape.
+func TestMessageCursorRefusesTheRelevanceOrder(t *testing.T) {
 	created := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
-	if _, err := EncodeMessageCursor("q", 1, created, "11111111-1111-4111-8111-111111111111", time.Time{}); err == nil {
-		t.Fatal("a cursor without its ranking clock must not encode")
-	}
-	// A pre-#900 cursor carried no ranking clock and cannot be resumed.
-	legacy, _ := encodeCursor(struct {
+	id := "11111111-1111-4111-8111-111111111111"
+	relevance, _ := encodeCursor(struct {
 		V  int       `json:"v"`
 		T  string    `json:"t"`
 		Q  string    `json:"q"`
 		S  float64   `json:"s"`
 		C  time.Time `json:"c"`
 		ID string    `json:"id"`
-	}{CursorVersion, CursorMessages, queryHash("q"), 1, created, "11111111-1111-4111-8111-111111111111"})
+		R  time.Time `json:"r"`
+	}{CursorVersion, "messages.v2", queryHash("q"), 1, created, id, created})
+	if _, err := DecodeMessageCursor(relevance, "q"); err == nil {
+		t.Fatal("a relevance-order cursor was accepted by the recent order")
+	}
+	legacy, _ := EncodeLegacyMessageCursor("q", 1, created, id)
 	if _, err := DecodeMessageCursor(legacy, "q"); err == nil {
-		t.Fatal("legacy message cursor without ranking clock accepted")
+		t.Fatal("legacy message cursor accepted")
+	}
+	recent, _ := EncodeMessageCursor("q", created, id)
+	if _, err := DecodeFileCursor(recent, "q"); err == nil {
+		t.Fatal("message cursor accepted as a file cursor")
+	}
+	if _, err := EncodeMessageCursor("q", time.Time{}, id); err == nil {
+		t.Fatal("zero time must not encode")
+	}
+	if _, err := EncodeMessageCursor("q", created, "not-a-uuid"); err == nil {
+		t.Fatal("invalid id must not encode")
 	}
 }
 
@@ -147,7 +163,7 @@ func TestLegacyMessageCursorKeepsThePreviousWireFormat(t *testing.T) {
 	if _, err := DecodeMessageCursor(previous, "backup"); err == nil {
 		t.Fatal("legacy cursor accepted as a v2 cursor")
 	}
-	v2, _ := EncodeMessageCursor("backup", 0.5, created, id, created)
+	v2, _ := EncodeMessageCursor("backup", created, id)
 	if _, err := DecodeLegacyMessageCursor(v2, "backup"); err == nil {
 		t.Fatal("v2 cursor accepted as a legacy cursor")
 	}

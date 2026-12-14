@@ -3,14 +3,13 @@ package service
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/nicrepository/nchat/services/search-service/internal/domain"
 )
 
 type Store interface {
 	LegacyMessages(context.Context, string, string, int, domain.LegacyMessageCursor) ([]domain.LegacyMessageResult, error)
-	Messages(context.Context, string, string, int, domain.MessageCursor) ([]domain.MessageResult, error)
+	Messages(context.Context, string, string, int, domain.TimeCursor) ([]domain.MessageResult, error)
 	Users(context.Context, string, string, int, domain.NameCursor) ([]domain.UserResult, error)
 	Channels(context.Context, string, string, int, domain.NameCursor) ([]domain.ChannelResult, error)
 	Groups(context.Context, string, string, int, domain.NameCursor) ([]domain.GroupResult, error)
@@ -19,10 +18,9 @@ type Store interface {
 }
 type Search struct {
 	store Store
-	now   func() time.Time
 }
 
-func New(store Store) *Search { return &Search{store: store, now: time.Now} }
+func New(store Store) *Search { return &Search{store: store} }
 
 // paginate runs one page: decode the caller's cursor, fetch limit+1 rows so
 // has-more needs no COUNT, and encode the next cursor from the last row kept.
@@ -63,21 +61,16 @@ func (s *Search) SearchLegacyMessages(ctx context.Context, userID, query string,
 		})
 }
 
-// SearchMessages serves GET /api/search/v2/messages. It ranks every page against the clock of the first one, carried
-// in the cursor, so scores stay comparable across pages.
+// SearchMessages serves /api/search/v2/messages, newest match first (issue
+// #1303).
 func (s *Search) SearchMessages(ctx context.Context, userID, query string, limit int, raw string) (domain.MessagePage, error) {
-	rankedAt := s.now().UTC()
 	return paginate("messages", raw, limit,
-		func(r string) (domain.MessageCursor, error) { return domain.DecodeMessageCursor(r, query) },
-		func(c domain.MessageCursor) ([]domain.MessageResult, error) {
-			if c.Version == 0 {
-				c.RankedAt = rankedAt
-			}
-			rankedAt = c.RankedAt
+		func(r string) (domain.TimeCursor, error) { return domain.DecodeMessageCursor(r, query) },
+		func(c domain.TimeCursor) ([]domain.MessageResult, error) {
 			return s.store.Messages(ctx, userID, query, limit+1, c)
 		},
 		func(last domain.MessageResult) (string, error) {
-			return domain.EncodeMessageCursor(query, last.Score, last.CreatedAt, last.ID, rankedAt)
+			return domain.EncodeMessageCursor(query, last.CreatedAt, last.ID)
 		})
 }
 

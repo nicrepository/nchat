@@ -19,7 +19,7 @@ type fakeStore struct {
 	channels      []domain.ChannelResult
 	groups        []domain.GroupResult
 	files         []domain.FileResult
-	messageCursor domain.MessageCursor
+	messageCursor domain.TimeCursor
 	nameCursor    domain.NameCursor
 	fileCursor    domain.TimeCursor
 	fetchLimit    int
@@ -39,7 +39,7 @@ func (f *fakeStore) Links(_ context.Context, _ string, _ string, limit int, curs
 	return f.links, f.linksErr
 }
 
-func (f *fakeStore) Messages(_ context.Context, _ string, _ string, limit int, cursor domain.MessageCursor) ([]domain.MessageResult, error) {
+func (f *fakeStore) Messages(_ context.Context, _ string, _ string, limit int, cursor domain.TimeCursor) ([]domain.MessageResult, error) {
 	f.messageCursor = cursor
 	return f.messages, f.messagesErr
 }
@@ -204,23 +204,23 @@ func TestSearchFilesPaginatesNewestFirstWithBoundCursor(t *testing.T) {
 	}
 }
 
-// Every page of one search is ranked against the first page's clock, even when
-// the wall clock has moved on between requests.
-func TestSearchMessagesPinsTheRankingClockAcrossPages(t *testing.T) {
-	first := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+// Issue #1303: messages page newest first, so the next page starts after the
+// last row's (created_at, id) — whatever its score.
+func TestSearchMessagesPagesByRecency(t *testing.T) {
+	newer := time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC)
+	older := newer.Add(-time.Hour)
 	store := &fakeStore{messages: []domain.MessageResult{
-		{ID: "11111111-1111-4111-8111-111111111111", Score: 2, CreatedAt: first},
-		{ID: "22222222-2222-4222-8222-222222222222", Score: 1, CreatedAt: first},
+		{ID: "11111111-1111-4111-8111-111111111111", Score: 0.1, CreatedAt: newer},
+		{ID: "22222222-2222-4222-8222-222222222222", Score: 9, CreatedAt: older},
 	}}
 	svc := New(store)
-	svc.now = func() time.Time { return first }
 	page, err := svc.SearchMessages(context.Background(), "user", "termo", 1, "")
-	if err != nil || !store.messageCursor.RankedAt.Equal(first) {
-		t.Fatalf("first page clock=%v err=%v", store.messageCursor.RankedAt, err)
+	if err != nil || store.messageCursor.Version != 0 || len(page.Items) != 1 || page.NextCursor == "" {
+		t.Fatalf("first page=%+v cursor=%+v err=%v", page, store.messageCursor, err)
 	}
-	svc.now = func() time.Time { return first.Add(time.Hour) }
-	if _, err := svc.SearchMessages(context.Background(), "user", "termo", 1, page.NextCursor); err != nil || !store.messageCursor.RankedAt.Equal(first) {
-		t.Fatalf("second page clock=%v err=%v", store.messageCursor.RankedAt, err)
+	if _, err := svc.SearchMessages(context.Background(), "user", "termo", 1, page.NextCursor); err != nil ||
+		!store.messageCursor.CreatedAt.Equal(newer) || store.messageCursor.ID != "11111111-1111-4111-8111-111111111111" {
+		t.Fatalf("second page cursor=%+v err=%v", store.messageCursor, err)
 	}
 }
 
