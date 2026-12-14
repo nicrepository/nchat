@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  canShowOriginalForFailedPreview,
   MAX_INLINE_ORIGINAL_IMAGE_BYTES,
   canShowOriginalInline,
   isGifAttachment,
@@ -116,5 +117,47 @@ describe("withinInlineOriginalCap", () => {
       false,
     );
     expect(withinInlineOriginalCap(attachment({ size: 0 }))).toBe(false);
+  });
+});
+
+describe("canShowOriginalForFailedPreview", () => {
+  it("allows a clean PNG or JPEG whose preview failed, within the cap", () => {
+    expect(
+      canShowOriginalForFailedPreview(
+        attachment({ contentType: "image/png", previewStatus: "failed" }),
+      ),
+    ).toBe(true);
+    expect(
+      canShowOriginalForFailedPreview(
+        attachment({ contentType: "IMAGE/JPEG", previewStatus: "failed" }),
+      ),
+    ).toBe(true);
+  });
+
+  it("refuses any other preview state, type, scan status or size", () => {
+    const failed = { contentType: "image/png", previewStatus: "failed" } as const;
+    expect(
+      canShowOriginalForFailedPreview(attachment({ ...failed, previewStatus: "pending" })),
+    ).toBe(false);
+    expect(
+      canShowOriginalForFailedPreview(attachment({ ...failed, previewStatus: "unsupported" })),
+    ).toBe(false);
+    expect(
+      canShowOriginalForFailedPreview(attachment({ ...failed, contentType: "image/gif" })),
+    ).toBe(false);
+    expect(
+      canShowOriginalForFailedPreview(attachment({ ...failed, contentType: "image/webp" })),
+    ).toBe(false);
+    expect(
+      canShowOriginalForFailedPreview(attachment({ ...failed, contentType: "image/svg+xml" })),
+    ).toBe(false);
+    expect(canShowOriginalForFailedPreview(attachment({ ...failed, status: "pending_scan" }))).toBe(
+      false,
+    );
+    expect(
+      canShowOriginalForFailedPreview(
+        attachment({ ...failed, size: MAX_INLINE_ORIGINAL_IMAGE_BYTES + 1 }),
+      ),
+    ).toBe(false);
   });
 });

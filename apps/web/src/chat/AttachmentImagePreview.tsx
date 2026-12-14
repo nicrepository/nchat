@@ -27,7 +27,13 @@
  *   it is exactly the cost this issue exists to remove; the fix belongs in the
  *   preview-ready notification, not here.
  *
- * The single exception is a GIF's animation, which has no derived form — the
+ * A PNG/JPEG whose server preview failed for good is the other exception: the
+ * worker gave up on it, so there is no derived form left to wait for, and the
+ * card would otherwise be an empty box. Its clean original is shown instead,
+ * under the same size cap and on-screen gate as below (attachmentImageRules'
+ * canShowOriginalForFailedPreview).
+ *
+ * The first exception is a GIF's animation, which has no derived form — the
  * server's GIF preview is deliberately one static frame. So the animated
  * original is fetched, under MAX_INLINE_ORIGINAL_IMAGE_BYTES, and *only while
  * the row is actually on screen*. Scrolling away drops back to the static
@@ -48,7 +54,11 @@
 
 import { type ReactNode, useState } from "react";
 
-import { canShowOriginalInline, isGifAttachment } from "./attachmentImageRules";
+import {
+  canShowOriginalForFailedPreview,
+  canShowOriginalInline,
+  isGifAttachment,
+} from "./attachmentImageRules";
 import { useAttachmentGate } from "./lazyAttachment";
 import { useAttachmentBlobUrl } from "./useAttachmentBlobUrl";
 import { canShowPreview, isPreviewWorkPending } from "./useAttachmentPreview";
@@ -110,8 +120,14 @@ export default function AttachmentImagePreview({
   // else — PNG, JPEG, WebP — is preview-or-shell (issue #675).
   const mayAnimate = canShowOriginalInline(attachment) && (!reducedMotion || userPlayedGif);
   const animateGif = gif && mayAnimate && gate.proximity === "visible";
+  // A PNG/JPEG whose server preview failed for good has nothing else to show,
+  // so its clean original takes the preview's place — on screen only, like the
+  // GIF above (see canShowOriginalForFailedPreview).
+  const originalForFailedPreview = canShowOriginalForFailedPreview(attachment);
+  const showFailedPreviewOriginal = originalForFailedPreview && gate.proximity === "visible";
+  const showOriginal = animateGif || showFailedPreviewOriginal;
 
-  const original = useAttachmentBlobUrl(attachment.id, animateGif, fetchAttachmentContent, {
+  const original = useAttachmentBlobUrl(attachment.id, showOriginal, fetchAttachmentContent, {
     priority: gate.priority,
     active: gate.active,
   });
@@ -138,7 +154,7 @@ export default function AttachmentImagePreview({
     return null;
   }
 
-  if (animateGif) {
+  if (showOriginal) {
     if (original.failed) return <>{fallback}</>;
     if (original.url === null || original.blob === null) {
       return <Skeleton attachmentId={attachment.id} />;
@@ -171,7 +187,7 @@ export default function AttachmentImagePreview({
   if (preview.url === null || preview.blob === null) {
     // A shell, never an original: still loading, still being rendered by the
     // preview worker, or waiting for this row to come near enough to ask.
-    if (previewEligible || isPreviewWorkPending(attachment)) {
+    if (previewEligible || isPreviewWorkPending(attachment) || originalForFailedPreview) {
       return <Skeleton attachmentId={attachment.id} />;
     }
     return <>{fallback}</>;

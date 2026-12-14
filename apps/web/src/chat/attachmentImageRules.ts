@@ -96,3 +96,25 @@ export function withinInlineOriginalCap(attachment: ChannelAttachment): boolean 
     attachment.size <= MAX_INLINE_ORIGINAL_IMAGE_BYTES
   );
 }
+
+/**
+ * Reports whether a static PNG/JPEG whose server preview failed for good may
+ * show its original in the timeline instead.
+ *
+ * Issue #675 keeps originals out of the timeline because a busy channel would
+ * otherwise fetch tens of megabytes of photographs to draw thumbnails. A
+ * `failed` preview is the exception that rule never meant to cover: the worker
+ * gave up on it (attempts exhausted), it is rare, and without the original the
+ * card is an empty box around a file icon. So the clean original is shown,
+ * under the same MAX_INLINE_ORIGINAL_IMAGE_BYTES cap and on-screen gate a GIF
+ * animates under. WebP is not affected — its preview is `unsupported`, never
+ * `failed` — and GIF keeps its own rules, reduced motion included.
+ */
+export function canShowOriginalForFailedPreview(attachment: ChannelAttachment): boolean {
+  const type = attachment.contentType.toLowerCase();
+  return (
+    (type === "image/png" || type === "image/jpeg") &&
+    attachment.previewStatus === "failed" &&
+    withinInlineOriginalCap(attachment)
+  );
+}
