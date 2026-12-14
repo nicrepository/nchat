@@ -100,7 +100,7 @@ Treze novas famílias, todas com prefixo `nchat_file_malware_scan_`:
 Novos histogramas usam os mesmos buckets:
 `.01,.05,.1,.25,.5,1,2,5,10,30,60,300,600,3600,86400` segundos.
 Fases: `storage_open`, `format_validation`, `scanner_stream`, `persistence`.
-Categorias de falha: `storage_read`, `decrypt`, `clamd_unavailable`,
+Categorias de falha: `storage_read`, `decrypt`, `clamd_unavailable`, `clamd_unreached` (conexão ao Guardian nunca estabelecida: devolve a vaga global de scan na hora, #1308),
 `clamd_protocol`, `clamd_stream_too_large`, `timeout`, `canceled`, `database`,
 `database_conflict`, `unsupported_policy`, `signature_policy_inactive`,
 `signature_policy_invalid`. `ObserveScan` e backoff também recusam valores fora
