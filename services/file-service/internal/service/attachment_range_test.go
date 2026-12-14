@@ -6,10 +6,13 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/nicrepository/nchat/services/file-service/internal/crypto"
 	"github.com/nicrepository/nchat/services/file-service/internal/domain"
+	"github.com/nicrepository/nchat/services/file-service/internal/service"
 )
 
 // rangeFixture stores one clean, multi-chunk attachment and returns its
@@ -339,4 +342,228 @@ func TestVerifiedDeliveryRequiresAScanSeal(t *testing.T) {
 	if _, err := f.service.Download(t.Context(), downloadInput(f.store.authorized.ID)); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("missing seal did not withhold delivery: %v", err)
 	}
+}
+
+// sealedRangeFixture is a clean original with its scan seal, delivered through
+// the verified snapshot.
+func sealedRangeFixture(t *testing.T, size int) (*fixture, []byte, service.AttachmentAuthInput) {
+	t.Helper()
+	f, payload := rangeFixture(t, size)
+	digest := sha256.Sum256(payload)
+	f.store.authorized.ContentDigest = digest[:]
+	f.store.authorized.IntegrityRequired = true
+	return f, payload, downloadInput(f.store.authorized.ID)
+}
+
+// Issue #1305: the spool is bounded by bytes, not by a count of four. Small
+// originals delivered at the same time — a screen of GIFs, the lightbox, a
+// download — no longer exhaust it after the fourth and answer 503.
+func TestManySmallVerifiedDeliveriesShareTheSpool(t *testing.T) {
+	f, payload, input := sealedRangeFixture(t, 2048)
+	opened := make([]io.ReadCloser, 0, 12)
+	t.Cleanup(func() {
+		for _, content := range opened {
+			_ = content.Close()
+		}
+	})
+	for i := range 12 {
+		download, err := f.service.Download(t.Context(), input)
+		if err != nil {
+			t.Fatalf("delivery %d while %d are open: %v", i+1, i, err)
+		}
+		opened = append(opened, download.Content)
+	}
+	got, err := io.ReadAll(opened[11])
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("twelfth delivery bytes: %v", err)
+	}
+}
+
+// A delivery that does not fit the spool waits for room, and gives up only with
+// its request; it never answers 503 just because others are in flight.
+func TestVerifiedDeliveryWaitsForSpoolRoomWithinItsRequest(t *testing.T) {
+	f, payload, input := sealedRangeFixture(t, 2048)
+	release := service.HoldSpoolSlotsForTest()
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			release()
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := f.service.Download(ctx, input); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("a cancelled request did not give up: %v", err)
+	}
+
+	done := make(chan []byte, 1)
+	go func() {
+		download, err := f.service.Download(t.Context(), input)
+		if err != nil {
+			done <- nil
+			return
+		}
+		defer func() { _ = download.Content.Close() }()
+		got, _ := io.ReadAll(download.Content)
+		done <- got
+	}()
+	select {
+	case <-done:
+		t.Fatal("delivery did not wait for spool room")
+	case <-time.After(20 * time.Millisecond):
+	}
+	release()
+	released = true
+	if got := <-done; !bytes.Equal(got, payload) {
+		t.Fatal("delivery after room freed returned the wrong bytes")
+	}
+}
+
+// Every byte taken from the budget comes back: on close (twice is harmless),
+// and when the original fails verification before delivery.
+func TestVerifiedDeliveryReturnsItsSpoolBudget(t *testing.T) {
+	f, _, input := sealedRangeFixture(t, 2048)
+	download, err := f.service.Download(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if service.SpoolBudgetIsFreeForTest() {
+		t.Fatal("an open delivery holds no budget")
+	}
+	if err := download.Content.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_ = download.Content.Close()
+	if !service.SpoolBudgetIsFreeForTest() {
+		t.Fatal("a closed delivery kept its budget")
+	}
+
+	object, ciphertext := f.objects.only(t)
+	f.objects.replace(object, ciphertext[:len(ciphertext)-1])
+	if _, err := f.service.Download(t.Context(), input); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("a truncated original was delivered: %v", err)
+	}
+	if !service.SpoolBudgetIsFreeForTest() {
+		t.Fatal("a refused delivery kept its budget")
+	}
+}
+
+// The /tmp sizing in the deploy (scripts/ci/test_clamav_guardian_contract.py,
+// SNAPSHOT_MIN_BYTES) is four of the largest NCF1 objects. The byte budget must
+// stay exactly that number, or the volume and the code disagree.
+func TestSpoolBudgetMatchesTheDeploySizing(t *testing.T) {
+	if got := service.SpoolBudgetBytesForTest(); got != 2_148_008_048 {
+		t.Fatalf("spool budget = %d, the deploy is sized for 2148008048", got)
+	}
+}
+
+// Issue #1305, the queue: a large original waiting for room must not hold back
+// small ones that fit. With the spool's large room taken and one more large
+// original queued, a small delivery is still served at once — and it does not
+// jump ahead of the large one either: the large one is first in line for the
+// room it waits for.
+func TestALargeOriginalWaitingDoesNotHoldBackSmallOnes(t *testing.T) {
+	largest := service.LargestSpooledObjectForTest()
+	var held []func()
+	t.Cleanup(func() {
+		for _, release := range held {
+			release()
+		}
+	})
+	// Three large originals and one small one in flight: a fourth large one
+	// no longer fits, while another small one still does.
+	for _, size := range []int64{largest, largest, largest, 1 << 20} {
+		release, err := service.AcquireSpoolForTest(t.Context(), size)
+		if err != nil {
+			t.Fatalf("original of %d bytes: %v", size, err)
+		}
+		held = append(held, release)
+	}
+
+	waiting := make(chan func(), 1)
+	go func() {
+		release, err := service.AcquireSpoolForTest(t.Context(), largest)
+		if err != nil {
+			waiting <- nil
+			return
+		}
+		waiting <- release
+	}()
+	select {
+	case <-waiting:
+		t.Fatal("a fourth large original found room it should wait for")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	small, err := service.AcquireSpoolForTest(ctx, 400<<10)
+	if err != nil {
+		t.Fatalf("a small original waited behind a large one: %v", err)
+	}
+	small()
+
+	held[0]()
+	held = held[1:]
+	release := <-waiting
+	if release == nil {
+		t.Fatal("the queued large original never got its room")
+	}
+	held = append(held, release)
+}
+
+// A small original may borrow free room in the large lane when its own lane is
+// full — but never ahead of a large original already waiting there.
+func TestASmallOriginalBorrowsOnlyRoomNobodyIsWaitingFor(t *testing.T) {
+	largest := service.LargestSpooledObjectForTest()
+	var held []func()
+	t.Cleanup(func() {
+		for _, release := range held {
+			release()
+		}
+	})
+	held = append(held, service.HoldSmallSpoolLaneForTest())
+	for range 2 {
+		release, err := service.AcquireSpoolForTest(t.Context(), largest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, release)
+	}
+
+	borrowed, err := service.AcquireSpoolForTest(t.Context(), 1<<20)
+	if err != nil {
+		t.Fatalf("a small original could not borrow free room: %v", err)
+	}
+
+	waiting := make(chan func(), 1)
+	go func() {
+		release, err := service.AcquireSpoolForTest(t.Context(), largest)
+		if err != nil {
+			waiting <- nil
+			return
+		}
+		waiting <- release
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for !service.LargeSpoolLaneHasWaitersForTest() {
+		if time.Now().After(deadline) {
+			t.Fatal("the large original never queued")
+		}
+		runtime.Gosched()
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := service.AcquireSpoolForTest(ctx, 1<<20); err == nil {
+		t.Fatal("a small original overtook a large one waiting for the same room")
+	}
+
+	borrowed()
+	release := <-waiting
+	if release == nil {
+		t.Fatal("the waiting large original never got its room")
+	}
+	held = append(held, release)
 }

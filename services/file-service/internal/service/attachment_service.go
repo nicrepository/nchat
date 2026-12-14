@@ -1323,15 +1323,19 @@ func (s *AttachmentService) DocumentPreviewPage(
 // previewObject builds page one's: the storage key is derived from the page's
 // own object id, never read from a column holding a path, so no stored value
 // can redirect a read.
+// verifyPreviewOriginal refuses a preview whose original no longer matches its
+// seal (fail closed on a tampered original, runbook clamav-baseline-1129).
+//
+// It only has to prove the original, never serve it, so it streams and hashes
+// instead of opening a delivery: no spooled snapshot and none of the four spool
+// slots a delivery holds. Borrowing a delivery's path made a preview fail with
+// ErrUnavailable whenever four originals were in flight, and the timeline then
+// drew the file icon instead of the image (issue #1305).
 func (s *AttachmentService) verifyPreviewOriginal(ctx context.Context, record StoredAttachment) error {
 	if !record.IntegrityRequired && record.ContentDigest == nil {
 		return nil
 	}
-	content, err := s.openDecryptedContent(ctx, record)
-	if err != nil {
-		return err
-	}
-	return content.Close()
+	return verifyOriginalSeal(ctx, s.keys, s.objects, s.logger, contentObject(record))
 }
 
 func documentPreviewPageObject(record StoredAttachment, page PreviewPage) (encryptedObject, error) {
@@ -1451,35 +1455,9 @@ func openEncryptedObject(
 	logger *slog.Logger,
 	object encryptedObject,
 ) (io.ReadSeekCloser, error) {
-	if object.envelopeVersion != crypto.EnvelopeVersion {
-		return nil, fmt.Errorf("unsupported envelope version %d", object.envelopeVersion)
-	}
-	objectID, err := uuid.Parse(object.objectID)
+	dataKey, objectID, err := unwrapObjectKey(keys, object)
 	if err != nil {
-		return nil, fmt.Errorf("invalid stored object id")
-	}
-	workspaceID, err := uuid.Parse(object.workspaceID)
-	if err != nil {
-		return nil, fmt.Errorf("invalid stored workspace id")
-	}
-	// The key is selected by the id persisted with the row, never searched for:
-	// an id this deployment does not have configured is an operational failure,
-	// not something to work around by trying the keys it does have.
-	//
-	// The recorded size is part of the binding, so this call is also the check
-	// on that length. It runs before the object is opened and long before the
-	// handler writes a status line or a Content-Length, which is what stops an
-	// edited size from ever reaching a client as a shorter, complete looking
-	// file.
-	dataKey, err := keys.Unwrap(object.wrappedDEK, object.kekKeyID, crypto.Binding{
-		AttachmentID:           objectID,
-		WorkspaceID:            workspaceID,
-		PlaintextSize:          object.size,
-		KeyWrapVersion:         object.keyWrapVersion,
-		ContentEnvelopeVersion: object.envelopeVersion,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("unwrap attachment key: %w", err)
+		return nil, err
 	}
 	// The stream is opened here, eagerly, exactly as it always was: a missing or
 	// unreachable object has to fail now — while the caller can still turn it
@@ -1502,6 +1480,44 @@ func openEncryptedObject(
 		return nil, err
 	}
 	return reader, nil
+}
+
+// unwrapObjectKey returns an object's data key and identity, or refuses it.
+//
+// The version check comes first and there is no fallback: a persisted format
+// this build does not implement is refused rather than guessed at.
+func unwrapObjectKey(keys *crypto.Keyring, object encryptedObject) ([]byte, uuid.UUID, error) {
+	if object.envelopeVersion != crypto.EnvelopeVersion {
+		return nil, uuid.Nil, fmt.Errorf("unsupported envelope version %d", object.envelopeVersion)
+	}
+	objectID, err := uuid.Parse(object.objectID)
+	if err != nil {
+		return nil, uuid.Nil, fmt.Errorf("invalid stored object id")
+	}
+	workspaceID, err := uuid.Parse(object.workspaceID)
+	if err != nil {
+		return nil, uuid.Nil, fmt.Errorf("invalid stored workspace id")
+	}
+	// The key is selected by the id persisted with the row, never searched for:
+	// an id this deployment does not have configured is an operational failure,
+	// not something to work around by trying the keys it does have.
+	//
+	// The recorded size is part of the binding, so this call is also the check
+	// on that length. It runs before the object is opened and long before the
+	// handler writes a status line or a Content-Length, which is what stops an
+	// edited size from ever reaching a client as a shorter, complete looking
+	// file.
+	dataKey, err := keys.Unwrap(object.wrappedDEK, object.kekKeyID, crypto.Binding{
+		AttachmentID:           objectID,
+		WorkspaceID:            workspaceID,
+		PlaintextSize:          object.size,
+		KeyWrapVersion:         object.keyWrapVersion,
+		ContentEnvelopeVersion: object.envelopeVersion,
+	})
+	if err != nil {
+		return nil, uuid.Nil, fmt.Errorf("unwrap attachment key: %w", err)
+	}
+	return dataKey, objectID, nil
 }
 
 // openStoredObject fetches the ciphertext, translating a missing object into an

@@ -32,7 +32,8 @@ VERIFIER = "receipt-verifier"
 SCAN_WORKER = "file-scan-worker"
 PREVIEW_WORKER = "file-preview-worker"
 CERT_FILES = {"ca.crt", "tls.crt", "tls.key"}
-# Four concurrent verified snapshots (verified_object.go) of the largest NCF1 object (512 MiB upload).
+# The verified-snapshot spool budget (verified_object.go spoolBudgetBytes): four of the largest NCF1
+# object (512 MiB upload), weighed in bytes since #1305 — the same worst case as the former four slots.
 SNAPSHOT_MIN_BYTES = 4 * (512 * 1024**2 + (512 * 1024**2 // (64 * 1024) + 1) * 16 + 12)
 # The API also spools one transcoded MP3 (MaxAudioOutputBytes, one conversion at a time) after the
 # audio snapshot is released; kubelet keeps up to 3 x 10 MiB of container logs on the same disk.
@@ -561,7 +562,8 @@ def belongs_to_scanner(doc):
 def verify_capacity_source_contract():
     """The snapshot formula holds only while these code limits stay as measured."""
     sources = {
-        "services/file-service/internal/service/verified_object.go": r"verifiedObjectSlots = make\(chan struct\{\}, 4\)",
+        "services/file-service/internal/service/verified_object.go":
+            r"spoolBudgetBytes = 4 \* crypto\.CiphertextSize\(domain\.MaxMaxUploadBytes\)",
         "libs/go/platform/uploadpolicy/uploadpolicy.go": r"MaxMaxUploadBytes(?: int64)? = 512 << 20",
         "services/file-service/internal/converter/client.go": r"MaxAudioOutputBytes = 50 << 20",
         "services/file-service/internal/service/audio_transcode.go": r"const audioConversionConcurrency = 1",
