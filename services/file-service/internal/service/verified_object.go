@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 
 	"github.com/google/uuid"
@@ -21,6 +22,45 @@ type encryptedObjectReader interface {
 // Bound spool usage to four originals per process, independently of requests.
 // The temporary file contains only the already-encrypted NCF1 stream.
 var verifiedObjectSlots = make(chan struct{}, 4)
+
+// previewVerificationSlots bounds how many originals are decrypted and hashed
+// at once to vouch for their previews. Unlike the spool slots it waits for a
+// slot, within the request's context, instead of refusing: a busy moment delays
+// a thumbnail rather than failing it. It spools nothing to disk.
+var previewVerificationSlots = make(chan struct{}, 8)
+
+// sealUsable reports whether an object carries a seal that can be checked: a
+// SHA-256 digest and a length inside what an upload may ever be. Anything else
+// is refused by both the delivery and the preview check, never trusted.
+func sealUsable(object encryptedObject) bool {
+	return len(object.digest) == sha256.Size && object.size > 0 && object.size <= domain.MaxMaxUploadBytes
+}
+
+// verifyOriginalSeal proves that the stored original decrypts to exactly its
+// sealed length and SHA-256, reading it once and keeping nothing.
+func verifyOriginalSeal(
+	ctx context.Context, keys *crypto.Keyring, objects encryptedObjectReader, logger *slog.Logger, object encryptedObject,
+) error {
+	if !sealUsable(object) {
+		return fmt.Errorf("%w: attachment integrity seal unavailable", domain.ErrUnavailable)
+	}
+	select {
+	case previewVerificationSlots <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("%w: %w", domain.ErrUnavailable, ctx.Err())
+	}
+	defer func() { <-previewVerificationSlots }()
+	dataKey, objectID, err := unwrapObjectKey(keys, object)
+	if err != nil {
+		return err
+	}
+	body, err := openStoredObject(ctx, objects, logger, object)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = body.Close() }()
+	return verifySnapshotStream(ctx, io.Discard, body, object, dataKey, objectID)
+}
 
 type verifiedSnapshot struct {
 	file *os.File
@@ -45,7 +85,7 @@ func (s *verifiedSnapshot) OpenRange(ctx context.Context, _ string, offset int64
 }
 
 func verifiedObjectSnapshot(ctx context.Context, r *rangeReader) (*verifiedSnapshot, error) {
-	if len(r.object.digest) != sha256.Size || r.object.size <= 0 || r.object.size > domain.MaxMaxUploadBytes {
+	if !sealUsable(r.object) {
 		return nil, fmt.Errorf("%w: attachment integrity seal unavailable", domain.ErrUnavailable)
 	}
 	select {

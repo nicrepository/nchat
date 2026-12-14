@@ -61,3 +61,28 @@ func PreviewTuningForTest() PreviewTuning {
 func (s *MalwareScanService) ResetScanCooldownForTest() { s.cooldownUntil.Store(0) }
 
 func (s *MalwareScanService) ResetScanQueueRefreshForTest() { s.nextDepthRefresh.Store(0) }
+
+// HoldSpoolSlotsForTest takes every slot that bounds spooled originals, as
+// that many deliveries in flight would, and returns the function that gives
+// them back.
+func HoldSpoolSlotsForTest() func() {
+	for range cap(verifiedObjectSlots) {
+		verifiedObjectSlots <- struct{}{}
+	}
+	return func() {
+		for range cap(verifiedObjectSlots) {
+			<-verifiedObjectSlots
+		}
+	}
+}
+
+// HoldPreviewVerificationSlotsForTest takes every slot that bounds original
+// verifications for previews and returns one release per slot.
+func HoldPreviewVerificationSlotsForTest() []func() {
+	releases := make([]func(), 0, cap(previewVerificationSlots))
+	for range cap(previewVerificationSlots) {
+		previewVerificationSlots <- struct{}{}
+		releases = append(releases, func() { <-previewVerificationSlots })
+	}
+	return releases
+}
