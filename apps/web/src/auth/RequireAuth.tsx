@@ -4,7 +4,9 @@ import { Navigate, useLocation } from "react-router";
 import {
   clearTokens,
   getAccessToken,
+  getSessionBoundaryGeneration,
   isAuthenticated,
+  isLoggingOut,
   onAuthChange,
   setTokens,
 } from "../lib/authSession";
@@ -13,6 +15,7 @@ import { refresh } from "./authApi";
 type AuthState = "authenticated" | "checking" | "unauthenticated";
 
 function initialAuthState(): AuthState {
+  if (isLoggingOut()) return "unauthenticated";
   if (getAccessToken() !== null) return "authenticated";
   // No access token: attempt silent refresh via the HttpOnly RT cookie.
   // We can't read the cookie from JS; the browser sends it automatically.
@@ -36,19 +39,23 @@ export default function RequireAuth({ children }: RequireAuthProps) {
 
   useEffect(() => {
     if (authState !== "checking") return;
+    if (isLoggingOut()) return;
 
+    const startBoundary = getSessionBoundaryGeneration();
     const pendingRefresh = refreshPromise.current ?? refresh();
     refreshPromise.current = pendingRefresh;
     let cancelled = false;
 
     pendingRefresh
       .then(({ accessToken }) => {
-        if (cancelled) return;
+        if (cancelled || isLoggingOut() || getSessionBoundaryGeneration() !== startBoundary) {
+          return;
+        }
         setTokens(accessToken);
         setAuthState("authenticated");
       })
       .catch(() => {
-        if (cancelled) return;
+        if (cancelled || getSessionBoundaryGeneration() !== startBoundary) return;
         clearTokens();
         setAuthState("unauthenticated");
       });

@@ -25,11 +25,23 @@ const mockClearTokens = vi.fn();
 const mockSetTokens = vi.fn();
 const mockIsAuthenticated = vi.fn(() => false);
 const mockMarkFreshLogin = vi.fn();
+let currentMockNotice: "remote_revocation_unconfirmed" | null = null;
+const noticeListeners = new Set<() => void>();
+const mockSetLogoutNotice = vi.fn((next: "remote_revocation_unconfirmed" | null) => {
+  currentMockNotice = next;
+  for (const cb of noticeListeners) cb();
+});
 vi.mock("../lib/authSession", () => ({
   clearTokens: (...args: unknown[]) => mockClearTokens(...args),
   setTokens: (...args: unknown[]) => mockSetTokens(...args),
   isAuthenticated: () => mockIsAuthenticated(),
   markFreshLogin: (...args: unknown[]) => mockMarkFreshLogin(...args),
+  peekLogoutNotice: () => currentMockNotice,
+  setLogoutNotice: (next: "remote_revocation_unconfirmed" | null) => mockSetLogoutNotice(next),
+  onLogoutNoticeChange: (cb: () => void) => {
+    noticeListeners.add(cb);
+    return () => noticeListeners.delete(cb);
+  },
 }));
 
 function renderLogin(
@@ -248,5 +260,39 @@ describe("guest guard", () => {
     renderLogin();
     expect(screen.getByLabelText(/e-mail corporativo/i)).toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  beforeEach(() => {
+    currentMockNotice = null;
+  });
+
+  it("shows unconfirmed remote revocation notice and clears it on next sign-in submit", async () => {
+    mockIsAuthenticated.mockReturnValue(false);
+    currentMockNotice = "remote_revocation_unconfirmed";
+    renderLogin();
+
+    expect(screen.getByTestId("logout-unconfirmed-notice")).toHaveTextContent(
+      /não foi possível confirmar a revogação no servidor/i,
+    );
+
+    mockLogin.mockRejectedValueOnce(new ApiRequestError(401, "invalid_credentials", "bad"));
+    await userEvent.type(screen.getByLabelText(/e-mail corporativo/i), "x@x.com");
+    await userEvent.type(screen.getByLabelText(/senha/i), "pass");
+    await userEvent.click(screen.getByRole("button", { name: /entrar$/i }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/inválidos/i));
+    expect(screen.queryByTestId("logout-unconfirmed-notice")).not.toBeInTheDocument();
+  });
+
+  it("displays unconfirmed revocation notice if logout request settles after /login mounts", async () => {
+    mockIsAuthenticated.mockReturnValue(false);
+    currentMockNotice = null;
+    renderLogin();
+    expect(screen.queryByTestId("logout-unconfirmed-notice")).not.toBeInTheDocument();
+
+    mockSetLogoutNotice("remote_revocation_unconfirmed");
+
+    await waitFor(() => {
+      expect(screen.getByTestId("logout-unconfirmed-notice")).toBeInTheDocument();
+    });
   });
 });

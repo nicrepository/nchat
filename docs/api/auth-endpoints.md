@@ -297,36 +297,46 @@ currently sends `device_name: "NIC Chat Web"` and omits `device_fingerprint`.
 
 ### 2. POST /auth/logout
 
-**Purpose:** Invalidate the current refresh token, revoking the associated session.
+**Purpose:** Invalidate the current refresh token, revoking only the current session while leaving other sessions/devices active.
 
-**Auth requirement:** Public (refresh token in body)
+**Auth requirement:** Public (`nchat_rt` HttpOnly cookie, same-origin)
 
 **Rate limit:** Token endpoint limiter (per IP)
 
-**Request body:**
+**Request body:** None (refresh token is carried exclusively via the `nchat_rt` cookie).
 
-```json
-{
-  "refresh_token": "<opaque_refresh_token>"
-}
-```
+**Response — 204 No Content** (success, already-invalid, or missing cookie — idempotent). Always sets:
 
-**Response — 204 No Content** (success or already-invalid token — idempotent)
+- `Cache-Control: no-store`
+- `Set-Cookie: nchat_rt=; Path=/api/auth; Max-Age=0; HttpOnly; Secure; SameSite=Strict` (Go `MaxAge: -1` directive expiring the cookie consistently with its emission attributes)
 
 **Common errors:**
 
 | Code                  | HTTP | Condition                           |
 | --------------------- | ---- | ----------------------------------- |
-| `bad_request`         | 400  | Malformed JSON                      |
 | `service_unavailable` | 503  | Auth session manager not configured |
+| `internal_error`      | 500  | Unexpected database failure         |
 
-**Security notes:**
+**Concurrency & Security notes (issue #1138):**
 
-- An already-invalid or unknown refresh token also returns 204. This prevents
-  attackers from testing whether a token is still valid.
-- Never include the refresh token in URL query parameters.
+- An already-invalid, revoked, or unknown refresh token also returns `204`. If a server error (`5xx`) occurs, the clear-cookie directive is **not** falsely sent, and the frontend reports unconfirmed remote revocation instead of claiming server-side success.
+- Refresh/logout race: if a concurrent `/auth/refresh` rotated the cookie's token just before `/auth/logout` ran with the previous hash, `PGXSessionStore.RevokeRefreshToken` matches `(h.status = 'active' AND s.refresh_token_hash = $1) OR h.status = 'rotated'` under `FOR UPDATE OF s, h` for `s.revoked_at IS NULL`, revoking that session (`revoked_reason = 'logout'`) and its newly active token history row without affecting unrelated sessions.
+- Never include refresh tokens in URLs, logs, metrics, or Web Storage.
 
-**Frontend usage:** `authApi.ts → logout()`
+**Backend active-session revocation scope (audit):**
+
+- `auth-service` (`/auth/me/*`, `/auth/admin/*`, avatar endpoints): enforces `BearerAuth` + `RequireActiveSession` against `auth.user_sessions` (revoked sessions fail immediately even before JWT `exp`).
+- `chat-service` (HTTP routes and WebSocket handshake + periodic `heartbeat` revalidation): enforces `BearerAuth` + `RequireActiveSession` (`revoked_at IS NULL`).
+- `admin-service` & `search-service`: enforce `BearerAuth` + `RequireActiveSession`.
+- `file-service`, `media-service`, and `notification-service`: currently verify signed JWT access tokens (`BearerAuth`) without an active-session DB/gRPC check on every request; previously issued access tokens remain accepted by those three services until their short TTL expires (`expires_in`).
+
+**Frontend behavior & local vs federated logout:**
+
+- `apps/web/src/auth/logoutSession.ts` (`performLogout`) centralizes **Sair**: synchronously marks `loggingOut` intent (blocking new `authenticatedFetch` requests and in-flight refresh commits immediately), clears `nchat_at` from `sessionStorage`, bumps `sessionGeneration`, disconnects WebSocket/presence/meetings/drafts/viewport caches, notifies sibling tabs via `BroadcastChannel("nchat.auth.logout.v1")` without credentials or PII, awaits any in-flight client `refresh()` so `/api/auth/logout` runs after any concurrent rotation, and redirects to `/login` (`replace`).
+- If `POST /api/auth/logout` fails (`5xx`, timeout, or network error), local session termination still completes and `LoginPage` displays a one-shot non-sensitive notice that remote revocation could not be confirmed (no secret is cached for retry).
+- **Local NChat logout vs IdP SSO:** `POST /api/auth/logout` terminates only the NChat session (`auth.user_sessions` + `nchat_rt` + tab `nchat_at`). It does **not** perform Keycloak RP-initiated global logout; re-authenticating via SSO can reuse an active Keycloak session unless explicit federated logout is configured in a future contract.
+
+**Frontend usage:** `SidebarUserMenu.tsx` → `performLogout()` → `authApi.ts → logout()`
 
 ---
 

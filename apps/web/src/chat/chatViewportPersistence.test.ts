@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { loadViewportAnchor, saveViewportAnchor } from "./chatViewportPersistence";
+import {
+  clearUserViewportPersistence,
+  loadViewportAnchor,
+  saveViewportAnchor,
+} from "./chatViewportPersistence";
 
 describe("chatViewportPersistence", () => {
   beforeEach(() => sessionStorage.clear());
@@ -67,5 +71,27 @@ describe("chatViewportPersistence", () => {
     expect(Object.keys(JSON.parse(raw)).sort()).toEqual(
       ["anchorMessageId", "anchorOffsetPx", "atBottom", "savedAt"].sort(),
     );
+  });
+
+  it("clearUserViewportPersistence clears only that user's anchors and preserves others", () => {
+    saveViewportAnchor("u1", "channel", "c1", {
+      atBottom: false,
+      anchorMessageId: "m1",
+      anchorOffsetPx: 10,
+      savedAt: 1,
+    });
+    saveViewportAnchor("u2", "channel", "c1", {
+      atBottom: false,
+      anchorMessageId: "m2",
+      anchorOffsetPx: 20,
+      savedAt: 2,
+    });
+    sessionStorage.setItem("unrelated.key", "keep");
+
+    clearUserViewportPersistence("u1");
+
+    expect(loadViewportAnchor("u1", "channel", "c1")).toBeNull();
+    expect(loadViewportAnchor("u2", "channel", "c1")?.anchorMessageId).toBe("m2");
+    expect(sessionStorage.getItem("unrelated.key")).toBe("keep");
   });
 });

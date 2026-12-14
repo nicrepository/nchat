@@ -16,8 +16,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
 
-import { logout } from "../auth/authApi";
-import { clearTokens } from "../lib/authSession";
+import { performLogout } from "../auth/logoutSession";
 
 function IconSettings() {
   return (
@@ -40,6 +39,7 @@ const viewportMargin = 8;
 
 export default function SidebarUserMenu() {
   const [open, setOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef(false);
@@ -131,15 +131,13 @@ export default function SidebarUserMenu() {
   }
 
   async function handleLogout() {
-    close(true);
+    if (loggingOut) return;
+    setLoggingOut(true);
+    close(false);
     try {
-      await logout();
-    } catch {
-      // Best-effort server-side revoke. The client is the source of truth for
-      // "am I logged out" — clearTokens() below fires unconditionally, and
-      // RequireAuth's onAuthChange subscription redirects to /login from that.
+      await performLogout();
     } finally {
-      clearTokens();
+      setLoggingOut(false);
     }
   }
 
@@ -152,7 +150,9 @@ export default function SidebarUserMenu() {
         aria-label="Menu da conta"
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-busy={loggingOut}
         aria-controls={open ? `${menuId}-${domId}` : undefined}
+        disabled={loggingOut}
         onClick={() => {
           restoreFocusRef.current = false;
           setOpen((current) => !current);
@@ -184,10 +184,11 @@ export default function SidebarUserMenu() {
               type="button"
               role="menuitem"
               tabIndex={-1}
+              disabled={loggingOut}
               className="chat-sidebar__actions-item chat-sidebar__actions-item--destructive"
               onClick={() => void handleLogout()}
             >
-              <span className="chat-sidebar__actions-label">Sair</span>
+              <span className="chat-sidebar__actions-label">{loggingOut ? "Saindo…" : "Sair"}</span>
             </button>
           </div>,
           document.body,
