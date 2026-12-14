@@ -22,9 +22,9 @@ func TestMessagesReadEveryConversationThroughTheVisibilityJoins(t *testing.T) {
 	}
 	defer mock.Close()
 	created := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
-	queryPattern := `(?s)visible_channels AS.*visible_dms AS.*LEFT JOIN visible_channels vc ON vc\.id=m\.channel_id.*LEFT JOIN visible_dms vd ON vd\.id=m\.dm_conversation_id.*m\.status='active'.*m\.search_vector @@ search_query\.query AND \(vc\.id IS NOT NULL OR vd\.id IS NOT NULL\)`
-	mock.ExpectQuery(queryPattern).WithArgs("user-1", "termo", 2, false, nil, nil, nil, time.Time{}).WillReturnRows(pgxmock.NewRows(messageColumns).AddRow("m1", "dm", "d1", "group", "Projeto", "u2", "Ana", nil, "termo", created, 0.8))
-	rows, err := NewPGXSearchStore(mock).Messages(context.Background(), "user-1", "termo", 2, domain.MessageCursor{})
+	queryPattern := `(?s)visible_channels AS.*visible_dms AS.*LEFT JOIN visible_channels vc ON vc\.id=m\.channel_id.*LEFT JOIN visible_dms vd ON vd\.id=m\.dm_conversation_id.*m\.status='active'.*m\.search_vector_unaccented @@ search_query\.query AND \(vc\.id IS NOT NULL OR vd\.id IS NOT NULL\).*ORDER BY m\.created_at DESC,m\.id DESC`
+	mock.ExpectQuery(queryPattern).WithArgs("user-1", "termo", 2, false, nil, nil).WillReturnRows(pgxmock.NewRows(messageColumns).AddRow("m1", "dm", "d1", "group", "Projeto", "u2", "Ana", nil, "termo", created, 0.8))
+	rows, err := NewPGXSearchStore(mock).Messages(context.Background(), "user-1", "termo", 2, domain.TimeCursor{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,8 +42,8 @@ func TestMessagesPassesCursorValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer mock.Close()
-	c := domain.MessageCursor{Version: 1, Score: 0.5, CreatedAt: time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC), ID: "22222222-2222-4222-8222-222222222222", RankedAt: time.Date(2026, 8, 19, 0, 0, 0, 0, time.UTC)}
-	mock.ExpectQuery("WITH search_scope").WithArgs("user-1", "termo", 2, true, c.Score, c.CreatedAt, c.ID, c.RankedAt).WillReturnRows(pgxmock.NewRows(messageColumns))
+	c := domain.TimeCursor{Version: 1, CreatedAt: time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC), ID: "22222222-2222-4222-8222-222222222222"}
+	mock.ExpectQuery("WITH search_scope").WithArgs("user-1", "termo", 2, true, c.CreatedAt, c.ID).WillReturnRows(pgxmock.NewRows(messageColumns))
 	if _, err := NewPGXSearchStore(mock).Messages(context.Background(), "user-1", "termo", 2, c); err != nil {
 		t.Fatal(err)
 	}
@@ -51,13 +51,13 @@ func TestMessagesPassesCursorValues(t *testing.T) {
 
 func TestMessagesPropagatesQueryScanAndIterationFailures(t *testing.T) {
 	testStoreFailures(t, "messages", func(mock pgxmock.PgxPoolIface, rows *pgxmock.Rows, queryErr error) error {
-		expect := mock.ExpectQuery("WITH search_scope").WithArgs("user-1", "term", 2, false, nil, nil, nil, time.Time{})
+		expect := mock.ExpectQuery("WITH search_scope").WithArgs("user-1", "term", 2, false, nil, nil)
 		if queryErr != nil {
 			expect.WillReturnError(queryErr)
 		} else {
 			expect.WillReturnRows(rows)
 		}
-		_, err := NewPGXSearchStore(mock).Messages(context.Background(), "user-1", "term", 2, domain.MessageCursor{})
+		_, err := NewPGXSearchStore(mock).Messages(context.Background(), "user-1", "term", 2, domain.TimeCursor{})
 		return err
 	}, messageColumns, []any{"m1", "channel", "c1", "public", "Geral", "u1", "Ana", nil, "body", time.Now(), 0.8})
 }
@@ -107,7 +107,7 @@ func TestGroupsPropagatesQueryScanAndIterationFailures(t *testing.T) {
 
 func TestFilesPropagatesQueryScanAndIterationFailures(t *testing.T) {
 	testStoreFailures(t, "files", func(mock pgxmock.PgxPoolIface, rows *pgxmock.Rows, queryErr error) error {
-		expect := mock.ExpectQuery(`(?s)search_scope AS MATERIALIZED.*visible_channels AS MATERIALIZED.*visible_dms AS MATERIALIZED.*FROM visible_channels v\s+CROSS JOIN LATERAL \(\s+SELECT a\.\* FROM files\.attachments a\s+WHERE a\.workspace_id=v\.workspace_id AND a\.destination_kind='channel' AND a\.channel_id=v\.id.*LIKE \$2 ESCAPE '\\'\s+OFFSET 0.*m\.channel_id=v\.id.*UNION ALL.*FROM visible_dms v\s+CROSS JOIN LATERAL.*a\.destination_kind='dm' AND a\.conversation_id=v\.id.*OFFSET 0.*m\.dm_conversation_id=v\.id`).WithArgs("user-1", "%term%", 2, false, nil, nil)
+		expect := mock.ExpectQuery(`(?s)search_scope AS MATERIALIZED.*visible_channels AS MATERIALIZED.*visible_dms AS MATERIALIZED.*FROM visible_channels v\s+CROSS JOIN LATERAL \(\s+SELECT a\.\* FROM files\.attachments a\s+WHERE a\.workspace_id=v\.workspace_id AND a\.destination_kind='channel' AND a\.channel_id=v\.id.*chat\.search_fold\(a\.original_filename\) LIKE chat\.search_fold\(\$2\) ESCAPE '\\'\s+OFFSET 0.*m\.channel_id=v\.id.*UNION ALL.*FROM visible_dms v\s+CROSS JOIN LATERAL.*a\.destination_kind='dm' AND a\.conversation_id=v\.id.*OFFSET 0.*m\.dm_conversation_id=v\.id`).WithArgs("user-1", "%term%", 2, false, nil, nil)
 		if queryErr != nil {
 			expect.WillReturnError(queryErr)
 		} else {
@@ -215,8 +215,8 @@ func TestMessagesKeepTheScopeInlined(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer mock.Close()
-	mock.ExpectQuery(`^WITH search_scope AS \(`).WithArgs("user-1", "termo", 2, false, nil, nil, nil, time.Time{}).WillReturnRows(pgxmock.NewRows(messageColumns))
-	if _, err := NewPGXSearchStore(mock).Messages(context.Background(), "user-1", "termo", 2, domain.MessageCursor{}); err != nil {
+	mock.ExpectQuery(`^WITH search_scope AS \(`).WithArgs("user-1", "termo", 2, false, nil, nil).WillReturnRows(pgxmock.NewRows(messageColumns))
+	if _, err := NewPGXSearchStore(mock).Messages(context.Background(), "user-1", "termo", 2, domain.TimeCursor{}); err != nil {
 		t.Fatal(err)
 	}
 }

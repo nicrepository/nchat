@@ -22,14 +22,15 @@ const (
 	// one search-service issued before #900: an old and a new service accept
 	// each other's cursors while both are live.
 	CursorMessages = "messages"
-	// CursorMessagesV2 pages /v2/messages. A distinct type, because the two
-	// endpoints search different sets and rank against different clocks.
-	CursorMessagesV2 = "messages.v2"
-	CursorUsers      = "users"
-	CursorChannels   = "channels"
-	CursorGroups     = "groups"
-	CursorFiles      = "files"
-	CursorLinks      = "links"
+	// CursorMessagesRecent pages /v2/messages newest first (issue #1303). It
+	// replaced "messages.v2", which paged by relevance score: a cursor of one
+	// order names no position in the other, so each refuses the other's.
+	CursorMessagesRecent = "messages.v2.recent"
+	CursorUsers          = "users"
+	CursorChannels       = "channels"
+	CursorGroups         = "groups"
+	CursorFiles          = "files"
+	CursorLinks          = "links"
 	// MaxLinkRank is the weakest link match (see storage.Links).
 	MaxLinkRank = 3
 )
@@ -44,19 +45,6 @@ type LegacyMessageCursor struct {
 	Score     float64   `json:"s"`
 	CreatedAt time.Time `json:"c"`
 	ID        string    `json:"id"`
-}
-
-// MessageCursor (V2) carries RankedAt, the reference time the first page was
-// ranked at: the score has a recency factor, so a later page ranked against a
-// later clock would no longer order rows the way the cursor saw them.
-type MessageCursor struct {
-	Version   int       `json:"v"`
-	Type      string    `json:"t"`
-	QueryHash string    `json:"q"`
-	Score     float64   `json:"s"`
-	CreatedAt time.Time `json:"c"`
-	ID        string    `json:"id"`
-	RankedAt  time.Time `json:"r"`
 }
 
 // TimeCursor pages newest first by (CreatedAt, ID).
@@ -115,19 +103,13 @@ func validTargetKey(key string) bool {
 	return err == nil && strings.ToLower(key) == key
 }
 
-func EncodeMessageCursor(query string, score float64, createdAt time.Time, id string, rankedAt time.Time) (string, error) {
-	if !validID(id) || math.IsNaN(score) || math.IsInf(score, 0) || createdAt.IsZero() || rankedAt.IsZero() {
-		return "", ErrInvalidCursor
-	}
-	return encodeCursor(MessageCursor{CursorVersion, CursorMessagesV2, queryHash(query), score, createdAt.UTC(), id, rankedAt.UTC()})
+// EncodeMessageCursor pages /v2/messages by (created_at, id), newest first.
+func EncodeMessageCursor(query string, createdAt time.Time, id string) (string, error) {
+	return encodeTimeCursor(CursorMessagesRecent, query, createdAt, id)
 }
 
-func DecodeMessageCursor(raw, query string) (MessageCursor, error) {
-	var c MessageCursor
-	if err := decodeCursor(raw, &c); err != nil || c.Version != CursorVersion || c.Type != CursorMessagesV2 || c.QueryHash != queryHash(query) || !validID(c.ID) || c.CreatedAt.IsZero() || c.RankedAt.IsZero() || math.IsNaN(c.Score) || math.IsInf(c.Score, 0) {
-		return MessageCursor{}, ErrInvalidCursor
-	}
-	return c, nil
+func DecodeMessageCursor(raw, query string) (TimeCursor, error) {
+	return decodeTimeCursor(raw, CursorMessagesRecent, query)
 }
 
 func EncodeLegacyMessageCursor(query string, score float64, createdAt time.Time, id string) (string, error) {
@@ -161,15 +143,23 @@ func DecodeNameCursor(raw, kind, query string) (NameCursor, error) {
 }
 
 func EncodeFileCursor(query string, createdAt time.Time, id string) (string, error) {
-	if !validID(id) || createdAt.IsZero() {
-		return "", ErrInvalidCursor
-	}
-	return encodeCursor(TimeCursor{CursorVersion, CursorFiles, queryHash(query), createdAt.UTC(), id})
+	return encodeTimeCursor(CursorFiles, query, createdAt, id)
 }
 
 func DecodeFileCursor(raw, query string) (TimeCursor, error) {
+	return decodeTimeCursor(raw, CursorFiles, query)
+}
+
+func encodeTimeCursor(kind, query string, createdAt time.Time, id string) (string, error) {
+	if !validID(id) || createdAt.IsZero() {
+		return "", ErrInvalidCursor
+	}
+	return encodeCursor(TimeCursor{CursorVersion, kind, queryHash(query), createdAt.UTC(), id})
+}
+
+func decodeTimeCursor(raw, kind, query string) (TimeCursor, error) {
 	var c TimeCursor
-	if err := decodeCursor(raw, &c); err != nil || c.Version != CursorVersion || c.Type != CursorFiles || c.QueryHash != queryHash(query) || !validID(c.ID) || c.CreatedAt.IsZero() {
+	if err := decodeCursor(raw, &c); err != nil || c.Version != CursorVersion || c.Type != kind || c.QueryHash != queryHash(query) || !validID(c.ID) || c.CreatedAt.IsZero() {
 		return TimeCursor{}, ErrInvalidCursor
 	}
 	return c, nil

@@ -174,9 +174,10 @@ main() {
   BASELINE="$(owned_tables nchat_migrator)"
   [[ "$BASELINE" -gt 0 ]] || fail "migrations created no tables owned by nchat_migrator"
   ok "migrations applied as nchat_migrator; it owns $BASELINE tables"
-  # pgcrypto and citext are trusted extensions, which is why a non-superuser
-  # migrator can install them -- and therefore why it can restore them too.
-  [[ "$(scalar "SELECT count(*) FROM pg_extension WHERE extname IN ('pgcrypto','citext')")" -eq 2 ]] ||
+  # pgcrypto, citext and unaccent (chat 000072, issue #1303) are trusted
+  # extensions, which is why a non-superuser migrator can install them -- and
+  # therefore why it can restore them too.
+  [[ "$(scalar "SELECT count(*) FROM pg_extension WHERE extname IN ('pgcrypto','citext','unaccent')")" -eq 3 ]] ||
     fail "the trusted extensions the migrations install are missing"
   check_schema_owner nchat_migrator "fresh"
   check_runtime_privileges "fresh"

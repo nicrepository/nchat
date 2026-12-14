@@ -1,12 +1,45 @@
 import { describe, expect, it } from "vitest";
 
-import { buildMessageSnippet, escapeRegExp, splitHighlightSegments } from "./searchHighlight";
+import { buildMessageSnippet, splitHighlightSegments } from "./searchHighlight";
 
-describe("escapeRegExp", () => {
-  it("escapes every regex special character", () => {
-    expect(escapeRegExp("a+b")).toBe("a\\+b");
-    expect(escapeRegExp("(abc)")).toBe("\\(abc\\)");
-    expect(escapeRegExp(".*")).toBe("\\.\\*");
+// Issue #1303: the highlight finds what the server found, so it ignores accents
+// as well as case, and maps the match back onto the original characters.
+describe("accent- and case-blind matching", () => {
+  it.each(["João", "Joao", "joao", "joão", "JOAO", "JoAo"])("marks João for %s", (query) => {
+    expect(splitHighlightSegments("Falei com o João hoje", query)).toEqual([
+      { value: "Falei com o ", matched: false },
+      { value: "João", matched: true },
+      { value: " hoje", matched: false },
+    ]);
+  });
+
+  it("marks an unaccented text for an accented query", () => {
+    expect(splitHighlightSegments("o joao revisou", "JOÃO")).toEqual([
+      { value: "o ", matched: false },
+      { value: "joao", matched: true },
+      { value: " revisou", matched: false },
+    ]);
+  });
+
+  it("keeps the original characters of a decomposed accent", () => {
+    const decomposed = "Reunia\u0303o geral"; // "Reunião" with a combining tilde
+    expect(splitHighlightSegments(decomposed, "reuniao")).toEqual([
+      { value: "Reunia\u0303o", matched: true },
+      { value: " geral", matched: false },
+    ]);
+  });
+
+  it("treats regex metacharacters in the query as text", () => {
+    expect(splitHighlightSegments("custo (a+b)", "(A+B)")).toEqual([
+      { value: "custo ", matched: false },
+      { value: "(a+b)", matched: true },
+    ]);
+  });
+
+  it("centres the snippet on the first accent-blind match", () => {
+    const body = `${"x".repeat(200)} Relatório anual ${"y".repeat(200)}`;
+    const snippet = buildMessageSnippet(body, "relatorio", 10);
+    expect(snippet).toBe(`…${"x".repeat(9)} Relatório anual ${"y".repeat(3)}…`);
   });
 });
 

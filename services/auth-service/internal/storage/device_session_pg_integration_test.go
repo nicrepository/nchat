@@ -108,8 +108,15 @@ func TestPGXDeviceSessionStore_ListSessionsInetToMaskedResponsePostgreSQL(t *tes
 	if n := strings.Count(body, `"ip_address"`); n != 2 {
 		t.Fatalf("expected ip_address only on the two sessions that have one, got %d: %s", n, body)
 	}
+	// Every field is scanned for the address, except the session ids: they are
+	// random hex, and one can contain "db8" by chance — "55db8aa8-…" once made
+	// this test fail with the address correctly masked.
+	scanned := body
+	for _, session := range sessions {
+		scanned = strings.ReplaceAll(scanned, session.ID, "")
+	}
 	for _, leak := range []string{rawIPv4, "113.10", rawIPv6, "db8", "/32", "/128"} {
-		if strings.Contains(body, leak) {
+		if strings.Contains(scanned, leak) {
 			t.Fatalf("response must not contain %q: %s", leak, body)
 		}
 	}

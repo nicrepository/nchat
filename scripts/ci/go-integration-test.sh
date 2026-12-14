@@ -83,6 +83,7 @@ SUITES=(
   "services/media-service|MEDIA_TEST_DATABASE_URL|./internal/storage|-tags integration"
   "services/search-service|SEARCH_TEST_DATABASE_URL|./internal/storage|-run ^TestSearchAuthorizationPostgreSQL$"
   "services/search-service|SEARCH_TEST_DATABASE_URL|./internal/storage|-run ^TestSearchLinksPostgreSQL$"
+  "services/search-service|SEARCH_TEST_DATABASE_URL|./internal/storage|-run ^TestSearchIgnoresAccentsAndCaseAndFindsRecentFirstPostgreSQL$"
   "services/chat-service|CHAT_TEST_VALKEY_URL|./internal/ws|-race -run ^TestSyncRecoveryValkey_"
 )
 
