@@ -60,7 +60,8 @@
 }
 
 .meeting-card__when,
-.meeting-card__people {
+.meeting-card__people,
+.meeting-card__answers {
   font-size: 13px;
 }
 

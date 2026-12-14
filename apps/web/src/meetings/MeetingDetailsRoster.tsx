@@ -8,10 +8,10 @@ const ROLE_LABELS: Record<MeetingRole, string> = {
 };
 
 const RSVP_LABELS: Record<MeetingRSVP, string> = {
-  accepted: "Confirmou",
+  accepted: "Confirmado",
   tentative: "Talvez",
-  declined: "Recusou",
-  pending: "Sem resposta",
+  declined: "Não vai",
+  pending: "Pendente",
 };
 
 /** The roster, paged by the server; what each person is and answered, in words. */

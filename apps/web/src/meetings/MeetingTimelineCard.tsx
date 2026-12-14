@@ -29,6 +29,8 @@ import {
   type SystemMessageScope,
 } from "../chat/conversationSystemMessage";
 import { useMeetingCardActions } from "./meetingCardActions";
+import { rsvpSummaryText } from "./meetingDetailsModel";
+import MeetingRSVPControl from "./MeetingRSVPControl";
 import {
   meetingCardPhase,
   meetingCardWhen,
@@ -128,6 +130,10 @@ function MeetingCardContent({ meeting, titleId }: { meeting: MeetingSnapshot; ti
             : `${meeting.participant_count} participantes`}
         </p>
       )}
+      {meeting.rsvp_summary && (
+        <p className="meeting-card__answers">{rsvpSummaryText(meeting.rsvp_summary)}</p>
+      )}
+      <MeetingRSVPControl meeting={meeting} />
       <MeetingCardActionRow meeting={meeting} phase={phase} />
     </>
   );

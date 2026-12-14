@@ -3,9 +3,11 @@ import { ApiRequestError, apiFetch } from "../lib/api";
 import type {
   Candidate,
   CreateMeetingPayload,
+  MeetingAnswer,
   MeetingPatch,
   MeetingResult,
   MeetingRosterEntry,
+  MeetingRSVP,
   MeetingSnapshot,
   MeetingTarget,
 } from "./meetingTypes";
@@ -141,15 +143,20 @@ function isCount(value: unknown): boolean {
 
 /** Issue #1058's fields: each absent (an older server) or well formed. */
 function hasDetailsShape(data: Record<string, unknown>): boolean {
-  const { rsvp_summary: summary, organizer_name: organizer, capabilities } = data;
+  const { rsvp_summary: summary, organizer_name: organizer, capabilities, viewer_rsvp: own } = data;
   return (
     (summary === undefined || isRSVPSummary(summary)) &&
     (organizer === undefined || typeof organizer === "string") &&
-    (capabilities === undefined || isStringList(capabilities))
+    (capabilities === undefined || isStringList(capabilities)) &&
+    (own === undefined || isRSVP(own))
   );
 }
 
 const RSVP_ANSWERS = ["accepted", "tentative", "declined", "pending"] as const;
+
+function isRSVP(value: unknown): value is MeetingRSVP {
+  return (RSVP_ANSWERS as readonly unknown[]).includes(value);
+}
 
 function isRSVPSummary(value: unknown): boolean {
   if (typeof value !== "object" || value === null) return false;
@@ -207,6 +214,26 @@ export function cancelMeeting(meetingId: string, version: number): Promise<Meeti
   return mutateMeeting(meetingId, "/cancel", { method: "POST", body: "{}" }, version);
 }
 
+/**
+ * Records the reader's own answer (issue #1059). Idempotent on the server, but
+ * never replayed after a token refresh: the answer belongs to whoever the
+ * session was when it was sent.
+ */
+export async function setMeetingRSVP(
+  meetingId: string,
+  rsvp: MeetingAnswer,
+): Promise<MeetingAnswer> {
+  const response = await authenticatedFetch<{ data: unknown }>(
+    `${base}/meetings/${encodeURIComponent(meetingId)}/rsvp`,
+    { method: "PUT", body: JSON.stringify({ rsvp }) },
+    undefined,
+    meetingMutationSender(),
+  );
+  const answer = (response?.data as { rsvp?: unknown } | undefined)?.rsvp;
+  if (answer !== rsvp) throw new ApiRequestError(0, "invalid_response", "Invalid response");
+  return rsvp;
+}
+
 const MEETING_ROLES: readonly string[] = ["organizer", "cohost", "attendee"];
 
 function isRosterEntry(value: unknown): value is MeetingRosterEntry {
@@ -215,7 +242,7 @@ function isRosterEntry(value: unknown): value is MeetingRosterEntry {
   return (
     typeof entry["user_id"] === "string" &&
     MEETING_ROLES.includes(entry["role"] as string) &&
-    (RSVP_ANSWERS as readonly unknown[]).includes(entry["rsvp"]) &&
+    isRSVP(entry["rsvp"]) &&
     typeof entry["display_name"] === "string"
   );
 }

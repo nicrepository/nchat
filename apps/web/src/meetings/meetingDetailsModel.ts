@@ -104,13 +104,13 @@ export const JOIN_POLICY_LABELS: Record<JoinPolicy, string> = {
 };
 
 const RSVP_LABELS: [keyof MeetingRSVPSummary, string, string][] = [
-  ["accepted", "confirmou", "confirmaram"],
+  ["accepted", "confirmado", "confirmados"],
   ["tentative", "talvez", "talvez"],
-  ["declined", "recusou", "recusaram"],
-  ["pending", "sem resposta", "sem resposta"],
+  ["declined", "não vai", "não vão"],
+  ["pending", "pendente", "pendentes"],
 ];
 
-/** "2 confirmaram · 1 talvez · 4 sem resposta": only the answers someone gave. */
+/** "4 confirmados · 1 talvez · 1 pendente": only the answers someone gave. */
 export function rsvpSummaryText(summary: MeetingRSVPSummary): string {
   const parts = RSVP_LABELS.filter(([answer]) => summary[answer] > 0).map(
     ([answer, one, many]) => `${summary[answer]} ${summary[answer] === 1 ? one : many}`,

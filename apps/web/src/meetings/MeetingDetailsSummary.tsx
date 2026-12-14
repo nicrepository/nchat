@@ -1,6 +1,7 @@
 import { meetingCardPhase } from "./meetingCardModel";
 import { JOIN_POLICY_LABELS, meetingDurationText, rsvpSummaryText } from "./meetingDetailsModel";
 import MeetingDetailsRoster from "./MeetingDetailsRoster";
+import MeetingRSVPControl from "./MeetingRSVPControl";
 import { MeetingCardStatus, MeetingCardTime } from "./MeetingTimelineCard";
 import type { MeetingSnapshot } from "./meetingTypes";
 import { useMeetingCardNow } from "./useMeetingCardNow";
@@ -38,6 +39,7 @@ export default function MeetingDetailsSummary({
           </>
         )}
       </dl>
+      <MeetingRSVPControl meeting={meeting} />
       {meeting.description && (
         <section aria-labelledby="meeting-details-description" className="meeting-details__section">
           <h3 id="meeting-details-description">Descrição</h3>

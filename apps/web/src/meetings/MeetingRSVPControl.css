@@ -1,0 +1,50 @@
+/* The reader's answer to a meeting (issue #1059), on its card and in its
+   details. The chosen answer carries a check mark as well as its colour. */
+.meeting-rsvp {
+  margin: 8px 0 0;
+}
+.meeting-rsvp__question {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.meeting-rsvp__answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.meeting-rsvp__answer {
+  min-height: 36px;
+  min-width: 44px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-primary-strong, #155e75);
+  background: var(--color-surface, #fff);
+  border: 1px solid var(--color-border-strong, #d6cfe3);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.meeting-rsvp__answer[aria-pressed="true"] {
+  color: #fff;
+  background: var(--color-primary, #0e7490);
+  border-color: var(--color-primary, #0e7490);
+}
+.meeting-rsvp__answer[aria-pressed="true"]::before {
+  /* Decorative: aria-pressed already says which answer is chosen. */
+  content: "✓ " / "";
+}
+.meeting-rsvp__answer[aria-disabled="true"] {
+  cursor: progress;
+  opacity: 0.7;
+}
+.meeting-rsvp__answer:focus-visible {
+  outline: 3px solid var(--color-primary, #0e7490);
+  outline-offset: 2px;
+}
+.meeting-rsvp__error {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: #b42318;
+}

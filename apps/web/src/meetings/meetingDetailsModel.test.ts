@@ -135,10 +135,10 @@ describe("meetingPatch", () => {
 describe("words", () => {
   it("summarizes only the answers someone gave", () => {
     expect(rsvpSummaryText({ accepted: 2, tentative: 0, declined: 1, pending: 4 })).toBe(
-      "2 confirmaram · 1 recusou · 4 sem resposta",
+      "2 confirmados · 1 não vai · 4 pendentes",
     );
     expect(rsvpSummaryText({ accepted: 1, tentative: 2, declined: 0, pending: 0 })).toBe(
-      "1 confirmou · 2 talvez",
+      "1 confirmado · 2 talvez",
     );
     expect(rsvpSummaryText({ accepted: 0, tentative: 0, declined: 0, pending: 0 })).toBe(
       "Ninguém na lista de participantes",

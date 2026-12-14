@@ -130,11 +130,11 @@ describe("what the details show", () => {
     expect(screen.getByText("1 h")).toBeInTheDocument();
     expect(screen.getByText("Canal #produto")).toBeInTheDocument();
     expect(screen.getByText("Somente pessoas convidadas")).toBeInTheDocument();
-    expect(screen.getByText("1 confirmou · 1 recusou · 1 sem resposta")).toBeInTheDocument();
+    expect(screen.getByText("1 confirmado · 1 não vai · 1 pendente")).toBeInTheDocument();
     // The description is text, line breaks and all.
     expect(screen.getByText(/Pauta:/).textContent).toBe("Pauta:\n1. metas");
     const people = await screen.findByRole("list");
-    expect(within(people).getByText("Organização · Confirmou")).toBeInTheDocument();
+    expect(within(people).getByText("Organização · Confirmado")).toBeInTheDocument();
     expect(within(people).getByText("Conta indisponível")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Participantes (3)" })).toBeInTheDocument();
   });

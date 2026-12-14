@@ -206,6 +206,28 @@ describe("MeetingTimelineCard", () => {
     expect(screen.queryByText(/participante/)).toBeNull();
   });
 
+  // Issue #1059: how the roster answered, and the reader's own question.
+  it("summarizes the answers and asks a participant theirs", () => {
+    showing({
+      state: "ready",
+      meeting: snapshot({
+        rsvp_summary: { accepted: 4, tentative: 0, declined: 0, pending: 1 },
+        capabilities: ["meeting:rsvp"],
+        viewer_rsvp: "accepted",
+      }),
+    });
+    renderCard();
+    const card = screen.getByRole("article");
+    expect(card).toHaveTextContent("4 confirmados · 1 pendente");
+    expect(screen.getByRole("group", { name: "Você vai participar?" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Vou", pressed: true })).toBeInTheDocument();
+  });
+
+  it("does not ask the organizer, nor anyone the server does not let answer", () => {
+    renderCard();
+    expect(screen.queryByRole("group", { name: "Você vai participar?" })).toBeNull();
+  });
+
   it("counts down at its boundaries and then starts, with one timer and no polling", () => {
     vi.setSystemTime(Date.parse("2026-11-03T12:44:00Z"));
     renderCard();

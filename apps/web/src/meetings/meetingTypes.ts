@@ -82,6 +82,8 @@ export interface MeetingSnapshot {
    * nothing: details offer no action the server has not granted.
    */
   capabilities?: MeetingCapability[];
+  /** The reader's own answer (issue #1059); absent off the roster. */
+  viewer_rsvp?: MeetingRSVP;
 }
 export type MeetingCapability =
   | "meeting:update"
@@ -97,6 +99,8 @@ export interface MeetingRSVPSummary {
   pending: number;
 }
 export type MeetingRSVP = keyof MeetingRSVPSummary;
+/** What a participant answers; pending is only where an invitation starts. */
+export type MeetingAnswer = Exclude<MeetingRSVP, "pending">;
 export type MeetingRole = "organizer" | "cohost" | "attendee";
 /** A participant as GET …/participants lists it (issue #1058). */
 export interface MeetingRosterEntry {

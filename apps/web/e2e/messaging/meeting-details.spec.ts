@@ -161,7 +161,7 @@ test.describe("meeting details", () => {
     await openDetails(page);
     await expect(page).toHaveURL(new RegExp(`\\?meeting=${meetingId}$`));
     await expect(details(page)).toContainText("Ana Souza");
-    await expect(details(page)).toContainText("1 confirmou · 1 sem resposta");
+    await expect(details(page)).toContainText("1 confirmado · 1 pendente");
     await expect(details(page).getByRole("list")).toContainText("Bruno Lima");
 
     await details(page).getByRole("button", { name: "Editar" }).click();
