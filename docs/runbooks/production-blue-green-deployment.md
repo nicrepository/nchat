@@ -2779,7 +2779,7 @@ A meeting call is a `chat.calls` row with `target_type = 'meeting'`, shared by
 every slot. A chat-service from before #1060 cannot authorize that call's lease
 renewals, and a media-service from before it cannot issue its token, so a
 participant whose connection lands on such a slot would drop (issue #948).
-Migration `000074_meeting_calls` (the wider target check) ships with the
+Migration `000075_meeting_calls` (the wider target check) ships with the
 release and is harmless with the gate closed. Open it only once no chat-service
 or media-service from before #1060 is left:
 

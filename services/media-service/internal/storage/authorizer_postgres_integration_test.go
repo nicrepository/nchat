@@ -251,7 +251,7 @@ func resetAndMigrateMediaSchemas(t *testing.T, ctx context.Context, conn *pgx.Co
 		// issue #1060: meeting calls — chat.meetings, and the target check
 		// that admits 'meeting'.
 		{domain: "chat", name: "000070_meetings.up.sql"},
-		{domain: "chat", name: "000074_meeting_calls.up.sql"},
+		{domain: "chat", name: "000075_meeting_calls.up.sql"},
 	} {
 		if _, err := conn.Exec(ctx, readRepositoryMigration(t, migration.domain, migration.name)); err != nil {
 			t.Fatalf("apply %s/%s: %v", migration.domain, migration.name, err)

@@ -1,4 +1,4 @@
--- 000074_meeting_calls.down.sql
+-- 000075_meeting_calls.down.sql
 -- Restores the #546 target check. Meeting calls cannot satisfy it, so they go
 -- first (their leases cascade); a down migration only runs once no slot writes
 -- them.

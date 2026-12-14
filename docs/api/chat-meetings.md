@@ -690,7 +690,7 @@ está aberta para entrar.", e as demais recusas mantêm a mensagem genérica.
 
 ### Compatibilidade Blue/Green (#948)
 
-Migration `000074_meeting_calls`, só de expansão: o `calls_target_check` passa a
+Migration `000075_meeting_calls`, só de expansão: o `calls_target_check` passa a
 aceitar `meeting` (superconjunto, com o marcador contract-phase justificado) e
 um índice parcial garante uma chamada ativa por reunião, sem tocar no índice de
 canal e grupo. Rollback exige o gate fechado e nenhuma chamada de reunião ativa;
