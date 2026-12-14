@@ -2779,3 +2779,51 @@ func TestPreviewVerificationWaitsForASlotWithinItsRequest(t *testing.T) {
 		t.Fatalf("preview after a slot freed: %v", err)
 	}
 }
+
+// --- expiry renewal on use (issue #1310) ----------------------------------
+
+func TestPreviewRenewsTheExpiryOfAServedPreview(t *testing.T) {
+	f := newFixture(t)
+	f.store.authorized = storedPreviewRecord(t, f, []byte("rendered bytes"))
+
+	preview, err := f.service.Preview(context.Background(), service.AttachmentAuthInput{
+		AttachmentID: f.store.authorized.ID, UserID: testUserID, SessionID: testSessionID,
+	})
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	_ = preview.Content.Close()
+	if got := f.store.renewedPreviews; len(got) != 1 || got[0] != f.store.authorized.ID {
+		t.Fatalf("renewed %v, want exactly [%s]", got, f.store.authorized.ID)
+	}
+}
+
+func TestPreviewIsServedEvenWhenTheRenewalFails(t *testing.T) {
+	f := newFixture(t)
+	f.store.authorized = storedPreviewRecord(t, f, []byte("rendered bytes"))
+	f.store.renewErr = errors.New("database unavailable")
+
+	preview, err := f.service.Preview(context.Background(), service.AttachmentAuthInput{
+		AttachmentID: f.store.authorized.ID, UserID: testUserID, SessionID: testSessionID,
+	})
+	if err != nil {
+		t.Fatalf("a failed renewal refused the preview: %v", err)
+	}
+	_ = preview.Content.Close()
+}
+
+func TestPreviewDoesNotRenewWhatItDidNotServe(t *testing.T) {
+	f := newFixture(t)
+	record := storedPreviewRecord(t, f, []byte("rendered bytes"))
+	record.PreviewStatus = domain.PreviewStatusFailed
+	f.store.authorized = record
+
+	if _, err := f.service.Preview(context.Background(), service.AttachmentAuthInput{
+		AttachmentID: record.ID, UserID: testUserID, SessionID: testSessionID,
+	}); !errors.Is(err, domain.ErrPreviewUnavailable) {
+		t.Fatalf("error = %v, want ErrPreviewUnavailable", err)
+	}
+	if len(f.store.renewedPreviews) != 0 {
+		t.Fatalf("renewed %v for a preview it did not serve", f.store.renewedPreviews)
+	}
+}

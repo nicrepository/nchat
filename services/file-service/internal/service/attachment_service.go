@@ -1258,6 +1258,7 @@ func (s *AttachmentService) Preview(ctx context.Context, input AttachmentAuthInp
 	if err != nil {
 		return Download{}, err
 	}
+	s.renewPreviewExpiry(ctx, record.ID)
 	return Download{
 		Filename: record.Filename,
 		// Never the attachment's own type: the bytes are this service's own
@@ -1317,6 +1318,29 @@ func (s *AttachmentService) DocumentPreviewPage(
 		Size:        pageRecord.Size,
 		Content:     content,
 	}, nil
+}
+
+// previewExpiryRenewalStore is the store's sliding preview expiry (issue #1310).
+type previewExpiryRenewalStore interface {
+	RenewPreviewExpiry(ctx context.Context, attachmentID string) error
+}
+
+// renewPreviewExpiry keeps a preview someone is looking at from expiring.
+//
+// Previews expire 30 days after they are rendered (files/000018), and nothing
+// renders an expired image again on its own: on 14/12/2026 every image older
+// than a month drew an empty card. Renewing on use keeps what is still being
+// viewed and lets the rest expire as before. It is best effort: the preview is
+// already proven and opened, and a failed write must not withhold it.
+func (s *AttachmentService) renewPreviewExpiry(ctx context.Context, attachmentID string) {
+	store, ok := s.store.(previewExpiryRenewalStore)
+	if !ok {
+		return
+	}
+	if err := store.RenewPreviewExpiry(ctx, attachmentID); err != nil {
+		s.logger.LogAttrs(ctx, slog.LevelWarn, "preview expiry renewal failed",
+			slog.String("attachment_id", attachmentID), slog.String("error_kind", "database"))
+	}
 }
 
 // documentPreviewPageObject builds an extra page's descriptor exactly the way
