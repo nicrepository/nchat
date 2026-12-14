@@ -9,7 +9,8 @@
  * no HTML ever reaches the server or RichTextRenderer.
  */
 
-import { EditorContent } from "@tiptap/react";
+import ComposerButton from "./ComposerButton";
+import { EditorContent, useEditorState } from "@tiptap/react";
 import type { Editor } from "@tiptap/core";
 import {
   useEffect,
@@ -42,14 +43,14 @@ import {
   standardPriorityIntent,
   type MessagePriorityIntent,
 } from "./messagePriority";
-import { useChatEditor } from "./useChatEditor";
+import { enterSubmits, useChatEditor } from "./useChatEditor";
 import { useDraftMirrors } from "./useDraftMirrors";
 import {
   noopConversationDrafts,
   type ConversationDraftsApi,
   type SendSnapshot,
 } from "./useConversationDrafts";
-import type { CodecFormat } from "./tiptapSerializer";
+import type { CodecFormat, TTNode } from "./tiptapSerializer";
 import type { MentionTarget, Message, MessageBodyFormat } from "./chatTypes";
 import { formatFileSize } from "./conversationDetailsDisplay";
 import { senderLabel } from "./messageDisplay";
@@ -195,7 +196,7 @@ function ComposerReference({
           </>
         )}
       </div>
-      <button
+      <ComposerButton
         type="button"
         className="chat-msg-area__composer-quote-close"
         aria-label="Cancelar citação"
@@ -204,7 +205,7 @@ function ComposerReference({
         <span className="material-symbols-outlined" aria-hidden="true">
           close
         </span>
-      </button>
+      </ComposerButton>
     </div>
   );
 }
@@ -241,7 +242,7 @@ function ComposerReplyQuote({
           )}
         </div>
       </div>
-      <button
+      <ComposerButton
         type="button"
         className="chat-msg-area__composer-quote-close"
         aria-label="Cancelar resposta"
@@ -250,7 +251,7 @@ function ComposerReplyQuote({
         <span className="material-symbols-outlined" aria-hidden="true">
           close
         </span>
-      </button>
+      </ComposerButton>
     </div>
   );
 }
@@ -305,16 +306,17 @@ function ComposerUploadItem({
           />
         )}
         {item.status === "failed" && (
-          <button
+          <ComposerButton
             type="button"
+            aria-label="Tentar novamente"
             className="chat-msg-area__composer-upload-retry"
             onClick={() => upload.retry(item.localId)}
           >
             Tentar novamente
-          </button>
+          </ComposerButton>
         )}
       </div>
-      <button
+      <ComposerButton
         type="button"
         className="chat-msg-area__composer-quote-close"
         aria-label={alone ? "Remover anexo" : `Remover anexo ${item.file.name}`}
@@ -324,7 +326,7 @@ function ComposerUploadItem({
         <span className="material-symbols-outlined" aria-hidden="true">
           close
         </span>
-      </button>
+      </ComposerButton>
     </div>
   );
 }
@@ -416,18 +418,19 @@ function ComposerAttachButton({
         hidden
         onChange={onPick}
       />
-      <button
+      <ComposerButton
         type="button"
         className="composer-toolbar__btn"
         aria-label="Anexar arquivo"
         disabled={!enabled}
+        hint={enabled ? undefined : `Limite de ${maxComposerFiles} arquivos por mensagem`}
         data-testid="chat-composer-attach-btn"
         onClick={() => inputRef.current?.click()}
       >
         <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 18 }}>
           attach_file
         </span>
-      </button>
+      </ComposerButton>
     </>
   );
 }
@@ -604,8 +607,19 @@ function useComposerDropZone(
  * an empty document to it, and the hint would sit on top of the bullet the
  * reader just created.
  */
-function ComposerEditor({ editor, placeholder }: { editor: Editor | null; placeholder: string }) {
-  const empty = editor?.isEmpty && !editor.isActive("listItem");
+function ComposerEditor({
+  editor,
+  placeholder,
+  error,
+}: {
+  editor: Editor | null;
+  placeholder: string;
+  error: string | null;
+}) {
+  const empty = useEditorState({
+    editor,
+    selector: () => editor?.isEmpty && editor.isActive("paragraph") && !editor.isActive("listItem"),
+  });
   return (
     <div className="chat-msg-area__composer-editor-wrap">
       {empty && (
@@ -614,6 +628,7 @@ function ComposerEditor({ editor, placeholder }: { editor: Editor | null; placeh
         </div>
       )}
       <EditorContent editor={editor} />
+      {error && <p role="alert">{error}</p>}
     </div>
   );
 }
@@ -634,7 +649,7 @@ interface ComposerAttachOptions {
 interface ComposerVoiceOptions {
   disabled: boolean;
   /** Explains a disabled state beyond the button's own label, e.g. "remove the attachment first". */
-  title?: string;
+  hint?: string;
   onStart: () => void;
 }
 
@@ -675,7 +690,7 @@ function ComposerPrioritySummary({
         {priorityLabels[intent.priority]}
       </span>
       {options.length > 0 && <span>{options.join(" · ")}</span>}
-      <button
+      <ComposerButton
         type="button"
         className="chat-msg-area__composer-quote-close"
         aria-label="Remover prioridade da mensagem"
@@ -685,7 +700,7 @@ function ComposerPrioritySummary({
         <span className="material-symbols-outlined" aria-hidden="true">
           close
         </span>
-      </button>
+      </ComposerButton>
     </div>
   );
 }
@@ -700,6 +715,7 @@ function ComposerBar({
   attach,
   voice,
   canSend,
+  sendDisabledReason,
   onSend,
   priority,
   onPriorityChange,
@@ -717,8 +733,13 @@ function ComposerBar({
   /** Absent when this composer has no destination, or the browser cannot record. */
   voice: ComposerVoiceOptions | null;
   canSend: boolean;
+  sendDisabledReason?: string;
   onSend: () => Promise<unknown>;
 }) {
+  const enterSends = useEditorState({
+    editor,
+    selector: () => editor && enterSubmits(editor),
+  });
   return (
     <div className="chat-msg-area__composer-bar">
       <ComposerToolbar
@@ -732,11 +753,11 @@ function ComposerBar({
       />
       {attach && <ComposerAttachButton {...attach} />}
       {voice && (
-        <button
+        <ComposerButton
           type="button"
           className="composer-toolbar__btn"
           aria-label="Gravar mensagem de voz"
-          title={voice.title}
+          hint={voice.hint}
           disabled={voice.disabled}
           data-testid="chat-composer-record-btn"
           onClick={voice.onStart}
@@ -744,13 +765,16 @@ function ComposerBar({
           <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 18 }}>
             mic
           </span>
-        </button>
+        </ComposerButton>
       )}
-      <button
+      <ComposerButton
         type="button"
         className="chat-msg-area__send-btn"
         disabled={!canSend}
         aria-label="Enviar mensagem"
+        hint={
+          disabled ? undefined : canSend ? (enterSends ? "Enter" : undefined) : sendDisabledReason
+        }
         onClick={() => {
           editor?.view.dom.focus({ preventScroll: true });
           void onSend();
@@ -758,7 +782,7 @@ function ComposerBar({
         data-testid="chat-send-btn"
       >
         <IconSend />
-      </button>
+      </ComposerButton>
     </div>
   );
 }
@@ -799,7 +823,7 @@ function attachOptions(
  * accepts (issue #670).
  *
  * A pending/ready attachment disables it rather than hiding it: the reader
- * should see *why* recording is unavailable (the button's own `title`) and
+ * should see *why* recording is unavailable (the button's tooltip) and
  * not wonder where it went, and it must never be combined implicitly with
  * what is already in the composer.
  */
@@ -814,7 +838,7 @@ function voiceOptions(
   if (!hasDestination || !supported) return null;
   return {
     disabled: !attachEnabled || uploading || hasComposerAttachments,
-    title: hasComposerAttachments ? "Remova os anexos para gravar uma mensagem de voz." : undefined,
+    hint: hasComposerAttachments ? "Remova os anexos para gravar uma mensagem de voz." : undefined,
     onStart,
   };
 }
@@ -854,6 +878,7 @@ function sendLocks(
      * in already.
      */
     sendable: !uploading && !mirrors.blocked,
+    reason: uploading ? "Aguarde o envio do arquivo" : "Escreva uma mensagem ou anexe um arquivo",
   };
 }
 
@@ -874,6 +899,30 @@ function focusIsOwnedByOverlay(active: Element | null): boolean {
   return Boolean(active?.closest("[role='menu'], [role='dialog']"));
 }
 
+// The noop store is for the composer's own reads and writes only. Upload and
+// recording need the original optional store for their ownership checks (#769).
+function composerDraft(
+  store: ConversationDraftsApi | undefined,
+  target: ChatComposerProps["uploadTarget"],
+) {
+  const drafts = store ?? noopConversationDrafts;
+  const draftKey = target ? `${target.kind}:${target.id}` : null;
+  const textOptions = draftKey
+    ? {
+        initialContent: drafts.getDraft(draftKey)?.text ?? undefined,
+        onTextChange: (doc: TTNode) => drafts.setText(draftKey, doc),
+      }
+    : {};
+  return { drafts, draftKey, textOptions };
+}
+
+function composerBoxClass(disabled: boolean | undefined, dragging: boolean) {
+  const base = "chat-msg-area__composer-box";
+  return (
+    base + (disabled ? " " + base + "--disabled" : "") + (dragging ? " " + base + "--drag" : "")
+  );
+}
+
 export default function ChatComposer({
   placeholder,
   mentionTarget,
@@ -885,7 +934,7 @@ export default function ChatComposer({
   referenceTargetLabel,
   onCancelReference,
   onSend,
-  uploadTarget,
+  uploadTarget = null,
   attachmentLimits,
   onAttachmentUploaded,
   onActivity,
@@ -901,18 +950,7 @@ export default function ChatComposer({
   // conversation needs no code at all, because ChatMessageArea keys this
   // composer by target and the whole subtree — picker included — is remounted.
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
-  // The defaulted store, safe for this component's own reads/writes below
-  // (getDraft always reporting "nothing" is a correct no-op here). NOT what
-  // is handed to useAttachmentUpload/useVoiceRecorder — those two tell "a
-  // real store is wired" apart from "it is not" by this prop's presence,
-  // and a noop store answers every ownership question the same inert way a
-  // real, empty one does, which would make an in-flight upload's result
-  // look "no longer wanted" the moment it resolves (issue #769 review).
-  const drafts = draftsProp ?? noopConversationDrafts;
-  // Issue #769: the same identity useAttachmentUpload/useVoiceRecorder
-  // already derive their own targetKey from — one draft per destination,
-  // never per mounted component instance.
-  const draftKey = uploadTarget ? `${uploadTarget.kind}:${uploadTarget.id}` : null;
+  const { drafts, draftKey, textOptions } = composerDraft(draftsProp, uploadTarget);
   const upload = useAttachmentUpload(
     uploadTarget,
     attachmentLimits,
@@ -1000,10 +1038,8 @@ export default function ChatComposer({
   // the same priority (issue #822). See handleComposerSend below for why an
   // attachment-only send is already the composer's normal shape.
   const recorder = useVoiceRecorder({
-    // Both props are optional on ChatComposerProps and neither is defaulted
-    // in the destructuring above (issue #682 removed the old defaults), so
-    // nullish coalescing here is load-bearing, not defensive style.
-    target: uploadTarget ?? null,
+    // The recorder uses null when the target or its upload policy is absent.
+    target: uploadTarget,
     maxUploadBytes: attachmentLimits?.maxUploadBytes ?? null,
     onUploaded: async (attachmentId) => {
       // A voice note carries the recording and the reply it answers — never
@@ -1072,7 +1108,7 @@ export default function ChatComposer({
   // this instance, or in the one this composer replaced — and whether an
   // authoritative change to the draft is still to be mirrored here.
   const mirrors = useDraftMirrors(drafts, draftKey);
-  const { editor, canSend, sending, handleSend, reconcileContent } = useChatEditor({
+  const { editor, canSend, sending, handleSend, reconcileContent, inputError } = useChatEditor({
     placeholder,
     disabled: sendLocks(disabled, false, mirrors, false).editor,
     mentionTarget,
@@ -1084,10 +1120,9 @@ export default function ChatComposer({
     // for this conversation before — read once, at creation, exactly like
     // every other TipTap-instance-scoped option here (useEditor only
     // re-reads its `content` option when it recreates the instance).
-    initialContent: draftKey ? (drafts.getDraft(draftKey)?.text ?? undefined) : undefined,
+    ...textOptions,
     onSend: handleComposerSend,
     onActivity,
-    onTextChange: draftKey ? (doc) => drafts.setText(draftKey, doc) : undefined,
   });
 
   // Issue #929 (review): the authoritative draft moved behind this
@@ -1130,7 +1165,6 @@ export default function ChatComposer({
   // through to the browser's own file-open navigation.
   const canAcceptAttachments = attachEnabled && !recording;
   const drop = useComposerDropZone(attachEnabled, canAcceptAttachments, upload.selectFiles);
-  const activeEditor = editor ?? null;
 
   useEffect(() => {
     if (initialFocusHandledRef.current || disabled || !editor) return;
@@ -1190,7 +1224,7 @@ export default function ChatComposer({
   return (
     <div className="chat-msg-area__composer">
       <div
-        className={`chat-msg-area__composer-box${disabled ? " chat-msg-area__composer-box--disabled" : ""}${drop.active ? " chat-msg-area__composer-box--drag" : ""}`}
+        className={composerBoxClass(disabled, drop.active)}
         onKeyDownCapture={handleKeyDownCapture}
         onPaste={drop.onPaste}
         onDragOver={drop.onDragOver}
@@ -1212,11 +1246,11 @@ export default function ChatComposer({
               intent={priority}
               onRemove={() => setPriority(standardPriorityIntent)}
             />
-            <ComposerEditor editor={activeEditor} placeholder={placeholder} />
+            <ComposerEditor editor={editor} placeholder={placeholder} error={inputError} />
             {/* No target, no items and no drag to report: the panel draws nothing. */}
             <ComposerUploadPanel upload={upload} dragActive={drop.active} />
             <ComposerBar
-              editor={activeEditor}
+              editor={editor}
               disabled={locks.bar}
               emoji={emoji}
               pickerOpen={emojiPickerOpen}
@@ -1231,6 +1265,7 @@ export default function ChatComposer({
                 startRecording,
               )}
               canSend={canSend && locks.sendable}
+              sendDisabledReason={locks.reason}
               onSend={handleSend}
               priority={priority}
               onPriorityChange={setPriority}

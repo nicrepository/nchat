@@ -104,6 +104,10 @@ export interface AudioPlayerProps {
   onRequestLoad: () => void;
   /** Server- or client-declared length, seconds, shown before metadata loads. */
   durationHint?: number;
+  /** Lets the recording preview use the composer’s keyboard and hover hints. */
+  controlButton?:
+    | "button"
+    | React.ComponentType<React.ComponentProps<"button"> & { "aria-label": string }>;
   /** Offers a download beside the controls. Omitted, none is drawn. */
   download?: AudioDownloadAction;
   testIdPrefix: string;
@@ -174,6 +178,34 @@ function AudioDownloadControl({
   );
 }
 
+function playbackAction(playing: boolean, loading: boolean, label: string) {
+  return {
+    name: playing ? `Pausar ${label}` : `Reproduzir ${label}`,
+    icon: loading ? "hourglass_empty" : playing ? "pause" : "play_arrow",
+  };
+}
+
+function PlaybackStatus({
+  error,
+  buffering,
+  prefix,
+}: {
+  error: boolean;
+  buffering: boolean;
+  prefix: string;
+}) {
+  if (!error && !buffering) return null;
+  return (
+    <span
+      className="chat-msg-area__audio-note"
+      role={error ? "alert" : "status"}
+      data-testid={`${prefix}-${error ? "error" : "buffering"}`}
+    >
+      {error ? "Não foi possível reproduzir o áudio." : "Carregando…"}
+    </span>
+  );
+}
+
 export default function AudioPlayer({
   label,
   src,
@@ -181,6 +213,7 @@ export default function AudioPlayer({
   failed,
   onRequestLoad,
   durationHint,
+  controlButton: ControlButton = "button",
   download,
   testIdPrefix,
 }: AudioPlayerProps) {
@@ -264,7 +297,7 @@ export default function AudioPlayer({
   }, []);
 
   const showError = failed || decodeError;
-  const showLoading = loading && !showError;
+  const action = playbackAction(playing, loading && !showError, label);
 
   return (
     <div className="chat-msg-area__audio-player" data-testid={`${testIdPrefix}-player`}>
@@ -300,18 +333,18 @@ export default function AudioPlayer({
           onError={() => setDecodeError(true)}
         />
       )}
-      <button
+      <ControlButton
         type="button"
         className="chat-msg-area__audio-playbtn"
-        aria-label={playing ? `Pausar ${label}` : `Reproduzir ${label}`}
+        aria-label={action.name}
         disabled={showError}
         data-testid={`${testIdPrefix}-playpause`}
         onClick={handlePlayPause}
       >
         <span className="material-symbols-outlined" aria-hidden="true">
-          {showLoading ? "hourglass_empty" : playing ? "pause" : "play_arrow"}
+          {action.icon}
         </span>
-      </button>
+      </ControlButton>
       <input
         type="range"
         className="chat-msg-area__audio-seek"
@@ -328,7 +361,7 @@ export default function AudioPlayer({
         {formatTime(currentTime)} / {formatTime(duration)}
       </span>
       {download && <AudioDownloadControl action={download} testIdPrefix={testIdPrefix} />}
-      <button
+      <ControlButton
         type="button"
         className="chat-msg-area__audio-rate"
         aria-label={`Velocidade de reprodução: ${rate}x. Alterar velocidade.`}
@@ -337,25 +370,8 @@ export default function AudioPlayer({
         onClick={handleRateCycle}
       >
         {rate}x
-      </button>
-      {buffering && !showError && (
-        <span
-          className="chat-msg-area__audio-note"
-          role="status"
-          data-testid={`${testIdPrefix}-buffering`}
-        >
-          Carregando…
-        </span>
-      )}
-      {showError && (
-        <span
-          className="chat-msg-area__audio-note"
-          role="alert"
-          data-testid={`${testIdPrefix}-error`}
-        >
-          Não foi possível reproduzir o áudio.
-        </span>
-      )}
+      </ControlButton>
+      <PlaybackStatus error={showError} buffering={buffering} prefix={testIdPrefix} />
     </div>
   );
 }

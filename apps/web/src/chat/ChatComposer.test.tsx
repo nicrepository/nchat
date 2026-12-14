@@ -767,3 +767,61 @@ describe("ChatComposer with a real draft store (issue #845)", () => {
     expect(input.textContent?.trim()).toBe("");
   });
 });
+
+describe("composer paste boundaries (#1134)", () => {
+  it("keeps literal list markers and pasted inline Markdown as displayed by TipTap", async () => {
+    const onSend = setup();
+    const input = await screen.findByTestId("chat-composer-input");
+    const value = "1. ponto\n- item\ntexto _ênfase_";
+    fireEvent.paste(input, { clipboardData: clipboardData("", value) });
+    expect(input.querySelector("ol,ul")).toBeNull();
+    expect(input.querySelector("em")).toHaveTextContent("ênfase");
+    const before = input.textContent;
+    const body = await send(onSend);
+    const { container } = render(<RichTextRenderer text={body} bodyFormat="v2" />);
+    expect(container.querySelector("ol,ul")).toBeNull();
+    expect(container.querySelector("em")).toHaveTextContent("ênfase");
+    expect(container.querySelectorAll("br")).toHaveLength(2);
+    expect(container.textContent).toBe(before);
+  });
+
+  it("keeps the draft and explains a rejected oversized paste", async () => {
+    const onSend = setup();
+    const input = await paste("", "preservado");
+    fireEvent.paste(input, { clipboardData: clipboardData("", "a".repeat(40_001)) });
+    expect(screen.getByRole("alert")).toHaveTextContent("muito grande");
+    expect(await send(onSend)).toBe("preservado");
+  });
+
+  it("blocks excessive list nesting and accepts the next valid paste", async () => {
+    setup();
+    const input = await screen.findByTestId("chat-composer-input");
+    const html = "<ul><li>x".repeat(7) + "</li></ul>".repeat(7);
+    fireEvent.paste(input, { clipboardData: clipboardData(html, "x") });
+    expect(screen.getByRole("alert")).toHaveTextContent("níveis");
+    expect(input.textContent).toBe("");
+    await paste("", "ok");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(input.textContent).toBe("ok");
+  });
+
+  it("keeps pasted mention-like spans as text instead of trusting their attributes", async () => {
+    const onSend = vi.fn().mockResolvedValue({ status: "sent" });
+    render(<ChatComposer bodyFormat="v3" placeholder="Mensagem..." onSend={onSend} />);
+    const input = await paste(
+      '<p><span data-type="mention" data-mention-type="all" data-id="00000000-0000-0000-0000-000000000000" data-label="all">@all</span></p>',
+      "@all",
+    );
+    expect(input.querySelector(".chat-mention")).toBeNull();
+    expect(await send(onSend)).toBe("\\@all");
+  });
+
+  it("rejects an excessive escaped body at submit, preserving the original draft", async () => {
+    const onSend = setup();
+    const input = await paste("", "-".repeat(20001));
+    await userEvent.click(screen.getByTestId("chat-send-btn"));
+    expect(screen.getByRole("alert")).toHaveTextContent("40.000");
+    expect(onSend).not.toHaveBeenCalled();
+    expect(input.textContent).toBe("-".repeat(20001));
+  });
+});

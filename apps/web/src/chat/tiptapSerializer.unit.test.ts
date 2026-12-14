@@ -332,7 +332,7 @@ describe("applyMarks — combined and priority", () => {
 });
 
 describe("tiptapDocToMarkdown — list item multi-paragraph", () => {
-  it("bulletList item with two paragraphs joins them with space", () => {
+  it("bulletList preserves two paragraphs within one item", () => {
     const result = tiptapDocToMarkdown({
       type: "doc",
       content: [
@@ -347,10 +347,10 @@ describe("tiptapDocToMarkdown — list item multi-paragraph", () => {
         },
       ],
     });
-    expect(result).toBe("- first para second para");
+    expect(result).toBe("- first para\n  \\!1p:second para");
   });
 
-  it("orderedList item with two paragraphs joins them with space", () => {
+  it("orderedList preserves two paragraphs within one item", () => {
     const result = tiptapDocToMarkdown({
       type: "doc",
       content: [
@@ -369,7 +369,7 @@ describe("tiptapDocToMarkdown — list item multi-paragraph", () => {
         },
       ],
     });
-    expect(result).toBe("1. a b\n2. c");
+    expect(result).toBe("1. a\n  \\!1p:b\n2. c");
   });
 });
 
@@ -482,5 +482,65 @@ describe("richTextToTiptapDoc — edit initialization", () => {
       },
     });
     expect(serializeDoc(decoded, "v3")).toBe(stored);
+  });
+});
+
+describe.each(["v2", "v3"] as const)("canonical %s boundaries", (format) => {
+  it("round trips adjacent marks, literal escapes, emoji and leading italic whitespace", () => {
+    const variants = [[], ["bold"], ["italic"], ["bold", "italic"], ["code"]];
+    for (const left of variants) {
+      for (const right of variants) {
+        const body = doc(para(text(" a*\\!", ...left), text("🙂1. - _`", ...right)));
+        const stored = serializeDoc(body, format);
+        const [block] = richTextToTiptapDoc(stored, format).content!;
+        expect(block.type).toBe("paragraph");
+        expect(block.content?.map((node) => node.text).join("")).toEqual(" a*\\!🙂1. - _`");
+        expect(serializeDoc({ type: "doc", content: [block] }, format)).toBe(stored);
+      }
+    }
+  });
+
+  it("keeps adjacent ordered lists independent, including a final empty item", () => {
+    const source = doc(orderedList("one"), { ...orderedList("ten", ""), attrs: { start: 10 } });
+    const body = serializeDoc(source, format).trim();
+    const decoded = richTextToTiptapDoc(body, format);
+    expect(decoded.content?.map((list) => list.attrs?.start)).toEqual([1, 10]);
+    expect(decoded.content?.[1].content).toHaveLength(2);
+    expect(serializeDoc(decoded, format)).toBe(body);
+  });
+
+  it("reads old lists deeper than the current authoring limit", () => {
+    const body = Array.from({ length: 10 }, (_, depth) => "  ".repeat(depth) + "- text").join("\n");
+    expect(serializeDoc(richTextToTiptapDoc(body, format), format)).toBe(body);
+  });
+
+  it.each([-3, 0, 123])("preserves an ordered list starting at %i", (start) => {
+    const source = doc({ ...orderedList("one", "two"), attrs: { start } });
+    const decoded = richTextToTiptapDoc(serializeDoc(source, format), format);
+    expect(decoded.content?.[0].attrs?.start).toBe(start);
+  });
+
+  it("keeps typed continuation markers literal", () => {
+    const value = String.raw`  \!1p:literal`;
+    const stored = serializeDoc(doc(bulletList("item"), para(text(value))), format);
+    const decoded = richTextToTiptapDoc(stored, format);
+    expect(decoded.content?.[1].content?.[0].text).toBe(value);
+  });
+});
+
+describe("canonical body safety", () => {
+  it("keeps incomplete v3 tokens literal near the message limit", () => {
+    const source = "@[".repeat(9999) + "\\".repeat(20000);
+    const parsed = richTextToTiptapDoc(source, "v3");
+    expect(parsed.content?.[0].content).toEqual([
+      { type: "text", text: "@[".repeat(9999) + "\\".repeat(10000) },
+    ]);
+  });
+
+  it("does not reinterpret continuation syntax or signed numbers in v1", () => {
+    const values = ["-3. plain", "\\!1t:hello", "\\!1s:1. item"];
+    const parsed = richTextToTiptapDoc(values.join("\n"), "v1");
+    expect(parsed.content?.map((node) => node.content?.[0].text)).toEqual(values);
+    expect(parsed.content?.every((node) => node.type === "paragraph")).toBe(true);
   });
 });

@@ -1,3 +1,4 @@
+import ComposerButton from "./ComposerButton";
 import { EditorContent } from "@tiptap/react";
 import { useCallback, useState } from "react";
 
@@ -49,7 +50,7 @@ export default function InlineMessageEditor({
     },
     [format, onForbidden, onSave],
   );
-  const { editor, canSend, sending, handleSend } = useChatEditor({
+  const { editor, canSend, sending, handleSend, inputError } = useChatEditor({
     placeholder: "Editar mensagem",
     disabled: false,
     mentionTarget,
@@ -70,19 +71,20 @@ export default function InlineMessageEditor({
       <EditorContent editor={editor} />
       <div className="chat-msg-area__inline-edit-bar">
         <ComposerToolbar editor={editor ?? null} disabled={sending} />
-        <button type="button" onClick={onCancel} disabled={sending}>
+        <ComposerButton aria-label="Cancelar" type="button" onClick={onCancel} disabled={sending}>
           Cancelar
-        </button>
-        <button
+        </ComposerButton>
+        <ComposerButton
           type="button"
+          aria-label="Salvar"
           className="chat-msg-area__inline-save"
           onClick={() => void handleSend()}
           disabled={!canSend}
         >
           Salvar
-        </button>
+        </ComposerButton>
       </div>
-      {error && <p role="alert">{error}</p>}
+      {(inputError || error) && <p role="alert">{inputError ?? error}</p>}
     </div>
   );
 }

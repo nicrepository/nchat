@@ -5,7 +5,7 @@
  * toolbar → TipTap JSON → storage codec → rendered message flow.
  */
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Editor } from "@tiptap/core";
 import type { Editor as EditorType } from "@tiptap/core";
@@ -55,6 +55,9 @@ function createMockEditor(activeFormat?: string): { editor: EditorType; chain: M
   const chain = createMockChain();
   const editor = {
     chain: vi.fn().mockReturnValue(chain),
+    on: vi.fn(),
+    off: vi.fn(),
+    can: () => createMockChain(),
     isEmpty: false,
     isActive: vi.fn((name: string) => name === activeFormat),
   } as unknown as EditorType;
@@ -576,5 +579,51 @@ describe("ComposerToolbar — real editor integration", () => {
     const { container } = render(<RichTextRenderer text={stored} bodyFormat="v2" />);
     expect(stored).toBe("***hello***");
     expect(container.querySelector("strong > em")?.textContent).toBe("hello");
+  });
+
+  it("tracks a caret and stored marks without reformatting neighbouring text", async () => {
+    const editor = createRealEditor("<p><em>one</em> two</p>");
+    const user = userEvent.setup();
+    render(<ComposerToolbar editor={editor} />);
+    const italic = screen.getByTestId("fmt-italic");
+    act(() => {
+      editor.commands.setTextSelection(2);
+    });
+    expect(italic).toHaveAttribute("aria-pressed", "true");
+    act(() => {
+      editor.commands.focus("end");
+    });
+    expect(italic).toHaveAttribute("aria-pressed", "false");
+    await user.click(italic);
+    expect(italic).toHaveAttribute("aria-pressed", "true");
+    act(() => {
+      editor.commands.insertContent("!");
+    });
+    expect(editor.getHTML()).toBe("<p><em>one</em> two<em>!</em></p>");
+  });
+
+  it("respects inline code exclusivity at the caret and when selected", async () => {
+    const editor = createRealEditor("<p><code>code</code></p>");
+    render(<ComposerToolbar editor={editor} />);
+    act(() => {
+      editor.commands.setTextSelection(2);
+    });
+    expect(screen.getByTestId("fmt-bold")).toBeDisabled();
+    act(() => {
+      editor.commands.selectAll();
+    });
+    expect(screen.getByTestId("fmt-italic")).toBeDisabled();
+    await userEvent.click(screen.getByTestId("fmt-code"));
+    expect(editor.getHTML()).toBe("<p>code</p>");
+    expect(screen.getByTestId("fmt-bold")).toBeEnabled();
+  });
+
+  it("disables conflicting actions in code and restores them after toggling off", async () => {
+    const editor = createRealEditor("<pre><code>&lt;b&gt;literal&lt;/b&gt;</code></pre>");
+    render(<ComposerToolbar editor={editor} />);
+    expect(screen.getByTestId("fmt-italic")).toBeDisabled();
+    await userEvent.click(screen.getByTestId("fmt-codeblock"));
+    expect(screen.getByTestId("fmt-italic")).toBeEnabled();
+    expect(editor.getHTML()).toBe("<p>&lt;b&gt;literal&lt;/b&gt;</p>");
   });
 });

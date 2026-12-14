@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 
 import VoiceRecorderPanel from "./VoiceRecorderPanel";
 import type { VoiceRecorderControls } from "./useVoiceRecorder";
@@ -81,6 +82,22 @@ describe("VoiceRecorderPanel", () => {
     expect(paused.resume).toHaveBeenCalledTimes(1);
     expect(paused.discard).toHaveBeenCalledTimes(1);
     expect(paused.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("identifies preview playback on focus and speed on hover without sending", async () => {
+    const user = userEvent.setup();
+    const controls = recorder({ phase: "reviewing", previewUrl: "blob:voice-preview" });
+    render(<VoiceRecorderPanel recorder={controls} />);
+    await user.tab();
+    expect(screen.getByTestId("chat-voice-preview-playpause")).toHaveFocus();
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Reproduzir Pré-visualização");
+    await user.tab();
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await user.hover(screen.getByTestId("chat-voice-preview-rate"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Alterar velocidade");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(controls.send).not.toHaveBeenCalled();
   });
 
   it("renders the review player, review error and send controls", () => {

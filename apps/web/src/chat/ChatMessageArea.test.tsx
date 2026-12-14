@@ -61,6 +61,7 @@ import * as chatApi from "./chatApi";
 // ── TipTap public-event helper ────────────────────────────────────────────────
 
 async function fillEditor(element: HTMLElement, text: string) {
+  await waitFor(() => expect(element).toHaveAttribute("contenteditable", "true"));
   fireEvent.paste(element, {
     clipboardData: {
       getData: (type: string) => (type === "text/plain" ? text : ""),

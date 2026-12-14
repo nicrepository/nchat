@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { render } from "@testing-library/react";
 import { Editor } from "@tiptap/core";
 import { createChatEditorExtensions } from "./useChatEditor";
-import { tiptapDocToMarkdown as serializeDoc } from "./tiptapSerializer";
+import { richTextToTiptapDoc, tiptapDocToMarkdown as serializeDoc } from "./tiptapSerializer";
 import type { CodecFormat, TTNode } from "./tiptapSerializer";
 import RichTextRenderer from "./RichTextRenderer";
 
@@ -236,4 +236,39 @@ describe("backward compatibility: legacy Markdown messages", () => {
     const { container } = render(<RichTextRenderer text={"```\nconsole.log('hi');\n```"} />);
     expect(container.querySelector("pre")).not.toBeNull();
   });
+});
+
+describe.each(["v2", "v3"] as const)("structured %s bodies", (format) => {
+  it("preserves breaks and paragraphs on both sides of a child list through editing", () => {
+    const editor = new Editor({
+      extensions: createChatEditorExtensions(format === "v3"),
+      content:
+        "<p>before</p><ol start='9'><li><p>one<br>two</p><p>three</p><ul><li>child</li></ul><p>after</p></li><li>last</li></ol><p>tail</p>",
+    });
+    const body = tiptapDocToMarkdown(editor.getJSON(), format);
+    const { container } = render(<RichTextRenderer text={body} bodyFormat={format} />);
+    expect(container.querySelector("ol > li br")).not.toBeNull();
+    expect(container.querySelector("ol > li")?.textContent).toBe("onetwothreechildafter");
+    const original = editor.getHTML();
+    editor.commands.setContent(richTextToTiptapDoc(body, format));
+    expect(editor.getHTML()).toBe(original);
+    editor.destroy();
+  });
+});
+
+it("preserves line breaks when switching a multiline paragraph into code and back", () => {
+  const editor = createEditor("<p>one<br>two</p>");
+  editor.commands.toggleCodeBlock();
+  expect(editor.getJSON().content?.[0].content?.[0].text).toBe("one\ntwo");
+  editor.commands.toggleCodeBlock();
+  expect(editor.getHTML()).toBe("<p>one<br>two</p>");
+});
+
+it("does not silently remove a mention when converting its paragraph to code", () => {
+  const editor = createEditor();
+  const body = "Hello @[Ana](mention:user:11111111-1111-1111-1111-111111111111)";
+  editor.commands.setContent(richTextToTiptapDoc(body, "v3"));
+  expect(editor.can().toggleCodeBlock()).toBe(false);
+  expect(editor.commands.toggleCodeBlock()).toBe(false);
+  expect(serializeDoc(editor.getJSON(), "v3")).toBe(body);
 });

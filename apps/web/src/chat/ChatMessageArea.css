@@ -2633,6 +2633,7 @@
 
 /* ── Rich text renderer (RichTextRenderer.tsx) ───────────────────────────────── */
 
+.chat-msg-area__composer-input :not(pre) > code,
 .chat-msg-area__msg-bubble .rtr-inline-code {
   background: var(--color-surface-2, #faf8fd);
   border: 1px solid var(--color-border, #e8e3f0);
@@ -2642,6 +2643,7 @@
   font-size: 0.875em;
 }
 
+.chat-msg-area__composer-input pre,
 .chat-msg-area__msg-bubble .rtr-code-block {
   background: var(--color-surface-2, #faf8fd);
   border: 1px solid var(--color-border, #e8e3f0);
@@ -2664,9 +2666,23 @@
   font-size: inherit;
 }
 
-.chat-msg-area__msg-bubble .rtr-list {
+.chat-msg-area__composer-input :is(ul, ol),
+.rtr-list {
   margin: 4px 0 0;
-  padding-left: 20px;
+  padding-inline-start: 1.6em;
+  list-style: disc outside;
+  overflow-wrap: anywhere;
+}
+
+.chat-msg-area__composer-input ol,
+ol.rtr-list {
+  padding-inline-start: 2.4em;
+  list-style-type: decimal;
+}
+
+.chat-msg-area__composer-input li,
+.rtr-list li {
+  display: list-item;
 }
 
 .chat-msg-area__msg-bubble .rtr-list li {
@@ -4048,4 +4064,19 @@
   .link-card__image {
     max-height: 180px;
   }
+}
+
+.composer-tooltip {
+  position: fixed;
+  z-index: 1200;
+  pointer-events: none;
+  max-width: min(24rem, calc(100vw - 12px));
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--color-ink, #16121f);
+  color: var(--color-surface, #fff);
+  font-size: 12px;
+  line-height: 1.4;
 }
