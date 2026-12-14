@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nicrepository/nchat/services/chat-service/internal/domain"
 	"github.com/nicrepository/nchat/services/chat-service/internal/storage"
@@ -94,5 +95,22 @@ func TestMeetingReadCarriesTheReadersOwnAnswer(t *testing.T) {
 	env = newMeetingRouteEnv(t, allowAllSessionValidator{})
 	if w := env.read(meetingRoutePath); strings.Contains(w.Body.String(), "viewer_rsvp") {
 		t.Fatalf("read off the roster = %s", w.Body.String())
+	}
+}
+
+// Issue #1060: the read tells the reader when they may enter the meeting's
+// call, and nothing when they may not.
+func TestMeetingReadCarriesTheReadersJoinWindow(t *testing.T) {
+	env := newMeetingRouteEnv(t, allowAllSessionValidator{})
+	opens := time.Date(2026, 11, 3, 12, 45, 0, 0, time.UTC)
+	env.provider.view.JoinWindow = &storage.MeetingJoinWindow{Opens: opens, Closes: opens.Add(105 * time.Minute)}
+	w := env.read(meetingRoutePath)
+	if body := w.Body.String(); !strings.Contains(body, `"join_opens_at":"2026-11-03T12:45:00Z"`) ||
+		!strings.Contains(body, `"join_closes_at":"2026-11-03T14:30:00Z"`) {
+		t.Fatalf("read = %s", body)
+	}
+	env = newMeetingRouteEnv(t, allowAllSessionValidator{})
+	if w := env.read(meetingRoutePath); strings.Contains(w.Body.String(), "join_opens_at") {
+		t.Fatalf("read without a window = %s", w.Body.String())
 	}
 }

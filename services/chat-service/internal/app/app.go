@@ -219,6 +219,7 @@ func New(cfg config.Config) (*App, error) {
 	b.attachConversationBroadcasters()
 	b.attachMeetingBroadcaster()
 	b.attachMeetingTimelineCards()
+	b.attachMeetingCalls()
 	return b.app(), nil
 }
 

@@ -287,7 +287,7 @@ func (s *PGXCallStore) CreateResourceCall(ctx context.Context, input CreateResou
 		return domain.Call{}, false, "", "", fmt.Errorf("find idempotent resource call: %w", err)
 	}
 
-	authorized, err := authorizeResourceTarget(ctx, tx, input.WorkspaceID, input.CallerID, input.TargetType, input.TargetID)
+	authorized, err := authorizeResourceAdmission(ctx, tx, input.WorkspaceID, input.CallerID, input.TargetType, input.TargetID)
 	if err != nil {
 		return domain.Call{}, false, "", "", err
 	}
@@ -588,7 +588,7 @@ func (s *PGXCallStore) JoinResourceCall(ctx context.Context, input JoinResourceC
 		return domain.Call{}, "", domain.ErrConflict
 	}
 
-	authorized, err := authorizeResourceTarget(ctx, tx, input.WorkspaceID, input.ActorID, call.TargetType, call.TargetID)
+	authorized, err := authorizeResourceAdmission(ctx, tx, input.WorkspaceID, input.ActorID, call.TargetType, call.TargetID)
 	if err != nil {
 		return domain.Call{}, "", err
 	}
@@ -664,6 +664,8 @@ func (s *PGXCallStore) ActiveResourceCall(ctx context.Context, workspaceID, acto
 		query = activeResourceCallChannelQuery
 	case domain.CallTargetDM:
 		query = activeResourceCallDMQuery
+	case domain.CallTargetMeeting:
+		return s.activeMeetingCall(ctx, workspaceID, actorID, targetID)
 	default:
 		return ActiveResourceCallResult{}, domain.ErrInvalidInput
 	}
@@ -801,6 +803,8 @@ func authorizeResourceTarget(ctx context.Context, tx queryRower, workspaceID, ac
 			JOIN chat.workspace_members wm ON wm.workspace_id = dc.workspace_id AND wm.user_id = $2 AND wm.status = 'active'
 			JOIN chat.dm_members dm ON dm.conversation_id = dc.id AND dm.user_id = $2 AND dm.status = 'active'
 			WHERE dc.id = $3 AND dc.workspace_id = $1 AND dc.status = 'active' AND dc.type = 'group')`
+	case domain.CallTargetMeeting:
+		return authorizeMeetingCall(ctx, tx, workspaceID, actorID, targetID, meetingCallStay)
 	default:
 		return false, domain.ErrInvalidInput
 	}
@@ -1180,6 +1184,12 @@ func participationChangedBy(ctx context.Context, tx pgx.Tx, call domain.Call, ne
 }
 
 func authorizeCallTransition(call domain.Call, actorID string, action CallAction) (domain.CallStatus, bool, error) {
+	// Nobody ends a meeting's call for everyone (issue #1060): whoever happened
+	// to enter first is not its owner. It ends when the last participant
+	// leaves or every lease lapses.
+	if call.TargetType == domain.CallTargetMeeting {
+		return "", false, domain.ErrNotFound
+	}
 	if call.IsResource() {
 		if action != CallActionEnd || actorID != call.CallerID {
 			return "", false, domain.ErrNotFound
@@ -1246,6 +1256,9 @@ func (s *PGXCallStore) CurrentCallForUser(ctx context.Context, workspaceID, user
 					JOIN chat.workspace_members wm ON wm.workspace_id = dc.workspace_id AND wm.user_id = $2 AND wm.status = 'active'
 					JOIN chat.dm_members dm ON dm.conversation_id = dc.id AND dm.user_id = $2 AND dm.status = 'active'
 					WHERE dc.id = calls.target_id AND dc.workspace_id = $1 AND dc.status = 'active' AND dc.type = 'group'))
+				OR (calls.target_type = 'meeting' AND EXISTS (
+					SELECT 1 FROM chat.call_participant_leases lease
+					WHERE lease.call_id = calls.id AND lease.user_id = $2 AND lease.expires_at > clock_timestamp()))
 			)`
 		args = append(args, callID)
 	}
@@ -1265,7 +1278,7 @@ func (s *PGXCallStore) ExpireDueCalls(ctx context.Context, limit int) ([]domain.
 			SELECT id, CASE WHEN status = 'ringing' THEN 'timed_out' ELSE 'ended' END AS next_status
 			FROM chat.calls
 			WHERE (status = 'ringing' AND expires_at <= clock_timestamp())
-			   OR (status = 'active' AND target_type IN ('channel', 'dm') AND NOT EXISTS (
+			   OR (status = 'active' AND target_type IN ('channel', 'dm', 'meeting') AND NOT EXISTS (
 				SELECT 1 FROM chat.call_participant_leases leases
 				WHERE leases.call_id = chat.calls.id AND leases.expires_at > clock_timestamp()))
 			ORDER BY updated_at, id LIMIT $1 FOR UPDATE SKIP LOCKED

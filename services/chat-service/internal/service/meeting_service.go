@@ -35,6 +35,7 @@ type MeetingService struct {
 	logger        *slog.Logger
 	timelineCards bool
 	timeline      MeetingTimelinePublisher
+	meetingCalls  bool
 }
 
 func NewMeetingService(store meetingStore) *MeetingService { return &MeetingService{store: store} }
@@ -171,6 +172,22 @@ func (s *MeetingService) CancelMeeting(ctx context.Context, scope storage.Meetin
 // GetMeeting returns the meeting as the actor may see it now (issue #1056),
 // with its roster size (issue #1057). It is the authorized read a client
 // refetches after an invalidation.
+// GetMeeting reads the meeting as the actor may see it. The join window is
+// told only while meeting calls are open (#1060): a client offers Entrar by
+// it, and must not offer a call this server would refuse.
 func (s *MeetingService) GetMeeting(ctx context.Context, scope storage.MeetingScope) (storage.MeetingView, error) {
-	return s.store.ViewMeeting(ctx, scope)
+	view, err := s.store.ViewMeeting(ctx, scope)
+	if err != nil {
+		return storage.MeetingView{}, err
+	}
+	if !s.meetingCalls {
+		view.JoinWindow = nil
+	}
+	return view, nil
+}
+
+// WithMeetingCalls says whether meeting calls are open (issue #1060).
+func (s *MeetingService) WithMeetingCalls(enabled bool) *MeetingService {
+	s.meetingCalls = enabled
+	return s
 }

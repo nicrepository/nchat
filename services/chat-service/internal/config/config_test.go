@@ -476,3 +476,19 @@ func TestLoad_MeetingTimelineCardsGate(t *testing.T) {
 		t.Fatalf("validate = %v", err)
 	}
 }
+
+// Issue #1060: the meeting call target is closed by default and a malformed
+// value is refused rather than read as either position.
+func TestLoad_MeetingCallsGate(t *testing.T) {
+	if Load().MeetingCallsEnabled {
+		t.Fatal("meeting calls must be closed by default")
+	}
+	t.Setenv("CHAT_MEETING_CALLS_ENABLED", "true")
+	if cfg := Load(); !cfg.MeetingCallsEnabled || cfg.Validate() != nil {
+		t.Fatalf("enabled = %v, validate = %v", cfg.MeetingCallsEnabled, cfg.Validate())
+	}
+	t.Setenv("CHAT_MEETING_CALLS_ENABLED", "maybe")
+	if err := Load().Validate(); err == nil || err.Error() != "CHAT_MEETING_CALLS_ENABLED must be a valid boolean" {
+		t.Fatalf("malformed gate = %v", err)
+	}
+}

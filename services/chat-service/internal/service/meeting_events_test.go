@@ -27,7 +27,7 @@ func (s *msStore) ViewMeeting(_ context.Context, scope storage.MeetingScope) (st
 	if s.err != nil {
 		return storage.MeetingView{}, s.err
 	}
-	return storage.MeetingView{Meeting: s.m, ParticipantCount: s.participantCount}, nil
+	return storage.MeetingView{Meeting: s.m, ParticipantCount: s.participantCount, JoinWindow: s.viewJoinWindow}, nil
 }
 
 func (s *msStore) MeetingConversation(_ context.Context, _, _ string) (*domain.MeetingConversation, error) {

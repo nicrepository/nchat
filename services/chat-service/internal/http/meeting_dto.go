@@ -107,6 +107,10 @@ type meetingViewJSON struct {
 	Capabilities     []domain.MeetingCapability `json:"capabilities"`
 	// ViewerRSVP is the reader's own answer, absent off the roster (#1059).
 	ViewerRSVP domain.MeetingRSVP `json:"viewer_rsvp,omitempty"`
+	// JoinOpensAt/JoinClosesAt bound when this reader may enter the meeting's
+	// call (#1060); absent when they may not join it, or calls are closed.
+	JoinOpensAt  *time.Time `json:"join_opens_at,omitempty"`
+	JoinClosesAt *time.Time `json:"join_closes_at,omitempty"`
 }
 
 type meetingRSVPSummaryJSON struct {
@@ -121,7 +125,7 @@ func mapMeetingViewJSON(view storage.MeetingView) meetingViewJSON {
 	if capabilities == nil {
 		capabilities = []domain.MeetingCapability{}
 	}
-	return meetingViewJSON{
+	out := meetingViewJSON{
 		meetingJSON:      mapMeetingJSON(view.Meeting),
 		ParticipantCount: view.ParticipantCount,
 		RSVPSummary: meetingRSVPSummaryJSON{Accepted: view.RSVP.Accepted, Tentative: view.RSVP.Tentative,
@@ -130,6 +134,10 @@ func mapMeetingViewJSON(view storage.MeetingView) meetingViewJSON {
 		Capabilities:  capabilities,
 		ViewerRSVP:    view.ViewerRSVP,
 	}
+	if view.JoinWindow != nil {
+		out.JoinOpensAt, out.JoinClosesAt = &view.JoinWindow.Opens, &view.JoinWindow.Closes
+	}
+	return out
 }
 
 func mapMeetingJSON(m domain.Meeting) meetingJSON {

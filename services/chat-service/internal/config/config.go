@@ -250,12 +250,26 @@ type Config struct {
 	// stops new anchors only: cards already written keep rendering.
 	MeetingTimelineCardsEnabled bool
 
+	// MeetingCallsEnabled opens the meeting call target of issue #1060: entering
+	// a scheduled meeting's call, and the join window the meeting read tells
+	// each reader.
+	//
+	// Off by default for the reason #948 states: a meeting call is a chat.calls
+	// row every slot reads, and a slot from before #1060 can neither authorize
+	// its lease renewals nor have media-service issue its token, so a
+	// participant whose connection lands there would drop. The readers ship in
+	// every build; the gate opens once the previous slot has no pods left and
+	// media-service runs #1060. Closing it again stops new admissions; calls in
+	// progress end as their participants leave.
+	MeetingCallsEnabled bool
+
 	linkSafetyEnabledInvalid                     bool
 	linkPreviewEnabledInvalid                    bool
 	conversationNotificationLevelsEnabledInvalid bool
 	manualPresenceEnabledInvalid                 bool
 	meetingRealtimeEnabledInvalid                bool
 	meetingTimelineCardsEnabledInvalid           bool
+	meetingCallsEnabledInvalid                   bool
 }
 
 func Load() Config {
@@ -267,6 +281,7 @@ func Load() Config {
 	manualPresenceEnabled, manualPresenceInvalid := configuredBool("CHAT_MANUAL_PRESENCE_ENABLED", false)
 	meetingRealtimeEnabled, meetingRealtimeInvalid := configuredBool("CHAT_MEETING_REALTIME_ENABLED", false)
 	meetingCardsEnabled, meetingCardsInvalid := configuredBool("CHAT_MEETING_TIMELINE_CARDS_ENABLED", false)
+	meetingCallsEnabled, meetingCallsInvalid := configuredBool("CHAT_MEETING_CALLS_ENABLED", false)
 	return Config{
 		ServiceName:                 serviceName,
 		Env:                         platformconfig.GetString("APP_ENV", "development"),
@@ -325,6 +340,7 @@ func Load() Config {
 		ManualPresenceEnabled:                 manualPresenceEnabled,
 		MeetingRealtimeEnabled:                meetingRealtimeEnabled,
 		MeetingTimelineCardsEnabled:           meetingCardsEnabled,
+		MeetingCallsEnabled:                   meetingCallsEnabled,
 
 		linkSafetyEnabledInvalid:                     linkSafetyEnabledInvalid,
 		linkPreviewEnabledInvalid:                    linkPreviewEnabledInvalid,
@@ -332,6 +348,7 @@ func Load() Config {
 		manualPresenceEnabledInvalid:                 manualPresenceInvalid,
 		meetingRealtimeEnabledInvalid:                meetingRealtimeInvalid,
 		meetingTimelineCardsEnabledInvalid:           meetingCardsInvalid,
+		meetingCallsEnabledInvalid:                   meetingCallsInvalid,
 	}
 }
 
@@ -393,6 +410,9 @@ func (c Config) validateMeetingGates() error {
 	}
 	if c.meetingTimelineCardsEnabledInvalid {
 		return errors.New("CHAT_MEETING_TIMELINE_CARDS_ENABLED must be a valid boolean")
+	}
+	if c.meetingCallsEnabledInvalid {
+		return errors.New("CHAT_MEETING_CALLS_ENABLED must be a valid boolean")
 	}
 	return nil
 }
