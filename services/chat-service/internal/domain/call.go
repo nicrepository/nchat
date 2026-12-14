@@ -19,10 +19,20 @@ const (
 	CallTargetUser    CallTargetType = "user"
 	CallTargetChannel CallTargetType = "channel"
 	CallTargetDM      CallTargetType = "dm"
+	// CallTargetMeeting is a scheduled meeting's call (issue #1060): a
+	// resource call whose target is the meeting, admitted by the meeting's own
+	// rules rather than by a conversation's membership.
+	CallTargetMeeting CallTargetType = "meeting"
 )
 
 func (t CallTargetType) Valid() bool {
-	return t == CallTargetUser || t == CallTargetChannel || t == CallTargetDM
+	return t == CallTargetUser || t.Resource()
+}
+
+// Resource reports whether t names a shared room people join and leave, rather
+// than a direct call between two people.
+func (t CallTargetType) Resource() bool {
+	return t == CallTargetChannel || t == CallTargetDM || t == CallTargetMeeting
 }
 
 type CallStatus string
@@ -78,5 +88,5 @@ func (c Call) IsDirect() bool {
 }
 
 func (c Call) IsResource() bool {
-	return c.TargetType == CallTargetChannel || c.TargetType == CallTargetDM
+	return c.TargetType.Resource()
 }

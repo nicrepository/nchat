@@ -131,6 +131,7 @@
     "prod:manual-presence": "bash scripts/deploy/nchat-prod/manual-presence.sh",
     "prod:meeting-realtime": "bash scripts/deploy/nchat-prod/meeting-realtime.sh",
     "prod:meeting-timeline-cards": "bash scripts/deploy/nchat-prod/meeting-timeline-cards.sh",
+    "prod:meeting-calls": "bash scripts/deploy/nchat-prod/meeting-calls.sh",
     "dev:observability:up": "bash scripts/dev/dev-observability-up.sh",
     "dev:observability:down": "bash scripts/dev/dev-observability-down.sh",
     "dev:observability:status": "bash scripts/dev/dev-observability-status.sh",

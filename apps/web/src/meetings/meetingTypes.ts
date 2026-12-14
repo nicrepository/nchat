@@ -84,6 +84,12 @@ export interface MeetingSnapshot {
   capabilities?: MeetingCapability[];
   /** The reader's own answer (issue #1059); absent off the roster. */
   viewer_rsvp?: MeetingRSVP;
+  /**
+   * When this reader may enter the meeting's call (issue #1060). Absent when
+   * they may not join it, or the server does not offer meeting calls.
+   */
+  join_opens_at?: string;
+  join_closes_at?: string;
 }
 export type MeetingCapability =
   | "meeting:update"

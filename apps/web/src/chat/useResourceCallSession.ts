@@ -36,6 +36,17 @@ class ResourceJoinCompensationFailedError extends Error {
   }
 }
 
+/**
+ * What a refused join tells the reader. A meeting outside its join window
+ * (issue #1060) says so; every other refusal stays the one generic message,
+ * since the server deliberately does not distinguish them.
+ */
+export function resourceJoinErrorMessage(error: unknown): string {
+  if (error instanceof ResourceCallSignalingError && error.code === "call_not_open")
+    return "A reunião ainda não está aberta para entrar.";
+  return "Não foi possível entrar na chamada.";
+}
+
 export interface ResourceCallTarget {
   kind: ResourceCallKind;
   id: string;
@@ -480,7 +491,7 @@ export function useResourceCallSession(
         // target so its own retry affordance still targets it.
         setStatus("error");
         setErrorOperation("join");
-        setError("Não foi possível entrar na chamada.");
+        setError(resourceJoinErrorMessage(joinError));
         return undefined;
       });
       joinPromiseRef.current = { generation, target, mode, promise: attempt };

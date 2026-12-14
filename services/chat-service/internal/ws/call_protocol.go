@@ -21,6 +21,17 @@ var (
 	ErrCallRateLimited     = errors.New("call rate limited")
 )
 
+// TargetTypeMeeting is a scheduled meeting as a call target (issue #1060). It
+// is only ever a call target: nobody subscribes to a meeting, so no event is
+// ever delivered to one.
+const TargetTypeMeeting TargetType = "meeting"
+
+// resourceCallTarget reports whether t names a room people join and leave.
+// Whether this server admits into a meeting is the call service's decision.
+func resourceCallTarget(t TargetType) bool {
+	return t == TargetTypeChannel || t == TargetTypeDM || t == TargetTypeMeeting
+}
+
 type StartCallCommand struct {
 	WorkspaceID string
 	RequestID   string
@@ -109,7 +120,7 @@ func (h *Hub) dispatchCallMessage(ctx context.Context, c *Client, msg ClientMess
 	switch msg.Type {
 	case ClientMessageTypeCallStart:
 		direct := msg.TargetUserID != "" && msg.TargetType == "" && msg.TargetID == ""
-		resource := msg.TargetUserID == "" && (msg.TargetType == TargetTypeChannel || msg.TargetType == TargetTypeDM) && msg.TargetID != ""
+		resource := msg.TargetUserID == "" && resourceCallTarget(msg.TargetType) && msg.TargetID != ""
 		if msg.CallID != "" || msg.MessageID != "" || msg.Emoji != "" || msg.RequestID == "" ||
 			msg.ParticipationID != "" || (!direct && !resource) || !msg.CallType.Valid() {
 			return domain.ErrInvalidInput
@@ -169,7 +180,7 @@ func (h *Hub) dispatchCallMessage(ctx context.Context, c *Client, msg ClientMess
 	case ClientMessageTypeCallResourceSync:
 		if msg.RequestID != "" || msg.TargetUserID != "" || msg.CallType != "" || msg.CallID != "" ||
 			msg.MessageID != "" || msg.Emoji != "" || msg.SyncID == "" ||
-			(msg.TargetType != TargetTypeChannel && msg.TargetType != TargetTypeDM) || msg.TargetID == "" {
+			!resourceCallTarget(msg.TargetType) || msg.TargetID == "" {
 			return domain.ErrInvalidInput
 		}
 		syncID, err := canonicalCallUUID(msg.SyncID)
@@ -190,7 +201,7 @@ func (h *Hub) dispatchCallMessage(ctx context.Context, c *Client, msg ClientMess
 	case ClientMessageTypeCallJoin:
 		if msg.TargetUserID != "" || msg.CallType != "" || msg.MessageID != "" || msg.Emoji != "" ||
 			msg.RequestID == "" || msg.CallID == "" || msg.ParticipationID != "" ||
-			(msg.TargetType != TargetTypeChannel && msg.TargetType != TargetTypeDM) || msg.TargetID == "" {
+			!resourceCallTarget(msg.TargetType) || msg.TargetID == "" {
 			return domain.ErrInvalidInput
 		}
 		requestID, err := canonicalCallUUID(msg.RequestID)
@@ -328,6 +339,15 @@ func (h *Hub) dispatchCallMessage(ctx context.Context, c *Client, msg ClientMess
 
 func (h *Hub) PublishCall(ctx context.Context, call domain.Call) {
 	h.refreshCallParticipants(call)
+	// A meeting's call has no audience to broadcast to (issue #1060): its
+	// conversation's readers are not necessarily invited, so telling them
+	// would reveal the meeting's call to people it is hidden from. Each
+	// participant learns their own state from their command's answer
+	// (call.admitted, call.left), and a meeting call is never ended for
+	// everyone, so nobody is waiting for news of it.
+	if call.TargetType == domain.CallTargetMeeting {
+		return
+	}
 	if call.IsResource() {
 		h.publishCallToTarget(ctx, call, TargetType(call.TargetType), call.TargetID)
 		return
@@ -571,6 +591,11 @@ func handleCallClientError(c *Client, operation ClientMessageType, callID string
 		// "busy elsewhere", its own claimed fencing token for THIS call is
 		// simply no longer current).
 		response.Code = "call_participation_stale"
+	case errors.Is(callErr, domain.ErrMeetingJoinNotOpen):
+		// Before the generic ErrConflict, which it wraps: a meeting outside its
+		// join window (issue #1060) is told only to someone who may see it, so
+		// the client can say when it opens instead of "invalid state".
+		response.Code = "call_not_open"
 	case errors.Is(callErr, domain.ErrConflict):
 		response.Code = "call_invalid_state"
 	default:

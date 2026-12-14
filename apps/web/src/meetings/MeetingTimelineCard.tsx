@@ -34,6 +34,7 @@ import MeetingRSVPControl from "./MeetingRSVPControl";
 import {
   meetingCardPhase,
   meetingCardWhen,
+  meetingJoinOpen,
   meetingZoneLabel,
   minutesUntilStart,
   viewerTimeZone,
@@ -134,7 +135,7 @@ function MeetingCardContent({ meeting, titleId }: { meeting: MeetingSnapshot; ti
         <p className="meeting-card__answers">{rsvpSummaryText(meeting.rsvp_summary)}</p>
       )}
       <MeetingRSVPControl meeting={meeting} />
-      <MeetingCardActionRow meeting={meeting} phase={phase} />
+      <MeetingCardActionRow meeting={meeting} now={now} />
     </>
   );
 }
@@ -196,15 +197,10 @@ export function MeetingCardTime({ meeting, now }: { meeting: MeetingSnapshot; no
   );
 }
 
-function MeetingCardActionRow({
-  meeting,
-  phase,
-}: {
-  meeting: MeetingSnapshot;
-  phase: MeetingCardPhase;
-}) {
+function MeetingCardActionRow({ meeting, now }: { meeting: MeetingSnapshot; now: number }) {
   const { openDetails, join } = useMeetingCardActions();
-  const onJoin = phase === "starting_soon" || phase === "in_progress" ? join : undefined;
+  // Entrar follows the window the server told this reader (issue #1060).
+  const onJoin = meetingJoinOpen(meeting, now) ? join : undefined;
   if (!openDetails && !onJoin) return null;
   return (
     <div className="meeting-card__actions">

@@ -110,6 +110,8 @@ describe("what a read adds for the details", () => {
       organizer_name: "",
       capabilities: ["meeting:update", "meeting:join"],
       viewer_rsvp: "tentative",
+      join_opens_at: "2026-11-03T12:45:00Z",
+      join_closes_at: "2026-11-03T14:30:00Z",
     };
     expect(isMeetingSnapshot(details, ID)).toBe(true);
   });
@@ -122,6 +124,8 @@ describe("what a read adds for the details", () => {
     ["capabilities that are not a list", { capabilities: "meeting:update" }],
     ["a capability that is not text", { capabilities: [1] }],
     ["an own answer that is not one", { viewer_rsvp: "maybe" }],
+    ["a join window edge that is not an instant", { join_opens_at: "soon" }],
+    ["a join window edge that is not text", { join_closes_at: 5 }],
   ])("refuses %s", (_, field) => {
     expect(isMeetingSnapshot({ ...meeting, ...field }, ID)).toBe(false);
   });

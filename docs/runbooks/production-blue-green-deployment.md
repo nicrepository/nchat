@@ -2765,6 +2765,37 @@ stops new anchors only; cards already written keep rendering, and a rollback to
 a release from before #1057 shows them as the generic line. Meetings created
 while the gate was closed have no card; there is no backfill.
 
+## 16f. Meeting calls (issue #1060)
+
+Entering a scheduled meeting's call — the first admission inside its join
+window creates the call, the last participant leaving ends it — is a runtime
+capability that is off in production:
+
+```text
+CHAT_MEETING_CALLS_ENABLED=false   # committed default
+```
+
+A meeting call is a `chat.calls` row with `target_type = 'meeting'`, shared by
+every slot. A chat-service from before #1060 cannot authorize that call's lease
+renewals, and a media-service from before it cannot issue its token, so a
+participant whose connection lands on such a slot would drop (issue #948).
+Migration `000075_meeting_calls` (the wider target check) ships with the
+release and is harmless with the gate closed. Open it only once no chat-service
+or media-service from before #1060 is left:
+
+```bash
+make prod-blue-green-drain-old         # precondition: the old slot has no pods
+make prod-meeting-calls ARGS="--status"
+make prod-meeting-calls ARGS="--set true"
+make prod-meeting-calls ARGS="--set false"
+```
+
+The operation is the same as in section 16b, on its own key. Closed, the
+meeting read stops telling readers their join window, so the web stops offering
+Entrar, and new admissions are refused; calls in progress end as their
+participants leave or their leases lapse. Rolling back to a release from before
+#1060 requires the gate closed first and no active meeting call left.
+
 ## 17. Troubleshooting
 
 | Symptom                                | What it means                                                              | Action                                                                                                                        |

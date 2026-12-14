@@ -488,7 +488,7 @@ func (a *meetingAuthority) reaches(f *meetingFacts) bool {
 // loadMeetingActor reads userID's facts relative to m in one statement:
 // eligible membership (active workspace, member and account), roster row, and
 // current access to m's conversation, scoped to m's workspace.
-func loadMeetingActor(ctx context.Context, tx pgx.Tx, m domain.Meeting, userID string) (domain.MeetingActor, error) {
+func loadMeetingActor(ctx context.Context, tx queryRower, m domain.Meeting, userID string) (domain.MeetingActor, error) {
 	var conversationKind, conversationID *string
 	if m.Conversation != nil {
 		kind := string(m.Conversation.Kind)

@@ -3,6 +3,8 @@ package storage
 import (
 	"context"
 	"errors"
+	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -25,6 +27,15 @@ type MeetingView struct {
 	Capabilities []domain.MeetingCapability
 	// ViewerRSVP is this reader's own answer, empty off the roster (#1059).
 	ViewerRSVP domain.MeetingRSVP
+	// JoinWindow is when this reader may enter the meeting's call (#1060),
+	// nil when they may not join it at all. It is what a client offers Entrar
+	// by; the admission decides again under its own locks.
+	JoinWindow *MeetingJoinWindow
+}
+
+// MeetingJoinWindow is when one reader may enter a meeting's call.
+type MeetingJoinWindow struct {
+	Opens, Closes time.Time
 }
 
 // MeetingRSVPSummary counts the roster by answer.
@@ -49,6 +60,10 @@ func (s *PGXMeetingStore) ViewMeeting(ctx context.Context, scope MeetingScope) (
 		view.Meeting = st.meeting
 		view.Capabilities = domain.MeetingViewerCapabilities(st.meeting, st.actor)
 		view.ViewerRSVP = domain.MeetingViewerRSVP(st.meeting, st.actor)
+		if slices.Contains(view.Capabilities, domain.MeetingCapabilityJoin) {
+			opens, closes := domain.MeetingJoinWindow(st.meeting, st.actor)
+			view.JoinWindow = &MeetingJoinWindow{Opens: opens.UTC(), Closes: closes.UTC()}
+		}
 		return scanMeetingViewFacts(st.tx.QueryRow(ctx, meetingViewFactsQuery,
 			st.meeting.ID, st.meeting.OrganizerUserID), &view)
 	})

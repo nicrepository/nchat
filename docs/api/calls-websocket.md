@@ -257,6 +257,45 @@ a participação mais nova saiu.
 Presence com token stale usa o mesmo código e não altera expiry. Depois que a
 lease atual sai, um presence stale continua sem inserir qualquer linha.
 
+## Chamada de reunião (issue #1060)
+
+Uma reunião agendada também é alvo de chamada de recurso:
+
+```json
+{
+  "type": "call.start",
+  "request_id": "<uuid>",
+  "target_type": "meeting",
+  "target_id": "<meeting-uuid>",
+  "call_type": "audio"
+}
+```
+
+`call.start`, `call.resource.sync`, `call.join`, `call.presence` e `call.leave`
+seguem o mesmo contrato de canal e grupo, com estas diferenças:
+
+- **Admissão** (`call.start`, `call.join`) é decidida pelas regras da reunião
+  (`AuthorizeMeeting(join)`) e pela janela de entrada: 15 min antes do início
+  para todos, 60 min para organizer e cohost, até 30 min depois do fim. Fora da
+  janela, `call.error` com `code: "call_not_open"`. A reunião cancelada ou
+  encerrada recebe `call_invalid_state` e nunca recria a chamada. Quem não vê a
+  reunião recebe `call_not_found`, como acontece com canal sem acesso.
+- **Permanência** (renovação do lease, `call.leave`, `call.sync`) exige só ver a
+  reunião aberta, sem janela: uma reunião que se estende não derruba quem está
+  nela. Cancelamento ou remoção do roster encerram a permanência na próxima
+  renovação.
+- **Sem broadcast**: os leitores da conversa da reunião não são necessariamente
+  convidados, então nenhum evento de lifecycle é publicado. Cada participante
+  sabe o próprio estado pelo `call.admitted`/`call.left` do comando. Também não
+  há mensagem `call_started`/`call_ended` na conversa.
+- **Sem `call.end`**: ninguém encerra a chamada de uma reunião para todos. Ela
+  termina quando o último participante sai ou quando todos os leases expiram.
+- **Gate**: só com `CHAT_MEETING_CALLS_ENABLED`. Fechado, `meeting` é um alvo que
+  o servidor não oferece (`call_invalid`).
+
+A sala LiveKit é a da chamada (`<env>:call:<call-uuid>`), criada quando o
+primeiro token se conecta. O agendamento não cria sala.
+
 ## Eventos (broadcast de lifecycle)
 
 Uma chamada direta notifica os dois participantes; uma chamada de recurso

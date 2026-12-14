@@ -260,6 +260,15 @@ case "$MODULE" in
       # Issue #1059: an idempotent answer and racing answers.
       TestMeetingRSVPIsIdempotentPostgreSQL
       TestMeetingRSVPConcurrentAnswersPostgreSQL
+      # Issue #1060: a meeting's call, admitted and kept by the meeting's rules.
+      TestMeetingCallIsCreatedOnFirstAdmissionAndSharedPostgreSQL
+      TestMeetingCallRefusesWhoMayNotSeeTheMeetingPostgreSQL
+      TestMeetingCallWindowPostgreSQL
+      TestMeetingCallOverMeetingsPostgreSQL
+      TestMeetingCallRevocationEndsTheStayPostgreSQL
+      TestMeetingCallEndsOnlyWithItsLastParticipantPostgreSQL
+      TestMeetingCallSimultaneousFirstAdmissionsOpenOneCallPostgreSQL
+      TestMeetingViewTellsEachReaderTheirJoinWindowPostgreSQL
       TestMeetingAPISimultaneousClaimsPostgreSQL
       TestMeetingAPIClaimWaitsForRollbackPostgreSQL
       TestMeetingAPIMutationsSerializePostgreSQL

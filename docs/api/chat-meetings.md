@@ -464,15 +464,15 @@ Escape volta uma camada: a confirmação de cancelamento, depois a edição, dep
 o diálogo. Ao fechar, o foco volta para quem abriu ou, se o card saiu da janela
 virtual e voltou, para o "Detalhes" do card.
 
-| Ação                    | Aparece quando                                                     |
-| ----------------------- | ------------------------------------------------------------------ |
-| Editar                  | `meeting:update`                                                   |
-| Cancelar reunião        | `meeting:cancel`                                                   |
-| Entrar                  | `meeting:join`, janela do card e alguém fornece o ingresso (#1060) |
-| Copiar link             | a reunião tem conversa                                             |
-| Adicionar ao calendário | quando a #1061 existir                                             |
-| RSVP                    | `meeting:rsvp` (#1059)                                             |
-| Status de sincronização | quando o M2 existir                                                |
+| Ação                    | Aparece quando                                              |
+| ----------------------- | ----------------------------------------------------------- |
+| Editar                  | `meeting:update`                                            |
+| Cancelar reunião        | `meeting:cancel`                                            |
+| Entrar                  | janela de entrada do leitor (#1060) e uma sessão de chamada |
+| Copiar link             | a reunião tem conversa                                      |
+| Adicionar ao calendário | quando a #1061 existir                                      |
+| RSVP                    | `meeting:rsvp` (#1059)                                      |
+| Status de sincronização | quando o M2 existir                                         |
 
 Editar reaproveita os campos do agendamento. O `PATCH` leva `If-Match` com a
 versão em que a edição começou e só os campos alterados. Assim, salvar sobre uma
@@ -627,3 +627,114 @@ erro, sem efeito colateral.
 - Playwright (`e2e/messaging/meeting-rsvp.spec.ts`): responder pelo card com
   resumo atualizado, repetição sem segundo envio, dois clientes convergindo por
   hint (inclusive duplicado), teclado nos detalhes e recusa.
+
+## Chamada da reunião — #1060
+
+### Responsabilidade
+
+```text
+meeting_id → autoriza a entrada → resolve ou cria a chamada → token LiveKit curto
+```
+
+A reunião é um alvo de chamada de recurso (`target_type: "meeting"`), com o
+mesmo ciclo de canal e grupo (#546, #622): leases cercados por
+`participation_id`, uma chamada ativa por alvo e expiração quando nenhum lease
+está vivo. Agendar não cria chamada nem sala. A primeira admissão dentro da
+janela cria a linha em `chat.calls` e as seguintes entram nela. A sala LiveKit
+nasce quando o primeiro token conecta, e a chamada termina quando o último sai.
+Nenhuma sala fica ativa por dias.
+
+O `room_key` (`meeting:<id>`) continua estável e não autoriza nada: a sala real
+é a da chamada, derivada do UUID dela no media-service. A URL estável é
+`/meet/<meeting-id>`. Ela lê a reunião pelo `GET` autorizado e leva aos detalhes
+na conversa dela (`/chat/<kind>/<conversa>?meeting=<id>`, #1058). Não concede
+nem revela nada além do que a leitura permite: reunião invisível e id malformado
+têm a mesma resposta. Nenhum token aparece em URL: ele é pedido ao media-service
+por `call_id`, depois da admissão.
+
+### Janela de entrada
+
+| Quem                  | Abre         | Fecha           |
+| --------------------- | ------------ | --------------- |
+| organizer e cohost    | 60 min antes | 30 min após fim |
+| quem mais pode entrar | 15 min antes | 30 min após fim |
+
+A regra é do domínio (`MeetingJoinWindow`, `AuthorizeMeetingCallAdmission`) e
+usa o relógio do PostgreSQL na transação da admissão. A janela só decide
+admissões: permanecer na chamada não depende dela, e uma reunião que se estende
+não derruba ninguém. O `GET` da reunião informa a janela de cada leitor em
+`join_opens_at`/`join_closes_at` (ausentes para quem não pode entrar, ou com o
+gate fechado). O card e os detalhes mostram "Entrar" só dentro dela, e o único
+timer do card acorda também nas bordas da janela.
+
+### Autorização
+
+| Momento                                  | Decide                                                          |
+| ---------------------------------------- | --------------------------------------------------------------- |
+| `call.start` / `call.join`               | `AuthorizeMeeting(join)` + janela, com a reunião `FOR SHARE`    |
+| renovação do lease / `call.leave` / sync | `AuthorizeMeeting(join)` (ver a reunião aberta)                 |
+| token no media-service                   | chamada ativa, lease vivo e reunião nem cancelada nem encerrada |
+
+Quem não vê a reunião (fora do roster numa `invited_only`, de outro workspace,
+sem conta) recebe o mesmo `call_not_found` de um canal inacessível, e o sync
+responde `found=false`. Para quem vê, a janela fechada é `call_not_open` e a
+reunião encerrada é `call_invalid_state`. Cancelamento e remoção do roster
+encerram a permanência na próxima renovação, e o token não é mais emitido.
+
+### Web
+
+"Entrar" (card e detalhes) chama `joinResourceParticipation({ kind: "meeting" })`
+da sessão de chamadas, a mesma porta das chamadas de canal. A janela flutuante, a
+aba dedicada e o handoff vêm junto. `call_not_open` vira "A reunião ainda não
+está aberta para entrar.", e as demais recusas mantêm a mensagem genérica.
+
+### Compatibilidade Blue/Green (#948)
+
+Migration `000075_meeting_calls`, só de expansão: o `calls_target_check` passa a
+aceitar `meeting` (superconjunto, com o marcador contract-phase justificado) e
+um índice parcial garante uma chamada ativa por reunião, sem tocar no índice de
+canal e grupo. Rollback exige o gate fechado e nenhuma chamada de reunião ativa;
+a down remove as chamadas de reunião.
+
+`CHAT_MEETING_CALLS_ENABLED` (default `false`) abre a admissão e a janela no
+`GET`. Um chat-service anterior não renova leases de reunião e um media-service
+anterior não emite o token, então o gate abre só sem slot anterior:
+`make prod-meeting-calls` (runbook, seção 16f).
+
+### Threat model
+
+| Ameaça                                 | Controle                                                                                       |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Entrar sem convite (BOLA/IDOR por id)  | `AuthorizeMeeting(join)` no servidor, na transação da admissão; o id não concede nada          |
+| Isolamento de workspace                | Reunião lida com `workspace_id` da sessão; token exige a reunião no workspace da chamada       |
+| Vazar metadados a quem não pode        | Recusa idêntica a "não existe"; sync com `found=false`; sem broadcast nem mensagem na conversa |
+| Reabrir reunião cancelada ou encerrada | Domínio recusa a admissão; media-service recusa o token mesmo com lease                        |
+| Entrar fora da janela                  | Janela no domínio com o relógio do banco; a UI só reflete o que o servidor informou            |
+| Token vazado ou reaproveitado          | Token curto, por `call_id` e `participation_id`; lease stale não serve; nunca em URL           |
+| Revogação tardia                       | Renovação reautoriza; lease expira dentro de um intervalo; token não é reemitido               |
+| Sala pesada ativa por dias             | Chamada nasce na primeira admissão e termina com o último lease                                |
+| Encerrar a chamada de todos            | `call.end` recusado para chamada de reunião                                                    |
+
+Limitação: quem já está conectado ao LiveKit continua até o próximo
+reconnect ou até a renovação falhar no cliente. O media-service não expulsa
+participantes ativos, como acontece hoje com canais.
+
+### Testes
+
+- Go: domínio (janela por papel, bordas exatas, visibilidade antes da janela,
+  status), serviço (gate fechado e aberto, janela no `GET`), protocolo (alvo
+  `meeting`, sem broadcast, `call_not_open`), HTTP (`join_opens_at`/
+  `join_closes_at`) e config.
+- PostgreSQL: `TestMeetingCall*`, que cobre primeira admissão e chamada
+  compartilhada, recusa a quem não vê e de outro workspace, janela, reuniões
+  encerradas, revogação na renovação, fim com o último participante e
+  expiração, e admissões simultâneas. Também
+  `TestMeetingViewTellsEachReaderTheirJoinWindowPostgreSQL` e, no media-service,
+  os casos de token de reunião.
+- Vitest: modelo da janela e timer, validação dos campos, `MeetingCallActions`,
+  mensagem `call_not_open`, card e detalhes.
+- Playwright (`e2e/messaging/meeting-call.spec.ts`): "Entrar" aparece na borda
+  da janela e envia `call.start` com `target_type: "meeting"`, sem nada na URL;
+  detalhes; recusas; `/meet/<id>` abrindo a reunião na conversa; leitor sem
+  janela. Sem LiveKit no ambiente E2E, a jornada
+  para na admissão, como nas suítes de chamada existentes.

@@ -45,6 +45,24 @@ type CallService struct {
 	timeout   time.Duration
 	now       func() time.Time
 	publisher CallEventPublisher
+	// meetingCalls opens the meeting target (issue #1060). Closed, a meeting
+	// is a target this server does not offer, as any unknown one is — the
+	// Blue/Green gate that keeps a slot still running the previous release
+	// from ever meeting a call row it cannot authorize (#948).
+	meetingCalls bool
+}
+
+// WithMeetingCalls opens or closes the meeting call target (issue #1060).
+func (s *CallService) WithMeetingCalls(enabled bool) *CallService {
+	s.meetingCalls = enabled
+	return s
+}
+
+// offersResourceTarget reports whether t is a resource target this server
+// admits into, syncs and joins.
+func (s *CallService) offersResourceTarget(t domain.CallTargetType) bool {
+	return t == domain.CallTargetChannel || t == domain.CallTargetDM ||
+		(t == domain.CallTargetMeeting && s.meetingCalls)
 }
 
 type StartCallInput struct {
@@ -84,7 +102,7 @@ func (s *CallService) Start(ctx context.Context, input StartCallInput) (domain.C
 		return domain.Call{}, "", domain.ErrInvalidInput
 	}
 	if input.CalleeID == "" {
-		if input.TargetType != domain.CallTargetChannel && input.TargetType != domain.CallTargetDM {
+		if !s.offersResourceTarget(input.TargetType) {
 			return domain.Call{}, "", domain.ErrInvalidInput
 		}
 		targetID, targetErr := canonicalUUID(input.TargetID)
@@ -255,8 +273,7 @@ func (s *CallService) Join(ctx context.Context, input JoinCallInput) (domain.Cal
 		return domain.Call{}, "", domain.ErrInvalidInput
 	}
 	targetID, err := canonicalUUID(input.TargetID)
-	if err != nil || s == nil || s.store == nil || s.timeout <= 0 ||
-		(input.TargetType != domain.CallTargetChannel && input.TargetType != domain.CallTargetDM) {
+	if err != nil || s == nil || s.store == nil || s.timeout <= 0 || !s.offersResourceTarget(input.TargetType) {
 		return domain.Call{}, "", domain.ErrInvalidInput
 	}
 	return s.store.JoinResourceCall(ctx, storage.JoinResourceCallInput{
@@ -295,8 +312,7 @@ func (s *CallService) ResourceSync(ctx context.Context, workspaceID, actorID str
 		return domain.Call{}, false, time.Time{}, domain.ErrInvalidInput
 	}
 	targetID, err = canonicalUUID(targetID)
-	if err != nil || s == nil || s.store == nil ||
-		(targetType != domain.CallTargetChannel && targetType != domain.CallTargetDM) {
+	if err != nil || s == nil || s.store == nil || !s.offersResourceTarget(targetType) {
 		return domain.Call{}, false, time.Time{}, domain.ErrInvalidInput
 	}
 	result, err := s.store.ActiveResourceCall(ctx, workspaceID, actorID, targetType, targetID)
