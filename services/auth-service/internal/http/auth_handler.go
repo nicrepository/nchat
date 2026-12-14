@@ -96,6 +96,7 @@ func AuthRefresh(auth service.AuthSessionManager, refreshTTL int) http.Handler {
 
 func AuthLogout(auth service.AuthSessionManager) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		if auth == nil {
 			httputil.WriteError(w, http.StatusServiceUnavailable, errCodeUnavailable, "auth token endpoints disabled")
 			return

@@ -19,15 +19,17 @@ function storageKey(userId: string, kind: "channel" | "dm", targetId: string): s
   return `nchat.chat.viewport.v1:${encodeURIComponent(userId)}:${kind}:${encodeURIComponent(targetId)}`;
 }
 
+function isValidAnchorMessageId(raw: unknown): boolean {
+  if (raw === null) return true;
+  return typeof raw === "string" && raw.length > 0 && raw.length <= maxIdLength;
+}
+
 function isValidAnchor(raw: unknown): raw is ViewportAnchor {
   if (typeof raw !== "object" || raw === null) return false;
   const anchor = raw as Record<string, unknown>;
   return (
     typeof anchor.atBottom === "boolean" &&
-    (anchor.anchorMessageId === null ||
-      (typeof anchor.anchorMessageId === "string" &&
-        anchor.anchorMessageId.length > 0 &&
-        anchor.anchorMessageId.length <= maxIdLength)) &&
+    isValidAnchorMessageId(anchor.anchorMessageId) &&
     typeof anchor.anchorOffsetPx === "number" &&
     Number.isFinite(anchor.anchorOffsetPx) &&
     typeof anchor.savedAt === "number" &&
@@ -62,5 +64,21 @@ export function saveViewportAnchor(
     sessionStorage.setItem(storageKey(userId, kind, targetId), JSON.stringify(anchor));
   } catch {
     // Best-effort cache; a failed write must never block the UI.
+  }
+}
+
+/** Removes persisted viewport anchors belonging to this user on logout. Never throws. */
+export function clearUserViewportPersistence(userId: string): void {
+  if (!userId) return;
+  try {
+    const prefix = `nchat.chat.viewport.v1:${encodeURIComponent(userId)}:`;
+    const toRemove: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const key = sessionStorage.key(i);
+      if (key && key.startsWith(prefix)) toRemove.push(key);
+    }
+    for (const key of toRemove) sessionStorage.removeItem(key);
+  } catch {
+    // Best-effort cleanup only.
   }
 }

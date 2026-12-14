@@ -551,3 +551,32 @@ func TestPGXSessionStore_RevokeRefreshToken_HistoryUpdateError(t *testing.T) {
 		t.Fatalf("unmet expectations: %v", err)
 	}
 }
+
+func TestPGXSessionStore_RevokeRefreshToken_ConcurrentlyRotatedTokenRevokesSession(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("pgxmock: %v", err)
+	}
+	defer mock.Close()
+
+	mock.ExpectBegin()
+	mock.ExpectQuery(`OR h\.status = 'rotated'`).
+		WithArgs("rotated-old-hash").
+		WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow("session-rotated-1"))
+	mock.ExpectExec(`UPDATE auth\.user_sessions`).
+		WithArgs("session-rotated-1").
+		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+	mock.ExpectExec(`UPDATE auth\.refresh_token_history`).
+		WithArgs("session-rotated-1").
+		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+	mock.ExpectCommit()
+	mock.ExpectRollback()
+
+	store := storage.NewPGXSessionStore(mock)
+	if err := store.RevokeRefreshToken(context.Background(), "rotated-old-hash"); err != nil {
+		t.Fatalf("RevokeRefreshToken concurrently rotated: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet expectations: %v", err)
+	}
+}

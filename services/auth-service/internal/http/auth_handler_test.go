@@ -185,13 +185,16 @@ func TestAuthLogout_SuccessReturns204AndClearsCookie(t *testing.T) {
 	if auth.logoutToken != submitted {
 		t.Fatalf("expected raw refresh token passed to service, got %q", auth.logoutToken)
 	}
-	// Response must include a Set-Cookie that clears nchat_rt.
+	// Response must include no-store and a Set-Cookie that clears nchat_rt with consistent security attributes.
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected Cache-Control: no-store, got %q", rec.Header().Get("Cache-Control"))
+	}
 	rtCookie := findRefreshCookie(rec)
 	if rtCookie == nil {
 		t.Fatal("expected nchat_rt clear-cookie in logout response")
 	}
-	if rtCookie.MaxAge != -1 && rtCookie.Value != "" {
-		t.Fatalf("expected clear-cookie (MaxAge=-1 or empty value), got MaxAge=%d value=%q", rtCookie.MaxAge, rtCookie.Value)
+	if rtCookie.MaxAge != -1 || rtCookie.Value != "" || rtCookie.Path != "/api/auth" || !rtCookie.HttpOnly || !rtCookie.Secure || rtCookie.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("unexpected clear-cookie attributes: %+v", rtCookie)
 	}
 }
 
