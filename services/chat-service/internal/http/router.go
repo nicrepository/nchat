@@ -109,6 +109,7 @@ func NewRouter(cfg config.Config, logger *slog.Logger, state ReadinessState, val
 	r.registerWorkspacePolicyRoutes(messages)
 	r.registerFavoriteAndPinRoutes(messages)
 	r.registerPresenceRoutes(messages)
+	r.registerWebhookRoutes(messages)
 
 	// WebSocket endpoint: WSTokenMiddleware extracts a Bearer token from
 	// Sec-WebSocket-Protocol for browser clients that cannot set Authorization

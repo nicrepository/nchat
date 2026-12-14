@@ -1,0 +1,423 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nicrepository/nchat/services/chat-service/internal/domain"
+	"github.com/nicrepository/nchat/services/chat-service/internal/storage"
+)
+
+type fakeWebhookStore struct {
+	mu          sync.Mutex
+	actors      map[string]domain.WebhookActor
+	hooks       map[string]domain.ConversationWebhook
+	credHashes  map[string]string
+	envelopes   map[string]string
+	idemp       map[string]domain.Message
+	outbox      []storage.EnqueueWebhookEventInput
+	claimed     []storage.OutboxDeliveryTask
+	outcomes    []storage.OutboxDeliveryOutcome
+	audits      []storage.WebhookAuditInput
+	autoDisable bool
+}
+
+func newFakeWebhookStore() *fakeWebhookStore {
+	return &fakeWebhookStore{
+		actors:     make(map[string]domain.WebhookActor),
+		hooks:      make(map[string]domain.ConversationWebhook),
+		credHashes: make(map[string]string),
+		envelopes:  make(map[string]string),
+		idemp:      make(map[string]domain.Message),
+	}
+}
+
+func actorKey(target domain.WebhookTarget, userID string) string {
+	return target.WorkspaceID + ":" + target.ID() + ":" + userID
+}
+
+func (f *fakeWebhookStore) ResolveActor(_ context.Context, target domain.WebhookTarget, userID string) (domain.WebhookActor, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a, ok := f.actors[actorKey(target, userID)]
+	if !ok {
+		return domain.WebhookActor{}, domain.ErrNotFound
+	}
+	return a, nil
+}
+
+func (f *fakeWebhookStore) ListByConversation(_ context.Context, target domain.WebhookTarget) ([]domain.ConversationWebhook, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]domain.ConversationWebhook, 0)
+	for _, h := range f.hooks {
+		if h.Target == target {
+			out = append(out, h)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeWebhookStore) GetByIDInConversation(_ context.Context, target domain.WebhookTarget, webhookID string) (domain.ConversationWebhook, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h, ok := f.hooks[webhookID]
+	if !ok || h.Target != target {
+		return domain.ConversationWebhook{}, domain.ErrNotFound
+	}
+	return h, nil
+}
+
+func (f *fakeWebhookStore) GetOutgoingForTest(_ context.Context, target domain.WebhookTarget, webhookID string) (storage.OutgoingWebhookTestRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h, ok := f.hooks[webhookID]
+	if !ok || h.Target != target || h.Direction != domain.WebhookDirectionOutgoing {
+		return storage.OutgoingWebhookTestRecord{}, domain.ErrNotFound
+	}
+	return storage.OutgoingWebhookTestRecord{Webhook: h, SigningKeyEnvelope: f.envelopes[webhookID]}, nil
+}
+
+func (f *fakeWebhookStore) GetIncomingRecord(_ context.Context, webhookID string) (storage.IncomingWebhookRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h, ok := f.hooks[webhookID]
+	if !ok || h.Direction != domain.WebhookDirectionIncoming {
+		return storage.IncomingWebhookRecord{}, domain.ErrNotFound
+	}
+	return storage.IncomingWebhookRecord{Webhook: h, CredentialHash: f.credHashes[webhookID]}, nil
+}
+
+func (f *fakeWebhookStore) CreateWebhook(_ context.Context, input storage.CreateWebhookRecord) (domain.ConversationWebhook, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h := domain.ConversationWebhook{
+		ID: input.ID, Target: input.Target, Direction: input.Direction,
+		Name: input.Name, AvatarURL: input.AvatarURL, TargetURL: input.TargetURL,
+		Events: input.Events, CredentialHint: input.CredentialHint,
+		Enabled: true, ConsentStatus: input.ConsentStatus,
+		Health: domain.WebhookHealthActive, CreatedBy: input.CreatedBy,
+	}
+	f.hooks[h.ID] = h
+	if input.CredentialHash != "" {
+		f.credHashes[h.ID] = input.CredentialHash
+	}
+	if input.SigningKeyEnvelope != "" {
+		f.envelopes[h.ID] = input.SigningKeyEnvelope
+	}
+	f.audits = append(f.audits, storage.WebhookAuditInput{Target: input.Target, WebhookID: h.ID, ActorID: input.CreatedBy, Action: domain.WebhookAuditCreated})
+	return h, nil
+}
+
+func (f *fakeWebhookStore) UpdateWebhook(_ context.Context, input storage.UpdateWebhookRecord) (domain.ConversationWebhook, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h, ok := f.hooks[input.WebhookID]
+	if !ok || h.Target != input.Target {
+		return domain.ConversationWebhook{}, domain.ErrNotFound
+	}
+	h.Name, h.AvatarURL, h.TargetURL = input.Name, input.AvatarURL, input.TargetURL
+	h.Events, h.Enabled, h.ConsentStatus = input.Events, input.Enabled, input.ConsentStatus
+	if input.ResetHealth {
+		h.Health, h.ConsecutiveFailures, h.LastDeliveryError = domain.WebhookHealthActive, 0, ""
+	}
+	f.hooks[h.ID] = h
+	f.audits = append(f.audits, storage.WebhookAuditInput{Target: input.Target, WebhookID: h.ID, ActorID: input.ActorID, Action: input.AuditAction})
+	return h, nil
+}
+
+func (f *fakeWebhookStore) RotateSecret(_ context.Context, target domain.WebhookTarget, webhookID, actorID, credHash, keyEnvelope, hint string) (domain.ConversationWebhook, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h, ok := f.hooks[webhookID]
+	if !ok || h.Target != target {
+		return domain.ConversationWebhook{}, domain.ErrNotFound
+	}
+	if h.Direction == domain.WebhookDirectionIncoming {
+		f.credHashes[webhookID] = credHash
+	} else {
+		f.envelopes[webhookID] = keyEnvelope
+	}
+	h.CredentialHint = hint
+	f.hooks[webhookID] = h
+	f.audits = append(f.audits, storage.WebhookAuditInput{Target: target, WebhookID: webhookID, ActorID: actorID, Action: domain.WebhookAuditSecretRotated})
+	return h, nil
+}
+
+func (f *fakeWebhookStore) UpdateConsent(_ context.Context, target domain.WebhookTarget, webhookID, actorID string, status domain.WebhookConsentStatus) (domain.ConversationWebhook, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h, ok := f.hooks[webhookID]
+	if !ok || h.Target != target || (status == domain.WebhookConsentApproved && h.CreatedBy == actorID) {
+		return domain.ConversationWebhook{}, domain.ErrNotFound
+	}
+	h.ConsentStatus, h.ConsentedBy = status, actorID
+	f.hooks[webhookID] = h
+	return h, nil
+}
+
+func (f *fakeWebhookStore) DeleteWebhook(_ context.Context, target domain.WebhookTarget, webhookID, actorID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h, ok := f.hooks[webhookID]
+	if !ok || h.Target != target {
+		return domain.ErrNotFound
+	}
+	delete(f.hooks, webhookID)
+	f.audits = append(f.audits, storage.WebhookAuditInput{Target: target, WebhookID: webhookID, ActorID: actorID, Action: domain.WebhookAuditDeleted})
+	return nil
+}
+
+func (f *fakeWebhookStore) RecordAuditLog(_ context.Context, input storage.WebhookAuditInput) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.audits = append(f.audits, input)
+	return nil
+}
+
+func (f *fakeWebhookStore) CreateIncomingMessage(_ context.Context, input storage.CreateIncomingMessageInput) (storage.IncomingMessageResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if input.ExternalID != "" {
+		if existing, ok := f.idemp[input.WebhookID+":"+input.ExternalID]; ok {
+			return storage.IncomingMessageResult{Message: existing, Replayed: true}, nil
+		}
+	}
+	msg := domain.Message{
+		ID:                "msg-" + input.WebhookID + "-" + input.ExternalID,
+		WorkspaceID:       input.WorkspaceID,
+		ChannelID:         input.ChannelID,
+		DMConversationID:  input.DMConversationID,
+		SenderID:          input.WebhookID,
+		SenderDisplayName: input.IntegrationName,
+		SenderAvatarURL:   input.IntegrationAvatarURL,
+		IsIntegration:     true,
+		Kind:              domain.MessageKindUser,
+		BodyText:          input.BodyText,
+		BodyFormat:        domain.MessageBodyFormatV1,
+		Status:            domain.MessageStatusActive,
+	}
+	if input.ExternalID != "" {
+		f.idemp[input.WebhookID+":"+input.ExternalID] = msg
+	}
+	return storage.IncomingMessageResult{Message: msg}, nil
+}
+
+func (f *fakeWebhookStore) EnqueueEvent(_ context.Context, input storage.EnqueueWebhookEventInput) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.outbox = append(f.outbox, input)
+	return 1, nil
+}
+
+func (f *fakeWebhookStore) ClaimDueOutboxEvents(_ context.Context, _ int) ([]storage.OutboxDeliveryTask, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.claimed
+	f.claimed = nil
+	return out, nil
+}
+
+func (f *fakeWebhookStore) RecordOutboxDeliveryOutcome(_ context.Context, outcome storage.OutboxDeliveryOutcome) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.outcomes = append(f.outcomes, outcome)
+	return f.autoDisable, nil
+}
+
+func (f *fakeWebhookStore) RecordManualTestResult(_ context.Context, target domain.WebhookTarget, webhookID, actorID string, status int, errText string, _ int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if h, ok := f.hooks[webhookID]; ok && h.Target == target {
+		h.LastDeliveryStatus, h.LastDeliveryError = status, errText
+		f.hooks[webhookID] = h
+	}
+	f.audits = append(f.audits, storage.WebhookAuditInput{Target: target, WebhookID: webhookID, ActorID: actorID, Action: domain.WebhookAuditTested})
+	return nil
+}
+
+func (f *fakeWebhookStore) OutboxStats(_ context.Context) (storage.WebhookOutboxStats, error) {
+	return storage.WebhookOutboxStats{ActiveWebhooks: int64(len(f.hooks)), PendingEvents: int64(len(f.outbox))}, nil
+}
+
+type fakeDeliverer struct {
+	mu       sync.Mutex
+	requests []WebhookDeliveryRequest
+	respond  func(WebhookDeliveryRequest) WebhookDeliveryResult
+}
+
+func (d *fakeDeliverer) Deliver(_ context.Context, req WebhookDeliveryRequest) WebhookDeliveryResult {
+	d.mu.Lock()
+	d.requests = append(d.requests, req)
+	d.mu.Unlock()
+	return d.respond(req)
+}
+
+type fakeMsgPublisher struct {
+	mu       sync.Mutex
+	messages []domain.Message
+}
+
+func (p *fakeMsgPublisher) PublishMessageCreated(_ context.Context, _, _, _ string, msg domain.Message) {
+	p.mu.Lock()
+	p.messages = append(p.messages, msg)
+	p.mu.Unlock()
+}
+
+func TestWebhookService_PermissionsAndCrossWorkspaceIsolation(t *testing.T) {
+	store := newFakeWebhookStore()
+	box := newTestSecretBox(t)
+	svc := NewWebhookService(store, box, nil)
+
+	chTarget := domain.WebhookTarget{WorkspaceID: "ws-1", ChannelID: "ch-1"}
+	store.actors[actorKey(chTarget, "admin-1")] = domain.WebhookActor{UserID: "admin-1", Kind: domain.WebhookConversationPublicChannel, WorkspaceRole: domain.WorkspaceRoleAdmin}
+	store.actors[actorKey(chTarget, "member-1")] = domain.WebhookActor{UserID: "member-1", Kind: domain.WebhookConversationPublicChannel, WorkspaceRole: domain.WorkspaceRoleMember}
+
+	created, err := svc.CreateWebhook(context.Background(), CreateWebhookInput{
+		Scope:     WebhookConversationScope{WorkspaceID: "ws-1", ChannelID: "ch-1", ActorID: "admin-1"},
+		Direction: domain.WebhookDirectionIncoming, Name: "CI",
+	})
+	if err != nil || created.Secret == "" {
+		t.Fatalf("CreateWebhook: %+v %v", created, err)
+	}
+
+	// Plain member cannot create or view admin webhooks, only active indicator.
+	if _, err := svc.CreateWebhook(context.Background(), CreateWebhookInput{
+		Scope:     WebhookConversationScope{WorkspaceID: "ws-1", ChannelID: "ch-1", ActorID: "member-1"},
+		Direction: domain.WebhookDirectionIncoming, Name: "Nope",
+	}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("plain member create must be ErrForbidden, got %v", err)
+	}
+	listedMember, err := svc.ListWebhooks(context.Background(), WebhookConversationScope{WorkspaceID: "ws-1", ChannelID: "ch-1", ActorID: "member-1"})
+	if err != nil || listedMember.CanManage || listedMember.ActiveCount != 1 || len(listedMember.Webhooks) != 0 {
+		t.Fatalf("member should see indicator only, got %+v %v", listedMember, err)
+	}
+
+	// Foreign workspace lookup is ErrNotFound even with a valid webhook ID.
+	if err := svc.DeleteWebhook(context.Background(), WebhookConversationScope{WorkspaceID: "ws-2", ChannelID: "ch-1", ActorID: "admin-1"}, created.Webhook.Webhook.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("cross-workspace delete must be ErrNotFound, got %v", err)
+	}
+}
+
+func TestWebhookService_DMConsentPolicyAndRotation(t *testing.T) {
+	store := newFakeWebhookStore()
+	box := newTestSecretBox(t)
+	del := &fakeDeliverer{respond: func(WebhookDeliveryRequest) WebhookDeliveryResult {
+		return WebhookDeliveryResult{StatusCode: 200, Latency: 12 * time.Millisecond}
+	}}
+	svc := NewWebhookService(store, box, del)
+
+	dmTarget := domain.WebhookTarget{WorkspaceID: "ws-1", DMConversationID: "dm-1"}
+	store.actors[actorKey(dmTarget, "alice")] = domain.WebhookActor{UserID: "alice", Kind: domain.WebhookConversationDirect}
+	store.actors[actorKey(dmTarget, "bob")] = domain.WebhookActor{UserID: "bob", Kind: domain.WebhookConversationDirect}
+
+	aliceScope := WebhookConversationScope{WorkspaceID: "ws-1", DMConversationID: "dm-1", ActorID: "alice"}
+	bobScope := WebhookConversationScope{WorkspaceID: "ws-1", DMConversationID: "dm-1", ActorID: "bob"}
+
+	created, err := svc.CreateWebhook(context.Background(), CreateWebhookInput{
+		Scope: aliceScope, Direction: domain.WebhookDirectionOutgoing, Name: "Sync",
+		TargetURL: "https://hooks.example.com/dm", Events: []string{"message.created"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Webhook.Webhook.ID
+	if created.Webhook.Webhook.ConsentStatus != domain.WebhookConsentPending {
+		t.Fatalf("DM webhook must start pending, got %s", created.Webhook.Webhook.ConsentStatus)
+	}
+
+	// Creator cannot self-approve.
+	if _, err := svc.DecideConsent(context.Background(), aliceScope, id, true); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("creator self-approval must be refused, got %v", err)
+	}
+	// Other participant approves.
+	approved, err := svc.DecideConsent(context.Background(), bobScope, id, true)
+	if err != nil || approved.Webhook.ConsentStatus != domain.WebhookConsentApproved {
+		t.Fatalf("bob approval failed: %+v %v", approved, err)
+	}
+	// Non-author cannot edit target URL or rotate secret.
+	newURL := "https://evil.example.com/steal"
+	if _, err := svc.UpdateWebhook(context.Background(), UpdateWebhookInput{Scope: bobScope, WebhookID: id, TargetURL: &newURL}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("non-author edit must be ErrForbidden, got %v", err)
+	}
+	if _, err := svc.RotateSecret(context.Background(), bobScope, id); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("non-author rotate must be ErrForbidden, got %v", err)
+	}
+	// Non-author CAN toggle enabled to pause immediately.
+	disabled := false
+	paused, err := svc.UpdateWebhook(context.Background(), UpdateWebhookInput{Scope: bobScope, WebhookID: id, Enabled: &disabled})
+	if err != nil || paused.Webhook.Enabled {
+		t.Fatalf("bob must be able to pause DM webhook: %+v %v", paused, err)
+	}
+	// Changing target_url by author resets consent to pending.
+	changedURL := "https://hooks.example.com/dm-v2"
+	updated, err := svc.UpdateWebhook(context.Background(), UpdateWebhookInput{Scope: aliceScope, WebhookID: id, TargetURL: &changedURL})
+	if err != nil || updated.Webhook.ConsentStatus != domain.WebhookConsentPending {
+		t.Fatalf("changing destination must reset consent to pending, got %+v %v", updated, err)
+	}
+
+	// Manual test signs with the actual secret and never exposes the secret.
+	rotated, err := svc.RotateSecret(context.Background(), aliceScope, id)
+	if err != nil || rotated.Secret == "" || rotated.Secret == created.Secret {
+		t.Fatalf("RotateSecret failed")
+	}
+	testRes, err := svc.TestOutgoingWebhook(context.Background(), aliceScope, id)
+	if err != nil || !testRes.Success || testRes.StatusCode != 200 {
+		t.Fatalf("TestOutgoingWebhook: %+v %v", testRes, err)
+	}
+	req := del.requests[0]
+	if err := VerifyWebhookSignature(rotated.Secret, req.Headers[WebhookSignatureHeader], req.Headers[WebhookTimestampHeader], req.Body, time.Now().UTC(), WebhookSignatureTolerance); err != nil {
+		t.Fatalf("manual test must sign with rotated secret: %v", err)
+	}
+	if err := VerifyWebhookSignature(created.Secret, req.Headers[WebhookSignatureHeader], req.Headers[WebhookTimestampHeader], req.Body, time.Now().UTC(), WebhookSignatureTolerance); err == nil {
+		t.Fatal("old secret must no longer verify after rotation")
+	}
+}
+
+func TestWebhookIncomingService_AuthIdempotencyAndNoImpersonation(t *testing.T) {
+	store := newFakeWebhookStore()
+	pub := &fakeMsgPublisher{}
+	svc := NewWebhookService(store, newTestSecretBox(t), nil)
+	incoming := NewWebhookIncomingService(store, pub, nil, nil)
+
+	chTarget := domain.WebhookTarget{WorkspaceID: "ws-1", ChannelID: "ch-1"}
+	store.actors[actorKey(chTarget, "admin-1")] = domain.WebhookActor{UserID: "admin-1", Kind: domain.WebhookConversationPublicChannel, WorkspaceRole: domain.WorkspaceRoleAdmin}
+
+	created, err := svc.CreateWebhook(context.Background(), CreateWebhookInput{
+		Scope:     WebhookConversationScope{WorkspaceID: "ws-1", ChannelID: "ch-1", ActorID: "admin-1"},
+		Direction: domain.WebhookDirectionIncoming, Name: "DeployBot", AvatarURL: "https://cdn.example.com/bot.png",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Webhook.Webhook.ID
+
+	// Invalid secret.
+	if _, err := incoming.Deliver(context.Background(), IncomingWebhookInput{WebhookID: id, PresentedSecret: "wrong", Text: "hi"}); !errors.Is(err, ErrWebhookUnauthorized) {
+		t.Fatalf("wrong secret must fail with ErrWebhookUnauthorized, got %v", err)
+	}
+	// Valid delivery.
+	res, err := incoming.Deliver(context.Background(), IncomingWebhookInput{WebhookID: id, PresentedSecret: created.Secret, Text: "Deployed", ExternalID: "dep-1"})
+	if err != nil || res.Replayed || !res.Message.IsIntegration || res.Message.SenderID != id || len(pub.messages) != 1 {
+		t.Fatalf("valid incoming failed: %+v %v pub=%d", res, err, len(pub.messages))
+	}
+	// Idempotent replay does not broadcast twice.
+	replay, err := incoming.Deliver(context.Background(), IncomingWebhookInput{WebhookID: id, PresentedSecret: created.Secret, Text: "Deployed", ExternalID: "dep-1"})
+	if err != nil || !replay.Replayed || replay.Message.ID != res.Message.ID || len(pub.messages) != 1 {
+		t.Fatalf("replay failed: %+v %v pub=%d", replay, err, len(pub.messages))
+	}
+	// Disabled webhook rejects delivery.
+	disabled := false
+	if _, err := svc.UpdateWebhook(context.Background(), UpdateWebhookInput{
+		Scope:     WebhookConversationScope{WorkspaceID: "ws-1", ChannelID: "ch-1", ActorID: "admin-1"},
+		WebhookID: id, Enabled: &disabled,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := incoming.Deliver(context.Background(), IncomingWebhookInput{WebhookID: id, PresentedSecret: created.Secret, Text: "hi"}); !errors.Is(err, ErrWebhookInactive) {
+		t.Fatalf("disabled webhook must fail with ErrWebhookInactive, got %v", err)
+	}
+}

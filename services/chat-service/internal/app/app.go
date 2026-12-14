@@ -69,6 +69,8 @@ type App struct {
 	callWorkerWG          *sync.WaitGroup
 	linkScanCancel        context.CancelFunc
 	linkScanWG            *sync.WaitGroup
+	webhookWorkerCancel   context.CancelFunc
+	webhookWorkerWG       *sync.WaitGroup
 	closeDB               func()
 	shutdownOnce          sync.Once
 }
@@ -107,7 +109,7 @@ func (a *App) shutdownComponents(ctx context.Context) error {
 }
 
 func (a *App) stopWorkers(ctx context.Context) error {
-	var callErr, linkErr, ownershipErr error
+	var callErr, linkErr, ownershipErr, webhookErr error
 	if a.callWorkerCancel != nil {
 		a.callWorkerCancel()
 		callErr = awaitWaitGroup(ctx, a.callWorkerWG)
@@ -120,7 +122,11 @@ func (a *App) stopWorkers(ctx context.Context) error {
 		a.ownershipWorkerCancel()
 		ownershipErr = awaitWaitGroup(ctx, a.ownershipWorkerWG)
 	}
-	return firstShutdownError(callErr, linkErr, ownershipErr)
+	if a.webhookWorkerCancel != nil {
+		a.webhookWorkerCancel()
+		webhookErr = awaitWaitGroup(ctx, a.webhookWorkerWG)
+	}
+	return firstShutdownError(callErr, linkErr, ownershipErr, webhookErr)
 }
 
 // closeResources releases what the hub was using, in the order that keeps the
@@ -208,6 +214,7 @@ func New(cfg config.Config) (*App, error) {
 	b.startCallWorker()
 	b.startOwnershipWorker()
 	b.startLinkWorkers()
+	b.startWebhookWorker()
 	b.attachMessageBroadcasters()
 	b.attachConversationBroadcasters()
 	b.attachMeetingBroadcaster()
@@ -827,6 +834,7 @@ func domainMessageToWSPayload(msg domain.Message) ws.MessagePayload {
 		SenderID:          msg.SenderID,
 		SenderDisplayName: msg.SenderDisplayName,
 		SenderAvatarURL:   msg.SenderAvatarURL,
+		IsIntegration:     msg.IsIntegration,
 		Kind:              string(msg.Kind),
 		BodyText:          body,
 		BodyFormat:        string(msg.BodyFormat),

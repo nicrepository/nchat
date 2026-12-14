@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -145,6 +146,12 @@ type Config struct {
 	// links stay clickable, no preview is queued, stored cards are not served
 	// and queued work drains as failed.
 	LinkPreviewEnabled bool
+
+	// WebhookSecretEncryptionKey is the base64-encoded 32-byte AES-256-GCM key
+	// used to seal outgoing webhook signing secrets at rest (issue #499).
+	// Optional at startup; when unset, outgoing webhook creation/rotation is
+	// refused instead of storing signing secrets in plaintext.
+	WebhookSecretEncryptionKey string
 
 	// What this deployment is willing to spend at the provider (RF-21 capacity).
 	//
@@ -298,6 +305,8 @@ func Load() Config {
 		LinkSafetyEnabled:          linkSafetyEnabled,
 		LinkPreviewEnabled:         linkPreviewEnabled,
 		// Never logged, echoed in an error, or sent to a client.
+		WebhookSecretEncryptionKey: platformconfig.GetString("WEBHOOK_SECRET_ENCRYPTION_KEY", ""),
+		// Never logged, echoed in an error, or sent to a client.
 		LinkSafetyGoogleWebRiskKey:  platformconfig.GetString("CHAT_LINK_SAFETY_GOOGLE_WEBRISK_API_KEY", ""),
 		LinkSafetyCloudflareAccount: platformconfig.GetString("CHAT_LINK_SAFETY_CLOUDFLARE_ACCOUNT_ID", ""),
 		// Never logged, echoed in an error, or sent to a client.
@@ -358,7 +367,22 @@ func (c Config) Validate() error {
 	if err := c.validateMeetingGates(); err != nil {
 		return err
 	}
+	if err := c.validateWebhookKey(); err != nil {
+		return err
+	}
 	return c.validateLinkSafety()
+}
+
+func (c Config) validateWebhookKey() error {
+	trimmed := strings.TrimSpace(c.WebhookSecretEncryptionKey)
+	if trimmed == "" {
+		return nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(trimmed)
+	if err != nil || len(decoded) != 32 {
+		return errors.New("WEBHOOK_SECRET_ENCRYPTION_KEY must be base64 of 32 bytes")
+	}
+	return nil
 }
 
 // validateMeetingGates refuses a malformed meeting rollout gate: like the other

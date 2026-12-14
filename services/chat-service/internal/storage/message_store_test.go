@@ -109,7 +109,7 @@ func messageRow(id, workspaceID, channelID, dmID string, now time.Time) []any {
 // listMessageCols returns columns matching listMessageColumns("") scan order
 // (base message columns + sender display info from auth.users).
 func listMessageCols() []string {
-	return append(messageCols(), "sender_display_name", "sender_email", "sender_avatar_url", "is_favorited")
+	return append(messageCols(), "sender_display_name", "sender_email", "sender_avatar_url", "is_integration", "is_favorited")
 }
 
 func listMessageWithQuoteCols() []string {
@@ -125,7 +125,7 @@ func forwardMessageCols() []string {
 }
 
 func listMessageRow(id, workspaceID, channelID, dmID string, now time.Time) []any {
-	return append(messageRow(id, workspaceID, channelID, dmID, now), "Test User", "test@example.com", "", false)
+	return append(messageRow(id, workspaceID, channelID, dmID, now), "Test User", "test@example.com", "", false, false)
 }
 
 func listMessageWithQuoteRow(id, workspaceID, channelID, dmID string, now time.Time) []any {
@@ -141,7 +141,7 @@ func quoteRow(id, authorID, body, format, status string, deletedAt *time.Time, c
 }
 
 func listMessageRowWithQuote(id, workspaceID, channelID, dmID string, now time.Time, quote []any) []any {
-	row := append(messageRow(id, workspaceID, channelID, dmID, now), "Test User", "test@example.com", "", false)
+	row := append(messageRow(id, workspaceID, channelID, dmID, now), "Test User", "test@example.com", "", false, false)
 	return append(row, quote...)
 }
 
@@ -1013,7 +1013,7 @@ func TestPGXMessageStore_CreateMessage_WithEditedAt_ScansBothTimestamps(t *testi
 		false,
 		// persistent_notifications (issue #825).
 		false,
-		"Test User", "test@example.com", "", false,
+		"Test User", "test@example.com", "", false, false,
 	}
 	row = append(row, emptyQuoteRow()...)
 	expectCreate(mock, pgxmock.NewRows(listMessageWithQuoteCols()).AddRow(row...))
@@ -1147,7 +1147,7 @@ func TestPGXMessageStore_GetMessageByIDInWorkspace_ScansSenderAvatarURL(t *testi
 	mock := newMock(t)
 	now := time.Now()
 	row := append(messageRow("msg-1", "ws-1", "ch-1", "", now),
-		"Test User", "test@example.com", "/avatars/user-1.png", true)
+		"Test User", "test@example.com", "/avatars/user-1.png", false, true)
 	row = append(row, emptyQuoteRow()...)
 	mock.ExpectQuery(`SELECT`).
 		WithArgs("msg-1", "ws-1", "user-1").
@@ -1688,7 +1688,7 @@ func TestPGXMessageStore_ListChannelMessages_WithEditedAt_ScansBothTimestamps(t 
 		false,
 		// persistent_notifications (issue #825).
 		false,
-		"Test User", "test@example.com", "", false,
+		"Test User", "test@example.com", "", false, false,
 	}
 	row = append(row, emptyQuoteRow()...)
 	mock.ExpectQuery(`SELECT`).

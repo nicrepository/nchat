@@ -115,6 +115,7 @@ type mentionProvider interface {
 type MessageHandler struct {
 	workspaces     workspaceResolver
 	presence       *PresenceHandler
+	webhooks       *WebhookHandler
 	messages       messageProvider
 	mentions       mentionProvider
 	favorites      favoriteProvider
@@ -182,6 +183,13 @@ func (h *MessageHandler) WithPresence(presence *PresenceHandler) *MessageHandler
 	return h
 }
 
+// WithWebhooks attaches the conversation webhook administration and incoming
+// delivery routes (issue #499).
+func (h *MessageHandler) WithWebhooks(webhooks *WebhookHandler) *MessageHandler {
+	h.webhooks = webhooks
+	return h
+}
+
 func (h *MessageHandler) WithFavorites(favorites favoriteProvider) *MessageHandler {
 	h.favorites = favorites
 	return h
@@ -246,6 +254,7 @@ type messageJSON struct {
 	// (sidebar counterpart, channel members, group participants, direct
 	// profile) — this handler forwards the stored value unmodified.
 	SenderAvatarURL string `json:"sender_avatar_url,omitempty"`
+	IsIntegration   bool   `json:"is_integration,omitempty"`
 	Kind            string `json:"kind"`
 	BodyText        string `json:"body_text,omitempty"`
 	BodyFormat      string `json:"body_format"`
@@ -689,6 +698,7 @@ func mapToMessageJSON(m domain.Message) messageJSON {
 		SenderDisplayName:          m.SenderDisplayName,
 		SenderEmail:                m.SenderEmail,
 		SenderAvatarURL:            m.SenderAvatarURL,
+		IsIntegration:              m.IsIntegration,
 		Kind:                       string(m.Kind),
 		BodyFormat:                 string(m.BodyFormat),
 		Status:                     string(m.Status),

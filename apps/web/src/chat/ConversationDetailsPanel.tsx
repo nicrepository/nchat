@@ -54,6 +54,7 @@ import {
 
 import "./ConversationDetailsPanel.css";
 import AddMembersDialog from "./AddMembersDialog";
+import ConversationWebhooksSection from "./ConversationWebhooksSection";
 import { fetchChannelMembers } from "./chatApi";
 import AttachmentViewerHost from "./AttachmentViewerHost";
 import ConversationNameField from "./ConversationNameField";
@@ -925,7 +926,16 @@ function DirectBody({
   if (details.status === "error" || details.data.kind !== "direct") {
     return <SectionMessage role="alert">Não foi possível carregar o perfil.</SectionMessage>;
   }
-  return <DirectProfileSection details={details.data} workspaceId={workspaceId} />;
+  return (
+    <>
+      <DirectProfileSection details={details.data} workspaceId={workspaceId} />
+      <ConversationWebhooksSection
+        key={`webhooks-direct-${details.data.conversationId}`}
+        kind="direct"
+        conversationId={details.data.conversationId}
+      />
+    </>
+  );
 }
 
 type ConversationCopy = (typeof conversationCopy)[keyof typeof conversationCopy];
@@ -1548,6 +1558,7 @@ function ConversationBody({
       : rawDetails;
 
   const ownedRename = ownershipRenameAction(kind, details, reload, onRename);
+  const targetId = manageableTarget(details).id;
   return (
     <>
       <AboutSection kind={kind} details={details} onRename={ownedRename} />
@@ -1571,10 +1582,17 @@ function ConversationBody({
         />
       )}
       <RecentFilesSection
-        key={`files-${kind}-${manageableTarget(details).id}`}
+        key={`files-${kind}-${targetId}`}
         files={files}
         emptyText={copy.filesEmpty}
       />
+      {targetId !== "" && (
+        <ConversationWebhooksSection
+          key={`webhooks-${kind}-${targetId}`}
+          kind={kind}
+          conversationId={targetId}
+        />
+      )}
     </>
   );
 }

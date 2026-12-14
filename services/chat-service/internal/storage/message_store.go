@@ -703,11 +703,11 @@ func messageScanTargets(msg *domain.Message, opt *messageOptionals) []any {
 	}
 }
 
-// senderScanTargets is the Go side of the four columns listMessageColumns adds.
+// senderScanTargets is the Go side of the columns listMessageColumns adds.
 func senderScanTargets(msg *domain.Message) []any {
 	return []any{
 		&msg.SenderDisplayName, &msg.SenderEmail, &msg.SenderAvatarURL,
-		&msg.IsFavorited,
+		&msg.IsIntegration, &msg.IsFavorited,
 	}
 }
 
@@ -771,9 +771,10 @@ func quoteScanTargets(quote *domain.QuotedMessage, opt *quoteOptionals) []any {
 // index-backed query instead of a per-message lookup (RF-06 anti-N+1).
 func listMessageColumns(alias, userParam string) string {
 	return messageColumns(alias) + `,
-	COALESCE(u.display_name, ''),
+	COALESCE(NULLIF(u.display_name, ''), (SELECT mwo.integration_name FROM chat.message_webhook_origins mwo WHERE mwo.message_id = ` + alias + `.id), ''),
 	COALESCE(u.email::text, ''),
-	COALESCE(u.avatar_url, ''),
+	COALESCE(NULLIF(u.avatar_url, ''), (SELECT mwo.integration_avatar_url FROM chat.message_webhook_origins mwo WHERE mwo.message_id = ` + alias + `.id), ''),
+	EXISTS (SELECT 1 FROM chat.message_webhook_origins mwo WHERE mwo.message_id = ` + alias + `.id),
 	EXISTS (
 		SELECT 1 FROM chat.message_favorites mf
 		WHERE mf.message_id = ` + alias + `.id AND mf.user_id = ` + userParam + `::uuid

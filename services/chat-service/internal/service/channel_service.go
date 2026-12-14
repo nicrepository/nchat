@@ -69,13 +69,19 @@ type UpdateChannelInput struct {
 
 // ChannelService handles channel CRUD authorization and validation.
 type ChannelService struct {
-	workspaces storage.WorkspaceStore
-	channels   storage.ChannelStore
-	members    storage.MemberStore
+	workspaces      storage.WorkspaceStore
+	channels        storage.ChannelStore
+	members         storage.MemberStore
+	webhookEnqueuer WebhookEventEnqueuer
 }
 
 func NewChannelService(workspaces storage.WorkspaceStore, channels storage.ChannelStore, members storage.MemberStore) *ChannelService {
 	return &ChannelService{workspaces: workspaces, channels: channels, members: members}
+}
+
+// SetWebhookEnqueuer attaches the best-effort outgoing webhook outbox enqueuer.
+func (s *ChannelService) SetWebhookEnqueuer(enqueuer WebhookEventEnqueuer) {
+	s.webhookEnqueuer = enqueuer
 }
 
 // CreateChannel creates a channel in an active workspace. Public channels add
@@ -491,6 +497,19 @@ func (s *ChannelService) UpdateChannel(ctx context.Context, input UpdateChannelI
 	if err != nil {
 		return storage.UpdateChannelResult{}, err
 	}
+	if s.webhookEnqueuer != nil {
+		s.webhookEnqueuer.EnqueueConversationEvent(ctx, EnqueueConversationWebhookInput{
+			WorkspaceID: input.WorkspaceID,
+			ChannelID:   updated.Channel.ID,
+			EventType:   domain.WebhookEventConversationUpdated,
+			Data: map[string]any{
+				"channel_id":   updated.Channel.ID,
+				"slug":         updated.Channel.Slug,
+				"display_name": updated.Channel.DisplayName,
+				"type":         string(updated.Channel.Type),
+			},
+		})
+	}
 	return updated, nil
 }
 
@@ -710,5 +729,17 @@ func (s *ChannelService) LeaveChannel(ctx context.Context, workspaceID, channelI
 	if !domain.CanLeaveChannel(current) {
 		return storage.LeaveConversationResult{}, domain.ErrGeneralChannelImmutable
 	}
-	return s.channels.LeaveChannelSelf(ctx, workspaceID, channelID, callerID)
+	res, err := s.channels.LeaveChannelSelf(ctx, workspaceID, channelID, callerID)
+	if err != nil {
+		return storage.LeaveConversationResult{}, err
+	}
+	if s.webhookEnqueuer != nil && res.Event.ID != "" {
+		s.webhookEnqueuer.EnqueueConversationEvent(ctx, EnqueueConversationWebhookInput{
+			WorkspaceID: workspaceID,
+			ChannelID:   channelID,
+			EventType:   domain.WebhookEventMemberRemoved,
+			Data:        map[string]any{"removed_user_id": callerID},
+		})
+	}
+	return res, nil
 }

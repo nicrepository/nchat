@@ -53,6 +53,7 @@ type bootstrapStores struct {
 	notificationPrefs     *storage.PGXNotificationPrefStore
 	presence              *storage.PGXPresenceStore
 	calls                 *storage.PGXCallStore
+	webhooks              *storage.PGXWebhookStore
 	mentionCache          *storage.ValkeyMentionLabelCache
 }
 
@@ -71,6 +72,10 @@ type bootstrapServices struct {
 	channelCategory *service.ChannelCategoryService
 	member          *service.MemberService
 	call            *service.CallService
+	webhooks        *service.WebhookService
+	webhookBox      *service.WebhookSecretBox
+	webhookMetrics  *webhookMetrics
+	webhookEnqueuer *service.OutboxWebhookEnqueuer
 	links           linkSafetyWiring
 }
 
@@ -109,6 +114,8 @@ type bootstrapWorkers struct {
 	callWG          *sync.WaitGroup
 	linkCancel      context.CancelFunc
 	linkWG          *sync.WaitGroup
+	webhookCancel   context.CancelFunc
+	webhookWG       *sync.WaitGroup
 }
 
 // newBootstrap builds the process-wide primitives every stage shares.
@@ -178,6 +185,7 @@ func (b *bootstrap) wireStores(pool storage.Pool) {
 	b.stores.conversationReadState = storage.NewPGXConversationReadStateStore(pool)
 	b.stores.notificationPrefs = storage.NewPGXNotificationPrefStore(pool)
 	b.stores.presence = storage.NewPGXPresenceStore(pool)
+	b.stores.webhooks = storage.NewPGXWebhookStore(pool)
 }
 
 func (b *bootstrap) wireServices(pool storage.Pool) {
@@ -210,6 +218,57 @@ func (b *bootstrap) wireServices(pool storage.Pool) {
 	// instances would only be two paths to the same stores.
 	b.services.member = service.NewMemberService(st.members, st.channels, st.workspaces)
 	b.services.mention = service.NewMentionService(b.services.member, b.services.permission, st.dms)
+	b.wireWebhooks()
+}
+
+func (b *bootstrap) wireWebhooks() {
+	if b.stores.webhooks == nil {
+		return
+	}
+	box, err := service.NewWebhookSecretBox(b.cfg.WebhookSecretEncryptionKey)
+	if err != nil {
+		b.logger.Warn("webhook secret encryption unavailable", "reason", "invalid_key")
+	}
+	metrics := newWebhookMetrics(b.metrics)
+	enqueuer := service.NewOutboxWebhookEnqueuer(b.stores.webhooks, b.logger, metrics)
+	b.services.webhookBox = box
+	b.services.webhookMetrics = metrics
+	b.services.webhookEnqueuer = enqueuer
+	b.services.webhooks = service.NewWebhookService(b.stores.webhooks, box, nil)
+	b.services.message.SetWebhookEnqueuer(enqueuer)
+	b.services.reaction.SetWebhookEnqueuer(enqueuer)
+	b.services.member.SetWebhookEnqueuer(enqueuer)
+	b.services.channel.SetWebhookEnqueuer(enqueuer)
+	b.services.dm.SetWebhookEnqueuer(enqueuer)
+}
+
+func (b *bootstrap) startWebhookWorker() {
+	if b.stores.webhooks == nil || b.services.webhooks == nil || b.handlers.message == nil {
+		return
+	}
+	incoming := service.NewWebhookIncomingService(
+		b.stores.webhooks, b.broadcaster(), b.services.webhookMetrics, b.logger,
+	)
+	if b.realtime.reactionLimiter != nil {
+		incoming = incoming.WithRateLimiter(b.realtime.reactionLimiter)
+	}
+	b.handlers.message = b.handlers.message.WithWebhooks(
+		httpapi.NewWebhookHandler(
+			b.stores.workspaces, b.services.webhooks, incoming,
+			b.realtime.reactionLimiter, b.services.webhookMetrics,
+		),
+	)
+	worker := service.NewWebhookWorker(
+		b.stores.webhooks, b.services.webhookBox, nil, b.services.webhookMetrics, b.logger,
+	)
+	ctx, cancel := workerLifecycle()
+	b.workers.webhookCancel = cancel
+	b.workers.webhookWG = &sync.WaitGroup{}
+	b.workers.webhookWG.Add(1)
+	go func() {
+		defer b.workers.webhookWG.Done()
+		worker.Run(ctx)
+	}()
 }
 
 // wireLinks attaches RF-21 / issue #807 to the message service. Fatal on
@@ -561,6 +620,8 @@ func (b *bootstrap) app() *App {
 		callWorkerWG:          b.workers.callWG,
 		linkScanCancel:        b.workers.linkCancel,
 		linkScanWG:            b.workers.linkWG,
+		webhookWorkerCancel:   b.workers.webhookCancel,
+		webhookWorkerWG:       b.workers.webhookWG,
 		closeDB:               b.stores.closeDB,
 	}
 }

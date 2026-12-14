@@ -95,12 +95,18 @@ type GetDMConversationInput struct {
 // be active, so a separate workspace read would be a second source of truth for
 // the same rule.
 type DMService struct {
-	dms     storage.DMStore
-	members storage.MemberStore
+	dms             storage.DMStore
+	members         storage.MemberStore
+	webhookEnqueuer WebhookEventEnqueuer
 }
 
 func NewDMService(dms storage.DMStore, members storage.MemberStore) *DMService {
 	return &DMService{dms: dms, members: members}
+}
+
+// SetWebhookEnqueuer attaches the best-effort outgoing webhook outbox enqueuer.
+func (s *DMService) SetWebhookEnqueuer(enqueuer WebhookEventEnqueuer) {
+	s.webhookEnqueuer = enqueuer
 }
 
 // CreateDirectConversation creates or returns the canonical 1:1 DM for caller and other user.
@@ -346,6 +352,18 @@ func (s *DMService) AddGroupParticipants(ctx context.Context, input AddGroupPart
 			return storage.AddMembersResult{}, err
 		}
 		return storage.AddMembersResult{}, fmt.Errorf("add group participants: %w", err)
+	}
+	if s.webhookEnqueuer != nil && result.Added > 0 {
+		s.webhookEnqueuer.EnqueueConversationEvent(ctx, EnqueueConversationWebhookInput{
+			WorkspaceID:      workspaceID,
+			DMConversationID: conversation.ID,
+			EventType:        domain.WebhookEventMemberAdded,
+			Data: map[string]any{
+				"added_user_ids": result.AddedUserIDs,
+				"added_count":    result.Added,
+				"member_count":   result.TotalCount,
+			},
+		})
 	}
 	return result, nil
 }
@@ -763,12 +781,27 @@ func (s *DMService) RenameGroup(ctx context.Context, input RenameGroupInput) (st
 	if err != nil {
 		return storage.RenameGroupResult{}, err
 	}
-	return s.dms.RenameGroupConversation(ctx, storage.RenameGroupInput{
+	res, err := s.dms.RenameGroupConversation(ctx, storage.RenameGroupInput{
 		WorkspaceID:    input.WorkspaceID,
 		ConversationID: input.ConversationID,
 		CallerID:       callerID,
 		Title:          title,
 	})
+	if err != nil {
+		return storage.RenameGroupResult{}, err
+	}
+	if s.webhookEnqueuer != nil {
+		s.webhookEnqueuer.EnqueueConversationEvent(ctx, EnqueueConversationWebhookInput{
+			WorkspaceID:      input.WorkspaceID,
+			DMConversationID: res.Conversation.ID,
+			EventType:        domain.WebhookEventConversationUpdated,
+			Data: map[string]any{
+				"dm_conversation_id": res.Conversation.ID,
+				"title":              res.Conversation.Title,
+			},
+		})
+	}
+	return res, nil
 }
 
 // GroupAvatarInput carries an actor, a target and, for a set, the emoji. The
@@ -851,7 +884,19 @@ func (s *DMService) LeaveGroup(ctx context.Context, input LeaveGroupInput) (stor
 	if err != nil {
 		return storage.LeaveConversationResult{}, err
 	}
-	return s.dms.LeaveGroupConversation(ctx, input.WorkspaceID, input.ConversationID, callerID)
+	res, err := s.dms.LeaveGroupConversation(ctx, input.WorkspaceID, input.ConversationID, callerID)
+	if err != nil {
+		return storage.LeaveConversationResult{}, err
+	}
+	if s.webhookEnqueuer != nil && res.Event.ID != "" {
+		s.webhookEnqueuer.EnqueueConversationEvent(ctx, EnqueueConversationWebhookInput{
+			WorkspaceID:      input.WorkspaceID,
+			DMConversationID: input.ConversationID,
+			EventType:        domain.WebhookEventMemberRemoved,
+			Data:             map[string]any{"removed_user_id": callerID},
+		})
+	}
+	return res, nil
 }
 
 // RemoveGroupParticipantInput carries an actor and a target, and nothing else —
@@ -889,7 +934,22 @@ func (s *DMService) RemoveGroupParticipant(ctx context.Context, input RemoveGrou
 	if targetUserID == callerID {
 		return storage.RemoveGroupParticipantResult{}, fmt.Errorf("%w: use leave to remove yourself", domain.ErrInvalidInput)
 	}
-	return s.dms.RemoveGroupParticipant(ctx, input.WorkspaceID, input.ConversationID, callerID, targetUserID)
+	res, err := s.dms.RemoveGroupParticipant(ctx, input.WorkspaceID, input.ConversationID, callerID, targetUserID)
+	if err != nil {
+		return storage.RemoveGroupParticipantResult{}, err
+	}
+	if s.webhookEnqueuer != nil && res.Event.ID != "" {
+		s.webhookEnqueuer.EnqueueConversationEvent(ctx, EnqueueConversationWebhookInput{
+			WorkspaceID:      input.WorkspaceID,
+			DMConversationID: input.ConversationID,
+			EventType:        domain.WebhookEventMemberRemoved,
+			Data: map[string]any{
+				"removed_user_id": targetUserID,
+				"actor_user_id":   callerID,
+			},
+		})
+	}
+	return res, nil
 }
 
 // normalizeGroupRenameTitle trims and bounds a new group title.
