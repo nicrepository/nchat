@@ -44,11 +44,30 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { ApiRequestError } from "../lib/api";
 import {
   promoteAttachmentFetch,
   scheduleAttachmentFetch,
   type PreviewPriority,
 } from "./previewScheduler";
+
+/**
+ * The waits before each retry of a transient failure (issue #1305). A busy
+ * file-service answers 503 for a moment; without these, one such answer left
+ * the file icon in place of the image until the row was remounted.
+ */
+export const ATTACHMENT_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000];
+
+/**
+ * A failure that may answer differently in a moment: no response at all, a
+ * timeout, throttling or a server error. A 4xx such as 403, 404 or 409 answers
+ * the same way every time and is never retried.
+ */
+export function isTransientAttachmentError(error: unknown): boolean {
+  if (!(error instanceof ApiRequestError)) return false;
+  const { status } = error;
+  return status === 0 || status === 408 || status === 429 || status >= 500;
+}
 
 /** Fetches one attachment's bytes. Must be stable across renders. */
 export type AttachmentBlobFetcher = (attachmentId: string, signal?: AbortSignal) => Promise<Blob>;
@@ -175,9 +194,34 @@ export function useAttachmentBlobUrl(
     let live = true;
     let settled = false;
     let controller: AbortController | null = null;
+    let retries = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cancelRetry = () => {
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      retryTimer = null;
+    };
+
+    // A transient failure waits and asks again, a bounded number of times and
+    // only while the row is still active; anything else draws the fallback.
+    // Nothing loops: a 409 or a 404 answers the same way every time.
+    const fail = (error: unknown) => {
+      controller = null;
+      const delay = ATTACHMENT_RETRY_DELAYS_MS[retries];
+      if (isTransientAttachmentError(error) && delay !== undefined) {
+        retries += 1;
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          if (activeRef.current) start();
+        }, delay);
+        return;
+      }
+      settled = true;
+      replaceUrl(null, null, true);
+    };
 
     const start = () => {
-      if (!live || settled || controller) return;
+      if (!live || settled || controller || retryTimer !== null) return;
       const started = new AbortController();
       controller = started;
       scheduleAttachmentFetch(key, priorityRef.current, started.signal, (signal) =>
@@ -188,22 +232,20 @@ export function useAttachmentBlobUrl(
           settled = true;
           replaceUrl(URL.createObjectURL(blob), blob);
         })
-        .catch(() => {
-          // Every failure means the same thing here: no bytes, draw the
-          // fallback. Nothing is retried — a 409 or a 404 would answer the same
-          // way every time, and a rerender must not turn that into a request
-          // loop. `controller !== started` is how a stop is told from a real
+        .catch((error: unknown) => {
+          // `controller !== started` is how a stop is told from a real
           // failure: going far must not paint an error state.
           if (!live || controller !== started) return;
-          settled = true;
-          replaceUrl(null, null, true);
+          fail(error);
         });
     };
 
     const stop = () => {
       // Bytes that already arrived stay: they are on screen, and this row is
-      // one scroll tick from being useful again. Only unfinished work is cut.
+      // one scroll tick from being useful again. Only unfinished work is cut,
+      // a pending retry included; coming back near starts afresh.
       if (settled) return;
+      cancelRetry();
       controller?.abort();
       controller = null;
     };
@@ -214,6 +256,7 @@ export function useAttachmentBlobUrl(
     return () => {
       live = false;
       reconcileRef.current = null;
+      cancelRetry();
       controller?.abort();
       replaceUrl(null, null);
     };
