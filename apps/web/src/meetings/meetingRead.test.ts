@@ -80,6 +80,13 @@ describe("isMeetingSnapshot", () => {
     expect(isMeetingSnapshot({ ...meeting, conversation: null }, ID)).toBe(true);
   });
 
+  // Issue #1057: the roster size is optional, for a server from before it.
+  it("accepts a participant count, or none at all", () => {
+    expect(isMeetingSnapshot({ ...meeting, participant_count: 0 }, ID)).toBe(true);
+    expect(isMeetingSnapshot({ ...meeting, participant_count: 12 }, ID)).toBe(true);
+    expect(isMeetingSnapshot({ ...meeting, participant_count: undefined }, ID)).toBe(true);
+  });
+
   it.each([
     ["no object", null],
     ["unknown status", { ...meeting, status: "deleted" }],
@@ -90,6 +97,9 @@ describe("isMeetingSnapshot", () => {
     ["empty conversation id", { ...meeting, conversation: { kind: "dm", id: "" } }],
     ["missing title", { ...meeting, title: undefined }],
     ["numeric start", { ...meeting, starts_at: 1 }],
+    ["negative participant count", { ...meeting, participant_count: -1 }],
+    ["fractional participant count", { ...meeting, participant_count: 1.5 }],
+    ["textual participant count", { ...meeting, participant_count: "3" }],
   ])("refuses %s", (_name, value) => {
     expect(isMeetingSnapshot(value, ID)).toBe(false);
   });

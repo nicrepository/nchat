@@ -231,11 +231,24 @@ type Config struct {
 	// clients still converge by refetching on reconnect and visibility.
 	MeetingRealtimeEnabled bool
 
+	// MeetingTimelineCardsEnabled gates the meeting_scheduled system message of
+	// issue #1057, the anchor of a meeting's card in its conversation.
+	//
+	// Off by default for the reason #948 states: the row is shared through
+	// PostgreSQL, and a slot from before #1057 does not know the event type.
+	// That slot does not fail on it — it clears the type and its clients show
+	// the generic "Evento da conversa" line (#1082) — but it cannot render the
+	// card. The readers ship in every build with the gate in either position;
+	// the writer opens once the previous slot has no pods left. Closing it again
+	// stops new anchors only: cards already written keep rendering.
+	MeetingTimelineCardsEnabled bool
+
 	linkSafetyEnabledInvalid                     bool
 	linkPreviewEnabledInvalid                    bool
 	conversationNotificationLevelsEnabledInvalid bool
 	manualPresenceEnabledInvalid                 bool
 	meetingRealtimeEnabledInvalid                bool
+	meetingTimelineCardsEnabledInvalid           bool
 }
 
 func Load() Config {
@@ -246,6 +259,7 @@ func Load() Config {
 		"CHAT_CONVERSATION_NOTIFICATION_LEVELS_ENABLED", false)
 	manualPresenceEnabled, manualPresenceInvalid := configuredBool("CHAT_MANUAL_PRESENCE_ENABLED", false)
 	meetingRealtimeEnabled, meetingRealtimeInvalid := configuredBool("CHAT_MEETING_REALTIME_ENABLED", false)
+	meetingCardsEnabled, meetingCardsInvalid := configuredBool("CHAT_MEETING_TIMELINE_CARDS_ENABLED", false)
 	return Config{
 		ServiceName:                 serviceName,
 		Env:                         platformconfig.GetString("APP_ENV", "development"),
@@ -301,12 +315,14 @@ func Load() Config {
 		ConversationNotificationLevelsEnabled: notificationLevelsEnabled,
 		ManualPresenceEnabled:                 manualPresenceEnabled,
 		MeetingRealtimeEnabled:                meetingRealtimeEnabled,
+		MeetingTimelineCardsEnabled:           meetingCardsEnabled,
 
 		linkSafetyEnabledInvalid:                     linkSafetyEnabledInvalid,
 		linkPreviewEnabledInvalid:                    linkPreviewEnabledInvalid,
 		conversationNotificationLevelsEnabledInvalid: notificationLevelsInvalid,
 		manualPresenceEnabledInvalid:                 manualPresenceInvalid,
 		meetingRealtimeEnabledInvalid:                meetingRealtimeInvalid,
+		meetingTimelineCardsEnabledInvalid:           meetingCardsInvalid,
 	}
 }
 
@@ -339,12 +355,22 @@ func (c Config) Validate() error {
 			return fmt.Errorf("CHAT_MAX_MESSAGE_ATTACHMENT_BYTES must be between 1 and %d", maxMessageAttachmentBytesCeiling)
 		}
 	}
-	// Like the other rollout gates, a typo must neither hide nor invent an
-	// enablement.
+	if err := c.validateMeetingGates(); err != nil {
+		return err
+	}
+	return c.validateLinkSafety()
+}
+
+// validateMeetingGates refuses a malformed meeting rollout gate: like the other
+// rollout gates, a typo must neither hide nor invent an enablement.
+func (c Config) validateMeetingGates() error {
 	if c.meetingRealtimeEnabledInvalid {
 		return errors.New("CHAT_MEETING_REALTIME_ENABLED must be a valid boolean")
 	}
-	return c.validateLinkSafety()
+	if c.meetingTimelineCardsEnabledInvalid {
+		return errors.New("CHAT_MEETING_TIMELINE_CARDS_ENABLED must be a valid boolean")
+	}
+	return nil
 }
 
 // validateLinkSafety checks the RF-21 settings.

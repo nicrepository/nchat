@@ -30,6 +30,7 @@ type meetingRouteProvider struct {
 	m                domain.Meeting
 	replay           bool
 	err              error
+	participantCount int
 }
 
 func (p *meetingRouteProvider) CreateMeeting(_ context.Context, in service.CreateMeetingInput) (service.CreateMeetingResult, error) {

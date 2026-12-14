@@ -1440,6 +1440,52 @@ assert_equals "configured value" false "$(cat "$state/configmap/$MEETING_KEY")"
 pass
 
 echo
+echo "--- meeting timeline cards (issue #1057) ---"
+
+# The same wrapper shape on its own key: opening the card anchors must not move
+# the meeting realtime gate.
+CARDS_KEY=CHAT_MEETING_TIMELINE_CARDS_ENABLED
+
+set_cards_state() {
+  local state="$1" configured="$2"
+  mkdir -p "$state/configmap" "$state/pod-env-blue" "$state/pod-env-green"
+  printf '%s' "$configured" >"$state/configmap/$CARDS_KEY"
+  printf '%s' "$configured" >"$state/pod-env-blue/$CARDS_KEY"
+  printf '%s' "$configured" >"$state/pod-env-green/$CARDS_KEY"
+}
+
+begin "meeting-timeline-cards reports its own key"
+state="$(new_state blue "blue green")"
+set_cards_state "$state" false
+status=0; run "$state" "$SCRIPTS/meeting-timeline-cards.sh" --status || status=$?
+expect_exit 0 "$status"
+grep -q "$CARDS_KEY=false" "$WORK/out.txt" || fail "the configured value was not reported"
+[[ ! -s "$state/rollout-log" ]] || fail "--status restarted something"
+pass
+
+begin "meeting-timeline-cards opens the writer and restarts both chat slots"
+state="$(new_state blue "blue green")"
+set_cards_state "$state" false
+set_meeting_state "$state" false
+printf 'true' >"$state/pod-env-blue/$CARDS_KEY"
+printf 'true' >"$state/pod-env-green/$CARDS_KEY"
+status=0; run "$state" "$SCRIPTS/meeting-timeline-cards.sh" --set true || status=$?
+expect_exit 0 "$status"
+assert_equals "configured value" true "$(cat "$state/configmap/$CARDS_KEY")"
+assert_equals "restarted deployments" "deployment/chat-service-blue
+deployment/chat-service-green" "$(restarted_deployments "$state")"
+assert_equals "meeting realtime gate" false "$(cat "$state/configmap/$MEETING_KEY")"
+pass
+
+begin "meeting-timeline-cards refuses a value that is not a boolean"
+state="$(new_state blue "blue green")"
+set_cards_state "$state" false
+status=0; run "$state" "$SCRIPTS/meeting-timeline-cards.sh" --set maybe || status=$?
+[[ "$status" -ne 0 ]] || fail "accepted 'maybe'"
+assert_equals "configured value" false "$(cat "$state/configmap/$CARDS_KEY")"
+pass
+
+echo
 echo "--- manual presence (issue #798) ---"
 
 # The same capability machinery as the notification levels, on its own key: a

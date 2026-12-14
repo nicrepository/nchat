@@ -12,10 +12,13 @@ import (
 	"github.com/nicrepository/nchat/services/chat-service/internal/storage"
 )
 
-func (p *meetingRouteProvider) GetMeeting(_ context.Context, scope storage.MeetingScope) (domain.Meeting, error) {
+func (p *meetingRouteProvider) GetMeeting(_ context.Context, scope storage.MeetingScope) (storage.MeetingView, error) {
 	p.calls++
 	p.scope = scope
-	return p.m, p.err
+	if p.err != nil {
+		return storage.MeetingView{}, p.err
+	}
+	return storage.MeetingView{Meeting: p.m, ParticipantCount: p.participantCount}, nil
 }
 
 // A bare GET: no body, no content type, no preconditions — what the client's
@@ -31,6 +34,7 @@ func TestMeetingReadReturnsTheCurrentRepresentation(t *testing.T) {
 	env := newMeetingRouteEnv(t, allowAllSessionValidator{})
 	env.provider.m.Version = 7
 	env.provider.m.Status = domain.MeetingStatusCancelled
+	env.provider.participantCount = 4
 
 	w := env.read(meetingRoutePath)
 
@@ -43,7 +47,8 @@ func TestMeetingReadReturnsTheCurrentRepresentation(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if string(body.Data["status"]) != `"cancelled"` || string(body.Data["version"]) != "7" {
+	if string(body.Data["status"]) != `"cancelled"` || string(body.Data["version"]) != "7" ||
+		string(body.Data["participant_count"]) != "4" {
 		t.Fatalf("representation = %s", w.Body.String())
 	}
 	for _, internal := range []string{"room_key", "participants"} {

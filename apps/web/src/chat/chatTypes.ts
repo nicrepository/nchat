@@ -415,7 +415,8 @@ export type ConversationEventType =
   | "conversation_member_added"
   | "conversation_member_removed"
   | "call_started"
-  | "call_ended";
+  | "call_ended"
+  | "meeting_scheduled";
 
 /**
  * The minimal portrait of a member.added/member.removed target: an id (the
@@ -444,6 +445,12 @@ export interface ConversationEventPayload {
   callId?: string;
   callType?: "audio" | "video";
   callDurationSeconds?: number;
+  /**
+   * meeting_scheduled (issue #1057): the meeting this row anchors a card for.
+   * Only the id — the card reads everything else through the authorized
+   * meeting read, so the row never becomes a second source of truth.
+   */
+  meetingId?: string;
 }
 
 /**

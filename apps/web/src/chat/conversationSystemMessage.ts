@@ -82,6 +82,7 @@ const eventIcon: Record<ConversationEventType, string> = {
   conversation_member_removed: "person_remove",
   call_started: "call",
   call_ended: "call_end",
+  meeting_scheduled: "event",
 };
 
 /**
@@ -229,6 +230,20 @@ function callEndedText(
 }
 
 /**
+ * The sentence behind a meeting card (issue #1057). The card shows the meeting
+ * itself; this line names who scheduled it, and is what the timeline falls back
+ * to when the row carries no usable meeting id.
+ */
+function meetingScheduledText(
+  actorIsViewer: boolean,
+  actor: string,
+  payload: ConversationEventPayload | undefined,
+): string | null {
+  if (!payload?.meetingId) return null;
+  return actorIsViewer ? "Você agendou uma reunião" : `${actor} agendou uma reunião`;
+}
+
+/**
  * The presentation for one system message, or null when it is not one.
  *
  * Every conversation event gets a line. One this build cannot phrase — an
@@ -265,10 +280,15 @@ export function systemMessagePresentation(
       memberChangeText("removed", actorIsViewer, actor, viewerId, scope, message.eventPayload),
     call_started: () => callStartedText(actorIsViewer, actor, message.eventPayload),
     call_ended: () => callEndedText(actorIsViewer, actor, message.eventPayload),
+    meeting_scheduled: () => meetingScheduledText(actorIsViewer, actor, message.eventPayload),
   };
   const eventType = message.eventType;
   const text = eventType ? builders[eventType]?.() : null;
   if (!eventType || !text) return { text: "Evento da conversa", icon: "info", tone: "neutral" };
-  const tone = eventType === "call_started" || eventType === "call_ended" ? "call" : "neutral";
-  return { text, icon: eventIcon[eventType], tone };
+  return { text, icon: eventIcon[eventType], tone: eventTone(eventType) };
+}
+
+/** The call pair gets the tinted pill (#685); every other event the neutral one. */
+function eventTone(eventType: ConversationEventType): SystemMessagePresentation["tone"] {
+  return eventType === "call_started" || eventType === "call_ended" ? "call" : "neutral";
 }

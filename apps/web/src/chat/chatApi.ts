@@ -1232,6 +1232,19 @@ function isMentionEnvelope(value: unknown): value is MentionEnvelope {
  * failure for a value written by a newer server. Names are copied as plain
  * strings and rendered as React text — never as markup.
  */
+const MEETING_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A meeting card's anchor names its meeting by UUID (issue #1057). Anything
+ * else is dropped, so a malformed row renders the generic event line instead of
+ * a card that would request an arbitrary path.
+ */
+function readMeetingId(value: unknown): string | undefined {
+  return typeof value === "string" && MEETING_ID_PATTERN.test(value)
+    ? value.toLowerCase()
+    : undefined;
+}
+
 function mapConversationEvent(r: MessageResponse): {
   eventType?: ConversationEventType;
   eventPayload?: ConversationEventPayload;
@@ -1245,6 +1258,7 @@ function mapConversationEvent(r: MessageResponse): {
     "conversation_member_removed",
     "call_started",
     "call_ended",
+    "meeting_scheduled",
   ];
   const eventType = known.find((candidate) => candidate === r.event_type);
   if (r.kind !== "system" || !eventType) return {};
@@ -1279,6 +1293,7 @@ function mapConversationEvent(r: MessageResponse): {
       callId: readString(payload["call_id"]),
       callType: readCallType(payload["call_type"]),
       callDurationSeconds: readNumber(payload["call_duration_seconds"]),
+      meetingId: readMeetingId(payload["meeting_id"]),
     },
   };
 }

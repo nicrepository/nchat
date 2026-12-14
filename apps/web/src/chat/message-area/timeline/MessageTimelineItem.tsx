@@ -15,6 +15,7 @@ import type { CallParticipantProfile } from "../../chatApi";
 import { useDirectMessagePending, type DirectMessageAccess } from "../../directMessage";
 import ConversationSystemMessage from "../../ConversationSystemMessage.tsx";
 import MessageBubble, { type MessageBubbleProps } from "../../MessageBubble";
+import MeetingTimelineCard from "../../../meetings/MeetingTimelineCard";
 import type { MentionType } from "../../richTextMarkers";
 import type { MentionTarget, Message, MessageAcknowledgement } from "../../chatTypes";
 import type { SystemMessageScope } from "../../conversationSystemMessage";
@@ -181,6 +182,39 @@ export default function MessageTimelineItem({
  * opening), and asking those about *this* message is this component's job, so a
  * bubble receives booleans and the timeline never enumerates them.
  */
+/**
+ * A conversation event: its line, or — for a meeting it anchors — the meeting's
+ * card (issue #1057). An anchor without a usable meeting id keeps the line,
+ * which then reads as the generic event it is.
+ */
+function TimelineSystemRow({
+  message,
+  context,
+  setMessageRef,
+}: Pick<Props, "context" | "setMessageRef"> & { message: Message }) {
+  const meetingId =
+    message.eventType === "meeting_scheduled" ? message.eventPayload?.meetingId : undefined;
+  if (meetingId) {
+    return (
+      <MeetingTimelineCard
+        message={message}
+        meetingId={meetingId}
+        scope={context.systemScope}
+        viewerId={context.currentUserId}
+        setMessageRef={setMessageRef}
+      />
+    );
+  }
+  return (
+    <ConversationSystemMessage
+      message={message}
+      scope={context.systemScope}
+      viewerId={context.currentUserId}
+      setMessageRef={setMessageRef}
+    />
+  );
+}
+
 function TimelineMessageRow({
   row,
   context,
@@ -206,14 +240,7 @@ function TimelineMessageRow({
     // A conversation event is not something a person said, so it never becomes
     // a MessageBubble: no bubble, no avatar, and none of the message actions —
     // editing "Fulano saiu do grupo" is not a thing (issue #527).
-    return (
-      <ConversationSystemMessage
-        message={message}
-        scope={context.systemScope}
-        viewerId={context.currentUserId}
-        setMessageRef={setMessageRef}
-      />
-    );
+    return <TimelineSystemRow message={message} context={context} setMessageRef={setMessageRef} />;
   }
   const quoted = message.quoted;
   return (

@@ -153,5 +153,10 @@ data:
   # it opens with `make prod-meeting-realtime` once the previous slot has no
   # pods. Readers converge on reconnect and visibility with it closed.
   CHAT_MEETING_REALTIME_ENABLED: "false"
+  # Issue #1057: the meeting card's anchor, a meeting_scheduled system message
+  # in the shared database. A chat-service from before #1057 shows it as a
+  # generic event line, not a card (#948), so it opens with
+  # `make prod-meeting-timeline-cards` once the previous slot has no pods.
+  CHAT_MEETING_TIMELINE_CARDS_ENABLED: "false"
 
   SMTP_WORKER_ENABLED: "true"

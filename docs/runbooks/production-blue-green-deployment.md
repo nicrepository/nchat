@@ -2736,6 +2736,35 @@ both slots, wait, prove what each slot loaded — on its own key. Closing it aga
 stops new hints only; the convergence through reconnect, visibility and the
 five-minute pass of the web client does not depend on it.
 
+## 16e. Meeting cards in the timeline (issue #1057)
+
+A meeting scheduled in a conversation is anchored there by a `meeting_scheduled`
+system message, written in the transaction that creates the meeting; the card
+the web renders reads the meeting itself. Every chat-service and web build from
+#1057 on renders the anchor; the **writer** is a runtime capability that is off
+in production:
+
+```text
+CHAT_MEETING_TIMELINE_CARDS_ENABLED=false   # committed default
+```
+
+The anchor lives in the shared database. A chat-service from before #1057 does
+not know the event type: it does not fail, but it clears the type when it reads
+the row, and its clients draw the generic "Evento da conversa" line instead of
+the card (issue #948). So the writer opens only once no such slot is left:
+
+```bash
+make prod-blue-green-drain-old                # precondition: the old slot has no pods
+make prod-meeting-timeline-cards ARGS="--status"
+make prod-meeting-timeline-cards ARGS="--set true"
+make prod-meeting-timeline-cards ARGS="--set false"
+```
+
+The operation is the same as in section 16b, on its own key. Closing it again
+stops new anchors only; cards already written keep rendering, and a rollback to
+a release from before #1057 shows them as the generic line. Meetings created
+while the gate was closed have no card; there is no backfill.
+
 ## 17. Troubleshooting
 
 | Symptom                                | What it means                                                              | Action                                                                                                                        |
