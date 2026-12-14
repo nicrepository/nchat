@@ -1,7 +1,8 @@
 # Participantes de reuniões — issue #1054
 
 Complementa [Meeting lifecycle](chat-meetings.md). Não implementa interface de
-agendamento, RSVP, notificações, realtime ou integrações externas.
+agendamento, RSVP (ver [#1059](chat-meetings.md#rsvp-interno--1059)), notificações,
+realtime ou integrações externas.
 
 ## Contratos
 

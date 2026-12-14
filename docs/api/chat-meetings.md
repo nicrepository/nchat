@@ -471,7 +471,7 @@ virtual e voltou, para o "Detalhes" do card.
 | Entrar                  | `meeting:join`, janela do card e alguém fornece o ingresso (#1060) |
 | Copiar link             | a reunião tem conversa                                             |
 | Adicionar ao calendário | quando a #1061 existir                                             |
-| RSVP                    | quando a #1059 existir                                             |
+| RSVP                    | `meeting:rsvp` (#1059)                                             |
 | Status de sincronização | quando o M2 existir                                                |
 
 Editar reaproveita os campos do agendamento. O `PATCH` leva `If-Match` com a
@@ -526,3 +526,104 @@ oferece ação que o servidor não concedeu.
   o card acompanhando, conflito aplicando só o campo do leitor, cancelamento
   explícito que fica no histórico, link e refresh, leitor só de leitura, link
   inválido e folha inferior em 375 px com teclado.
+
+## RSVP interno — #1059
+
+### `PUT /api/chat/meetings/{meetingID}/rsvp`
+
+```json
+{ "rsvp": "accepted" }
+```
+
+Registra a resposta de quem chama. A sessão define de quem é a resposta, e o
+corpo não aceita outro campo. As respostas são `accepted`, `tentative` e
+`declined`. `pending` é só o estado inicial de um convite, e ninguém responde
+"pendente". Sucesso: `200` com a linha do participante (`user_id`, `role`,
+`rsvp`, `invited_at`, `updated_at`).
+
+- **Idempotente.** `PUT` porque repetir a mesma resposta não escreve nada:
+  `updated_at` continua sendo o instante da última mudança real, e nada é
+  anunciado. Não há `If-Match`: só a própria pessoa escreve a sua resposta, então
+  a última que ela enviou é a dela. Respostas concorrentes da mesma pessoa
+  (duas abas) se serializam na linha do participante.
+- **Autorização.** `meeting:rsvp`: cohost ou attendee de uma reunião aberta. O
+  organizer é sempre `accepted` e recebe `403`. Quem vê a reunião pela política
+  de entrada, mas não está no roster, também recebe `403`. Quem não a vê recebe
+  `404`, e reunião encerrada ou cancelada responde `409`. Não muda a `version`
+  da reunião.
+- **Rate limit.** O mesmo orçamento das demais escritas de roster, por usuário.
+
+O `GET` passa a incluir `viewer_rsvp`, a resposta de quem lê (ausente fora do
+roster), além de `rsvp_summary`, que já existia.
+
+### Realtime
+
+Uma resposta que mudou publica `meeting.updated` (#1056) pela conversa da
+reunião depois do commit. Os outros leitores releem pelo `GET` autorizado e
+convergem para a mesma resposta e o mesmo resumo. Hints duplicados ou fora de
+ordem custam no máximo uma leitura a mais, e uma resposta repetida não publica
+nada. Assim, um cliente que repete o pedido não faz todos os outros relerem.
+
+### Cliente
+
+`MeetingRSVPControl` mostra "Você vai participar? [Vou] [Talvez] [Não vou]" no
+card e nos detalhes, só com `meeting:rsvp`. A resposta escolhida é um toggle
+(`aria-pressed`) com marca de seleção, então não depende de cor. O controle
+mostra o `viewer_rsvp` da leitura. Entre uma resposta confirmada e a leitura que
+a reflete, mostra a resposta recém-dada, só até a leitura mudar; uma resposta
+dada depois em outra aba nunca fica escondida. Um envio por vez. Durante o envio
+o botão continua focável (`aria-disabled`), e repetir a resposta atual não envia
+nada. Recusa mostra o motivo e volta à resposta registrada. O resumo usa o
+vocabulário da issue: "4 confirmados · 1 pendente".
+
+### Sync externo futuro
+
+Os quatro estados correspondem um a um aos de qualquer calendário:
+
+| NChat       | iCalendar `PARTSTAT` | Google `responseStatus` | Microsoft Graph       |
+| ----------- | -------------------- | ----------------------- | --------------------- |
+| `pending`   | `NEEDS-ACTION`       | `needsAction`           | `none`                |
+| `accepted`  | `ACCEPTED`           | `accepted`              | `accepted`            |
+| `tentative` | `TENTATIVE`          | `tentative`             | `tentativelyAccepted` |
+| `declined`  | `DECLINED`           | `declined`              | `declined`            |
+
+A resposta é um valor por participante, sem acoplamento a provider, e
+`updated_at` só muda quando a resposta muda, o que serve de base para resolver
+conflitos de sync bidirecional. Um worker de sync futuro escreverá pelo mesmo
+`SetMeetingRSVP`. Nada aqui depende de Google ou Microsoft.
+
+### Compatibilidade Blue/Green (#948)
+
+Sem migration e sem flag: rota nova e campo novo (`viewer_rsvp`, omitido fora do
+roster). Um cliente novo lendo um servidor antigo recebe a reunião sem
+`meeting:rsvp` em `capabilities` e não pergunta nada. Uma resposta enviada a um
+pod antigo durante a troca recebe `404`/`405` da rota inexistente e mostra o
+erro, sem efeito colateral.
+
+### Threat model
+
+| Ameaça                              | Controle                                                                       |
+| ----------------------------------- | ------------------------------------------------------------------------------ |
+| Responder por outra pessoa          | Sem `user_id` no corpo (campo desconhecido é `400`); o actor vem da sessão     |
+| Não participante responder          | `meeting:rsvp` sob a trava de autoridade (`FOR SHARE`) da escrita              |
+| Organizer mudar o próprio estado    | Capability nega; o estado fica fixo em `accepted`                              |
+| Contagem duplicada ou inconsistente | Uma linha por participante (PK); o resumo é um `count` sob o mesmo `FOR SHARE` |
+| Amplificação de hints por repetição | Resposta repetida não publica; rate limit por usuário                          |
+| Replay após troca de identidade     | Transporte sem replay após refresh de token                                    |
+| Exposição das respostas             | Resumo e roster só com `meeting:view`; `viewer_rsvp` é só a do próprio leitor  |
+
+### Testes
+
+- Go: domínio (`Answer`, `MeetingViewerRSVP`), serviço (anuncia só mudança,
+  recusa `pending`, falha não anuncia) e HTTP (resposta do caller, corpo
+  estrito, erros, `viewer_rsvp`).
+- PostgreSQL: `TestMeetingRSVPIsIdempotentPostgreSQL` (repetição sem escrita,
+  accepted→declined, resumo, versão inalterada, `viewer_rsvp` de cada um) e
+  `TestMeetingRSVPConcurrentAnswersPostgreSQL` (24 respostas concorrentes de duas
+  pessoas, cada participante contado uma vez), além de
+  `TestMeetingRSVPPostgreSQL` (não autorizado, organizer, reunião cancelada).
+- Vitest: API (corpo, sem replay, validação), controle (capability, um envio
+  por vez, foco, resposta repetida, convergência com outra aba, recusa) e card.
+- Playwright (`e2e/messaging/meeting-rsvp.spec.ts`): responder pelo card com
+  resumo atualizado, repetição sem segundo envio, dois clientes convergindo por
+  hint (inclusive duplicado), teclado nos detalhes e recusa.
