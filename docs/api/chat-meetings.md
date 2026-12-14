@@ -360,7 +360,8 @@ Ações: "Detalhes" quando a reunião é legível e "Entrar" só entre o início
 contagem e o fim, e nunca em reunião cancelada ou encerrada. O card decide quando
 oferecer cada ação; o que ela faz vem de `MeetingCardActionsContext`, fornecido
 pela tela de detalhes (#1058) e pelo ingresso autorizado (#1060). Ação que
-ninguém fornece não é renderizada, então hoje o card não mostra botões.
+ninguém fornece não é renderizada: com a #1058 o card mostra "Detalhes"; "Entrar"
+espera a #1060.
 
 Virtualização: só cards montados leem a reunião. O store guarda a última visão
 confirmada de até 200 reuniões soltas, da sessão atual, então um card que sai da
@@ -419,3 +420,109 @@ criadas com o gate fechado.
 - Playwright (`e2e/messaging/meeting-card.spec.ts`): edição e cancelamento sem
   F5, reload, leitor sem acesso, recuperação de falha, contagem regressiva com
   relógio controlado, 360 px sem overflow e leitor em outro fuso.
+
+## Detalhes da reunião — #1058
+
+### Leitura
+
+O `GET` passa a incluir, além de `participant_count`:
+
+```json
+{
+  "rsvp_summary": { "accepted": 1, "tentative": 0, "declined": 1, "pending": 2 },
+  "organizer_name": "Ana Souza",
+  "capabilities": ["meeting:update", "meeting:change_join_policy", "meeting:cancel"]
+}
+```
+
+- `rsvp_summary` conta o roster por resposta, na mesma consulta e sob o mesmo
+  `FOR SHARE` da contagem.
+- `organizer_name` é vazio quando a conta do organizer foi excluída.
+- `capabilities` é o que este leitor pode fazer agora, decidido por
+  `domain.MeetingViewerCapabilities` com `AuthorizeMeeting` e
+  `AuthorizeMeetingUpdate` e com as regras de estado de `Update` e `Transition`:
+  nada de editar uma reunião encerrada ou cancelada, nem cancelar uma em
+  andamento. `meeting:change_join_policy` só é informado ao leitor (só o
+  organizer muda a política). É uma dica para a interface: toda escrita decide
+  de novo sob os próprios locks. Lista vazia quando não há ação; nunca `null`.
+
+O roster (`GET …/participants`) passa a trazer `display_name`
+([participantes](chat-meeting-participants.md)).
+
+### Cliente
+
+`MeetingDetailsProvider` fornece o "Detalhes" do card e mantém a reunião aberta
+na URL, como `?meeting=<id>` na rota da própria conversa. "Copiar link" copia
+esse endereço. Refresh mantém os detalhes abertos, e sair da conversa os fecha.
+Abrir e fechar substituem a entrada do histórico, então Voltar continua saindo
+da conversa. Parâmetro que não é UUID não abre nada.
+
+`MeetingDetailsDialog` mostra a leitura autorizada (`useMeeting`), então
+edições e cancelamentos feitos em qualquer lugar convergem nele sem F5. Em
+desktop é um modal; abaixo de 768 px, uma folha ancorada na borda inferior.
+Escape volta uma camada: a confirmação de cancelamento, depois a edição, depois
+o diálogo. Ao fechar, o foco volta para quem abriu ou, se o card saiu da janela
+virtual e voltou, para o "Detalhes" do card.
+
+| Ação                    | Aparece quando                                                     |
+| ----------------------- | ------------------------------------------------------------------ |
+| Editar                  | `meeting:update`                                                   |
+| Cancelar reunião        | `meeting:cancel`                                                   |
+| Entrar                  | `meeting:join`, janela do card e alguém fornece o ingresso (#1060) |
+| Copiar link             | a reunião tem conversa                                             |
+| Adicionar ao calendário | quando a #1061 existir                                             |
+| RSVP                    | quando a #1059 existir                                             |
+| Status de sincronização | quando o M2 existir                                                |
+
+Editar reaproveita os campos do agendamento. O `PATCH` leva `If-Match` com a
+versão em que a edição começou e só os campos alterados. Assim, salvar sobre uma
+versão mais nova preserva o que outra pessoa mudou nos outros campos. Um envio
+por vez: duplo clique e Enter repetido geram uma requisição. Sem alteração, não
+há requisição. Recusa mantém o formulário. `412` vira conflito: o formulário é
+mantido, a leitura é refeita, e a pessoa escolhe entre "Salvar mesmo assim",
+habilitado só depois que a versão atual foi lida, e "Descartar minhas
+alterações". A política de entrada aparece bloqueada para quem não tem
+`meeting:change_join_policy`.
+
+Cancelar pede confirmação explícita (`alertdialog`), que avisa que a reunião
+continua no histórico como cancelada. Depois de um `412`, só pede de novo depois
+que a versão atual foi lida. `409` explica que a reunião já foi encerrada ou
+cancelada.
+
+### Compatibilidade Blue/Green (#948)
+
+| Superfície | N → N+1                                                     | N+1 → N |
+| ---------- | ----------------------------------------------------------- | ------- |
+| HTTP       | campos novos são aditivos; cliente N os ignora              | —       |
+| Web        | cliente N+1 lendo servidor N: sem `capabilities`, sem ações | —       |
+
+Sem migration e sem flag: a leitura só acrescenta campos, e o cliente não
+oferece ação que o servidor não concedeu.
+
+### Threat model
+
+| Ameaça                                   | Controle                                                                                 |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Ação oferecida a quem não pode           | `capabilities` vem do servidor; a escrita reautoriza sob lock                            |
+| Edição sobre versão que o leitor não viu | `If-Match` obrigatório; `412` nunca é reenviado sem nova leitura e escolha explícita     |
+| Cancelamento acidental ou duplicado      | Confirmação explícita; um envio por vez; cancelamento repetido é idempotente no servidor |
+| Nomes de participantes a quem não vê     | Roster exige `meeting:view`; nomes são os mesmos já visíveis aos membros do workspace    |
+| Link malformado mirando outra rota       | Só UUID abre detalhes; o ID vai para `encodeURIComponent` e para um seletor já validado  |
+| XSS por título, descrição ou nome        | Texto React; descrição com `white-space: pre-wrap`, sem HTML                             |
+| Replay após troca de identidade          | Mutações usam o transporte sem replay após refresh de token (mesmo de create)            |
+
+### Testes
+
+- Go: `TestMeetingViewerCapabilities*` (papel, estado, política de entrada),
+  HTTP (`rsvp_summary`, `organizer_name`, `capabilities` vazio como `[]`).
+- PostgreSQL: `TestMeetingViewTellsWhatTheDetailsShowPostgreSQL` e
+  `TestMeetingRosterNamesItsParticipantsPostgreSQL`.
+- Vitest: modelo (rascunho a partir da reunião, inclusive hora repetida no DST;
+  patch mínimo; textos; link; erros), API (`If-Match`, corpo, validação dos
+  campos novos, roster), diálogo (capabilities, edição, envio duplo, validação,
+  conflito, recusa, cancelamento, Escape em camadas, foco), provider (URL, link
+  inválido, foco de volta ao card) e store (`refreshMeeting`).
+- Playwright (`e2e/messaging/meeting-details.spec.ts`): edição com `If-Match` e
+  o card acompanhando, conflito aplicando só o campo do leitor, cancelamento
+  explícito que fica no histórico, link e refresh, leitor só de leitura, link
+  inválido e folha inferior em 375 px com teclado.
