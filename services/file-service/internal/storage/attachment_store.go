@@ -1140,6 +1140,29 @@ const regenerateDocumentPreviewQuery = `
 		  AND preview_lifecycle_status = 'pending'
 	)`
 
+// renewPreviewExpiryQuery slides a served preview's expiry back to the full
+// 30 days of files/000018 (issue #1310). It writes only once less than half
+// of that is left, so a preview viewed all day costs one write a fortnight,
+// and it leaves updated_at alone: that column times the regeneration
+// cooldown, which a view must not reset.
+const renewPreviewExpiryQuery = `
+	UPDATE files.attachments
+	SET preview_expires_at = now() + interval '30 days'
+	WHERE id = $1
+	  AND deleted_at IS NULL
+	  AND preview_lifecycle_status = 'available'
+	  AND preview_expires_at < now() + interval '15 days'`
+
+func (s *PGXAttachmentStore) RenewPreviewExpiry(ctx context.Context, attachmentID string) error {
+	if s == nil || s.pool == nil {
+		return domain.ErrDependenciesUnavailable
+	}
+	if _, err := s.pool.Exec(ctx, renewPreviewExpiryQuery, attachmentID); err != nil {
+		return fmt.Errorf("renew preview expiry: %w", err)
+	}
+	return nil
+}
+
 func (s *PGXAttachmentStore) RegenerateDocumentPreview(ctx context.Context, attachmentID string) error {
 	if s == nil || s.pool == nil {
 		return domain.ErrDependenciesUnavailable

@@ -76,6 +76,11 @@ type attachmentRow struct {
 type fakeStore struct {
 	mu sync.Mutex
 
+	// Preview expiry renewals (issue #1310): every attachment id renewed, and
+	// the error the next renewal answers with.
+	renewedPreviews []string
+	renewErr        error
+
 	rows map[string]*attachmentRow
 
 	created  []service.NewAttachment
@@ -119,6 +124,13 @@ func (s *fakeStore) ListDestinationAttachments(
 		return service.ListedAttachmentPage{}, s.listErr
 	}
 	return service.ListedAttachmentPage{Attachments: s.listed, Next: s.listNext}, nil
+}
+
+func (s *fakeStore) RenewPreviewExpiry(_ context.Context, attachmentID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.renewedPreviews = append(s.renewedPreviews, attachmentID)
+	return s.renewErr
 }
 
 func newFakeStore() *fakeStore {
