@@ -276,6 +276,28 @@ func TestWebhookRoutes_IncomingSecurityIdempotencyAndRateLimits(t *testing.T) {
 		t.Fatalf("valid delivery got %d: %s", rec.Code, rec.Body.String())
 	}
 
+	// Rich card payload forwards schema_version and attachments and serializes webhook_attachments.
+	inc.out.Message.WebhookAttachments = []domain.WebhookAttachment{{Type: "card", Title: "Build", Severity: "success"}}
+	inc.out.Message.BodyFormat = domain.MessageBodyFormatV2
+	req = httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"schema_version":"1","attachments":[{"type":"card","title":"Build","severity":"success"}]}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer nchat_whk_123")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"webhook_attachments":[{"type":"card","title":"Build","severity":"success"}]`) {
+		t.Fatalf("rich delivery got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Deleted message redacts webhook_attachments in mapToMessageJSON.
+	deletedJSON := httpapi.ExportMapToMessageJSON(domain.Message{
+		ID: "msg-del", SenderID: webhookTestHookID, IsIntegration: true,
+		Status:             domain.MessageStatusDeleted,
+		WebhookAttachments: []domain.WebhookAttachment{{Type: "card", Title: "Secret", Severity: "info"}},
+	})
+	if !deletedJSON.IsRemoved || len(deletedJSON.WebhookAttachments) != 0 {
+		t.Fatalf("deleted message must redact webhook_attachments: %+v", deletedJSON.WebhookAttachments)
+	}
+
 	// Replayed delivery -> 200 with Idempotency-Replayed header.
 	inc.out.Replayed = true
 	req = httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"text":"deploy ok","external_id":"dep-1"}`))

@@ -434,7 +434,8 @@ type MessagePayload struct {
 	// delivery are re-authorised by file-service per request. Omitted when the
 	// message has none, and — like the rest of this payload — dropped from the
 	// event relayed over the bus, where a remote instance re-reads it instead.
-	Attachments []MessageAttachmentPayload `json:"attachments,omitempty"`
+	Attachments        []MessageAttachmentPayload `json:"attachments,omitempty"`
+	WebhookAttachments []domain.WebhookAttachment `json:"webhook_attachments,omitempty"`
 	// NotificationPolicy is the central delivery decision for this event
 	// (issue #744): what libs/go/platform/notificationpolicy allowed, so a
 	// subscriber consumes the decision instead of recomputing it.

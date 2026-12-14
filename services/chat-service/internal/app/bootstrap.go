@@ -235,6 +235,7 @@ func (b *bootstrap) wireWebhooks() {
 	b.services.webhookMetrics = metrics
 	b.services.webhookEnqueuer = enqueuer
 	b.services.webhooks = service.NewWebhookService(b.stores.webhooks, box, nil)
+	b.services.message.WithWebhookAttachmentReader(b.stores.webhooks)
 	b.services.message.SetWebhookEnqueuer(enqueuer)
 	b.services.reaction.SetWebhookEnqueuer(enqueuer)
 	b.services.member.SetWebhookEnqueuer(enqueuer)

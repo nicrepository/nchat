@@ -519,6 +519,29 @@ export interface ConversationReadProjection {
   unknownMention?: boolean;
 }
 
+export type WebhookCardSeverity = "info" | "success" | "warning" | "error";
+
+export interface WebhookAttachmentField {
+  label: string;
+  value: string;
+}
+
+export interface WebhookAttachmentAction {
+  type: "link";
+  label: string;
+  url: string;
+}
+
+export interface WebhookAttachment {
+  type: "card";
+  title?: string;
+  severity: WebhookCardSeverity;
+  description?: string;
+  fields?: WebhookAttachmentField[];
+  actions?: WebhookAttachmentAction[];
+  footer?: string;
+}
+
 export interface Message {
   id: string;
   /** Server-created side-effect event to reconcile after this message is posted. */
@@ -630,6 +653,8 @@ export interface Message {
    * work here unchanged and the scan gates are not written a second time.
    */
   attachments?: ChannelAttachment[];
+  /** Structured rich cards sent by an incoming webhook (issue #1322). */
+  webhookAttachments?: WebhookAttachment[];
 }
 
 /**

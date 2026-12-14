@@ -144,6 +144,8 @@ export interface WSMessagePayload {
    * pre-RF-32 server; the shape is validated by the client that reads it.
    */
   attachments?: unknown;
+  /** Issue #1322 rich cards sent by an incoming webhook. */
+  webhook_attachments?: unknown;
 }
 
 export interface WSQuotePayload {

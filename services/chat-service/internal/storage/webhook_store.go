@@ -70,6 +70,7 @@ type CreateIncomingMessageInput struct {
 	BodyText             string
 	ExternalID           string
 	Metadata             map[string]string
+	Attachments          []domain.WebhookAttachment
 }
 
 // IncomingMessageResult is the persisted message and whether an idempotency key
@@ -154,6 +155,7 @@ type WebhookStore interface {
 	DeleteWebhook(ctx context.Context, target domain.WebhookTarget, webhookID, actorID string) error
 	RecordAuditLog(ctx context.Context, input WebhookAuditInput) error
 	CreateIncomingMessage(ctx context.Context, input CreateIncomingMessageInput) (IncomingMessageResult, error)
+	ListWebhookAttachments(ctx context.Context, workspaceID string, messageIDs []string) (map[string][]domain.WebhookAttachment, error)
 	EnqueueEvent(ctx context.Context, input EnqueueWebhookEventInput) (int, error)
 	ClaimDueOutboxEvents(ctx context.Context, limit int) ([]OutboxDeliveryTask, error)
 	RecordOutboxDeliveryOutcome(ctx context.Context, outcome OutboxDeliveryOutcome) (bool, error)
@@ -675,6 +677,7 @@ func (s *PGXWebhookStore) CreateIncomingMessage(ctx context.Context, input Creat
 	msg.SenderDisplayName = input.IntegrationName
 	msg.SenderAvatarURL = input.IntegrationAvatarURL
 	msg.IsIntegration = true
+	msg.WebhookAttachments = cloneWebhookAttachments(input.Attachments)
 	return IncomingMessageResult{Message: msg}, nil
 }
 
@@ -712,18 +715,26 @@ func (s *PGXWebhookStore) recordIncomingIdempotencyOrReplay(
 
 func (s *PGXWebhookStore) lookupIncomingReplay(ctx context.Context, webhookID, externalID string) (domain.Message, bool, error) {
 	query := `
-		SELECT ` + listMessageWithQuoteColumns("m", "m.sender_id::text", "q") + `
+		SELECT ` + listMessageWithQuoteColumns("m", "m.sender_id::text", "q") + `,
+		       COALESCE(mwo.attachments_json, '[]'::jsonb)
 		FROM chat.webhook_incoming_deliveries d
 		JOIN chat.messages m ON m.id = d.message_id
-		LEFT JOIN auth.users u ON u.id = m.sender_id` + quotedMessageJoin("m", "q") + `
+		LEFT JOIN auth.users u ON u.id = m.sender_id
+		LEFT JOIN chat.message_webhook_origins mwo ON mwo.message_id = m.id` + quotedMessageJoin("m", "q") + `
 		WHERE d.webhook_id = $1::uuid AND d.idempotency_key = $2`
-	msg, err := scanMessageWithSenderAndQuote(s.pool.QueryRow(ctx, query, webhookID, externalID))
+	var rawAttachments []byte
+	msg, err := scanMessageWithSenderAndQuoteExtra(s.pool.QueryRow(ctx, query, webhookID, externalID), &rawAttachments)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Message{}, false, nil
 	}
 	if err != nil {
 		return domain.Message{}, false, fmt.Errorf("lookup incoming replay: %w", err)
 	}
+	attachments, err := unmarshalWebhookAttachments(rawAttachments)
+	if err != nil {
+		return domain.Message{}, false, fmt.Errorf("decode replay webhook attachments: %w", err)
+	}
+	msg.WebhookAttachments = attachments
 	return msg, true, nil
 }
 
@@ -734,7 +745,7 @@ func insertIncomingMessageTx(ctx context.Context, tx pgx.Tx, input CreateIncomin
 			kind, body_text, body_format, status, priority
 		)
 		SELECT $1::uuid, $2::uuid, $3::uuid, $4::uuid,
-		       'user', $5, 'v1', 'active', 'standard'
+		       'user', $5, 'v2', 'active', 'standard'
 		FROM chat.conversation_webhooks w
 		JOIN chat.workspaces ws ON ws.id = w.workspace_id AND ws.status = 'active'
 		LEFT JOIN chat.channels c ON c.id = w.channel_id AND c.workspace_id = w.workspace_id
@@ -784,19 +795,96 @@ func insertWebhookOriginTx(ctx context.Context, tx pgx.Tx, messageID string, inp
 	if err != nil {
 		return fmt.Errorf("marshal webhook metadata: %w", err)
 	}
+	attachments := input.Attachments
+	if attachments == nil {
+		attachments = []domain.WebhookAttachment{}
+	}
+	attachmentsJSON, err := json.Marshal(attachments)
+	if err != nil {
+		return fmt.Errorf("marshal webhook attachments: %w", err)
+	}
 	const originQuery = `
 		INSERT INTO chat.message_webhook_origins (
-			message_id, workspace_id, webhook_id, integration_name, integration_avatar_url, external_id, metadata_json
+			message_id, workspace_id, webhook_id, integration_name, integration_avatar_url, external_id, metadata_json, attachments_json
 		)
-		VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7::jsonb)`
+		VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7::jsonb, $8::jsonb)`
 	_, err = tx.Exec(ctx, originQuery,
 		messageID, input.WorkspaceID, input.WebhookID,
-		input.IntegrationName, input.IntegrationAvatarURL, input.ExternalID, string(metaJSON),
+		input.IntegrationName, input.IntegrationAvatarURL, input.ExternalID, string(metaJSON), string(attachmentsJSON),
 	)
 	if err != nil {
 		return fmt.Errorf("insert message webhook origin: %w", err)
 	}
 	return nil
+}
+
+// ListWebhookAttachments returns structured rich cards stored for integration
+// messages in workspaceID. Non-integration messages and cards with empty lists
+// are omitted from the returned map.
+func (s *PGXWebhookStore) ListWebhookAttachments(ctx context.Context, workspaceID string, messageIDs []string) (map[string][]domain.WebhookAttachment, error) {
+	if len(messageIDs) == 0 {
+		return map[string][]domain.WebhookAttachment{}, nil
+	}
+	const query = `
+		SELECT message_id::text, attachments_json
+		FROM chat.message_webhook_origins
+		WHERE workspace_id = $1::uuid
+		  AND message_id = ANY($2::uuid[])`
+	rows, err := s.pool.Query(ctx, query, workspaceID, messageIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list webhook attachments: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string][]domain.WebhookAttachment, len(messageIDs))
+	for rows.Next() {
+		var messageID string
+		var raw []byte
+		if err := rows.Scan(&messageID, &raw); err != nil {
+			return nil, fmt.Errorf("scan webhook attachment: %w", err)
+		}
+		attachments, err := unmarshalWebhookAttachments(raw)
+		if err != nil {
+			return nil, fmt.Errorf("decode webhook attachments: %w", err)
+		}
+		if len(attachments) > 0 {
+			out[messageID] = attachments
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate webhook attachments: %w", err)
+	}
+	return out, nil
+}
+
+func unmarshalWebhookAttachments(raw []byte) ([]domain.WebhookAttachment, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var attachments []domain.WebhookAttachment
+	if err := json.Unmarshal(raw, &attachments); err != nil {
+		return nil, err
+	}
+	if len(attachments) == 0 {
+		return nil, nil
+	}
+	return attachments, nil
+}
+
+func cloneWebhookAttachments(src []domain.WebhookAttachment) []domain.WebhookAttachment {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]domain.WebhookAttachment, len(src))
+	for i, item := range src {
+		out[i] = item
+		if len(item.Fields) > 0 {
+			out[i].Fields = append([]domain.WebhookAttachmentField(nil), item.Fields...)
+		}
+		if len(item.Actions) > 0 {
+			out[i].Actions = append([]domain.WebhookAttachmentAction(nil), item.Actions...)
+		}
+	}
+	return out
 }
 
 func recordIncomingIdempotencyTx(ctx context.Context, tx pgx.Tx, webhookID, externalID, messageID string) (bool, error) {

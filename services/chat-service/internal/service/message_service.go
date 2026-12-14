@@ -453,6 +453,20 @@ type MessageService struct {
 	maxMessageAttachments     int
 	maxMessageAttachmentBytes int64
 	webhookEnqueuer           WebhookEventEnqueuer
+	webhookAttachments        WebhookAttachmentReader
+}
+
+// WebhookAttachmentReader loads structured rich cards attached to incoming
+// webhook messages so message reads hydrate them without N+1 queries.
+type WebhookAttachmentReader interface {
+	ListWebhookAttachments(ctx context.Context, workspaceID string, messageIDs []string) (map[string][]domain.WebhookAttachment, error)
+}
+
+// WithWebhookAttachmentReader attaches the reader used to hydrate
+// integration message rich cards on read paths.
+func (s *MessageService) WithWebhookAttachmentReader(reader WebhookAttachmentReader) *MessageService {
+	s.webhookAttachments = reader
+	return s
 }
 
 // SetMentionLabelCache enables the optional read-through cache. Configure it
@@ -2090,7 +2104,42 @@ func (s *MessageService) enrichMessages(ctx context.Context, workspaceID, userID
 	if err := s.resolveMessageReferences(ctx, workspaceID, userID, messages); err != nil {
 		return err
 	}
-	return s.hydrateMessageLinks(ctx, workspaceID, messages)
+	if err := s.hydrateMessageLinks(ctx, workspaceID, messages); err != nil {
+		return err
+	}
+	return s.hydrateWebhookAttachments(ctx, workspaceID, messages)
+}
+
+func shouldHydrateWebhookAttachments(m domain.Message) bool {
+	return m.IsIntegration && m.Status != domain.MessageStatusDeleted && m.DeletedAt.IsZero()
+}
+
+func (s *MessageService) hydrateWebhookAttachments(ctx context.Context, workspaceID string, messages []domain.Message) error {
+	if s.webhookAttachments == nil || len(messages) == 0 {
+		return nil
+	}
+	var ids []string
+	for i := range messages {
+		if shouldHydrateWebhookAttachments(messages[i]) {
+			ids = append(ids, messages[i].ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	loaded, err := s.webhookAttachments.ListWebhookAttachments(ctx, workspaceID, uniqueStrings(ids))
+	if err != nil {
+		return fmt.Errorf("hydrate webhook attachments: %w", err)
+	}
+	for i := range messages {
+		if !shouldHydrateWebhookAttachments(messages[i]) {
+			continue
+		}
+		if cards, ok := loaded[messages[i].ID]; ok {
+			messages[i].WebhookAttachments = cards
+		}
+	}
+	return nil
 }
 
 func (s *MessageService) resolveMessageReferences(ctx context.Context, workspaceID, userID string, messages []domain.Message) error {

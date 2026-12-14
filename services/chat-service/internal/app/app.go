@@ -824,8 +824,9 @@ func domainMessageToWSPayload(msg domain.Message) ws.MessagePayload {
 	body := msg.BodyText
 	quoted := domainQuoteToWSPayload(msg.Quoted)
 	attachments := domainAttachmentsToWSPayload(msg.Attachments)
+	webhookAttachments := msg.WebhookAttachments
 	if removed {
-		body, quoted, attachments = "", nil, nil
+		body, quoted, attachments, webhookAttachments = "", nil, nil, nil
 	}
 	return ws.MessagePayload{
 		ID:                msg.ID,
@@ -862,6 +863,7 @@ func domainMessageToWSPayload(msg domain.Message) ws.MessagePayload {
 		// somebody (issue #136).
 		ReplyToSenderID:    msg.ReplyToSenderID,
 		Attachments:        attachments,
+		WebhookAttachments: webhookAttachments,
 		IsForwarded:        msg.ForwardedFromMessageID != "",
 		NotificationPolicy: notificationPolicyFor(msg, removed, recipientFacts{}),
 		HasReference:       msg.ReferencedMessageID != "",

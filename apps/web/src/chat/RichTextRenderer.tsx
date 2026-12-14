@@ -12,6 +12,7 @@ import { useDirectMessagePending, type DirectMessagePendingSource } from "./dire
 import type { MessageBodyFormat } from "./chatTypes";
 import { LINK_BLOCKED_MARKER, linkForText, type MessageLink } from "./messageLinks";
 import MessageLinkSpan, { BlockedLinkChip } from "./MessageLinkSpan";
+import { renderExtendedMarkdown } from "./markdownRenderer";
 
 interface MentionToken {
   text: string;
@@ -285,10 +286,21 @@ export interface RichTextRendererProps {
    * quote/reference/edit-history preview) should opt in.
    */
   mention?: MentionInteraction;
+  /**
+   * Opt-in for incoming integration bodies and webhook rich cards (issue #1322)
+   * where Markdown `[label](url)`, headings, tables, blockquotes, checklists,
+   * strikethrough, and horizontal rules render directly after strict scheme
+   * sanitization. Disabled by default so #807 and #1323 remain authoritative
+   * for human messages.
+   */
+  allowMarkdownLinks?: boolean;
 }
 
 export default function RichTextRenderer(props: RichTextRendererProps) {
   if (!props.text) return null;
+  if (props.allowMarkdownLinks) {
+    return renderExtendedMarkdown(props.text, props.bodyFormat ?? "v1", props.links);
+  }
   const doc = richTextToTiptapDoc(props.text, props.bodyFormat ?? "v1");
   return <>{renderBlocks(doc.content ?? [], props)}</>;
 }

@@ -14,6 +14,7 @@ import { parseOwnership } from "./ownershipApi";
 import { authenticatedFetch, type RequestSender } from "../lib/authClient";
 import { safeAvatarUrl } from "./avatarUrl";
 import { parseMessageLinks } from "./messageLinks";
+import { parseWebhookAttachments } from "./webhookAttachments";
 import type { TimelinePosition } from "./messages/messageOrder";
 import { ApiRequestError, apiFetch } from "../lib/api";
 import { onAuthChange } from "../lib/authSession";
@@ -1060,6 +1061,8 @@ interface MessageResponse {
   reference?: ReferenceResponse;
   /** RF-32. Absent on a text-only message and on any pre-RF-32 server. */
   attachments?: unknown;
+  /** Issue #1322 rich cards sent by an incoming webhook. */
+  webhook_attachments?: unknown;
   /** Issue #824. Absent on a pre-#824 server, which asked nobody to confirm. */
   acknowledgement_required?: unknown;
   /** Issue #825. Absent on a pre-#825 server, which never reminded anybody. */
@@ -1368,12 +1371,21 @@ function mapMessageBody(
 function mapMessageContext(
   r: MessageResponse,
   isRemoved: boolean,
-): Pick<Message, "quoted" | "reference" | "attachments"> {
-  if (isRemoved) return { quoted: undefined, reference: undefined, attachments: undefined };
+): Pick<Message, "quoted" | "reference" | "attachments" | "webhookAttachments"> {
+  if (isRemoved) {
+    return {
+      quoted: undefined,
+      reference: undefined,
+      attachments: undefined,
+      webhookAttachments: undefined,
+    };
+  }
   return {
     quoted: r.quoted ? mapQuote(r.quoted) : undefined,
     reference: r.reference ? mapReference(r.reference) : undefined,
     attachments: parseMessageAttachments(r.attachments),
+    webhookAttachments:
+      r.is_integration === true ? parseWebhookAttachments(r.webhook_attachments) : undefined,
   };
 }
 

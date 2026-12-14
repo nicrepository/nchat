@@ -168,6 +168,7 @@ interface RawMessage {
   reference?: RawReference;
   /** RF-32 attachments, as the server embeds them in the message. */
   attachments?: RawMessageAttachment[];
+  webhook_attachments?: unknown[];
 }
 
 interface RawReference {
@@ -543,6 +544,7 @@ export function makeMessage(overrides: Partial<RawMessage> = {}): RawMessage {
     quoted: overrides.quoted,
     reference: overrides.reference,
     attachments: overrides.attachments,
+    webhook_attachments: overrides.webhook_attachments,
     // Issue #527: the structured conversation event, on system messages only.
     // The database pairs these with kind='system', so a user message never
     // carries them and neither does a fixture built without them.
@@ -887,6 +889,7 @@ export function messageCreatedEvent(options: {
       is_forwarded: options.message.is_forwarded,
       link_safety_state: options.message.link_safety_state,
       links: options.message.links,
+      webhook_attachments: options.message.webhook_attachments,
     },
   };
 }
