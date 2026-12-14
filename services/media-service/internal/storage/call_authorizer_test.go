@@ -88,3 +88,25 @@ func TestPGXResourceAuthorizerRejectsNonActiveOrNonParticipantCall(t *testing.T)
 	}
 	assertStorageExpectations(t, mock)
 }
+
+// issue #1060: a meeting call token requires both a meeting that is neither
+// cancelled nor over, in the call's own workspace, and the live fenced lease
+// only chat-service grants under the meeting's rules.
+func TestPGXResourceAuthorizerQueryRequiresOpenMeetingAndLeaseForMeetingCalls(t *testing.T) {
+	mock := newStorageMock(t)
+	expiresAt := time.Now().UTC().Add(10 * time.Minute)
+	mock.ExpectQuery(`(?s)target_type = 'meeting'.*chat\.meetings.*meeting\.id = c\.target_id.*meeting\.workspace_id = c\.workspace_id.*meeting\.status IN \('scheduled', 'in_progress'\).*chat\.call_participant_leases.*lease\.call_id = c\.id.*lease\.user_id = active\.user_id.*lease\.participation_id.*lease\.expires_at > clock_timestamp\(\)`).
+		WithArgs(storageTestSessionID, storageTestUserID, storageTestResource, storageTestParticipation).
+		WillReturnRows(pgxmock.NewRows([]string{"session_expires_at", "resource_id", "display_name"}).
+			AddRow(expiresAt, storageTestResource, "Ana Lima"))
+
+	_, err := NewPGXResourceAuthorizer(mock).Authorize(context.Background(), service.AuthorizationInput{
+		Kind: domain.ResourceKindCall, ResourceID: storageTestResource,
+		UserID: storageTestUserID, SessionID: storageTestSessionID,
+		ParticipationID: storageTestParticipation,
+	})
+	if err != nil {
+		t.Fatalf("authorize meeting call: %v", err)
+	}
+	assertStorageExpectations(t, mock)
+}

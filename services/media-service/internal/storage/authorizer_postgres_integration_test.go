@@ -76,6 +76,13 @@ const (
 	pgParticipationExpired            = "97000000-0000-4000-8000-000000000004"
 	pgParticipationOtherUser          = "97000000-0000-4000-8000-000000000005"
 	pgMissingResource                 = "99000000-0000-4000-8000-000000000001"
+
+	// Meeting call fixtures (issue #1060).
+	pgMeetingCallOpen          = "96000000-0000-4000-8000-000000000010"
+	pgMeetingCallCancelled     = "96000000-0000-4000-8000-000000000011"
+	pgMeetingCallNoLease       = "96000000-0000-4000-8000-000000000012"
+	pgParticipationMeeting     = "97000000-0000-4000-8000-000000000010"
+	pgParticipationMeetingGone = "97000000-0000-4000-8000-000000000011"
 )
 
 func TestPGXResourceAuthorizerPostgreSQLPredicates(t *testing.T) {
@@ -152,6 +159,12 @@ func TestPGXResourceAuthorizerPostgreSQLPredicates(t *testing.T) {
 		{name: "group DM call current fence allowed", kind: domain.ResourceKindCall, resourceID: pgResourceCallDMWithLease, userID: pgUserActive, sessionID: pgSessionActive, participationID: pgParticipationDMCurrent, wantID: pgResourceCallDMWithLease},
 		{name: "group DM call stale fence denied", kind: domain.ResourceKindCall, resourceID: pgResourceCallDMWithLease, userID: pgUserActive, sessionID: pgSessionActive, participationID: pgParticipationChannelCurrent, wantErr: domain.ErrNotFound},
 		{name: "group DM call + membership + no lease denied", kind: domain.ResourceKindCall, resourceID: pgResourceCallDMNoLease, userID: pgUserActive, sessionID: pgSessionActive, wantErr: domain.ErrNotFound},
+		// issue #1060: a meeting call needs the live lease chat-service grants
+		// under the meeting's rules, and a meeting that is not over.
+		{name: "meeting call current fence allowed", kind: domain.ResourceKindCall, resourceID: pgMeetingCallOpen, userID: pgUserActive, sessionID: pgSessionActive, participationID: pgParticipationMeeting, wantID: pgMeetingCallOpen},
+		{name: "meeting call stale fence denied", kind: domain.ResourceKindCall, resourceID: pgMeetingCallOpen, userID: pgUserActive, sessionID: pgSessionActive, participationID: pgParticipationMeetingGone, wantErr: domain.ErrNotFound},
+		{name: "meeting call of a cancelled meeting denied despite a lease", kind: domain.ResourceKindCall, resourceID: pgMeetingCallCancelled, userID: pgUserActive, sessionID: pgSessionActive, participationID: pgParticipationMeetingGone, wantErr: domain.ErrNotFound},
+		{name: "meeting call without a lease denied", kind: domain.ResourceKindCall, resourceID: pgMeetingCallNoLease, userID: pgUserActive, sessionID: pgSessionActive, wantErr: domain.ErrNotFound},
 		{name: "revoked session unauthorized", kind: domain.ResourceKindChannel, resourceID: pgChannelAllowed, userID: pgUserActive, sessionID: pgSessionRevoked, wantErr: domain.ErrUnauthorized},
 		{name: "idle expired session unauthorized", kind: domain.ResourceKindChannel, resourceID: pgChannelAllowed, userID: pgUserActive, sessionID: pgSessionIdleExpired, wantErr: domain.ErrUnauthorized},
 		{name: "absolute expired session unauthorized", kind: domain.ResourceKindChannel, resourceID: pgChannelAllowed, userID: pgUserActive, sessionID: pgSessionAbsolute, wantErr: domain.ErrUnauthorized},
@@ -218,6 +231,8 @@ func resetAndMigrateMediaSchemas(t *testing.T, ctx context.Context, conn *pgx.Co
 		{domain: "chat", name: "000001_chat_domain_schema.up.sql"},
 		{domain: "chat", name: "000002_chat_enforce_channel_workspace_isolation.up.sql"},
 		{domain: "chat", name: "000003_chat_dm_conversations.up.sql"},
+		// issue #1060: the (workspace_id, id) keys chat.meetings references.
+		{domain: "chat", name: "000004_chat_messages.up.sql"},
 		{domain: "chat", name: "000019_call_lifecycle.up.sql"},
 		// chat.channel_visible_to_user, which every channel/resource-call
 		// authorization query in this file depends on, is (re)defined here
@@ -233,6 +248,10 @@ func resetAndMigrateMediaSchemas(t *testing.T, ctx context.Context, conn *pgx.Co
 		// simply does not have those columns/tables yet.
 		{domain: "chat", name: "000028_resource_call_lifecycle.up.sql"},
 		{domain: "chat", name: "000035_call_participant_lease_identity.up.sql"},
+		// issue #1060: meeting calls — chat.meetings, and the target check
+		// that admits 'meeting'.
+		{domain: "chat", name: "000070_meetings.up.sql"},
+		{domain: "chat", name: "000074_meeting_calls.up.sql"},
 	} {
 		if _, err := conn.Exec(ctx, readRepositoryMigration(t, migration.domain, migration.name)); err != nil {
 			t.Fatalf("apply %s/%s: %v", migration.domain, migration.name, err)
@@ -352,6 +371,25 @@ func seedAuthorizerFixtures(t *testing.T, ctx context.Context, conn *pgx.Conn) {
 			('96000000-0000-4000-8000-000000000006', '91000000-0000-4000-8000-000000000001', now() - interval '1 minute', '97000000-0000-4000-8000-000000000004'),
 			('96000000-0000-4000-8000-000000000007', '91000000-0000-4000-8000-000000000002', now() + interval '30 minutes', '97000000-0000-4000-8000-000000000005'),
 			('96000000-0000-4000-8000-000000000008', '91000000-0000-4000-8000-000000000001', now() + interval '30 minutes', '97000000-0000-4000-8000-000000000003');
+
+		-- issue #1060: meeting calls. One meeting per scenario, organized by
+		-- the other user; the lease is what chat-service grants after
+		-- deciding the meeting's own rules.
+		INSERT INTO chat.meetings (id, workspace_id, organizer_user_id, title, starts_at, ends_at, timezone, status, room_key) VALUES
+			('98000000-0000-4000-8000-000000000001', '93000000-0000-4000-8000-000000000001', '91000000-0000-4000-8000-000000000002', 'Open', now(), now() + interval '1 hour', 'UTC', 'scheduled', 'meeting:98000000-0000-4000-8000-000000000001'),
+			('98000000-0000-4000-8000-000000000002', '93000000-0000-4000-8000-000000000001', '91000000-0000-4000-8000-000000000002', 'Cancelled', now(), now() + interval '1 hour', 'UTC', 'cancelled', 'meeting:98000000-0000-4000-8000-000000000002'),
+			('98000000-0000-4000-8000-000000000003', '93000000-0000-4000-8000-000000000001', '91000000-0000-4000-8000-000000000002', 'No lease', now(), now() + interval '1 hour', 'UTC', 'scheduled', 'meeting:98000000-0000-4000-8000-000000000003');
+		INSERT INTO chat.meeting_participants (meeting_id, user_id, role, rsvp) VALUES
+			('98000000-0000-4000-8000-000000000001', '91000000-0000-4000-8000-000000000002', 'organizer', 'accepted'),
+			('98000000-0000-4000-8000-000000000002', '91000000-0000-4000-8000-000000000002', 'organizer', 'accepted'),
+			('98000000-0000-4000-8000-000000000003', '91000000-0000-4000-8000-000000000002', 'organizer', 'accepted');
+		INSERT INTO chat.calls (id, workspace_id, request_id, caller_id, callee_id, target_type, target_id, call_type, status, expires_at) VALUES
+			('96000000-0000-4000-8000-000000000010', '93000000-0000-4000-8000-000000000001', '96100000-0000-4000-8000-000000000010', '91000000-0000-4000-8000-000000000001', NULL, 'meeting', '98000000-0000-4000-8000-000000000001', 'audio', 'active', now() + interval '30 seconds'),
+			('96000000-0000-4000-8000-000000000011', '93000000-0000-4000-8000-000000000001', '96100000-0000-4000-8000-000000000011', '91000000-0000-4000-8000-000000000001', NULL, 'meeting', '98000000-0000-4000-8000-000000000002', 'audio', 'active', now() + interval '30 seconds'),
+			('96000000-0000-4000-8000-000000000012', '93000000-0000-4000-8000-000000000001', '96100000-0000-4000-8000-000000000012', '91000000-0000-4000-8000-000000000002', NULL, 'meeting', '98000000-0000-4000-8000-000000000003', 'audio', 'active', now() + interval '30 seconds');
+		INSERT INTO chat.call_participant_leases (call_id, user_id, expires_at, participation_id) VALUES
+			('96000000-0000-4000-8000-000000000010', '91000000-0000-4000-8000-000000000001', now() + interval '30 minutes', '97000000-0000-4000-8000-000000000010'),
+			('96000000-0000-4000-8000-000000000011', '91000000-0000-4000-8000-000000000001', now() + interval '30 minutes', '97000000-0000-4000-8000-000000000011');
 		COMMIT;
 	`)
 	if err != nil {

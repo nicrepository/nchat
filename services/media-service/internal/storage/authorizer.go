@@ -118,6 +118,14 @@ const dmAuthorizationQuery = authsession.ActiveSessionCTE + `,
 // admitted them, or their lease already expired) must not receive a token.
 // Observing a resource call (e.g. via call.resource.sync) never grants a
 // lease and so never grants a token either.
+//
+// A meeting call (issue #1060) has no membership to recheck here: who may be
+// in it is the meeting's own policy (roster, join policy, conversation
+// access), which chat-service decides through its domain at every admission
+// and every lease renewal — a lease exists only while that decision holds,
+// and lapses within one renewal interval of it failing. This query adds what
+// must never be granted however fresh the lease: a meeting that is cancelled
+// or over, or in another workspace.
 const callAuthorizationQuery = authsession.ActiveSessionCTE + `,
 	authorized_resource AS (
 		SELECT c.id
@@ -157,6 +165,19 @@ const callAuthorizationQuery = authsession.ActiveSessionCTE + `,
 				  AND conversation.workspace_id = c.workspace_id
 				  AND conversation.status = 'active'
 				  AND conversation.type = 'group'
+			) AND EXISTS (
+				SELECT 1 FROM chat.call_participant_leases AS lease
+				WHERE lease.call_id = c.id
+				  AND lease.user_id = active.user_id
+				  AND lease.participation_id IS NOT DISTINCT FROM NULLIF($4, '')::uuid
+				  AND lease.expires_at > clock_timestamp()
+			))
+			OR
+			(c.target_type = 'meeting' AND EXISTS (
+				SELECT 1 FROM chat.meetings AS meeting
+				WHERE meeting.id = c.target_id
+				  AND meeting.workspace_id = c.workspace_id
+				  AND meeting.status IN ('scheduled', 'in_progress')
 			) AND EXISTS (
 				SELECT 1 FROM chat.call_participant_leases AS lease
 				WHERE lease.call_id = c.id
