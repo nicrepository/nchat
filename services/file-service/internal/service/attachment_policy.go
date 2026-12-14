@@ -31,6 +31,8 @@ func (s *AttachmentService) inspectPending(ctx context.Context, target uploadTar
 		return result, fmt.Errorf("%w: inspection unavailable", domain.ErrUnavailable)
 	}
 	if result.Decision != filepolicy.Allow {
+		s.logger.Info("attachment refused by format policy", "attachment_id", p.id.String(),
+			"format", string(result.Format.ID), "code", string(result.Code), "detail", result.Detail)
 		return result, policyError(result)
 	}
 	return result, nil

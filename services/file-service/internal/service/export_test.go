@@ -1,6 +1,12 @@
 package service
 
-import "time"
+import (
+	"context"
+	"time"
+
+	"github.com/nicrepository/nchat/services/file-service/internal/crypto"
+	"github.com/nicrepository/nchat/services/file-service/internal/domain"
+)
 
 // PreviewTuning is the worker's timing and budget configuration, exposed so a
 // test can assert the relationship between the constants rather than restate
@@ -61,3 +67,79 @@ func PreviewTuningForTest() PreviewTuning {
 func (s *MalwareScanService) ResetScanCooldownForTest() { s.cooldownUntil.Store(0) }
 
 func (s *MalwareScanService) ResetScanQueueRefreshForTest() { s.nextDepthRefresh.Store(0) }
+
+// HoldSpoolSlotsForTest takes the whole spool budget, as deliveries of four
+// of the largest originals in flight would, and returns the function that
+// gives it back.
+func HoldSpoolSlotsForTest() func() {
+	large, small := laneSizes()
+	if !spoolLargeLane.TryAcquire(large) || !spoolSmallLane.TryAcquire(small) {
+		panic("spool budget already in use")
+	}
+	return func() {
+		spoolLargeLane.Release(large)
+		spoolSmallLane.Release(small)
+	}
+}
+
+func laneSizes() (large, small int64) {
+	large = 3 * crypto.CiphertextSize(domain.MaxMaxUploadBytes)
+	return large, spoolBudgetBytes - large
+}
+
+// SpoolBudgetIsFreeForTest reports whether every byte of the spool budget has
+// been given back.
+func SpoolBudgetIsFreeForTest() bool {
+	large, small := laneSizes()
+	if !spoolLargeLane.TryAcquire(large) {
+		return false
+	}
+	spoolLargeLane.Release(large)
+	if !spoolSmallLane.TryAcquire(small) {
+		return false
+	}
+	spoolSmallLane.Release(small)
+	return true
+}
+
+// HoldPreviewVerificationSlotsForTest takes every slot that bounds original
+// verifications for previews and returns one release per slot.
+func HoldPreviewVerificationSlotsForTest() []func() {
+	releases := make([]func(), 0, cap(previewVerificationSlots))
+	for range cap(previewVerificationSlots) {
+		previewVerificationSlots <- struct{}{}
+		releases = append(releases, func() { <-previewVerificationSlots })
+	}
+	return releases
+}
+
+// SpoolBudgetBytesForTest is the spool budget in bytes.
+func SpoolBudgetBytesForTest() int64 { return spoolBudgetBytes }
+
+// AcquireSpoolForTest reserves spool room for an original of the given
+// ciphertext size, exactly as a delivery does.
+func AcquireSpoolForTest(ctx context.Context, ciphertextBytes int64) (func(), error) {
+	return acquireSpool(ctx, ciphertextBytes)
+}
+
+// LargestSpooledObjectForTest is the ciphertext size of the largest original.
+func LargestSpooledObjectForTest() int64 { return crypto.CiphertextSize(domain.MaxMaxUploadBytes) }
+
+// HoldSmallSpoolLaneForTest fills the small lane and returns its release.
+func HoldSmallSpoolLaneForTest() func() {
+	_, small := laneSizes()
+	if !spoolSmallLane.TryAcquire(small) {
+		panic("small spool lane already in use")
+	}
+	return func() { spoolSmallLane.Release(small) }
+}
+
+// LargeSpoolLaneHasWaitersForTest reports whether an original is queued in the
+// large lane: with room left, only a queue makes TryAcquire refuse.
+func LargeSpoolLaneHasWaitersForTest() bool {
+	if spoolLargeLane.TryAcquire(1) {
+		spoolLargeLane.Release(1)
+		return false
+	}
+	return true
+}

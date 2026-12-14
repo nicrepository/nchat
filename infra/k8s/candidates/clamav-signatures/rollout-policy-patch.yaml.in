@@ -1,0 +1,11 @@
+# Inactive overlay patch. Resolve the age and approval from the same reviewed
+# policy record as files.signature_policy before referencing this patch.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nchat-config
+  namespace: nchat
+  annotations:
+    nchat.nicrepository.io/policy-approval: __APPROVAL__
+data:
+  FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS: "__MAX_AGE__"

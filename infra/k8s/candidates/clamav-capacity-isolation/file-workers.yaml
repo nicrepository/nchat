@@ -122,7 +122,8 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
-              ephemeral-storage: 1Gi
+              # The scanner holds no snapshot: tmp 64Mi + logs/margin 64Mi (read-only rootfs).
+              ephemeral-storage: 128Mi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

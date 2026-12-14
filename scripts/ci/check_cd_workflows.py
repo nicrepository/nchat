@@ -748,7 +748,13 @@ DEV_DEPLOY_JOBS = {
                 "uses": DOWNLOAD,
                 "with": {"pattern": "digest-*", "path": "artifacts", "merge-multiple": True},
             },
-            {"run": ["scripts/deploy/nchat-dev/install-kustomize.sh"]},
+            {
+                "run": [
+                    "scripts/deploy/nchat-dev/install-kustomize.sh",
+                    "sudo apt-get update",
+                    "sudo apt-get install --yes --no-install-recommends python3-yaml",
+                ],
+            },
             {"env": DEV_HOST_ENV, "run": ["scripts/ci/nchat-dev-deployment-check.sh"]},
             # The token is the only credential: write_repository on the
             # infrastructure repository, scoped to the nchat-dev environment.

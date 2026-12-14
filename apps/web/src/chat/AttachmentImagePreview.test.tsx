@@ -232,6 +232,74 @@ describe("PNG/JPEG", () => {
   });
 });
 
+describe("PNG/JPEG whose server preview failed for good", () => {
+  // A failed preview is terminal and rare: the worker gave up on it. The clean
+  // original is the only picture left, so it is shown instead of an empty
+  // card, under the same size cap and visibility gate a GIF animates under.
+  const failedJpeg = {
+    contentType: "image/jpeg",
+    filename: "captura.jpg",
+    previewStatus: "failed",
+  } as const;
+
+  it("shows the clean original instead of the file-type icon", async () => {
+    render(
+      <AttachmentImagePreview
+        attachment={attachment(failedJpeg)}
+        fallback={fallback}
+        onOpen={onOpen}
+      />,
+    );
+
+    await waitFor(() => expect(mockContent).toHaveBeenCalledTimes(1));
+    expect(mockPreview).not.toHaveBeenCalled();
+    const trigger = await screen.findByTestId("chat-message-attachment-image-img-1");
+    expect(screen.queryByTestId("fallback-icon")).not.toBeInTheDocument();
+    await userEvent.click(trigger);
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ isOriginal: true }));
+  });
+
+  it("falls back to the icon, with no fetch, past the size cap", () => {
+    render(
+      <AttachmentImagePreview
+        attachment={attachment({ ...failedJpeg, size: MAX_INLINE_ORIGINAL_IMAGE_BYTES + 1 })}
+        fallback={fallback}
+        onOpen={onOpen}
+      />,
+    );
+
+    expect(screen.getByTestId("fallback-icon")).toBeInTheDocument();
+    expect(mockContent).not.toHaveBeenCalled();
+    expect(mockPreview).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the icon when the original itself cannot be loaded", async () => {
+    mockContent.mockRejectedValue(new Error("503"));
+    render(
+      <AttachmentImagePreview
+        attachment={attachment(failedJpeg)}
+        fallback={fallback}
+        onOpen={onOpen}
+      />,
+    );
+
+    expect(await screen.findByTestId("fallback-icon")).toBeInTheDocument();
+  });
+
+  it("leaves a WebP alone: it never had a server preview to fail", () => {
+    render(
+      <AttachmentImagePreview
+        attachment={attachment({ contentType: "image/webp", previewStatus: "unsupported" })}
+        fallback={fallback}
+        onOpen={onOpen}
+      />,
+    );
+
+    expect(screen.getByTestId("fallback-icon")).toBeInTheDocument();
+    expect(mockContent).not.toHaveBeenCalled();
+  });
+});
+
 describe("WebP", () => {
   it("draws the file-type icon and fetches nothing, having no derived preview to show", () => {
     // Issue #675: WebP has no server preview, and the timeline is not where an
@@ -373,6 +441,15 @@ describe("proximity", () => {
   }
 
   const gifType = { contentType: "image/gif" } as const;
+
+  it("fetches the original for a failed preview only once the row is on screen", async () => {
+    const { moveTo } = renderAt(NEAR, { contentType: "image/jpeg", previewStatus: "failed" });
+
+    expect(mockContent).not.toHaveBeenCalled();
+    expect(screen.getByTestId("chat-message-attachment-image-loading-img-1")).toBeInTheDocument();
+    moveTo(VISIBLE);
+    await waitFor(() => expect(mockContent).toHaveBeenCalledTimes(1));
+  });
 
   it("asks for nothing at all while the row is far from the scrollport", () => {
     renderAt(FAR);

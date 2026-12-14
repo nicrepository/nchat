@@ -1134,7 +1134,15 @@ if require_pinned_kustomize; then
   done
   validate_rendered_overlay "$migrations" "$TEMP_DIR/migrations.yaml"
   validate_rendered_overlay "$application" "$TEMP_DIR/application.yaml"
-  [[ "$(grep -Fc "@$DIGEST" "$TEMP_DIR/application.yaml")" -eq 10 ]] || fail "application images are not digest-pinned"
+  # Every application image is pinned to the published digest, wherever it runs:
+  # file-service also runs the Guardian scan and preview workers and the receipt verifier.
+  for image in "${NCHAT_DEV_RUNTIME_IMAGES[@]}"; do
+    grep -Fq "image: ghcr.io/nicrepository/nchat/$image@$DIGEST" "$TEMP_DIR/application.yaml" ||
+      fail "application images are not digest-pinned: $image"
+  done
+  application_images="$(IFS='|'; echo "${NCHAT_DEV_RUNTIME_IMAGES[*]}")"
+  ! grep -E "image: ghcr\.io/nicrepository/nchat/($application_images)[:@]" "$TEMP_DIR/application.yaml" |
+    grep -vqF "@$DIGEST" || fail "an application image escaped the published digest"
   [[ "$(grep -Fc "@$DIGEST" "$TEMP_DIR/migrations.yaml")" -eq 1 ]] || fail "migration image is not digest-pinned"
 
   fixture_host='nchat-dev.example.invalid'

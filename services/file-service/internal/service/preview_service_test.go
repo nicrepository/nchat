@@ -3,6 +3,7 @@ package service_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -2644,5 +2645,137 @@ func assertUnsupportedPreview(t *testing.T, f *previewFixture) {
 	}
 	if f.objects.openCount() != 0 {
 		t.Fatal("disabled preview opened storage")
+	}
+}
+
+func TestPreviewNeverRendersAnOriginalDifferentFromItsSeal(t *testing.T) {
+	f := newPreviewFixture(t)
+	job := f.storeAttachment(t, []byte("fixture bytes B"), "image/png")
+	digest := sha256.Sum256([]byte("fixture bytes A"))
+	job.ContentDigest = digest[:]
+	job.IntegrityRequired = true
+	f.store.enqueue(job)
+	if _, err := f.service.ProcessDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ready, _ := f.store.recorded()
+	if len(f.renderer.source()) != 0 || len(ready) != 0 {
+		t.Fatal("replacement reached the preview pipeline")
+	}
+}
+
+func TestExistingPreviewRequiresVerifiedOriginal(t *testing.T) {
+	f := newFixture(t)
+	source := []byte("original fixture")
+	original := storedAttachment(t, f, source, domain.StatusClean)
+	record := storedPreviewRecord(t, f, []byte("rendered fixture"))
+	record.ID, record.Size, record.StorageObjectKey = original.ID, original.Size, original.StorageObjectKey
+	record.WrappedDEK, record.KEKKeyID = original.WrappedDEK, original.KEKKeyID
+	digest := sha256.Sum256(source)
+	record.ContentDigest, record.IntegrityRequired = digest[:], true
+	f.store.authorized = record
+	input := downloadInput(record.ID)
+	output, err := f.service.Preview(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := output.Content.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.objects.replace(record.StorageObjectKey, []byte("corrupt fixture"))
+	if _, err := f.service.Preview(t.Context(), input); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("a preexisting preview bypassed original verification: %v", err)
+	}
+}
+
+// A preview only has to prove its original still matches the seal; it never
+// serves the original. So it must not compete for the four spool slots that
+// deliveries of originals hold: with every slot taken by downloads in flight,
+// a preview used to fail with ErrUnavailable (503) and the timeline drew the
+// file icon instead of the image.
+func TestPreviewDoesNotNeedASpoolSlotToVerifyItsOriginal(t *testing.T) {
+	f := newFixture(t)
+	source := []byte("original fixture")
+	original := storedAttachment(t, f, source, domain.StatusClean)
+	record := storedPreviewRecord(t, f, []byte("rendered fixture"))
+	record.ID, record.Size, record.StorageObjectKey = original.ID, original.Size, original.StorageObjectKey
+	record.WrappedDEK, record.KEKKeyID = original.WrappedDEK, original.KEKKeyID
+	digest := sha256.Sum256(source)
+	record.ContentDigest, record.IntegrityRequired = digest[:], true
+	f.store.authorized = record
+
+	t.Cleanup(service.HoldSpoolSlotsForTest())
+
+	output, err := f.service.Preview(t.Context(), downloadInput(record.ID))
+	if err != nil {
+		t.Fatalf("preview with every spool slot busy: %v", err)
+	}
+	got, err := io.ReadAll(output.Content)
+	if err != nil || string(got) != "rendered fixture" {
+		t.Fatalf("preview bytes = %q, %v", got, err)
+	}
+	if err := output.Content.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sealedPreviewFixture is a clean original with its seal and a ready preview.
+func sealedPreviewFixture(t *testing.T) (*fixture, service.AttachmentAuthInput) {
+	t.Helper()
+	f := newFixture(t)
+	source := []byte("original fixture")
+	original := storedAttachment(t, f, source, domain.StatusClean)
+	record := storedPreviewRecord(t, f, []byte("rendered fixture"))
+	record.ID, record.Size, record.StorageObjectKey = original.ID, original.Size, original.StorageObjectKey
+	record.WrappedDEK, record.KEKKeyID = original.WrappedDEK, original.KEKKeyID
+	digest := sha256.Sum256(source)
+	record.ContentDigest, record.IntegrityRequired = digest[:], true
+	f.store.authorized = record
+	return f, downloadInput(record.ID)
+}
+
+// Still fail closed: an original that must be sealed and is not never vouches
+// for a preview.
+func TestPreviewRequiresTheOriginalsSeal(t *testing.T) {
+	f, input := sealedPreviewFixture(t)
+	f.store.authorized.ContentDigest = nil
+	if _, err := f.service.Preview(t.Context(), input); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("an unsealed original vouched for its preview: %v", err)
+	}
+}
+
+// When every verification slot is busy the preview waits for one instead of
+// failing, and gives up only with its request.
+func TestPreviewVerificationWaitsForASlotWithinItsRequest(t *testing.T) {
+	f, input := sealedPreviewFixture(t)
+	releases := service.HoldPreviewVerificationSlotsForTest()
+	t.Cleanup(func() {
+		for _, release := range releases[1:] {
+			release()
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := f.service.Preview(ctx, input); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("a cancelled request did not give up: %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		output, err := f.service.Preview(t.Context(), input)
+		if err == nil {
+			err = output.Content.Close()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("preview did not wait for a slot: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	releases[0]()
+	if err := <-done; err != nil {
+		t.Fatalf("preview after a slot freed: %v", err)
 	}
 }

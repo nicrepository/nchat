@@ -14,6 +14,7 @@ import (
 	"github.com/nicrepository/nchat/libs/go/platform/uploadpolicy"
 	"github.com/nicrepository/nchat/services/file-service/internal/crypto"
 	"github.com/nicrepository/nchat/services/file-service/internal/domain"
+	"github.com/nicrepository/nchat/services/file-service/internal/guardiantls"
 )
 
 const (
@@ -168,7 +169,7 @@ type Config struct {
 	// no scanner: uploads finalise as clean and are immediately downloadable.
 	MalwareScanRequired bool
 
-	// MalwareScannerAddress is the clamd endpoint, "host:port" (RF-22).
+	// MalwareScannerAddress is the Guardian endpoint, "host:port" (RF-22).
 	//
 	// It is optional and empty by default, and an empty value does NOT relax the
 	// gate: the scan worker simply does not start, so every upload stays in
@@ -176,7 +177,11 @@ type Config struct {
 	// "no scanner configured" means "nothing is approved", never "everything is".
 	// FILE_MALWARE_SCAN_REQUIRED is the only thing that changes what an upload
 	// finalises as, and validateScanPolicy governs it.
-	MalwareScannerAddress string
+	MalwareScannerAddress   string
+	MalwareScanReceipts     bool
+	ReceiptVerifierAddress  string
+	ReceiptVerifierIdentity guardiantls.Identity
+	MalwareGuardianIdentity guardiantls.Identity
 	// MalwareScanTimeoutSeconds is the effective budget for scanning one
 	// attachment, and it is the *only* one.
 	//
@@ -199,8 +204,14 @@ type Config struct {
 	// echo suppression. Defaults to a generated value.
 	WSInstanceID string
 
+	SeaweedFSFilerAuthDir   string
 	SeaweedFSFilerURL       string
 	SeaweedFSTimeoutSeconds int
+	// SeaweedFSFilerTLSServerName is the exact DNS SAN the protected Filer must
+	// present. The URL keeps the Service address; the internal CA cannot sign
+	// *.svc names. SeaweedFSFilerCAFile (SSL_CERT_FILE) is its only trust anchor.
+	SeaweedFSFilerTLSServerName string
+	SeaweedFSFilerCAFile        string
 
 	// LinkPreviewEnabled gates the RF-10 route. It defaults to false for the
 	// same reason FILE_UPLOADS_ENABLED does: the feature makes this service
@@ -264,6 +275,7 @@ type Config struct {
 
 	uploadsEnabledInvalid      bool
 	malwareScanRequiredInvalid bool
+	scanReceiptsInvalid        bool
 	maxUploadBytesInvalid      bool
 	linkPreviewEnabledInvalid  bool
 	linkSafetyEnabledInvalid   bool
@@ -275,6 +287,7 @@ func Load() Config {
 	archives, archivesInvalid := configuredBool("FILE_ENTERPRISE_ARCHIVES_ENABLED", false)
 	uploadsEnabled, uploadsEnabledInvalid := configuredBool("FILE_UPLOADS_ENABLED", false)
 	scanRequired, scanRequiredInvalid := configuredBool("FILE_MALWARE_SCAN_REQUIRED", true)
+	scanReceipts, scanReceiptsInvalid := configuredBool("FILE_MALWARE_SCAN_RECEIPTS_REQUIRED", false)
 	maxUploadBytes, maxUploadBytesInvalid := configuredInt64("FILE_MAX_UPLOAD_BYTES", domain.MaxMaxUploadBytes)
 	linkPreviewEnabled, linkPreviewEnabledInvalid := configuredBool("FILE_LINK_PREVIEW_ENABLED", false)
 	linkSafetyEnabled, linkSafetyEnabledInvalid := configuredBool("FILE_LINK_SAFETY_ENABLED", false)
@@ -314,14 +327,27 @@ func Load() Config {
 		formatProfilesInvalid:           dataInvalid || officeInvalid || archivesInvalid,
 		MalwareScanRequired:             scanRequired,
 		MalwareScannerAddress:           strings.TrimSpace(platformconfig.GetString("FILE_MALWARE_SCANNER_ADDRESS", "")),
-		MalwareSignatureMaxAgeSeconds:   signatureMaxAge(),
-		MalwareScanConcurrency:          platformconfig.GetInt("FILE_MALWARE_SCAN_CONCURRENCY", 1),
-		MalwareScanTimeoutSeconds:       positiveInt("FILE_MALWARE_SCAN_TIMEOUT_SECONDS", defaultMalwareScanTimeoutSeconds),
-		ValkeyURL:                       strings.TrimSpace(platformconfig.GetString("VALKEY_URL", "")),
-		WSInstanceID:                    sanitizeInstanceID(platformconfig.GetString("WS_INSTANCE_ID", "")),
-		SeaweedFSFilerURL:               strings.TrimSpace(platformconfig.GetString("SEAWEEDFS_FILER_URL", "")),
-		SeaweedFSTimeoutSeconds:         positiveInt("SEAWEEDFS_TIMEOUT_SECONDS", defaultSeaweedFSTimeoutSeconds),
-		LinkPreviewEnabled:              linkPreviewEnabled,
+		MalwareScanReceipts:             scanReceipts,
+		ReceiptVerifierAddress:          strings.TrimSpace(os.Getenv("FILE_MALWARE_RECEIPT_VERIFIER_ADDRESS")),
+		ReceiptVerifierIdentity: guardiantls.Identity{
+			Directory: strings.TrimSpace(os.Getenv("FILE_MALWARE_RECEIPT_VERIFIER_TLS_DIR")),
+			PeerDNS:   strings.TrimSpace(os.Getenv("FILE_MALWARE_RECEIPT_VERIFIER_TLS_PEER_DNS")),
+		},
+		MalwareGuardianIdentity: guardiantls.Identity{
+			Directory: strings.TrimSpace(os.Getenv("FILE_MALWARE_GUARDIAN_TLS_DIR")),
+			PeerDNS:   strings.TrimSpace(os.Getenv("FILE_MALWARE_GUARDIAN_TLS_PEER_DNS")),
+		},
+		MalwareSignatureMaxAgeSeconds: signatureMaxAge(),
+		MalwareScanConcurrency:        platformconfig.GetInt("FILE_MALWARE_SCAN_CONCURRENCY", 1),
+		MalwareScanTimeoutSeconds:     positiveInt("FILE_MALWARE_SCAN_TIMEOUT_SECONDS", defaultMalwareScanTimeoutSeconds),
+		ValkeyURL:                     strings.TrimSpace(platformconfig.GetString("VALKEY_URL", "")),
+		WSInstanceID:                  sanitizeInstanceID(platformconfig.GetString("WS_INSTANCE_ID", "")),
+		SeaweedFSFilerAuthDir:         strings.TrimSpace(os.Getenv("SEAWEEDFS_FILER_AUTH_DIR")),
+		SeaweedFSFilerURL:             strings.TrimSpace(platformconfig.GetString("SEAWEEDFS_FILER_URL", "")),
+		SeaweedFSTimeoutSeconds:       positiveInt("SEAWEEDFS_TIMEOUT_SECONDS", defaultSeaweedFSTimeoutSeconds),
+		SeaweedFSFilerTLSServerName:   strings.TrimSpace(os.Getenv("SEAWEEDFS_FILER_TLS_SERVER_NAME")),
+		SeaweedFSFilerCAFile:          strings.TrimSpace(os.Getenv("SSL_CERT_FILE")),
+		LinkPreviewEnabled:            linkPreviewEnabled,
 		LinkPreviewTimeoutSeconds: positiveInt(
 			"FILE_LINK_PREVIEW_TIMEOUT_SECONDS", defaultLinkPreviewTimeoutSeconds,
 		),
@@ -348,6 +374,7 @@ func Load() Config {
 		),
 		uploadsEnabledInvalid:      uploadsEnabledInvalid,
 		malwareScanRequiredInvalid: scanRequiredInvalid,
+		scanReceiptsInvalid:        scanReceiptsInvalid,
 		maxUploadBytesInvalid:      maxUploadBytesInvalid,
 		linkPreviewEnabledInvalid:  linkPreviewEnabledInvalid,
 		linkSafetyEnabledInvalid:   linkSafetyEnabledInvalid,
@@ -474,6 +501,9 @@ func (c Config) validateUploadDependencies() error {
 	}
 	if !validFilerURL(c.SeaweedFSFilerURL) {
 		return errors.New("SEAWEEDFS_FILER_URL must be a valid HTTP or HTTPS URL without credentials")
+	}
+	if err := c.validateFilerTLS(); err != nil {
+		return err
 	}
 	// The scanner endpoint is optional, but a configured one must be usable: a
 	// typo would otherwise start the worker against an address it can never
@@ -665,6 +695,9 @@ var wsInstanceIDRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 // empty, whitespace, misspelled or simply unrecognised is treated as a deployed
 // environment and the escape hatch is refused.
 func (c Config) validateScanPolicy() error {
+	if err := c.validateScanReceiptPolicy(); err != nil {
+		return err
+	}
 	if err := c.validateScanConcurrency(); err != nil {
 		return err
 	}
@@ -685,6 +718,16 @@ func (c Config) validateScanPolicy() error {
 			"%s, got APP_ENV=%q",
 		strings.Join(developmentEnvironments, ", "), c.Env,
 	)
+}
+
+func (c Config) validateScanReceiptPolicy() error {
+	if c.scanReceiptsInvalid {
+		return errors.New("FILE_MALWARE_SCAN_RECEIPTS_REQUIRED must be a valid boolean")
+	}
+	if c.MalwareScanReceipts && (!c.MalwareScanRequired || (c.BootMode != "api" && c.BootMode != "scan-worker")) {
+		return errors.New("scan receipts require scan enforcement and separate API and scan-worker roles")
+	}
+	return nil
 }
 
 // developmentEnvironments is the closed set of APP_ENV values that count as an
@@ -711,6 +754,27 @@ func isExplicitDevelopmentEnvironment(env string) bool {
 		}
 	}
 	return false
+}
+
+// validateFilerTLS refuses a partial Filer identity. The protected store
+// (JWT mount or scan receipts) needs HTTPS, an explicit server name and a CA
+// bundle; a server name anywhere else would be silently ignored, so it is
+// refused too. The name's shape is checked where the store is built.
+func (c Config) validateFilerTLS() error {
+	protected := c.MalwareScanReceipts || c.SeaweedFSFilerAuthDir != ""
+	if !protected {
+		if c.SeaweedFSFilerTLSServerName != "" {
+			return errors.New("SEAWEEDFS_FILER_TLS_SERVER_NAME requires the protected Filer (SEAWEEDFS_FILER_AUTH_DIR)")
+		}
+		return nil
+	}
+	if parsed, err := url.Parse(c.SeaweedFSFilerURL); err != nil || parsed.Scheme != "https" {
+		return errors.New("the protected Filer requires an https SEAWEEDFS_FILER_URL")
+	}
+	if c.SeaweedFSFilerTLSServerName == "" || c.SeaweedFSFilerCAFile == "" {
+		return errors.New("the protected Filer requires SEAWEEDFS_FILER_TLS_SERVER_NAME and SSL_CERT_FILE")
+	}
+	return nil
 }
 
 // validFilerURL restricts the storage endpoint to a plain http/https origin

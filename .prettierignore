@@ -20,3 +20,6 @@ apps/web/src/chat/emoji/emojiCatalog.json
 
 # Agent execution state (F-03 / #1128): local, not project source.
 /.swarm/
+
+# RWO qualification records: the claims pin the SHA-256 of these exact bytes.
+infra/k8s/storage-qualification/

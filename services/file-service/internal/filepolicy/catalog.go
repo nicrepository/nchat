@@ -126,6 +126,9 @@ type Result struct {
 	Code         Code
 	Version      int
 	MIMEMismatch bool
+	// Detail names the rule behind a non-Allow decision, for logs only: a rule
+	// name and at most a short sanitized token, never document content.
+	Detail string
 }
 
 var catalog = []Format{
@@ -151,7 +154,7 @@ var catalog = []Format{
 	{ID: IDMP3, Family: Media, Extensions: []string{".mp3"}, MIME: "audio/mpeg", Aliases: []string{"audio/mp3"}, Strategy: Signature, Decision: Allow},
 	{ID: IDOGG, Family: Media, Extensions: []string{".ogg", ".oga", ".opus"}, MIME: "application/ogg", Aliases: []string{"audio/ogg"}, Strategy: Signature, Decision: Allow},
 	{ID: IDWAV, Family: Media, Extensions: []string{".wav"}, MIME: "audio/wave", Aliases: []string{"audio/wav", "audio/x-wav"}, Strategy: Signature, Decision: Allow},
-	{ID: IDMP4, Family: Media, Extensions: []string{".mp4", ".m4a"}, MIME: "video/mp4", Aliases: []string{"audio/mp4"}, Strategy: Signature, Decision: Allow},
+	{ID: IDMP4, Family: Media, Extensions: []string{".mp4", ".m4a"}, MIME: "video/mp4", Aliases: []string{"audio/mp4", "audio/x-m4a"}, Strategy: Signature, Decision: Allow},
 	{ID: IDWEBM, Family: Media, Extensions: []string{".webm"}, MIME: "video/webm", Aliases: []string{"audio/webm"}, Strategy: Signature, Decision: Allow},
 	{ID: IDMOV, Family: Media, Extensions: []string{".mov"}, MIME: "video/quicktime", Strategy: Signature, Decision: Allow},
 	{ID: IDAVI, Family: Media, Extensions: []string{".avi"}, MIME: "video/x-msvideo", Strategy: Signature, Decision: Allow},

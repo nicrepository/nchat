@@ -69,17 +69,26 @@ describe("PresenceStatusMenu", () => {
 
     await user.click(trigger());
     const menu = screen.getByRole("menu", { name: "Status" });
-    const states = within(menu)
-      .getAllByRole("menuitemradio")
-      .map((item) => item.textContent);
-    expect(states).toEqual([
-      "Disponível",
-      "Ocupado",
-      "Não perturbe",
-      "Volto já",
-      "Ausente",
-      "Aparecer offline",
+    const items = within(menu).getAllByRole("menuitemradio");
+    // Issue #1300: each choice keeps its name and says what it means, as its
+    // accessible description, so neither colour nor glyph has to carry it.
+    expect(
+      items.map((item) => [
+        item.querySelector(".chat-sidebar__actions-label")?.textContent,
+        item.querySelector(".presence-status__description")?.textContent,
+      ]),
+    ).toEqual([
+      ["Disponível", "Online e disponível"],
+      ["Ocupado", "Em chamada ou reunião"],
+      ["Não perturbe", "Não receber notificações"],
+      ["Volto já", "Breve ausência"],
+      ["Ausente", "Sem atividade no momento"],
+      ["Aparecer offline", "Aparecer como offline"],
     ]);
+    expect(items[0]).toHaveAccessibleName("Disponível");
+    expect(items[0]).toHaveAccessibleDescription("Online e disponível");
+    expect(items[2]).toHaveAccessibleName("Não perturbe");
+    expect(items[2]).toHaveAccessibleDescription("Não receber notificações");
     expect(within(menu).getByText("Álvaro Neto")).toBeInTheDocument();
     expect(
       within(menu).getByRole("menuitem", { name: "Definir mensagem de status" }),

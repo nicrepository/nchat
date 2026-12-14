@@ -27,8 +27,10 @@
   cursor: pointer;
 }
 
+/* Wide enough for each state's name and what it means side by side (issue
+   #1300); the action menu's own max-width still holds it inside the screen. */
 .presence-status__popup {
-  width: 16rem;
+  width: 21rem;
 }
 
 .presence-status__header {
@@ -64,6 +66,26 @@
 
 .presence-status__item[aria-checked="true"] {
   font-weight: 600;
+}
+
+/* The state's name is never cut: it takes a fixed column, so the meanings line
+   up beside it, and only the meaning gives way when space runs out. */
+.presence-status__item[role="menuitemradio"] .chat-sidebar__actions-label {
+  flex: 0 0 7.5rem;
+  overflow: visible;
+}
+
+/* What the choice means (issue #1300), beside its name: quieter, and never
+   widening the menu past its ceiling. */
+.presence-status__description {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.6875rem;
+  font-weight: 400;
+  opacity: 0.7;
 }
 
 .presence-status__custom {

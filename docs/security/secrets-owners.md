@@ -9,6 +9,37 @@
 | nchat-link-safety             | nchat, nchat-dev | Dev B / Infra | manual on incident or token compromise | RF-21 Safe Browsing credentials for both providers (issue #928). `CHAT_LINK_SAFETY_GOOGLE_WEBRISK_API_KEY` is the primary: a Google Cloud API key restricted to the Web Risk API and to this deployment's egress addresses, read by chat-service only — file-service has no Web Risk call site and names its own keys individually rather than mounting this Secret with `envFrom`. `CHAT_LINK_SAFETY_CLOUDFLARE_ACCOUNT_ID`, `CHAT_LINK_SAFETY_CLOUDFLARE_API_TOKEN`, `FILE_LINK_SAFETY_CLOUDFLARE_ACCOUNT_ID`, `FILE_LINK_SAFETY_CLOUDFLARE_API_TOKEN` are the fallback: the same Cloudflare account and a custom token scoped to Account > URL Scanner > Edit, under each service's own variable name. Scoped to chat-service and file-service — deliberately not in `nchat-secrets`, which every service mounts with `envFrom`. Rotating any of them is safe at any time: they only look URLs up or submit and read scans, and nothing persisted depends on them. Template: `infra/k8s/secrets/templates/nchat-link-safety.template.yaml`; adding the Web Risk key to an already-sealed Secret: `docs/runbooks/sealed-secrets-rotation.md` |
 | nchat-webpush                 | nchat, nchat-dev | Dev B / Infra | manual on key compromise only          | #862 Web Push VAPID identity (`NOTIFICATION_VAPID_PUBLIC_KEY`, `NOTIFICATION_VAPID_PRIVATE_KEY`, `NOTIFICATION_VAPID_SUBJECT`). Scoped to notification-service alone — deliberately not in `nchat-secrets`. One pair per environment, kept across deploys: rotating it orphans every browser subscription until each browser re-subscribes. The public key reaches browsers only through `GET /api/notifications/push/config`, never through the web build. Procedure: `docs/runbooks/sealed-secrets-rotation.md`. Template: `infra/k8s/secrets/templates/nchat-webpush.template.yaml`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
+## File attachment receipts (#1244)
+
+This inventory identifies the Secret references to provision separately in
+`nchat-dev` and `nchat-prod`. The profiles require distinct credentials in
+each cluster. The internal issuer and rotation windows require Platform and
+Security approval before activation.
+
+| Secret                          | Owner              | Consumer and required keys                                                                                                       | Rotation                                              |
+| ------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `nchat-guardian-server-tls`     | Platform / PKI     | Guardian, `ca.crt`, `tls.crt`, `tls.key`, DNS SAN `clamav.<namespace>.svc`, server authentication                                | Before expiry or on compromise                        |
+| `nchat-guardian-scanner-tls`    | Platform / PKI     | Scanner, `ca.crt`, `tls.crt`, `tls.key`, DNS SAN `scan-guardian.<namespace>.svc`, client authentication                          | Before expiry or on compromise                        |
+| `nchat-verifier-server-tls`     | Platform / PKI     | Receipt verifier, `ca.crt`, `tls.crt`, `tls.key`, DNS SAN `receipt-verifier.<namespace>.svc`, server authentication              | Before expiry or on compromise                        |
+| `nchat-verifier-scanner-tls`    | Platform / PKI     | Scanner, `ca.crt`, `tls.crt`, `tls.key`, DNS SAN `scan-verifier.<namespace>.svc`, client authentication                          | Before expiry or on compromise                        |
+| `nchat-guardian-receipt-signer` | Security           | Guardian only, `key` with the 32-byte Ed25519 seed. The matching public key has a separate approved database record and key ID   | Before database key expiry or on compromise           |
+| `nchat-file-db-ingest`          | DBA                | File API, `DATABASE_URL` for a login in `nchat_file_ingest`                                                                      | On approved schedule or on compromise                 |
+| `nchat-file-db-scanner`         | DBA                | Scanner, `DATABASE_URL` for a login in `nchat_scan_worker`                                                                       | On approved schedule or on compromise                 |
+| `nchat-file-db-verifier`        | DBA                | Receipt verifier, `DATABASE_URL` for a login in `nchat_scan_verifier`                                                            | On approved schedule or on compromise                 |
+| `nchat-file-db-preview`         | DBA                | Preview, `DATABASE_URL` for its own login with runtime application grants after cutover                                          | On approved schedule or on compromise                 |
+| `nchat-filer-read`              | Platform / Storage | File API, scanner and preview, `read.key` for the Filer read JWT                                                                 | Coordinated with Filer configuration or on compromise |
+| `nchat-filer-write`             | Platform / Storage | File API including cleanup, and preview, `write.key` for the Filer write JWT                                                     | Coordinated with Filer configuration or on compromise |
+| `nchat-seaweed-filer-security`  | Platform / Storage | Filer only, `security.toml` with distinct read and write signing authorities                                                     | Coordinated with Filer clients or on compromise       |
+| `nchat-seaweed-filer-tls`       | Platform / PKI     | Filer only, `tls.crt`, `tls.key`, server SAN `seaweedfs.nchat-dev.svc` in dev and `seaweedfs-filer.nchat-prod.svc` in production | Before expiry or on compromise                        |
+
+Seal each Secret with strict scope for its own cluster, namespace and name.
+Rotate TLS in issuer and peer order, then remove the retired trust material.
+Rotate receipt keys by registering the new public key and activating its key
+ID before revoking the old entry. Keep the old ID reserved after revocation.
+For SQL, provision and check each replacement login before retiring the old
+one. See the [Guardian rollout runbook](../runbooks/clamav-guardian-rollout-1244.md)
+and the [read-only SQL audit](../../scripts/db/verify-file-receipt-runtime.sql).
+
 ## Losing the attachment key ring
 
 `nchat-file-encryption` is the only copy of the keys that protect attachment

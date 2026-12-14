@@ -83,33 +83,36 @@ const conversationNameExpr = `COALESCE(p.channel_name, CASE WHEN p.conversation_
  ELSE (SELECT ` + authsession.DisplayNameExpr + ` FROM chat.dm_members o JOIN auth.users u ON u.id=o.user_id
   WHERE o.conversation_id=p.conversation_id AND o.status='active' AND o.user_id<>$1 ORDER BY o.user_id LIMIT 1) END, '')`
 
-// Messages ranks full-text matches across every conversation the caller can
-// read. The GIN index narrows the rows; visibility is decided by the joins.
-// c.RankedAt is the ranking clock and is always set by the service.
-func (s *PGXSearchStore) Messages(ctx context.Context, userID, query string, limit int, c domain.MessageCursor) ([]domain.MessageResult, error) {
-	sql := `WITH ` + visibleConversationsCTEs + `, search_query AS (SELECT plainto_tsquery('portuguese',$2) AS query),
- ranked AS (
+// Messages finds full-text matches across every conversation the caller can
+// read, newest first (issue #1303). The GIN index on the accent-free vector
+// narrows the rows; visibility is decided by the joins. The query is folded by
+// the same chat.search_fold the vector was built from, so case and accents
+// never decide a match. score is ts_rank of the page rows, kept in the
+// contract; it no longer orders anything: ranking by it buried a recent message
+// that names the term once under older ones that repeat it.
+func (s *PGXSearchStore) Messages(ctx context.Context, userID, query string, limit int, c domain.TimeCursor) ([]domain.MessageResult, error) {
+	sql := `WITH ` + visibleConversationsCTEs + `, search_query AS (SELECT plainto_tsquery('portuguese',chat.search_fold($2)) AS query),
+ p AS (
  SELECT m.id, m.sender_id, m.body_text, m.created_at, ` + conversationColumns + `,
- chat.message_search_rank(m.search_vector,search_query.query,m.created_at,$8) AS score
+ ts_rank(m.search_vector_unaccented,search_query.query) AS score
  FROM chat.messages m` + conversationJoin + ` CROSS JOIN search_query
- WHERE m.status='active' AND m.search_vector IS NOT NULL AND m.search_vector @@ search_query.query AND ` + conversationVisible + `
-), p AS (
- SELECT * FROM ranked WHERE (NOT $4 OR (score,created_at,id)<($5,$6,$7::uuid))
- ORDER BY score DESC,created_at DESC,id DESC LIMIT $3
+ WHERE m.status='active' AND m.search_vector_unaccented IS NOT NULL AND m.search_vector_unaccented @@ search_query.query AND ` + conversationVisible + `
+  AND (NOT $4 OR (m.created_at,m.id)<($5,$6::uuid))
+ ORDER BY m.created_at DESC,m.id DESC LIMIT $3
 ) SELECT p.id, p.conversation_kind, p.conversation_id, p.conversation_type, ` + conversationNameExpr + `,
  p.sender_id, ` + authsession.DisplayNameExpr + `, u.avatar_url, p.body_text, p.created_at, p.score
  FROM p JOIN auth.users u ON u.id=p.sender_id
- ORDER BY p.score DESC,p.created_at DESC,p.id DESC`
-	var score, createdAt, cursorID any
+ ORDER BY p.created_at DESC,p.id DESC`
+	var createdAt, cursorID any
 	if c.Version != 0 {
-		score, createdAt, cursorID = c.Score, c.CreatedAt, c.ID
+		createdAt, cursorID = c.CreatedAt, c.ID
 	}
 	return collect(ctx, s.pool, "messages", sql, func(rows pgx.Rows) (domain.MessageResult, error) {
 		var v domain.MessageResult
 		err := rows.Scan(&v.ID, &v.ConversationKind, &v.ConversationID, &v.ConversationType, &v.ConversationName,
 			&v.SenderID, &v.SenderDisplayName, &v.SenderAvatarURL, &v.BodyText, &v.CreatedAt, &v.Score)
 		return v, err
-	}, userID, query, limit, c.Version != 0, score, createdAt, cursorID, c.RankedAt)
+	}, userID, query, limit, c.Version != 0, createdAt, cursorID)
 }
 
 // LegacyMessages is the pre-#900 message search, kept for clients that route
@@ -142,7 +145,7 @@ func (s *PGXSearchStore) Users(ctx context.Context, userID, query string, limit 
 	sql := `WITH ` + searchScopeCTE + ` SELECT u.id,COALESCE(NULLIF(BTRIM(u.full_name), ''),NULLIF(BTRIM(u.display_name), ''),'') AS display_name,u.avatar_url,LOWER(COALESCE(NULLIF(BTRIM(u.full_name), ''),NULLIF(BTRIM(u.display_name), ''),'')) AS sort_name
  FROM search_scope scope JOIN chat.workspace_members wm ON wm.workspace_id=scope.workspace_id AND wm.status='active'
  JOIN auth.users u ON u.id=wm.user_id AND u.status='active' AND u.deleted_at IS NULL
- WHERE LOWER(COALESCE(NULLIF(BTRIM(u.full_name), ''),NULLIF(BTRIM(u.display_name), ''),'')) LIKE $2 ESCAPE '\' AND (NOT $4 OR (LOWER(COALESCE(NULLIF(BTRIM(u.full_name), ''),NULLIF(BTRIM(u.display_name), ''),'')),u.id)>($5,$6::uuid))
+ WHERE chat.search_fold(COALESCE(NULLIF(BTRIM(u.full_name), ''),NULLIF(BTRIM(u.display_name), ''),'')) LIKE chat.search_fold($2) ESCAPE '\' AND (NOT $4 OR (LOWER(COALESCE(NULLIF(BTRIM(u.full_name), ''),NULLIF(BTRIM(u.display_name), ''),'')),u.id)>($5,$6::uuid))
  ORDER BY sort_name ASC,u.id ASC LIMIT $3`
 	name, cursorID := nameCursorValues(c)
 	return collect(ctx, s.pool, "users", sql, func(rows pgx.Rows) (domain.UserResult, error) {
@@ -157,7 +160,7 @@ func (s *PGXSearchStore) Users(ctx context.Context, userID, query string, limit 
 func (s *PGXSearchStore) Channels(ctx context.Context, userID, query string, limit int, c domain.NameCursor) ([]domain.ChannelResult, error) {
 	sql := `WITH ` + searchScopeCTE + `, ` + visibleChannelsCTE + `, p AS (
  SELECT vc.*, LOWER(vc.display_name) AS sort_name FROM visible_channels vc
- WHERE (LOWER(vc.display_name) LIKE $2 ESCAPE '\' OR LOWER(vc.slug) LIKE $2 ESCAPE '\') AND (NOT $4 OR (LOWER(vc.display_name),vc.id)>($5,$6::uuid))
+ WHERE (chat.search_fold(vc.display_name) LIKE chat.search_fold($2) ESCAPE '\' OR chat.search_fold(vc.slug) LIKE chat.search_fold($2) ESCAPE '\') AND (NOT $4 OR (LOWER(vc.display_name),vc.id)>($5,$6::uuid))
  ORDER BY sort_name ASC,vc.id ASC LIMIT $3
 ) SELECT p.id, p.slug, p.display_name, p.type, NULLIF(BTRIM(p.description), ''), (
  SELECT count(*) FROM chat.channel_members cm
@@ -179,7 +182,7 @@ func (s *PGXSearchStore) Channels(ctx context.Context, userID, query string, lim
 func (s *PGXSearchStore) Groups(ctx context.Context, userID, query string, limit int, c domain.NameCursor) ([]domain.GroupResult, error) {
 	sql := `WITH ` + materialized(searchScopeCTE+`, `+visibleDMsCTE) + `, p AS (
  SELECT vd.id, vd.workspace_id, BTRIM(vd.title) AS title, LOWER(BTRIM(vd.title)) AS sort_name FROM visible_dms vd
- WHERE vd.type='group' AND LOWER(BTRIM(COALESCE(vd.title, ''))) LIKE $2 ESCAPE '\' AND (NOT $4 OR (LOWER(BTRIM(vd.title)),vd.id)>($5,$6::uuid))
+ WHERE vd.type='group' AND chat.search_fold(BTRIM(vd.title)) LIKE chat.search_fold($2) ESCAPE '\' AND (NOT $4 OR (LOWER(BTRIM(vd.title)),vd.id)>($5,$6::uuid))
  ORDER BY sort_name ASC,vd.id ASC LIMIT $3
 ) SELECT p.id, p.title, (
  SELECT count(*) FROM chat.dm_members dm
@@ -246,7 +249,7 @@ func fileBranch(kind, visible, attachmentColumn, messageColumn, channelName, dmT
   SELECT a.* FROM files.attachments a
   WHERE a.workspace_id=v.workspace_id AND a.destination_kind='` + kind + `' AND a.` + attachmentColumn + `=v.id
    AND a.deleted_at IS NULL AND a.status IN ('pending_scan','clean','rejected')
-   AND LOWER(a.original_filename) LIKE $2 ESCAPE '\'
+   AND chat.search_fold(a.original_filename) LIKE chat.search_fold($2) ESCAPE '\'
   OFFSET 0
  ) a
  JOIN chat.message_attachments ma ON ma.attachment_id=a.id

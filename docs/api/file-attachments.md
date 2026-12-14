@@ -749,14 +749,53 @@ um JPEG pequeno e nao ha caso de uso para servi-lo em partes. `no-store` existe 
 -- perder acesso ao canal precisa apagar tambem as miniaturas, e um cache
 compartilhado nao sabe decidir isso.
 
-| Status | Codigo                  | Quando                                            |
-| ------ | ----------------------- | ------------------------------------------------- |
-| 200    | -                       | anexo `clean`, visivel, com preview `ready`       |
-| 401    | `unauthorized`          | token invalido ou sessao inativa                  |
-| 403    | `file_not_scanned`      | anexo existe e e visivel, mas nao esta `clean`    |
-| 404    | `not_found`             | anexo inexistente, removido ou fora do alcance    |
-| 409    | `preview_not_available` | sem preview servivel (pending/unsupported/failed) |
-| 503    | `service_unavailable`   | storage indisponivel ou objeto ausente            |
+| Status | Codigo                  | Quando                                                                       |
+| ------ | ----------------------- | ---------------------------------------------------------------------------- |
+| 200    | -                       | anexo `clean`, visivel, com preview `ready`                                  |
+| 401    | `unauthorized`          | token invalido ou sessao inativa                                             |
+| 403    | `file_not_scanned`      | anexo existe e e visivel, mas nao esta `clean`                               |
+| 404    | `not_found`             | anexo inexistente, removido ou fora do alcance                               |
+| 409    | `preview_not_available` | sem preview servivel (pending/unsupported/failed)                            |
+| 503    | `service_unavailable`   | storage indisponivel, objeto ausente, ou original que nao confere com o selo |
+
+**Original verificado antes do preview (#1244, #1305).** Um preview so e servido
+se o **original** ainda confere com o selo SHA-256 do scan. Original adulterado,
+truncado, ou que deveria ter selo e nao tem, resulta em `503`, fail-closed (runbook
+`clamav-baseline-1129`). Como a rota nao entrega o original, a verificacao le e
+hasheia o original em streaming: nao grava snapshot em disco nem disputa os 4
+slots por processo que a entrega de originais usa. Ela tem seu proprio limite de
+8 verificacoes simultaneas por processo e, quando ele esta cheio, **espera** dentro
+do contexto da requisicao em vez de recusar. Antes da #1305, a verificacao usava
+o caminho de entrega e recebia `503` sempre que 4 originais estavam em voo, e a
+timeline desenhava o icone no lugar da imagem.
+
+**Entrega de originais (#1305).** `/content` (Baixar, lightbox, GIF animado) e o
+derivado MP3 servem o original a partir de uma copia cifrada ja verificada,
+gravada em `/tmp`, para que o que sai seja exatamente o que foi conferido. Essa
+copia e limitada por **orcamento em bytes**, nao por contagem: cabem 4 originais
+do tamanho maximo (4 x 512 MiB de ciphertext), que e para o que o `/tmp` do pod
+de API esta dimensionado em producao (2204Mi). Cada entrega consome o tamanho
+cifrado do proprio arquivo, e a que nao couber **espera** dentro do contexto da
+requisicao em vez de receber `503`. O orcamento volta quando a resposta termina
+ou falha.
+
+O orcamento tem duas faixas que somam exatamente esse teto, cada uma em fila FIFO:
+
+| Faixa   | Tamanho            | Quem usa                                            |
+| ------- | ------------------ | --------------------------------------------------- |
+| grande  | 3 x maior original | originais acima de 32 MiB cifrados                  |
+| pequena | o restante (1 x)   | originais de ate 32 MiB (imagens, GIFs, documentos) |
+
+Um original grande so espera na faixa grande, entao nunca segura os pequenos. Um
+pequeno usa a propria faixa e, se ela estiver cheia, pode ocupar espaco livre da
+faixa grande, mas so quando ninguem esta esperando la: ele nunca passa na frente
+de um grande que ja esta na fila.
+
+**Cliente.** Para o web, `503`, `429`, `408` e falha de rede sao transitorios: a
+timeline tenta de novo depois de 1, 2 e 4 s, so enquanto a linha esta ativa na
+janela de virtualizacao. Ao sair da janela, a tentativa pendente e cancelada, e
+recomeca quando a linha volta. `403`, `404` e `409` sao definitivos e mostram o
+icone sem novo pedido.
 
 As duas recusas tem status e mensagens diferentes de proposito: `403` diz que o
 anexo nao foi aprovado pelo antimalware e que nada que o cliente faca muda isso;

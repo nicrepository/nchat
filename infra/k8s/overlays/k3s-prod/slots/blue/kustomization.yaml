@@ -46,7 +46,7 @@ images:
   - name: ghcr.io/nicrepository/nchat/chat-service
     newTag: sha-placeholder
   - name: ghcr.io/nicrepository/nchat/file-service
-    newTag: sha-placeholder
+    digest: sha256:8a507579b0b12632bcd9958c721201d55067905c5050c87fbf3673072147b0b5
   - name: ghcr.io/nicrepository/nchat/document-converter
     newTag: sha-placeholder
   - name: ghcr.io/nicrepository/nchat/notification-service
@@ -57,3 +57,5 @@ images:
     newTag: sha-placeholder
   - name: ghcr.io/nicrepository/nchat/media-service
     newTag: sha-placeholder
+patches:
+  - path: guardian-ingest-patch.yaml

@@ -140,7 +140,9 @@ def validate_guardian(objects):
     assert guardian['spec']['replicas'] == 0, 'B candidate must remain dormant'
     clamd, = guardian['spec']['template']['spec']['containers']
     assert '--mode=serve' in clamd['args']
-    assert clamd['readinessProbe']['httpGet'] == {'path': '/readyz', 'port': 'clamd'}
+    assert clamd['readinessProbe']['exec']['command'] == [
+        '/tools/clamav-signatures', '--mode=probe', '--probe-path=/readyz'
+    ]
     assert objects['CronJob', 'clamav-signature-updater']['spec']['suspend'] is True
     config = objects['ConfigMap', 'nchat-config']['data']
     assert config['FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS'] == '86400'
@@ -176,9 +178,9 @@ def render_fixture(tree):
     shutil.copyfile(ROOT / 'scripts/ci/testdata/nchat-dev-topology.env', overlay / 'topology.env')
     default = subprocess.run(['kustomize', 'build', str(overlay)], check=True, capture_output=True, text=True)
     default_docs = list(yaml.safe_load_all(default.stdout))
+    if any(d['kind'] == 'Deployment' and d['metadata']['name'] == 'receipt-verifier' for d in default_docs):
+        return None
     assert not any(d['metadata']['name'] in ['file-scan-worker', 'file-preview-worker'] for d in default_docs)
-    default_config = next(d for d in default_docs if d['kind'] == 'ConfigMap' and d['metadata']['name'] == 'nchat-config')
-    assert 'FILE_MALWARE_SIGNATURE_MAX_AGE_SECONDS' not in default_config['data']
     candidate = tree / 'candidates/clamav-capacity-isolation'
     assert not (candidate / 'kustomization.yaml').exists(), 'candidate activated by default'
     guardian = candidate / 'guardian'
@@ -186,7 +188,8 @@ def render_fixture(tree):
     values = {'HELPER_IMAGE': 'example.invalid/fixture@sha256:' + 'b' * 64,
               'STORAGE_CLASS': 'fixture-rwx', 'MAX_AGE': '86400',
               'APPROVAL': 'TEST-ONLY-NOT-APPROVED', 'MIRROR': 'https://fixture.invalid',
-              'MIRROR_CIDR': '192.0.2.1/32'}
+              'MIRROR_CIDR': '192.0.2.1/32', 'SCANNER_GUARDIAN_SAN': 'scan-guardian.nchat-dev.svc',
+              'RECEIPT_KID': 'fixture', 'RECEIPT_EPOCH': '1'}
     for source in (tree / 'candidates/clamav-signatures').glob('*.yaml.in'):
         text = source.read_text()
         for key, value in values.items():
@@ -228,5 +231,9 @@ def reject_unsafe_mutations(docs):
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='nchat-capacity-fixture-') as directory:
-        reject_unsafe_mutations(render_fixture(Path(directory) / 'k8s'))
-    print('PASS: dormant E/B candidate; roles, capacity, policies, same digest; six unsafe mutations rejected')
+        fixture = render_fixture(Path(directory) / 'k8s')
+        if fixture is not None:
+            reject_unsafe_mutations(fixture)
+            print('PASS: dormant E/B candidate; roles, capacity, policies, same digest; six unsafe mutations rejected')
+        else:
+            print('Active Guardian worker isolation is checked by the effective overlay contract and mutations')

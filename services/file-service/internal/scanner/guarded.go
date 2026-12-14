@@ -3,13 +3,18 @@ package scanner
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"time"
 
+	"github.com/nicrepository/nchat/services/file-service/internal/guardiantls"
+	"github.com/nicrepository/nchat/services/file-service/internal/scanreceipt"
 	"github.com/nicrepository/nchat/services/file-service/internal/signatures"
 )
 
@@ -20,7 +25,12 @@ type ProvenScanner interface {
 
 var ErrGuardianUnavailable = errors.New("scanner: guardian unavailable")
 
+type ReceiptScanner interface {
+	ScanWithReceipt(context.Context, io.Reader, scanreceipt.Claim) (Verdict, string, error)
+}
+
 type GuardedReply struct {
+	Receipt  string              `json:"receipt,omitempty"`
 	Result   string              `json:"result"`
 	Evidence signatures.Evidence `json:"evidence"`
 }
@@ -31,16 +41,26 @@ type Guarded struct {
 	client   *http.Client
 }
 
-func NewGuarded(address string, timeout, maxAge time.Duration) (*Guarded, error) {
-	if _, err := New(address, timeout); err != nil {
+func NewGuarded(address string, timeout, maxAge time.Duration, identity guardiantls.Identity) (*Guarded, error) {
+	options, err := identity.Client()
+	if err != nil {
 		return nil, err
+	}
+	return newGuarded(address, timeout, maxAge, "https", options)
+}
+
+func newGuarded(address string, timeout, maxAge time.Duration, scheme string, options *tls.Config) (*Guarded, error) {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil || host == "" || timeout <= 0 {
+		return nil, ErrGuardianUnavailable
 	}
 	if maxAge <= 0 {
 		return nil, signatures.ErrUntrusted
 	}
-	return &Guarded{endpoint: "http://" + address + "/scan", maxAge: maxAge, client: &http.Client{
+	endpoint := url.URL{Scheme: scheme, Host: address, Path: "/scan"}
+	return &Guarded{endpoint: endpoint.String(), maxAge: maxAge, client: &http.Client{
 		Timeout:       timeout,
-		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true, MaxResponseHeaderBytes: 4096},
+		Transport:     &http.Transport{TLSClientConfig: options, DisableKeepAlives: true, MaxResponseHeaderBytes: 4096},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
 }
@@ -51,37 +71,56 @@ func (g *Guarded) Scan(ctx context.Context, content io.Reader) (Verdict, error) 
 }
 
 func (g *Guarded) ScanWithEvidence(ctx context.Context, content io.Reader) (Verdict, signatures.Evidence, error) {
+	verdict, reply, err := g.scanReply(ctx, content, nil)
+	return verdict, reply.Evidence, err
+}
+
+func (g *Guarded) ScanWithReceipt(ctx context.Context, content io.Reader, claim scanreceipt.Claim) (Verdict, string, error) {
+	verdict, reply, err := g.scanReply(ctx, content, &claim)
+	if err != nil {
+		return VerdictInfected, "", err
+	}
+	if reply.Receipt == "" {
+		return VerdictInfected, "", scanreceipt.ErrReceipt
+	}
+	return verdict, reply.Receipt, nil
+}
+
+func (g *Guarded) scanReply(ctx context.Context, content io.Reader, claim *scanreceipt.Claim) (Verdict, GuardedReply, error) {
 	started := time.Now().UTC()
 	var reply GuardedReply
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, g.endpoint, content)
 	if err != nil {
-		return VerdictInfected, reply.Evidence, ErrProtocol
+		return VerdictInfected, reply, ErrProtocol
+	}
+	if claim != nil {
+		claim.SetHeaders(request.Header)
 	}
 	response, err := g.client.Do(request)
 	if err != nil {
-		return VerdictInfected, reply.Evidence, fmt.Errorf("%w: %w", ErrGuardianUnavailable, err)
+		return VerdictInfected, reply, fmt.Errorf("%w: %w", ErrGuardianUnavailable, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if err = guardedStatusError(response.StatusCode); err != nil {
-		return VerdictInfected, reply.Evidence, err
+		return VerdictInfected, reply, err
 	}
 	reply, err = decodeGuardedReply(response.Body)
 	if err != nil {
-		return VerdictInfected, reply.Evidence, err
+		return VerdictInfected, reply, err
 	}
 	if err = reply.Evidence.ValidCompletion(time.Now(), g.maxAge); err != nil {
-		return VerdictInfected, reply.Evidence, err
+		return VerdictInfected, reply, err
 	}
 	if reply.Evidence.CompletedAt.Before(started) {
-		return VerdictInfected, reply.Evidence, signatures.ErrUntrusted
+		return VerdictInfected, reply, signatures.ErrUntrusted
 	}
 	if reply.Result == "infected" {
-		return VerdictInfected, reply.Evidence, nil
+		return VerdictInfected, reply, nil
 	}
 	if reply.Result != "clean" {
-		return VerdictInfected, reply.Evidence, ErrProtocol
+		return VerdictInfected, reply, ErrProtocol
 	}
-	return VerdictClean, reply.Evidence, nil
+	return VerdictClean, reply, nil
 }
 
 func guardedStatusError(status int) error {

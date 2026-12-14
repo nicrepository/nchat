@@ -37,6 +37,13 @@ resources:
   - certificate.yaml
   - ingress.yaml
   - preview.yaml
+  - file-workers.yaml
+  - file-workers-network-policies.yaml
+  - guardian-updater.yaml
+  - guardian-storage.yaml
+  - guardian-network-policy.yaml
+  - guardian-receipt-verifier.yaml
+  - guardian-registrar.yaml
 configMapGenerator:
   - name: nchat-prod-topology
     envs:
@@ -192,6 +199,26 @@ patches:
       - op: replace
         path: /metadata/name
         value: nchat-prod-limits
+  - path: guardian-consumer-patch.yaml
+  - path: guardian-rollout-policy-patch.yaml
+  - path: guardian-service-patch.yaml
+  - path: guardian-scanner-patch.yaml
+  - path: guardian-preview-patch.yaml
+  - patch: "- op: replace\n  path: /spec/podSelector/matchLabels/app.kubernetes.io~1component\n  value: file-scan-worker\n"
+    target:
+      kind: NetworkPolicy
+      name: nchat-allow-file-clamav-egress
+  - patch: "- op: replace\n  path: /spec/ingress/0/from/0/podSelector/matchLabels/app.kubernetes.io~1component\n  value: file-scan-worker\n"
+    target:
+      kind: NetworkPolicy
+      name: nchat-allow-clamav
+  - patch: "- op: add\n  path: /spec/hard/requests.ephemeral-storage\n  value: 18Gi\n"
+    target:
+      kind: ResourceQuota
+      name: nchat-prod-quota
+  - patch: "- op: add\n  path: /spec/limits/0/defaultRequest/ephemeral-storage\n  value: 32Mi\n"
+    target:
+      kind: LimitRange
 labels:
   - includeSelectors: false
     includeTemplates: true
