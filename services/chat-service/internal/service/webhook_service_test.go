@@ -187,23 +187,38 @@ func (f *fakeWebhookStore) CreateIncomingMessage(_ context.Context, input storag
 		}
 	}
 	msg := domain.Message{
-		ID:                "msg-" + input.WebhookID + "-" + input.ExternalID,
-		WorkspaceID:       input.WorkspaceID,
-		ChannelID:         input.ChannelID,
-		DMConversationID:  input.DMConversationID,
-		SenderID:          input.WebhookID,
-		SenderDisplayName: input.IntegrationName,
-		SenderAvatarURL:   input.IntegrationAvatarURL,
-		IsIntegration:     true,
-		Kind:              domain.MessageKindUser,
-		BodyText:          input.BodyText,
-		BodyFormat:        domain.MessageBodyFormatV1,
-		Status:            domain.MessageStatusActive,
+		ID:                 "msg-" + input.WebhookID + "-" + input.ExternalID,
+		WorkspaceID:        input.WorkspaceID,
+		ChannelID:          input.ChannelID,
+		DMConversationID:   input.DMConversationID,
+		SenderID:           input.WebhookID,
+		SenderDisplayName:  input.IntegrationName,
+		SenderAvatarURL:    input.IntegrationAvatarURL,
+		IsIntegration:      true,
+		WebhookAttachments: input.Attachments,
+		Kind:               domain.MessageKindUser,
+		BodyText:           input.BodyText,
+		BodyFormat:         domain.MessageBodyFormatV2,
+		Status:             domain.MessageStatusActive,
 	}
 	if input.ExternalID != "" {
 		f.idemp[input.WebhookID+":"+input.ExternalID] = msg
 	}
 	return storage.IncomingMessageResult{Message: msg}, nil
+}
+
+func (f *fakeWebhookStore) ListWebhookAttachments(_ context.Context, _ string, messageIDs []string) (map[string][]domain.WebhookAttachment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make(map[string][]domain.WebhookAttachment)
+	for _, msg := range f.idemp {
+		for _, id := range messageIDs {
+			if msg.ID == id && len(msg.WebhookAttachments) > 0 {
+				out[id] = msg.WebhookAttachments
+			}
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeWebhookStore) EnqueueEvent(_ context.Context, input storage.EnqueueWebhookEventInput) (int, error) {
@@ -408,6 +423,34 @@ func TestWebhookIncomingService_AuthIdempotencyAndNoImpersonation(t *testing.T) 
 	replay, err := incoming.Deliver(context.Background(), IncomingWebhookInput{WebhookID: id, PresentedSecret: created.Secret, Text: "Deployed", ExternalID: "dep-1"})
 	if err != nil || !replay.Replayed || replay.Message.ID != res.Message.ID || len(pub.messages) != 1 {
 		t.Fatalf("replay failed: %+v %v pub=%d", replay, err, len(pub.messages))
+	}
+	// Rich card payload without top-level text persists synthesized fallback and card.
+	rich, err := incoming.Deliver(context.Background(), IncomingWebhookInput{
+		WebhookID: id, PresentedSecret: created.Secret, ExternalID: "dep-rich",
+		Attachments: []domain.WebhookAttachment{{
+			Type:        domain.WebhookAttachmentTypeCard,
+			Title:       "Alert",
+			Severity:    domain.WebhookSeverityError,
+			Description: "CPU > 95%",
+			Actions:     []domain.WebhookAttachmentAction{{Type: domain.WebhookActionTypeLink, Label: "Runbook", URL: "https://runbooks.example.com/cpu"}},
+		}},
+	})
+	if err != nil || rich.Message.BodyFormat != domain.MessageBodyFormatV2 || len(rich.Message.WebhookAttachments) != 1 || rich.Message.BodyText == "" {
+		t.Fatalf("rich delivery failed: %+v %v", rich, err)
+	}
+
+	// MessageService.hydrateWebhookAttachments enriches integration messages without touching human ones.
+	msgSvc := NewMessageService(nil, nil, nil).WithWebhookAttachmentReader(store)
+	msgs := []domain.Message{
+		{ID: rich.Message.ID, IsIntegration: true, Status: domain.MessageStatusActive},
+		{ID: "human-1", IsIntegration: false, Status: domain.MessageStatusActive},
+		{ID: rich.Message.ID, IsIntegration: true, Status: domain.MessageStatusDeleted},
+	}
+	if err := msgSvc.hydrateWebhookAttachments(context.Background(), "ws-1", msgs); err != nil {
+		t.Fatalf("hydrateWebhookAttachments failed: %v", err)
+	}
+	if len(msgs[0].WebhookAttachments) != 1 || len(msgs[1].WebhookAttachments) != 0 || len(msgs[2].WebhookAttachments) != 0 {
+		t.Fatalf("unexpected hydrated messages: %+v", msgs)
 	}
 	// Disabled webhook rejects delivery.
 	disabled := false

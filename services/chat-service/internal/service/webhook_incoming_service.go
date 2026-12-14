@@ -30,9 +30,11 @@ const (
 type IncomingWebhookInput struct {
 	WebhookID       string
 	PresentedSecret string
+	SchemaVersion   string
 	Text            string
 	ExternalID      string
 	Metadata        map[string]string
+	Attachments     []domain.WebhookAttachment
 }
 
 // IncomingWebhookOutput reports the persisted message and whether it was an
@@ -92,7 +94,9 @@ func (s *WebhookIncomingService) Deliver(ctx context.Context, input IncomingWebh
 	if err := s.checkWorkspaceIncomingRateLimit(ctx, rec.Webhook.Target.WorkspaceID); err != nil {
 		return IncomingWebhookOutput{}, err
 	}
-	cleaned, err := domain.NormalizeWebhookIncoming(input.Text, input.ExternalID, input.Metadata)
+	cleaned, err := domain.NormalizeWebhookIncomingV1(
+		input.SchemaVersion, input.Text, input.ExternalID, input.Metadata, input.Attachments,
+	)
 	if err != nil {
 		s.reject("invalid_payload")
 		return IncomingWebhookOutput{}, err
@@ -107,6 +111,7 @@ func (s *WebhookIncomingService) Deliver(ctx context.Context, input IncomingWebh
 		BodyText:             cleaned.Text,
 		ExternalID:           cleaned.ExternalID,
 		Metadata:             cleaned.Metadata,
+		Attachments:          cleaned.Attachments,
 	})
 	if err != nil {
 		s.reject("storage_error")

@@ -312,6 +312,9 @@ type messageJSON struct {
 	// Attachments is omitted entirely for a message that carries none, so every
 	// existing text-only response is byte-for-byte what it was.
 	Attachments []messageAttachmentJSON `json:"attachments,omitempty"`
+	// WebhookAttachments holds structured rich cards sent by an incoming
+	// webhook (issue #1322). Omitted for human messages and empty card lists.
+	WebhookAttachments []domain.WebhookAttachment `json:"webhook_attachments,omitempty"`
 	// EventType and EventPayload carry a server-generated conversation event
 	// (issue #527/#685). Both are set only for Kind == "system" — EventPayload
 	// as a pointer so a user message's response has neither field at all,
@@ -736,6 +739,9 @@ func mapToMessageJSON(m domain.Message) messageJSON {
 		// Withheld for a removed message, like the body: the placeholder is the
 		// whole of what a deleted message says.
 		j.Attachments = mapAttachmentsJSON(m.Attachments)
+		if len(m.WebhookAttachments) > 0 {
+			j.WebhookAttachments = m.WebhookAttachments
+		}
 	}
 	if m.Kind == domain.MessageKindSystem {
 		j.EventType = m.EventType

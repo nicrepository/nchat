@@ -316,18 +316,38 @@ func SameWebhookEvents(a, b []WebhookEventType) bool {
 
 // WebhookIncomingMessage is the validated content of an incoming delivery.
 type WebhookIncomingMessage struct {
-	Text       string
-	ExternalID string
-	Metadata   map[string]string
+	SchemaVersion string
+	Text          string
+	ExternalID    string
+	Metadata      map[string]string
+	Attachments   []WebhookAttachment
 }
 
-// NormalizeWebhookIncoming validates an incoming payload. It is the whole
-// accepted surface of an incoming webhook: text, an optional idempotency id and
-// a small controlled metadata map. Identity is not part of it.
+// NormalizeWebhookIncoming validates an incoming payload without rich
+// attachments, preserving the legacy signature for callers and tests.
 func NormalizeWebhookIncoming(text, externalID string, metadata map[string]string) (WebhookIncomingMessage, error) {
-	text = strings.TrimSpace(text)
-	if text == "" || utf8.RuneCountInString(text) > MaxWebhookIncomingTextRunes {
-		return WebhookIncomingMessage{}, fmt.Errorf("%w: text must be 1-%d characters", ErrInvalidInput, MaxWebhookIncomingTextRunes)
+	return NormalizeWebhookIncomingV1(WebhookSchemaVersionV1, text, externalID, metadata, nil)
+}
+
+// NormalizeWebhookIncomingV1 validates an incoming webhook delivery with
+// versioned rich attachments. Text may be omitted when at least one attachment
+// is provided, in which case a textual fallback is synthesized.
+func NormalizeWebhookIncomingV1(
+	schemaVersion, text, externalID string,
+	metadata map[string]string,
+	attachments []WebhookAttachment,
+) (WebhookIncomingMessage, error) {
+	version, err := NormalizeWebhookSchemaVersion(schemaVersion)
+	if err != nil {
+		return WebhookIncomingMessage{}, err
+	}
+	cleanedAttachments, err := NormalizeWebhookAttachments(attachments)
+	if err != nil {
+		return WebhookIncomingMessage{}, err
+	}
+	normalizedText, err := normalizeIncomingText(text, cleanedAttachments)
+	if err != nil {
+		return WebhookIncomingMessage{}, err
 	}
 	externalID = strings.TrimSpace(externalID)
 	if utf8.RuneCountInString(externalID) > maxWebhookExternalIDRunes {
@@ -337,7 +357,27 @@ func NormalizeWebhookIncoming(text, externalID string, metadata map[string]strin
 	if err != nil {
 		return WebhookIncomingMessage{}, err
 	}
-	return WebhookIncomingMessage{Text: text, ExternalID: externalID, Metadata: cleaned}, nil
+	return WebhookIncomingMessage{
+		SchemaVersion: version,
+		Text:          normalizedText,
+		ExternalID:    externalID,
+		Metadata:      cleaned,
+		Attachments:   cleanedAttachments,
+	}, nil
+}
+
+func normalizeIncomingText(raw string, attachments []WebhookAttachment) (string, error) {
+	text := strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
+	if utf8.RuneCountInString(text) > MaxWebhookIncomingTextRunes || hasControlChars(text, true) {
+		return "", fmt.Errorf("%w: text must be at most %d characters", ErrInvalidInput, MaxWebhookIncomingTextRunes)
+	}
+	if text == "" {
+		if len(attachments) == 0 {
+			return "", fmt.Errorf("%w: text must be 1-%d characters", ErrInvalidInput, MaxWebhookIncomingTextRunes)
+		}
+		return SynthesizeWebhookFallbackText(attachments), nil
+	}
+	return text, nil
 }
 
 func normalizeWebhookMetadata(metadata map[string]string) (map[string]string, error) {

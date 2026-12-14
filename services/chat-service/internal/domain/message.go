@@ -375,7 +375,10 @@ type Message struct {
 	// this message as sent by an incoming webhook (issue #499). Never set from
 	// client input.
 	IsIntegration bool
-	Reactions     []MessageReaction
+	// WebhookAttachments holds structured rich cards sent by an incoming
+	// webhook (issue #1322). Populated only for integration messages.
+	WebhookAttachments []WebhookAttachment
+	Reactions          []MessageReaction
 
 	// IsFavorited reports whether the requesting user favorited this message.
 	// Always scoped to the caller — never exposes other users' favorites.
