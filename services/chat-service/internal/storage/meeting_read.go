@@ -23,6 +23,8 @@ type MeetingView struct {
 	// Capabilities is a hint for what a client offers, decided for this reader
 	// under the same locks; every write decides again.
 	Capabilities []domain.MeetingCapability
+	// ViewerRSVP is this reader's own answer, empty off the roster (#1059).
+	ViewerRSVP domain.MeetingRSVP
 }
 
 // MeetingRSVPSummary counts the roster by answer.
@@ -46,6 +48,7 @@ func (s *PGXMeetingStore) ViewMeeting(ctx context.Context, scope MeetingScope) (
 		}
 		view.Meeting = st.meeting
 		view.Capabilities = domain.MeetingViewerCapabilities(st.meeting, st.actor)
+		view.ViewerRSVP = domain.MeetingViewerRSVP(st.meeting, st.actor)
 		return scanMeetingViewFacts(st.tx.QueryRow(ctx, meetingViewFactsQuery,
 			st.meeting.ID, st.meeting.OrganizerUserID), &view)
 	})

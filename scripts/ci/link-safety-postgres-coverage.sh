@@ -257,6 +257,9 @@ case "$MODULE" in
       # Issue #1058: what the meeting details read beside the meeting.
       TestMeetingViewTellsWhatTheDetailsShowPostgreSQL
       TestMeetingRosterNamesItsParticipantsPostgreSQL
+      # Issue #1059: an idempotent answer and racing answers.
+      TestMeetingRSVPIsIdempotentPostgreSQL
+      TestMeetingRSVPConcurrentAnswersPostgreSQL
       TestMeetingAPISimultaneousClaimsPostgreSQL
       TestMeetingAPIClaimWaitsForRollbackPostgreSQL
       TestMeetingAPIMutationsSerializePostgreSQL

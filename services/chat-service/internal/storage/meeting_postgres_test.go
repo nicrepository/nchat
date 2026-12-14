@@ -691,7 +691,8 @@ func TestMeetingRSVPPostgreSQL(t *testing.T) {
 	}
 
 	for _, answer := range []domain.MeetingRSVP{domain.MeetingRSVPTentative, domain.MeetingRSVPAccepted, domain.MeetingRSVPAccepted} {
-		p, err := store.SetMeetingRSVP(ctx, mtScope(mtAttendee, m.ID), answer)
+		change, err := store.SetMeetingRSVP(ctx, mtScope(mtAttendee, m.ID), answer)
+		p := change.Participant
 		p.InvitedAt, p.UpdatedAt = time.Time{}, time.Time{}
 		if want := (domain.MeetingParticipant{MeetingID: m.ID, UserID: mtAttendee, Role: domain.MeetingRoleAttendee, RSVP: answer}); err != nil || p != want {
 			t.Fatalf("attendee answers %s = %+v, %v", answer, p, err)

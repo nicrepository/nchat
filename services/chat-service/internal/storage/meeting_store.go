@@ -218,25 +218,41 @@ func (s *PGXMeetingStore) RemoveMeetingParticipant(ctx context.Context, scope Me
 	})
 }
 
+// MeetingRSVPChange is an answer as recorded, and whether recording it changed
+// anything.
+type MeetingRSVPChange struct {
+	Participant domain.MeetingParticipant
+	Changed     bool
+}
+
 // SetMeetingRSVP records the actor's own answer; there is no way to name
 // another participant.
-func (s *PGXMeetingStore) SetMeetingRSVP(ctx context.Context, scope MeetingScope, rsvp domain.MeetingRSVP) (domain.MeetingParticipant, error) {
+//
+// It is idempotent (issue #1059): the same answer again writes nothing, so
+// updated_at keeps the instant the answer last changed — what a future
+// calendar sync compares — and Changed tells the caller nobody needs telling.
+func (s *PGXMeetingStore) SetMeetingRSVP(ctx context.Context, scope MeetingScope, rsvp domain.MeetingRSVP) (MeetingRSVPChange, error) {
 	if !rsvp.Valid() {
-		return domain.MeetingParticipant{}, domain.ErrInvalidInput
+		return MeetingRSVPChange{}, domain.ErrInvalidInput
 	}
-	var participant domain.MeetingParticipant
+	var change MeetingRSVPChange
 	err := s.withMeeting(ctx, scope, meetingRSVP, "", func(st *meetingTx) error {
 		if err := domain.AuthorizeMeeting(st.meeting, st.actor, domain.MeetingCapabilityRSVP); err != nil {
 			return err
 		}
+		if st.actor.Participant.RSVP == rsvp {
+			change.Participant = *st.actor.Participant
+			return nil
+		}
 		var err error
-		participant, err = scanMeetingParticipant(st.tx.QueryRow(ctx, `UPDATE chat.meeting_participants
+		change.Participant, err = scanMeetingParticipant(st.tx.QueryRow(ctx, `UPDATE chat.meeting_participants
  SET rsvp = $3, updated_at = now() WHERE meeting_id = $1 AND user_id = $2
  RETURNING meeting_id::text, user_id::text, role, rsvp, invited_at, updated_at`,
 			st.meeting.ID, st.actor.UserID, rsvp))
+		change.Changed = err == nil
 		return err
 	})
-	return participant, err
+	return change, err
 }
 
 func (s *PGXMeetingStore) withParticipant(ctx context.Context, scope MeetingScope, userID string, fn func(*meetingTx, domain.MeetingActor) error) error {

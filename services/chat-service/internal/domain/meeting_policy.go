@@ -46,6 +46,15 @@ func MeetingViewerCapabilities(m Meeting, a MeetingActor) []MeetingCapability {
 	return allowed
 }
 
+// MeetingViewerRSVP is actor a's own answer to m, or "" when a is not on its
+// roster (issue #1059). The organizer's is always accepted.
+func MeetingViewerRSVP(m Meeting, a MeetingActor) MeetingRSVP {
+	if p := meetingParticipant(m, a); p != nil {
+		return p.RSVP
+	}
+	return ""
+}
+
 func meetingStatusAllows(s MeetingStatus, c MeetingCapability) bool {
 	switch c {
 	case MeetingCapabilityUpdate, MeetingCapabilityChangeJoinPolicy:

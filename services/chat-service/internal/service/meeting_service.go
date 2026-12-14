@@ -25,6 +25,7 @@ type meetingStore interface {
 	PatchMeeting(context.Context, storage.MeetingScope, int64, storage.MeetingPatch) (domain.Meeting, error)
 	TransitionMeeting(context.Context, storage.MeetingScope, int64, domain.MeetingStatus) (domain.Meeting, error)
 	ViewMeeting(context.Context, storage.MeetingScope) (storage.MeetingView, error)
+	SetMeetingRSVP(context.Context, storage.MeetingScope, domain.MeetingRSVP) (storage.MeetingRSVPChange, error)
 	MeetingConversation(ctx context.Context, workspaceID, meetingID string) (*domain.MeetingConversation, error)
 }
 

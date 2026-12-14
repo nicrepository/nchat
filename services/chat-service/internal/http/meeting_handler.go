@@ -24,6 +24,7 @@ type meetingProvider interface {
 	UpdateMeeting(context.Context, service.UpdateMeetingInput) (domain.Meeting, error)
 	CancelMeeting(context.Context, storage.MeetingScope, int64) (domain.Meeting, error)
 	GetMeeting(context.Context, storage.MeetingScope) (storage.MeetingView, error)
+	SetMeetingRSVP(context.Context, storage.MeetingScope, domain.MeetingRSVP) (domain.MeetingParticipant, error)
 }
 
 // meetingReadRateLimit bounds the authorized refetch of issue #1056. Readers
