@@ -92,3 +92,6 @@ func HoldPreviewVerificationSlotsForTest() []func() {
 	}
 	return releases
 }
+
+// SpoolBudgetBytesForTest is the spool budget in bytes.
+func SpoolBudgetBytesForTest() int64 { return spoolBudgetBytes }

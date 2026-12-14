@@ -447,3 +447,12 @@ func TestVerifiedDeliveryReturnsItsSpoolBudget(t *testing.T) {
 		t.Fatal("a refused delivery kept its budget")
 	}
 }
+
+// The /tmp sizing in the deploy (scripts/ci/test_clamav_guardian_contract.py,
+// SNAPSHOT_MIN_BYTES) is four of the largest NCF1 objects. The byte budget must
+// stay exactly that number, or the volume and the code disagree.
+func TestSpoolBudgetMatchesTheDeploySizing(t *testing.T) {
+	if got := service.SpoolBudgetBytesForTest(); got != 2_148_008_048 {
+		t.Fatalf("spool budget = %d, the deploy is sized for 2148008048", got)
+	}
+}
