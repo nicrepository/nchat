@@ -126,10 +126,11 @@ export async function refresh(): Promise<TokenResponse> {
  * Log out the current session. The refresh token is carried automatically via
  * the HttpOnly nchat_rt cookie — no token value is sent in the request body.
  */
-export async function logout(): Promise<void> {
-  await apiFetch<void>(`${AUTH_BASE}/logout`, {
-    method: "POST",
-  });
+export async function logout(options?: { signal?: AbortSignal }): Promise<void> {
+  const init: RequestInit = options?.signal
+    ? { method: "POST", signal: options.signal }
+    : { method: "POST" };
+  await apiFetch<void>(`${AUTH_BASE}/logout`, init);
 }
 
 export async function forgotPassword(email: string): Promise<void> {

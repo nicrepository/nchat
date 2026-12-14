@@ -1,10 +1,11 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Navigate, Route, Routes } from "react-router";
 
 import "./App.css";
 import AdminUsersPage from "./admin/AdminUsersPage";
 import AcceptInvitePage from "./auth/AcceptInvitePage";
 import ForgotPasswordPage from "./auth/ForgotPasswordPage";
+import { installCrossTabLogoutListener } from "./auth/logoutSession";
 import LoginPage from "./auth/LoginPage";
 import OIDCCallbackPage from "./auth/OIDCCallbackPage";
 import RequireAuth from "./auth/RequireAuth";
@@ -32,6 +33,8 @@ const LiveKitSpikePage = import.meta.env.DEV
   : null;
 
 export default function App() {
+  useEffect(() => installCrossTabLogoutListener(), []);
+
   return (
     // The document's router: it also records leaving the reloaded entry (#1130).
     <DocumentRouter>

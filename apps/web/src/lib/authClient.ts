@@ -1,6 +1,12 @@
 import { refresh, type TokenResponse } from "../auth/authApi";
 import { ApiRequestError, apiFetch, type ResponseParser } from "./api";
-import { clearTokens, getAccessToken, setTokens } from "./authSession";
+import {
+  clearTokens,
+  getAccessToken,
+  getSessionBoundaryGeneration,
+  isLoggingOut,
+  setTokens,
+} from "./authSession";
 
 /**
  * Auth endpoint path prefixes (by pathname) excluded from auto-refresh.
@@ -76,6 +82,18 @@ export function _resetState(): void {
 }
 
 /**
+ * Returns a void-settled promise for any active token refresh so logout can
+ * serialize backend revocation after an already in-flight refresh settles.
+ */
+export function getInflightRefreshPromise(): Promise<void> | null {
+  if (!inflightRefresh) return null;
+  return inflightRefresh.promise.then(
+    () => undefined,
+    () => undefined,
+  );
+}
+
+/**
  * How a request actually reaches the network.
  *
  * It exists so the upload transport (apiUpload, which reports progress) can be
@@ -108,12 +126,85 @@ export type RequestSender = <T>(
  *     - Concurrent waiter (AT === newTokens.accessToken): falls through to retry.
  *     - External session change (logout / newer login): throws original 401.
  */
+function isSessionBoundaryValid(startBoundary: number): boolean {
+  return !isLoggingOut() && getSessionBoundaryGeneration() === startBoundary;
+}
+
+function canRetryRotatedToken(
+  originalAccessToken: string | null,
+  currentAccessToken: string | null,
+): boolean {
+  const rotation = lastAppliedRefreshRotation;
+  return (
+    originalAccessToken !== null &&
+    rotation !== null &&
+    rotation.fromAccessToken === originalAccessToken &&
+    currentAccessToken === rotation.toAccessToken
+  );
+}
+
+async function resolveRefreshTokens(
+  originalAccessToken: string | null,
+  startBoundary: number,
+  authErr: unknown,
+): Promise<TokenResponse> {
+  if (!inflightRefresh || inflightRefresh.accessToken !== originalAccessToken) {
+    inflightRefresh = { accessToken: originalAccessToken, promise: refresh() };
+  }
+  const captured = inflightRefresh;
+
+  try {
+    return await captured.promise;
+  } catch {
+    try {
+      if (isSessionBoundaryValid(startBoundary) && getAccessToken() === originalAccessToken) {
+        clearTokens();
+        if (lastAppliedRefreshRotation?.fromAccessToken === originalAccessToken) {
+          lastAppliedRefreshRotation = null;
+        }
+      }
+      throw authErr;
+    } finally {
+      if (inflightRefresh === captured) inflightRefresh = null;
+    }
+  } finally {
+    if (inflightRefresh === captured) inflightRefresh = null;
+  }
+}
+
+function commitRefreshedAccessToken(
+  originalAccessToken: string | null,
+  startBoundary: number,
+  newAccessToken: string,
+  authErr: unknown,
+): void {
+  if (!isSessionBoundaryValid(startBoundary)) {
+    throw authErr;
+  }
+  const currentAT = getAccessToken();
+  if (currentAT === originalAccessToken) {
+    setTokens(newAccessToken, "refresh");
+    lastAppliedRefreshRotation = {
+      fromAccessToken: originalAccessToken ?? "",
+      toAccessToken: newAccessToken,
+    };
+    return;
+  }
+  if (currentAT !== newAccessToken) {
+    throw authErr;
+  }
+}
+
 export async function authenticatedFetch<T>(
   url: string,
   init: RequestInit,
   parse?: ResponseParser<T>,
   send: RequestSender = apiFetch,
 ): Promise<T> {
+  if (isLoggingOut()) {
+    throw new ApiRequestError(401, "session_logging_out", "Session is ending");
+  }
+  const startBoundary = getSessionBoundaryGeneration();
   const originalAccessToken = getAccessToken();
 
   try {
@@ -129,78 +220,24 @@ export async function authenticatedFetch<T>(
     if (!(err instanceof ApiRequestError) || err.status !== 401 || isAuthUrl(url)) {
       throw err;
     }
-
-    // Late-arrival guard: if the stored AT changed, only retry when the change is
-    // a known same-generation rotation committed by this module.
-    const currentAccessToken = getAccessToken();
-    if (currentAccessToken !== originalAccessToken) {
-      const rotation = lastAppliedRefreshRotation;
-      if (
-        originalAccessToken !== null &&
-        rotation !== null &&
-        rotation.fromAccessToken === originalAccessToken &&
-        currentAccessToken === rotation.toAccessToken
-      ) {
-        return send<T>(
-          url,
-          {
-            ...init,
-            headers: buildHeaders(init.headers, currentAccessToken),
-          },
-          parse,
-        );
-      }
-      // Token changed due to logout or a different-session login: throw original 401.
+    if (isLoggingOut()) {
       throw err;
     }
 
-    // 401 on a non-auth endpoint: attempt a single refresh via the HttpOnly cookie.
-    // Acquire or share a generation-bound in-flight refresh keyed by the expired AT.
-    if (!inflightRefresh || inflightRefresh.accessToken !== originalAccessToken) {
-      inflightRefresh = { accessToken: originalAccessToken, promise: refresh() };
-    }
-    const captured = inflightRefresh;
-
-    let newTokens: TokenResponse;
-    try {
-      newTokens = await captured.promise;
-    } catch {
-      try {
-        // Session-binding guard: only clear tokens if this session is still active.
-        if (getAccessToken() === originalAccessToken) {
-          clearTokens();
-          if (lastAppliedRefreshRotation?.fromAccessToken === originalAccessToken) {
-            lastAppliedRefreshRotation = null;
-          }
-        }
-        throw err;
-      } finally {
-        if (inflightRefresh === captured) inflightRefresh = null;
+    const currentAccessToken = getAccessToken();
+    if (currentAccessToken !== originalAccessToken) {
+      if (canRetryRotatedToken(originalAccessToken, currentAccessToken)) {
+        return send<T>(
+          url,
+          { ...init, headers: buildHeaders(init.headers, currentAccessToken) },
+          parse,
+        );
       }
+      throw err;
     }
 
-    // Three-way session-binding guard.
-    try {
-      const currentAT = getAccessToken();
-      if (currentAT === originalAccessToken) {
-        // First settler: commit the new access token and record the rotation.
-        setTokens(newTokens.accessToken, "refresh");
-        lastAppliedRefreshRotation = {
-          fromAccessToken: originalAccessToken ?? "",
-          toAccessToken: newTokens.accessToken,
-        };
-      } else if (currentAT === newTokens.accessToken) {
-        // Concurrent waiter: first settler already committed the tokens.
-      } else {
-        // External session change (logout or newer login) while refresh was in flight.
-        throw err;
-      }
-    } finally {
-      if (inflightRefresh === captured) inflightRefresh = null;
-    }
-
-    // Retry the original request once with the current access token.
-    const newAccessToken = getAccessToken();
-    return send<T>(url, { ...init, headers: buildHeaders(init.headers, newAccessToken) }, parse);
+    const newTokens = await resolveRefreshTokens(originalAccessToken, startBoundary, err);
+    commitRefreshedAccessToken(originalAccessToken, startBoundary, newTokens.accessToken, err);
+    return send<T>(url, { ...init, headers: buildHeaders(init.headers, getAccessToken()) }, parse);
   }
 }

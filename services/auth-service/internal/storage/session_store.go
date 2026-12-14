@@ -184,10 +184,11 @@ func (s *PGXSessionStore) RevokeRefreshToken(ctx context.Context, hash string) e
 		FROM auth.user_sessions AS s
 		JOIN auth.refresh_token_history AS h
 		  ON h.session_id = s.id
-		 AND h.refresh_token_hash = s.refresh_token_hash
-		 AND h.status = 'active'
-		WHERE s.refresh_token_hash = $1
-		  AND h.refresh_token_hash = $1
+		WHERE h.refresh_token_hash = $1
+		  AND (
+		    (h.status = 'active' AND s.refresh_token_hash = $1)
+		    OR h.status = 'rotated'
+		  )
 		  AND s.revoked_at IS NULL
 		FOR UPDATE OF s, h`,
 		hash,

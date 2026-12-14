@@ -11,6 +11,7 @@ export type AuthChange = "session" | "refresh";
 type AuthChangeListener = (change: AuthChange) => void;
 
 const listeners = new Set<AuthChangeListener>();
+const logoutNoticeListeners = new Set<() => void>();
 
 /**
  * Counts how many times the stored session has been installed, replaced or
@@ -59,9 +60,71 @@ export function onAuthChange(listener: AuthChangeListener): () => void {
   };
 }
 
+export type LogoutNotice = "remote_revocation_unconfirmed";
+
+let loggingOut = false;
+let logoutNotice: LogoutNotice | null = null;
+let lastSessionInstalledAt = 0;
+
 /** Reset listener state. For test isolation only. */
 export function _resetListeners(): void {
   listeners.clear();
+  logoutNoticeListeners.clear();
+  loggingOut = false;
+  logoutNotice = null;
+  lastSessionInstalledAt = 0;
+}
+
+/** Register a callback fired when a non-empty logout notice arrives asynchronously. */
+export function onLogoutNoticeChange(listener: () => void): () => void {
+  logoutNoticeListeners.add(listener);
+  return () => {
+    logoutNoticeListeners.delete(listener);
+  };
+}
+
+/**
+ * Mark an active logout attempt synchronously before awaiting network I/O so
+ * new authenticated requests and in-flight refreshes abort immediately.
+ */
+export function beginLogoutIntent(): void {
+  loggingOut = true;
+}
+
+/** Clear the active logout-in-progress flag once cleanup settles. */
+export function endLogoutIntent(): void {
+  loggingOut = false;
+}
+
+export function isLoggingOut(): boolean {
+  return loggingOut;
+}
+
+export function getLastSessionInstalledAt(): number {
+  return lastSessionInstalledAt;
+}
+
+/** Read without clearing any pending logout notice for LoginPage. */
+export function peekLogoutNotice(): LogoutNotice | null {
+  return logoutNotice;
+}
+
+/**
+ * Store a non-sensitive UI notice explaining remote revocation outcome. Kept
+ * in module memory (never Web Storage or URLs) and cleared on login or consume.
+ */
+export function setLogoutNotice(notice: LogoutNotice | null): void {
+  logoutNotice = notice;
+  for (const listener of logoutNoticeListeners) {
+    listener();
+  }
+}
+
+/** Read and clear any pending one-shot logout notice for LoginPage. */
+export function consumeLogoutNotice(): LogoutNotice | null {
+  const current = logoutNotice;
+  logoutNotice = null;
+  return current;
 }
 
 /**
@@ -76,7 +139,12 @@ export function setTokens(accessToken: string, change: AuthChange = "session"): 
   // existing token is a replacement, not a no-op, even when the token is
   // identical — sameness of string is not sameness of session.
   sessionGeneration += 1;
-  if (change === "session") sessionBoundaryGeneration = sessionGeneration;
+  if (change === "session") {
+    sessionBoundaryGeneration = sessionGeneration;
+    loggingOut = false;
+    logoutNotice = null;
+    lastSessionInstalledAt = Date.now();
+  }
   notifyAuthChange(change);
 }
 
@@ -95,7 +163,7 @@ export function clearTokens(): void {
 }
 
 export function isAuthenticated(): boolean {
-  return sessionStorage.getItem(ACCESS_TOKEN_KEY) !== null;
+  return !loggingOut && sessionStorage.getItem(ACCESS_TOKEN_KEY) !== null;
 }
 
 /**

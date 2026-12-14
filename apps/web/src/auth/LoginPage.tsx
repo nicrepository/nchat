@@ -1,15 +1,39 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useState, useSyncExternalStore } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router";
 
-import { clearTokens, isAuthenticated, markFreshLogin, setTokens } from "../lib/authSession";
+import {
+  type LogoutNotice,
+  clearTokens,
+  isAuthenticated,
+  markFreshLogin,
+  onLogoutNoticeChange,
+  peekLogoutNotice,
+  setLogoutNotice,
+  setTokens,
+} from "../lib/authSession";
 import { safeFrom } from "../lib/safeRedirect";
 import "../tokens.css";
 import "./auth.css";
 import { login, oidcLoginUrl } from "./authApi";
 
 const LOGIN_ERROR = "E-mail ou senha inválidos. Tente novamente.";
+const LOGOUT_UNCONFIRMED_MESSAGE =
+  "Sessão encerrada neste navegador, mas não foi possível confirmar a revogação no servidor. Em dispositivos compartilhados, feche o navegador ou verifique suas sessões ativas ao entrar novamente.";
 const CHANGE_PASSWORD_REQUIRED_MESSAGE =
   "Troca de senha obrigatória ainda não implementada. Encerre a sessão e solicite suporte interno.";
+
+function LogoutUnconfirmedAlert({ notice }: { notice: LogoutNotice | null }) {
+  if (notice !== "remote_revocation_unconfirmed") return null;
+  return (
+    <div
+      className="auth-alert auth-alert--error"
+      role="alert"
+      data-testid="logout-unconfirmed-notice"
+    >
+      {LOGOUT_UNCONFIRMED_MESSAGE}
+    </div>
+  );
+}
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -18,6 +42,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const logoutNotice = useSyncExternalStore(onLogoutNoticeChange, peekLogoutNotice);
   const [passwordChangeRequired, setPasswordChangeRequired] = useState(false);
 
   const dest = safeFrom((location.state as { from?: unknown } | null)?.from);
@@ -31,6 +56,7 @@ export default function LoginPage() {
     event.preventDefault();
     setLoading(true);
     setError(null);
+    setLogoutNotice(null);
     setPasswordChangeRequired(false);
 
     try {
@@ -68,6 +94,8 @@ export default function LoginPage() {
             </h1>
             <p className="auth-subtitle">Comunicação interna segura para equipes NIC-Labs</p>
           </div>
+
+          <LogoutUnconfirmedAlert notice={logoutNotice} />
 
           {error && (
             <div id="login-error" className="auth-alert auth-alert--error" role="alert">
