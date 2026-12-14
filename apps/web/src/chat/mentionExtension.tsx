@@ -125,6 +125,9 @@ export function createMentionExtension() {
   }
 
   return Mention.extend({
+    // Only suggestions and the stored v3 codec can supply mention identities.
+    // A pasted span retains its visible label as ordinary text.
+    parseHTML: () => [],
     addAttributes() {
       return {
         ...this.parent?.(),

@@ -28,6 +28,7 @@ import ListItem from "@tiptap/extension-list-item";
 import OrderedList from "@tiptap/extension-ordered-list";
 import Paragraph from "@tiptap/extension-paragraph";
 import Text from "@tiptap/extension-text";
+import { canIndent, fitsComposer, MAX_BODY_RUNES, pasteTooLarge } from "./composerLimits";
 import { createMentionExtension } from "./mentionExtension";
 import { tiptapDocToMarkdown } from "./tiptapSerializer";
 import type { CodecFormat, TTNode } from "./tiptapSerializer";
@@ -42,8 +43,50 @@ declare module "@tiptap/core" {
   }
 }
 
+function typingText(doc: Editor["state"]["doc"]) {
+  return doc.textBetween(0, doc.content.size, "", "\uFFFC");
+}
+
+export function enterSubmits(editor: Editor): boolean {
+  const { $from, $to } = editor.state.selection;
+  return [$from, $to].every((pos) => pos.depth === 1 && pos.parent.type.name === "paragraph");
+}
+
+// Code blocks accept literal text only. Converting a paragraph containing a
+// mention would remove that atom, even with the cursor outside its label.
+function canConvertToCode(state: Editor["state"]) {
+  const { $from, $to } = state.selection;
+  const range = $from.blockRange($to);
+  if (!range || range.depth !== 0) return false;
+  let supported = true;
+  state.doc.nodesBetween(range.start, range.end, (node) => {
+    if (node.type.name === "mention" || node.type.name === "listItem") supported = false;
+    return supported;
+  });
+  return supported;
+}
+
+const ChatCodeBlock = CodeBlock.extend({
+  addCommands() {
+    const commands = this.parent?.();
+    return {
+      ...commands,
+      toggleCodeBlock: (attributes) => (props) => {
+        if (!canConvertToCode(props.state)) return false;
+        return commands?.toggleCodeBlock?.(attributes)(props) ?? false;
+      },
+    };
+  },
+}).configure({ exitOnTripleEnter: false });
+
 const ChatListItem = ListItem.extend({
   content: "paragraph (paragraph|bulletList|orderedList)*",
+  addKeyboardShortcuts() {
+    return {
+      ...this.parent?.(),
+      Tab: () => canIndent(this.editor) && this.editor.commands.sinkListItem(this.name),
+    };
+  },
 });
 
 const MentionTargetContext = Extension.create({
@@ -115,7 +158,7 @@ export function createChatEditorExtensions(enableMentions = true) {
     Bold,
     Italic,
     Code,
-    CodeBlock,
+    ChatCodeBlock,
     BulletList,
     OrderedList,
     ChatListItem,
@@ -142,6 +185,8 @@ export function useChatEditor({
   onActivity,
   onTextChange,
 }: UseChatEditorOptions) {
+  const [inputError, setInputError] = useState<string | null>(null);
+  const pending = useRef(false);
   const [sending, setSending] = useState(false);
   const [hasContent, setHasContent] = useState(false);
   const restoreFocusAfterSendRef = useRef(false);
@@ -194,7 +239,7 @@ export function useChatEditor({
             // Shift-Enter defers to HardBreak; list Enter defers to ListItem.
             "Shift-Enter": () => false,
             Enter: () => {
-              if (this.editor.isActive("listItem")) return false;
+              if (!enterSubmits(this.editor)) return false;
               void handleSendRef.current?.();
               return true;
             },
@@ -208,8 +253,24 @@ export function useChatEditor({
   const editor = useEditor(
     {
       immediatelyRender: false,
+      shouldRerenderOnTransaction: false,
       extensions,
       editorProps: {
+        handleKeyDown: (_, event) => event.key === "Enter" && (event.isComposing || event.repeat),
+        handleDOMEvents: {
+          paste: (_, event) => {
+            if (!pasteTooLarge(event.clipboardData)) return false;
+            event.preventDefault();
+            setInputError("Conteúdo muito grande para colar.");
+            return true;
+          },
+        },
+        handlePaste: (view, _, slice) => {
+          const depth = Math.floor(view.state.selection.$from.depth / 2);
+          if (fitsComposer(slice.content, depth)) return false;
+          setInputError("A lista excede o limite de itens ou de níveis.");
+          return true;
+        },
         attributes: {
           class: "chat-msg-area__composer-input",
           "aria-label": placeholder,
@@ -218,14 +279,17 @@ export function useChatEditor({
           "data-testid": testId,
         },
       },
-      onUpdate: ({ editor: e }) => {
+      onUpdate: ({ editor: e, transaction }) => {
+        setInputError(null);
         // TipTap fires this only on a real document mutation — never on
         // cursor movement, selection or focus — which is exactly the signal
         // handleSend needs below (issue #875).
         textRevisionRef.current += 1;
         const hasContentNow = !e.isEmpty;
         setHasContent(hasContentNow);
-        onActivityRef.current?.(hasContentNow);
+        if (onActivityRef.current && typingText(transaction.before) !== typingText(e.state.doc)) {
+          onActivityRef.current(hasContentNow);
+        }
         // Issue #769: written synchronously, on the very same update that
         // changes `hasContent` — never debounced — so a conversation switch
         // immediately after the last keystroke can never race ahead of it.
@@ -281,10 +345,17 @@ export function useChatEditor({
 
   const canSend = (hasContent || canSendEmpty) && !sending && !disabled;
 
+  function validBody(body: string) {
+    if (Array.from(body).length <= MAX_BODY_RUNES) return Boolean(body) || canSendEmpty;
+    setInputError("A mensagem formatada excede o limite de 40.000 caracteres.");
+    return false;
+  }
+
   async function handleSend() {
-    if (!canSend || !editor) return;
+    if (!canSend || !editor || pending.current) return;
     const body = tiptapDocToMarkdown(editor.getJSON(), bodyFormat).trim();
-    if (!body && !canSendEmpty) return;
+    if (!validBody(body)) return;
+    pending.current = true;
     restoreFocusAfterSendRef.current = editor.isFocused;
     const textRevisionAtSubmit = textRevisionRef.current;
     setSending(true);
@@ -300,8 +371,8 @@ export function useChatEditor({
       // send was in flight (issue #929): the acknowledgement is still real
       // and the draft store reconciles it by its own snapshot, but there is
       // no document left here to clear.
-      const stillHoldsWhatWasSent = textRevisionRef.current === textRevisionAtSubmit;
-      if (result.status === "sent" && clearOnSend && stillHoldsWhatWasSent && !editor.isDestroyed) {
+      if (result.status === "sent" && clearOnSend) {
+        if (textRevisionRef.current !== textRevisionAtSubmit || editor.isDestroyed) return;
         // emitUpdate=true fires the onUpdate above, which is what mirrors
         // the now-empty document back into the draft (issue #769).
         editor.commands.clearContent(true);
@@ -310,6 +381,7 @@ export function useChatEditor({
     } catch {
       // failure — content preserved for retry, error shown by parent
     } finally {
+      pending.current = false;
       setSending(false);
     }
   }
@@ -342,7 +414,7 @@ export function useChatEditor({
     [editor],
   );
 
-  return { editor, canSend, sending, handleSend, reconcileContent };
+  return { editor, canSend, sending, handleSend, reconcileContent, inputError };
 }
 
 /** Whether the editor already shows `doc` (null: an empty document). */
