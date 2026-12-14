@@ -17,6 +17,7 @@ import {
   MEETING_MAX_RETRIES,
   MEETING_RATE_LIMIT_RETRY_MS,
   MEETING_REVALIDATE_INTERVAL_MS,
+  MEETING_VIEW_MEMORY_LIMIT,
   subscribeMeeting,
 } from "./meetingRealtime";
 import type { MeetingSnapshot } from "./meetingTypes";
@@ -414,6 +415,67 @@ describe("meetingRealtime", () => {
     first.release();
     socket().push({ type: "meeting.updated", meeting_id: MEETING });
     expect(reads).toHaveLength(1);
+  });
+
+  // Issue #1057: a card the virtualizer unmounts and mounts again.
+  describe("remount", () => {
+    it("shows the last confirmed view at once and revalidates it", async () => {
+      const first = track();
+      open();
+      await answer(snapshot({ title: "Confirmada" }));
+      first.release();
+
+      track();
+      expect(getMeetingView(MEETING)).toEqual({
+        state: "ready",
+        meeting: snapshot({ title: "Confirmada" }),
+      });
+      expect(reads).toHaveLength(1);
+      await answer(snapshot({ title: "Editada", version: 2 }));
+      expect(getMeetingView(MEETING).meeting?.title).toBe("Editada");
+    });
+
+    it("remembers that a meeting is unavailable, but never a loading or failed read", async () => {
+      const hidden = track();
+      open();
+      await answer(new ApiRequestError(404, "not_found", "not found"));
+      hidden.release();
+      track();
+      expect(getMeetingView(MEETING).state).toBe("unavailable");
+
+      const pending = track(OTHER_MEETING);
+      pending.release();
+      track(OTHER_MEETING);
+      expect(getMeetingView(OTHER_MEETING)).toEqual({ state: "loading", meeting: null });
+    });
+
+    it("does not carry a view across identities", async () => {
+      const first = track();
+      open();
+      await answer(snapshot({ title: "Da conta anterior" }));
+      first.release();
+      setTokens("other-account-token");
+
+      track();
+      expect(getMeetingView(MEETING)).toEqual({ state: "loading", meeting: null });
+    });
+
+    it("is bounded: the view released longest ago is forgotten first", async () => {
+      const ids = Array.from(
+        { length: MEETING_VIEW_MEMORY_LIMIT + 1 },
+        (_, index) => `${index.toString(16).padStart(8, "0")}-4e5f-4a6b-8c7d-0e1f2a3b4c5d`,
+      );
+      for (const id of ids) {
+        const view = track(id);
+        await answer(snapshot({ id }));
+        view.release();
+      }
+
+      track(ids[0]);
+      expect(getMeetingView(ids[0]).state).toBe("loading");
+      track(ids[1]);
+      expect(getMeetingView(ids[1]).state).toBe("ready");
+    });
   });
 
   it("tracks nothing for an empty id", () => {

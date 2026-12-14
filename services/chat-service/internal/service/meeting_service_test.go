@@ -149,6 +149,7 @@ type msStore struct {
 	routeLookups     int
 	invited          int64
 	invitedSet       bool
+	participantCount int
 }
 
 func (s *msStore) CreateMeetingWithParticipants(_ context.Context, in storage.MeetingCreation) (storage.MeetingCreationResult, error) {

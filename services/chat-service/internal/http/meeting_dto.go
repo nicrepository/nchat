@@ -95,6 +95,14 @@ type meetingJSON struct {
 	UpdatedAt       time.Time                `json:"updated_at"`
 }
 
+// meetingViewJSON is the GET representation: the meeting plus the size of its
+// roster (issue #1057). Only the read carries it; mutation responses keep the
+// shape they had.
+type meetingViewJSON struct {
+	meetingJSON
+	ParticipantCount int `json:"participant_count"`
+}
+
 func mapMeetingJSON(m domain.Meeting) meetingJSON {
 	var conversation *meetingConversationJSON
 	if m.Conversation != nil {

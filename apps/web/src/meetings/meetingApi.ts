@@ -122,8 +122,14 @@ function hasKnownState(data: Record<string, unknown>): boolean {
 function hasSnapshotShape(data: Record<string, unknown>): boolean {
   return (
     isMeetingConversation(data["conversation"]) &&
-    SNAPSHOT_STRINGS.every((field) => typeof data[field] === "string")
+    SNAPSHOT_STRINGS.every((field) => typeof data[field] === "string") &&
+    isParticipantCount(data["participant_count"])
   );
+}
+
+/** Absent (a pre-#1057 server) or a non-negative integer. */
+function isParticipantCount(value: unknown): boolean {
+  return value === undefined || (Number.isSafeInteger(value) && (value as number) >= 0);
 }
 
 /**

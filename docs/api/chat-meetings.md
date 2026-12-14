@@ -7,7 +7,7 @@
 | POST   | `/api/chat/meetings`                    | `201` nova criação; `200` replay |
 | PATCH  | `/api/chat/meetings/{meetingID}`        | `200` detalhes persistidos       |
 | POST   | `/api/chat/meetings/{meetingID}/cancel` | `200` cancelamento ou no-op      |
-| GET    | `/api/chat/meetings/{meetingID}`        | `200` estado atual (#1056)       |
+| GET    | `/api/chat/meetings/{meetingID}`        | `200` estado atual (#1056/#1057) |
 
 Todas exigem Bearer JWT válido, sessão ativa e `Content-Type: application/json`.
 O workspace é resolvido no servidor por `GetDefaultWorkspace`, como nas rotas de
@@ -301,3 +301,121 @@ start, como os demais gates.
 - Playwright: não aplicável nesta issue. Nenhuma superfície renderiza reuniões
   ainda; o card (#1057) e os detalhes (#1058) consomem `useMeeting` e trazem as
   jornadas E2E.
+
+## Card na timeline — #1057
+
+### Âncora
+
+Uma reunião criada com conversa ganha, na transação da criação, uma mensagem de
+sistema na própria conversa:
+
+```json
+{
+  "kind": "system",
+  "sender_id": "<organizer>",
+  "event_type": "meeting_scheduled",
+  "event_payload": { "meeting_id": "<uuid>" }
+}
+```
+
+O payload não carrega título, horário, status nem participantes: o card lê tudo
+isso pelo `GET` autorizado, então a linha nunca diverge da reunião. Replay,
+edição, mudanças de roster e cancelamento não gravam outra âncora, então existe
+um único card por reunião, e um cancelamento continua no histórico como o mesmo
+card. Uma criação que falha não deixa âncora. Reunião sem conversa não tem card.
+A âncora chega aos outros leitores pelo `conversation.event` que toda mensagem
+de sistema já usa, e eles a leem pela listagem autorizada de mensagens.
+
+### Leitura
+
+O `GET` passa a incluir `participant_count`, o tamanho do roster lido sob o
+mesmo `FOR SHARE` da reunião. Só a leitura o carrega; as respostas de
+create/update/cancel mantêm o formato. O ETag continua sendo a versão da reunião.
+Uma mudança de roster já publica `meeting.updated` (#1056), e o cliente aplica a
+mesma versão, então a contagem converge.
+
+### Cliente
+
+`MeetingTimelineCard` renderiza a âncora com `useMeeting`:
+
+| Estado da leitura | O card mostra                                                          |
+| ----------------- | ---------------------------------------------------------------------- |
+| `loading`         | quem agendou e "Carregando reunião…" (`aria-busy`)                     |
+| `ready`           | título, status, horários em `<time>`, fuso, participantes, ações       |
+| `unavailable`     | quem agendou e "Esta reunião não está disponível para você." Nada mais |
+| `error`           | o último estado confirmado com aviso, ou aviso de falha sem dados      |
+
+Fase temporal, só de apresentação: `cancelled`, `ended` e `in_progress` seguem o
+status do servidor; uma reunião `scheduled` é "Agendada", "Começa em N min" nos
+15 minutos anteriores, "Em andamento" entre início e fim e "Encerrada" depois do
+fim. O card nunca escreve nem pressupõe transição. A fase tem texto e ícone
+próprios, a cor só reforça. Não há polling: cada card montado mantém um único
+timer até a próxima fronteira (início da contagem, cada minuto dela, início,
+fim), e nenhum quando o tempo não muda mais nada.
+
+Os horários aparecem no fuso do leitor. Se o fuso da reunião for outro, o card
+mostra também os horários no fuso da reunião.
+
+Ações: "Detalhes" quando a reunião é legível e "Entrar" só entre o início da
+contagem e o fim, e nunca em reunião cancelada ou encerrada. O card decide quando
+oferecer cada ação; o que ela faz vem de `MeetingCardActionsContext`, fornecido
+pela tela de detalhes (#1058) e pelo ingresso autorizado (#1060). Ação que
+ninguém fornece não é renderizada, então hoje o card não mostra botões.
+
+Virtualização: só cards montados leem a reunião. O store guarda a última visão
+confirmada de até 200 reuniões soltas, da sessão atual, então um card que sai da
+janela virtual e volta aparece de imediato e revalida, sem voltar a "carregando".
+
+### Visibilidade do ID
+
+A âncora entrega o `meeting_id` a todo leitor da conversa, como o
+`meeting.updated` da #1056. Isso é intencional: agendar na conversa é publicar a
+reunião ali. Em `workspace_members_with_link`, o ID funciona como link, então
+quem lê a conversa pode abrir a reunião, coerente com a política escolhida pelo
+organizer. Em `invited_only`, o leitor não convidado vê só quem agendou e que a
+reunião não está disponível para ele; o `GET` responde `404`.
+
+### Compatibilidade Blue/Green (#948)
+
+| Superfície | N → N+1                                    | N+1 → N                                                        |
+| ---------- | ------------------------------------------ | -------------------------------------------------------------- |
+| PostgreSQL | N não grava a âncora                       | N limpa o tipo desconhecido; o cliente mostra linha genérica   |
+| WebSocket  | `conversation.event` já existe em N        | idem                                                           |
+| HTTP       | `participant_count` é campo novo e omitido | cliente N+1 aceita leitura sem o campo e não mostra a contagem |
+| Web        | cliente N mostra "Evento da conversa"      | —                                                              |
+
+`CHAT_MEETING_TIMELINE_CARDS_ENABLED` (default `false`) controla só o writer.
+Abertura em produção: `make prod-meeting-timeline-cards` depois que o slot
+anterior não tiver pods (runbook, seção 16e). Não há backfill para reuniões
+criadas com o gate fechado.
+
+### Threat model
+
+| Ameaça                                  | Controle                                                                                       |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Forjar uma âncora                       | Nenhuma rota aceita `kind`, `event_type` ou payload; só a transação de criação grava a âncora  |
+| Card divergente da reunião              | Payload só com o ID; conteúdo vem do `GET` reautorizado                                        |
+| Vazamento a não convidados              | `GET` com `meeting:view`; `unavailable` não mostra título, horário nem contagem                |
+| ID malformado mirando outra rota        | O cliente só aceita UUID na âncora; o resto vira linha genérica                                |
+| XSS por título                          | Texto React; nenhum HTML vindo do servidor                                                     |
+| Custo de N cards                        | Só cards montados leem; leitura compartilhada por reunião; memória limitada; orçamento 120/min |
+| Estado de outra identidade após remount | Memória marcada com a geração da sessão e limpa na troca                                       |
+
+### Testes
+
+- Go: domínio (tipo e payload), serviço (âncora só com gate, publicação após
+  commit com contexto desacoplado, nada em replay ou sem âncora), HTTP
+  (`participant_count`), config e adapter.
+- PostgreSQL: `TestMeetingTimelineAnchorIsUniquePostgreSQL` (gate fechado sem
+  âncora, leitura autorizada da âncora, replay/edição/cancelamento sem duplicar)
+  e `TestMeetingTimelineAnchorFollowsTheConversationPostgreSQL` (grupo, sem
+  conversa, rollback), além da contagem em
+  `TestMeetingViewConvergesToTheCommittedStatePostgreSQL`.
+- Vitest: modelo temporal (fronteiras da contagem, próxima mudança, fusos, ano),
+  card (estados, edição no mesmo card, cancelamento, contagem regressiva sem
+  polling, ações por fase, fuso do leitor), store (memória no remount, sessão,
+  limite), mapeamento da âncora, texto do evento e virtualização (só cards
+  montados leem).
+- Playwright (`e2e/messaging/meeting-card.spec.ts`): edição e cancelamento sem
+  F5, reload, leitor sem acesso, recuperação de falha, contagem regressiva com
+  relógio controlado, 360 px sem overflow e leitor em outro fuso.

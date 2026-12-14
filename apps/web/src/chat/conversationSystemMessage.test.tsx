@@ -29,6 +29,29 @@ const systemMessage = (overrides: Partial<Message> = {}): Message =>
   }) as Message;
 
 describe("systemMessagePresentation", () => {
+  // Issue #1057: the line behind a meeting card names who scheduled it; an
+  // anchor without a meeting id is just a generic event.
+  it("describes a scheduled meeting from the reader's point of view", () => {
+    const anchor = systemMessage({
+      eventType: "meeting_scheduled",
+      eventPayload: { meetingId: "9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d" },
+    });
+    expect(systemMessagePresentation(anchor, "channel")).toEqual({
+      text: "Álvaro Neto agendou uma reunião",
+      icon: "event",
+      tone: "neutral",
+    });
+    expect(systemMessagePresentation(anchor, "dm", "user-1")?.text).toBe(
+      "Você agendou uma reunião",
+    );
+    expect(
+      systemMessagePresentation(
+        systemMessage({ eventType: "meeting_scheduled", eventPayload: {} }),
+        "channel",
+      ),
+    ).toEqual({ text: "Evento da conversa", icon: "info", tone: "neutral" });
+  });
+
   it("describes a channel rename", () => {
     expect(systemMessagePresentation(systemMessage(), "channel")?.text).toBe(
       "Álvaro Neto renomeou o canal de Projetos para Projetos Especiais",

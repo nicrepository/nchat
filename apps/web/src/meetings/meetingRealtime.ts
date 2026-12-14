@@ -25,6 +25,11 @@
  * No socket of its own: it joins the tab's shared connection (issue #449) and
  * declares the meetings' conversations as subscription interest there, as one
  * more owner beside the timeline and the sidebar.
+ *
+ * A meeting nobody shows any more keeps its last confirmed view for a while
+ * (issue #1057): a card scrolled out of the virtualized timeline and back
+ * renders at once and revalidates, instead of flashing back to loading. That
+ * memory is bounded and belongs to the session that read it.
  */
 
 import { ApiRequestError } from "../lib/api";
@@ -62,6 +67,9 @@ export const MEETING_RATE_LIMIT_RETRY_MS = 60_000;
 /** Transient failures retried with backoff before waiting for the next signal. */
 export const MEETING_MAX_RETRIES = 5;
 
+/** Released meetings whose last confirmed view is kept for a remount. */
+export const MEETING_VIEW_MEMORY_LIMIT = 200;
+
 const CONSUMER_ID = "meeting-realtime";
 const LOADING: MeetingView = Object.freeze({ state: "loading", meeting: null });
 
@@ -78,6 +86,8 @@ interface Entry {
 }
 
 const entries = new Map<string, Entry>();
+/** Insertion-ordered, so the first key is the one released longest ago. */
+const remembered = new Map<string, { view: MeetingView; generation: number }>();
 let socket: ChatSocketHandle | null = null;
 let hasOpened = false;
 let periodicTimer: ReturnType<typeof setInterval> | null = null;
@@ -120,7 +130,7 @@ function retainEntry(id: string): Entry {
   const entry: Entry = {
     id,
     refs: 1,
-    view: LOADING,
+    view: recallView(id),
     conversation: null,
     listeners: new Set(),
     controller: null,
@@ -139,11 +149,33 @@ function releaseEntry(entry: Entry): void {
   if (entry.refs > 0 || entries.get(entry.id) !== entry) return;
   stopReading(entry);
   entries.delete(entry.id);
+  rememberView(entry);
   if (entries.size === 0) {
     stopSignals();
     return;
   }
   declareSubscriptions();
+}
+
+/**
+ * Keeps what the server last confirmed, never a loading or a failed read with
+ * nothing behind it: a remount must not show something this reader was not
+ * given.
+ */
+function rememberView(entry: Entry): void {
+  if (!entry.view.meeting && entry.view.state !== "unavailable") return;
+  remembered.delete(entry.id);
+  remembered.set(entry.id, { view: entry.view, generation: getSessionGeneration() });
+  const oldest = remembered.keys().next().value;
+  if (remembered.size > MEETING_VIEW_MEMORY_LIMIT && oldest !== undefined)
+    remembered.delete(oldest);
+}
+
+/** A remembered view read under the session still installed, or loading. */
+function recallView(id: string): MeetingView {
+  const memory = remembered.get(id);
+  remembered.delete(id);
+  return memory && memory.generation === getSessionGeneration() ? memory.view : LOADING;
 }
 
 function stopReading(entry: Entry): void {
@@ -300,6 +332,7 @@ function handleAuthChange(): void {
   const next = getSessionGeneration();
   if (next === sessionGeneration) return;
   sessionGeneration = next;
+  remembered.clear();
   for (const entry of entries.values()) {
     stopReading(entry);
     entry.attempts = 0;
@@ -334,5 +367,6 @@ function stopSignals(): void {
 export function _resetMeetingRealtime(): void {
   for (const entry of entries.values()) stopReading(entry);
   entries.clear();
+  remembered.clear();
   stopSignals();
 }

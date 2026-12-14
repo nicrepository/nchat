@@ -251,6 +251,9 @@ case "$MODULE" in
       # Issue #1056: the authorized refetch and the post-commit realtime route.
       TestMeetingViewConvergesToTheCommittedStatePostgreSQL
       TestMeetingRealtimeRoutePostgreSQL
+      # Issue #1057: the meeting card's anchor in the timeline.
+      TestMeetingTimelineAnchorIsUniquePostgreSQL
+      TestMeetingTimelineAnchorFollowsTheConversationPostgreSQL
       TestMeetingAPISimultaneousClaimsPostgreSQL
       TestMeetingAPIClaimWaitsForRollbackPostgreSQL
       TestMeetingAPIMutationsSerializePostgreSQL

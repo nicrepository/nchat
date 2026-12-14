@@ -1,7 +1,7 @@
 # Issue #1052 — domínio de reuniões
 
 `chat.meetings` é a fonte de verdade das reuniões criadas no NChat. Calendários
-externos, o card da timeline e salas LiveKit são projeções futuras (épica #681)
+externos, o card da timeline (#1057) e salas LiveKit são projeções (épica #681)
 e nunca definem a identidade ou a existência de uma reunião.
 
 ## Onde vive
@@ -211,3 +211,13 @@ consome create, candidatos e invite-all sem alterar o domínio nem iniciar mídi
 rota de um aviso pós-commit de roster e não autoriza nada; a conversa é imutável.
 Não há outbox: o aviso é best-effort e a convergência é do cliente. Contrato,
 compatibilidade e threat model em [chat-meetings](../api/chat-meetings.md).
+
+## Evolução #1057 — card na timeline
+
+A criação de uma reunião com conversa grava, na mesma transação, uma mensagem
+de sistema `meeting_scheduled` cujo payload é só `meeting_id`; o remetente é o
+organizer. Replay, edição, roster e cancelamento nunca gravam outra, então há um
+card por reunião e o cancelamento permanece no histórico. `ViewMeeting` passa a
+devolver também a contagem do roster, lida sob o mesmo `FOR SHARE` da linha da
+reunião. Sem migration; o writer fica atrás de `CHAT_MEETING_TIMELINE_CARDS_ENABLED`.
+Contrato e threat model em [chat-meetings](../api/chat-meetings.md).

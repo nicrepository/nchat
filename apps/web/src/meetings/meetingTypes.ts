@@ -65,4 +65,9 @@ export interface MeetingSnapshot {
   version: number;
   created_at: string;
   updated_at: string;
+  /**
+   * Roster size (issue #1057). Optional: a server from before #1057 does not
+   * send it, and the card then simply does not count.
+   */
+  participant_count?: number;
 }

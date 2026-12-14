@@ -459,3 +459,20 @@ func TestLoad_MeetingRealtimeGate(t *testing.T) {
 		t.Fatalf("validate = %v", err)
 	}
 }
+
+// The meeting card anchor writer (issue #1057) is closed unless a deployment
+// opens it once no pre-#1057 slot shares the database, and a malformed value
+// refuses to start.
+func TestLoad_MeetingTimelineCardsGate(t *testing.T) {
+	if Load().MeetingTimelineCardsEnabled {
+		t.Fatal("the meeting card anchor writer is open by default")
+	}
+	t.Setenv("CHAT_MEETING_TIMELINE_CARDS_ENABLED", "true")
+	if cfg := Load(); !cfg.MeetingTimelineCardsEnabled || cfg.Validate() != nil {
+		t.Fatalf("enabled = %v, validate = %v", cfg.MeetingTimelineCardsEnabled, cfg.Validate())
+	}
+	t.Setenv("CHAT_MEETING_TIMELINE_CARDS_ENABLED", "maybe")
+	if err := Load().Validate(); err == nil || err.Error() != "CHAT_MEETING_TIMELINE_CARDS_ENABLED must be a valid boolean" {
+		t.Fatalf("validate = %v", err)
+	}
+}

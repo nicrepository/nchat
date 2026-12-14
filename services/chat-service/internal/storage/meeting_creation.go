@@ -19,11 +19,19 @@ type MeetingCreation struct {
 	Participants   []MeetingInvitee
 	IdempotencyKey string
 	RequestHash    string
+	// TimelineAnchor writes the meeting_scheduled system message that anchors
+	// the meeting's card in its conversation (issue #1057), in this same
+	// transaction. Off while the rollout gate is closed; a meeting without a
+	// conversation never has one.
+	TimelineAnchor bool
 }
 
 type MeetingCreationResult struct {
 	Meeting  domain.Meeting
 	Replayed bool
+	// AnchorMessageID is the system message written for TimelineAnchor, empty
+	// when none was (gate closed, no conversation, or a replay).
+	AnchorMessageID string
 }
 
 func (s *PGXMeetingStore) CreateMeetingWithParticipants(ctx context.Context, input MeetingCreation) (MeetingCreationResult, error) {
@@ -72,7 +80,41 @@ func createMeetingInTx(ctx context.Context, tx pgx.Tx, input MeetingCreation) (M
 			return MeetingCreationResult{}, err
 		}
 	}
-	return MeetingCreationResult{Meeting: m}, nil
+	anchorID, err := insertMeetingTimelineAnchor(ctx, tx, input.TimelineAnchor, m)
+	if err != nil {
+		return MeetingCreationResult{}, err
+	}
+	return MeetingCreationResult{Meeting: m, AnchorMessageID: anchorID}, nil
+}
+
+// insertMeetingTimelineAnchor writes the meeting's card anchor (issue #1057)
+// in the creating transaction, so a meeting that rolls back leaves no card and
+// a card never names a meeting that was not committed. Only creation calls it,
+// and a replay returns before it, so one meeting has at most one anchor.
+//
+// The organizer is the message's sender: the same authority that just created
+// the meeting in this conversation, resolved by the projection every sender
+// goes through. The payload is the meeting id and nothing else.
+func insertMeetingTimelineAnchor(ctx context.Context, tx pgx.Tx, enabled bool, m domain.Meeting) (string, error) {
+	if !enabled || m.Conversation == nil {
+		return "", nil
+	}
+	input := ConversationEventInput{
+		WorkspaceID: m.WorkspaceID,
+		ActorID:     m.OrganizerUserID,
+		Event:       domain.ConversationEventMeetingScheduled,
+		Payload:     domain.ConversationEventPayload{MeetingID: m.ID},
+	}
+	if m.Conversation.Kind == domain.MeetingConversationChannel {
+		input.ChannelID = m.Conversation.ID
+	} else {
+		input.DMConversationID = m.Conversation.ID
+	}
+	event, err := InsertConversationEvent(ctx, tx, input)
+	if err != nil {
+		return "", err
+	}
+	return event.ID, nil
 }
 
 func authorizeMeetingCreation(ctx context.Context, tx pgx.Tx, input MeetingCreation) error {
