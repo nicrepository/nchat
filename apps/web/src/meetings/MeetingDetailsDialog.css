@@ -1,0 +1,120 @@
+/* Meeting details (issue #1058): the scheduling dialog's look, a modal on
+   desktop and a bottom sheet on small screens. */
+.meeting-details .meeting-hint {
+  margin: 0;
+}
+.meeting-details header .meeting-hint {
+  margin-bottom: 4px;
+}
+.meeting-details h2 {
+  overflow-wrap: anywhere;
+}
+.meeting-details h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.meeting-details__notice:empty {
+  display: none;
+}
+.meeting-details__notice {
+  margin: 0 0 12px;
+  font-weight: 600;
+}
+.meeting-details__facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 12px 0 16px;
+}
+.meeting-details__facts dt {
+  font-size: 14px;
+  font-weight: 600;
+  color: #62566f;
+}
+.meeting-details__facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.meeting-details__facts dd p {
+  margin: 0;
+}
+.meeting-details__section {
+  margin-bottom: 16px;
+}
+.meeting-details__description {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.meeting-details__people {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  max-height: 240px;
+  overflow: auto;
+}
+.meeting-details__people li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--meeting-border);
+}
+.meeting-details__person {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.meeting-details__actions {
+  align-items: center;
+  padding-top: 12px;
+  border-top: 1px solid var(--meeting-border);
+}
+.meeting-details__copy:empty {
+  display: none;
+}
+.meeting-details__copy,
+.meeting-details__link {
+  flex-basis: 100%;
+}
+.meeting-details__alert {
+  margin: 8px 0;
+  color: #b42318;
+}
+.meeting-details__confirm {
+  margin-top: 12px;
+}
+.meeting-details__confirm p {
+  margin: 0 0 8px;
+}
+.meeting-dialog .meeting-danger {
+  background: #b42318;
+  border-color: #b42318;
+  color: #fff;
+}
+.meeting-details .meeting-card__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-weight: 600;
+}
+
+@media (max-width: 767.98px) {
+  /* A sheet from the bottom edge, not the full-screen form scheduling uses. */
+  .meeting-dialog.meeting-details {
+    height: auto;
+    max-height: min(92dvh, 100dvh - env(safe-area-inset-top));
+    margin: auto 0 0;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .meeting-details__facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .meeting-details__facts dd {
+    margin-bottom: 8px;
+  }
+}

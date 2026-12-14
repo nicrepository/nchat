@@ -265,7 +265,7 @@ func (m *AttachmentMetrics) ObserveScanBackoff(delay time.Duration, reason strin
 		return
 	}
 	switch reason {
-	case "storage_read", "decrypt", "clamd_unavailable", "clamd_protocol", "clamd_stream_too_large", "timeout", "canceled", "database", "unsupported_policy", "signature_policy":
+	case "storage_read", "decrypt", "clamd_unavailable", "clamd_unreached", "clamd_protocol", "clamd_stream_too_large", "timeout", "canceled", "database", "unsupported_policy", "signature_policy":
 		m.scanBackoff.WithLabelValues(reason).Observe(delay.Seconds())
 	}
 }

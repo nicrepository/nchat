@@ -104,7 +104,7 @@ func (m *AttachmentMetrics) ObserveScanFailure(reason string) {
 		return
 	}
 	switch reason {
-	case "storage_read", "decrypt", "clamd_unavailable", "clamd_protocol", "clamd_stream_too_large",
+	case "storage_read", "decrypt", "clamd_unavailable", "clamd_unreached", "clamd_protocol", "clamd_stream_too_large",
 		"timeout", "canceled", "database", "database_conflict", "unsupported_policy",
 		"signature_policy_inactive", "signature_policy_invalid":
 		m.diagnostics.failures.WithLabelValues(reason).Inc()

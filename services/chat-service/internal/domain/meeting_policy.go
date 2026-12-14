@@ -14,7 +14,64 @@ const (
 	// MeetingCapabilityView is the precondition every other capability on an
 	// existing meeting shares: reading it.
 	MeetingCapabilityView MeetingCapability = "meeting:view"
+	// MeetingCapabilityChangeJoinPolicy is meeting:update with a different join
+	// policy (AuthorizeMeetingUpdate). It is only ever reported to a reader, so
+	// an edit form knows whether to offer the field; the write decides again.
+	MeetingCapabilityChangeJoinPolicy MeetingCapability = "meeting:change_join_policy"
 )
+
+// meetingViewerCapabilities are the capabilities a reader of an existing
+// meeting is told about, in a fixed order.
+var meetingViewerCapabilities = []MeetingCapability{
+	MeetingCapabilityUpdate,
+	MeetingCapabilityChangeJoinPolicy,
+	MeetingCapabilityCancel,
+	MeetingCapabilityManageParticipants,
+	MeetingCapabilityJoin,
+	MeetingCapabilityRSVP,
+}
+
+// MeetingViewerCapabilities lists what actor a may do with m right now, as
+// AuthorizeMeeting and AuthorizeMeetingUpdate decide it and as m's status
+// allows it (Update and Transition refuse what it does not) — issue #1058. It
+// is a hint for what a client offers, never an authorization: every write
+// decides again under its own locks. An actor who may not see m gets none.
+func MeetingViewerCapabilities(m Meeting, a MeetingActor) []MeetingCapability {
+	allowed := make([]MeetingCapability, 0, len(meetingViewerCapabilities))
+	for _, c := range meetingViewerCapabilities {
+		if meetingStatusAllows(m.Status, c) && authorizeViewerCapability(m, a, c) == nil {
+			allowed = append(allowed, c)
+		}
+	}
+	return allowed
+}
+
+func meetingStatusAllows(s MeetingStatus, c MeetingCapability) bool {
+	switch c {
+	case MeetingCapabilityUpdate, MeetingCapabilityChangeJoinPolicy:
+		return !s.Terminal()
+	case MeetingCapabilityCancel:
+		return s.CanTransitionTo(MeetingStatusCancelled)
+	default:
+		return true
+	}
+}
+
+func authorizeViewerCapability(m Meeting, a MeetingActor, c MeetingCapability) error {
+	if c != MeetingCapabilityChangeJoinPolicy {
+		return AuthorizeMeeting(m, a, c)
+	}
+	return AuthorizeMeetingUpdate(m, a, otherJoinPolicy(m.JoinPolicy))
+}
+
+// otherJoinPolicy is any policy other than p: AuthorizeMeetingUpdate decides
+// only whether the policy may change, not to what.
+func otherJoinPolicy(p MeetingJoinPolicy) MeetingJoinPolicy {
+	if p == MeetingJoinInvitedOnly {
+		return MeetingJoinWorkspaceLink
+	}
+	return MeetingJoinInvitedOnly
+}
 
 // MeetingActor is one user's server-resolved relationship to a meeting, read
 // in the same transaction as the decision. It is never built from a request.

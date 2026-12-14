@@ -31,6 +31,10 @@ type meetingRouteProvider struct {
 	replay           bool
 	err              error
 	participantCount int
+	// view supplies what a read adds to the meeting (issue #1058).
+	view storage.MeetingView
+	// roster is what the roster route lists.
+	roster storage.MeetingParticipantPage
 }
 
 func (p *meetingRouteProvider) CreateMeeting(_ context.Context, in service.CreateMeetingInput) (service.CreateMeetingResult, error) {

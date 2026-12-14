@@ -91,3 +91,32 @@ func TestGuardedHTTPTimeoutKeepsDeadlineCause(t *testing.T) {
 		t.Fatal("HTTP timeout lost cause", err)
 	}
 }
+
+// A refused connection never carried a byte to the Guardian, so the daemon has
+// no orphaned stream: it is the one transport failure marked ErrNotReached.
+func TestGuardedMarksOnlyARefusedConnectionAsNotReached(t *testing.T) {
+	client, err := newIsolatedGuarded("127.0.0.1:1", time.Second, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Scan(context.Background(), strings.NewReader("x"))
+	if !errors.Is(err, ErrNotReached) || !errors.Is(err, ErrGuardianUnavailable) {
+		t.Fatal("refused dial not marked as never reached", err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) }))
+	defer server.Close()
+	_, err = guardedClient(t, server.URL).Scan(context.Background(), failedReader{io.ErrUnexpectedEOF})
+	if err == nil || errors.Is(err, ErrNotReached) {
+		t.Fatal("a stream that reached the Guardian was marked as never reached", err)
+	}
+	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer unavailable.Close()
+	_, err = guardedClient(t, unavailable.URL).Scan(context.Background(), strings.NewReader("x"))
+	if !errors.Is(err, ErrGuardianUnavailable) || errors.Is(err, ErrNotReached) {
+		t.Fatal("a 503 can follow a scan and must keep its capacity", err)
+	}
+}

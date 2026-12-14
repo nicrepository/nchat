@@ -2,17 +2,20 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/nicrepository/nchat/services/chat-service/internal/domain"
 	httpapi "github.com/nicrepository/nchat/services/chat-service/internal/http"
 	"github.com/nicrepository/nchat/services/chat-service/internal/storage"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func (s *meetingRouteProvider) ListMeetingParticipants(_ context.Context, scope storage.MeetingScope, q storage.MeetingPageQuery) (storage.MeetingParticipantPage, error) {
 	s.participantCalls++
-	return storage.MeetingParticipantPage{}, s.err
+	return s.roster, s.err
 }
 func (s *meetingRouteProvider) ListMeetingCandidates(_ context.Context, scope storage.MeetingCandidateScope, q storage.MeetingPageQuery) (storage.MeetingCandidatePage, error) {
 	s.participantCalls++
@@ -64,6 +67,37 @@ func TestMeetingParticipantRoutes(t *testing.T) {
 				t.Fatal("invalid private roster headers")
 			}
 		})
+	}
+}
+
+// Issue #1058: the roster names each participant, so details can list people
+// rather than ids; an account that is gone keeps its row with an empty name.
+func TestMeetingRosterNamesEachParticipant(t *testing.T) {
+	env := newMeetingRouteEnv(t, allowAllSessionValidator{})
+	invited := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	entry := func(id, name string) storage.MeetingRosterEntry {
+		return storage.MeetingRosterEntry{DisplayName: name, MeetingParticipant: domain.MeetingParticipant{
+			UserID: id, Role: domain.MeetingRoleAttendee, RSVP: domain.MeetingRSVPPending, InvitedAt: invited, UpdatedAt: invited}}
+	}
+	env.provider.roster = storage.MeetingParticipantPage{
+		Items: []storage.MeetingRosterEntry{entry("a", "Ana Souza"), entry("b", "")}, NextCursor: "b"}
+	r := env.request(http.MethodGet, meetingRoutePath+"/participants", "")
+	r.Header.Del("Content-Type")
+	w := env.serve(r)
+
+	var body struct {
+		Data struct {
+			Items      []map[string]any `json:"items"`
+			NextCursor string           `json:"next_cursor"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("roster = %d %s (%v)", w.Code, w.Body.String(), err)
+	}
+	items := body.Data.Items
+	if len(items) != 2 || items[0]["display_name"] != "Ana Souza" || items[1]["display_name"] != "" ||
+		items[0]["user_id"] != "a" || items[0]["rsvp"] != "pending" || body.Data.NextCursor != "b" {
+		t.Fatalf("roster = %s", w.Body.String())
 	}
 }
 
