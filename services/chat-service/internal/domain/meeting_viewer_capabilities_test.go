@@ -81,3 +81,34 @@ func TestMeetingViewerJoinPolicyCapabilityHoldsForEveryPolicy(t *testing.T) {
 		}
 	}
 }
+
+// Issue #1059: only accepted, tentative and declined are answers; pending is
+// where an invitation starts.
+func TestMeetingRSVPAnswers(t *testing.T) {
+	for rsvp, want := range map[domain.MeetingRSVP]bool{
+		domain.MeetingRSVPAccepted: true, domain.MeetingRSVPTentative: true, domain.MeetingRSVPDeclined: true,
+		domain.MeetingRSVPPending: false, "": false, "maybe": false,
+	} {
+		if got := rsvp.Answer(); got != want {
+			t.Fatalf("%q.Answer() = %v, want %v", rsvp, got, want)
+		}
+	}
+}
+
+// A reader learns their own answer, and only from a roster row that is
+// consistent with the meeting.
+func TestMeetingViewerRSVP(t *testing.T) {
+	m := policyMeeting(t, domain.MeetingJoinConversationMembers)
+	attendee := member(policyAttendee, domain.MeetingRoleAttendee, true).build(m)
+	attendee.Participant.RSVP = domain.MeetingRSVPTentative
+	if got := domain.MeetingViewerRSVP(m, attendee); got != domain.MeetingRSVPTentative {
+		t.Fatalf("attendee = %q", got)
+	}
+	if got := domain.MeetingViewerRSVP(m, member(policyMember, "", true).build(m)); got != "" {
+		t.Fatalf("reader off the roster = %q", got)
+	}
+	forged := member(policyAttendee, domain.MeetingRoleOrganizer, true).build(m)
+	if got := domain.MeetingViewerRSVP(m, forged); got != "" {
+		t.Fatalf("inconsistent organizer row = %q", got)
+	}
+}

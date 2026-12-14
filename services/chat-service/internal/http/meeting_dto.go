@@ -105,6 +105,8 @@ type meetingViewJSON struct {
 	RSVPSummary      meetingRSVPSummaryJSON     `json:"rsvp_summary"`
 	OrganizerName    string                     `json:"organizer_name"`
 	Capabilities     []domain.MeetingCapability `json:"capabilities"`
+	// ViewerRSVP is the reader's own answer, absent off the roster (#1059).
+	ViewerRSVP domain.MeetingRSVP `json:"viewer_rsvp,omitempty"`
 }
 
 type meetingRSVPSummaryJSON struct {
@@ -126,6 +128,7 @@ func mapMeetingViewJSON(view storage.MeetingView) meetingViewJSON {
 			Declined: view.RSVP.Declined, Pending: view.RSVP.Pending},
 		OrganizerName: view.OrganizerName,
 		Capabilities:  capabilities,
+		ViewerRSVP:    view.ViewerRSVP,
 	}
 }
 

@@ -96,6 +96,12 @@ func (r MeetingRole) assignable() bool {
 }
 
 // MeetingRSVP is a participant's own answer. It grants nothing.
+//
+// The four states are the participation statuses every calendar keeps, so a
+// future sync (issue #681, M2) maps them one to one: iCalendar PARTSTAT
+// NEEDS-ACTION / ACCEPTED / TENTATIVE / DECLINED, Google's responseStatus
+// needsAction / accepted / tentative / declined, Microsoft Graph's
+// none / accepted / tentativelyAccepted / declined.
 type MeetingRSVP string
 
 const (
@@ -112,6 +118,12 @@ func (r MeetingRSVP) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// Answer reports whether r is something a participant answers (issue #1059).
+// pending is where every invitation starts; nobody answers "pending".
+func (r MeetingRSVP) Answer() bool {
+	return r == MeetingRSVPAccepted || r == MeetingRSVPTentative || r == MeetingRSVPDeclined
 }
 
 // MeetingConversationKind uses the same two values calls use for their targets.

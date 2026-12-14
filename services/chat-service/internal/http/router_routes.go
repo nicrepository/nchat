@@ -336,6 +336,7 @@ func (r *routeSet) registerMeetingRoutes(meetings *MeetingHandler) {
 	r.handle("GET "+RouteMeeting, nil, meetings.Get)
 	r.handle("PATCH "+RouteMeeting, nil, meetings.Update)
 	r.handle("POST "+RouteMeetingCancel, nil, meetings.Cancel)
+	r.handle("PUT "+RouteMeetingRSVP, nil, meetings.RSVP)
 }
 
 func (r *routeSet) registerWebhookRoutes(messages *MessageHandler) {

@@ -205,3 +205,30 @@ func (h *MeetingHandler) InviteAllParticipants(w http.ResponseWriter, r *http.Re
 		Added int64 `json:"added"`
 	}{added})
 }
+
+// RSVP records the caller's own answer (issue #1059). PUT, because it is
+// idempotent: the same answer again changes nothing. The body names only the
+// answer — whose it is comes from the session — and no If-Match is needed:
+// nobody else writes this answer, so the last one the caller sent is theirs.
+func (h *MeetingHandler) RSVP(w http.ResponseWriter, r *http.Request) {
+	scope, ok := h.admitRoster(w, r, "meeting_rsvp")
+	if !ok {
+		return
+	}
+	var request *struct {
+		RSVP domain.MeetingRSVP `json:"rsvp"`
+	}
+	if !decodeStrictJSON(w, r, &request) {
+		return
+	}
+	if request == nil {
+		writeMeetingError(w, domain.ErrInvalidInput)
+		return
+	}
+	p, err := h.meetings.SetMeetingRSVP(r.Context(), scope, request.RSVP)
+	if err != nil {
+		writeMeetingError(w, err)
+		return
+	}
+	writeMeetingRosterJSON(w, http.StatusOK, mapMeetingParticipant(p))
+}

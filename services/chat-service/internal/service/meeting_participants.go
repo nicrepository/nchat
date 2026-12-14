@@ -92,3 +92,21 @@ func (s *MeetingService) InviteAllMeetingParticipants(ctx context.Context, scope
 	}
 	return added, nil
 }
+
+// SetMeetingRSVP records the actor's own answer (issue #1059). Only a real
+// change is announced: a repeated answer is a no-op for every reader, and not
+// announcing it keeps a client that repeats itself from making every other
+// reader refetch.
+func (s *MeetingService) SetMeetingRSVP(ctx context.Context, scope storage.MeetingScope, rsvp domain.MeetingRSVP) (domain.MeetingParticipant, error) {
+	if !rsvp.Answer() {
+		return domain.MeetingParticipant{}, domain.ErrInvalidInput
+	}
+	change, err := s.store.SetMeetingRSVP(ctx, scope, rsvp)
+	if err != nil {
+		return domain.MeetingParticipant{}, err
+	}
+	if change.Changed {
+		s.announceRoster(ctx, scope)
+	}
+	return change.Participant, nil
+}

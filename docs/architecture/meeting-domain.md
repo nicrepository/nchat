@@ -180,8 +180,9 @@ Estes pontos ficam para as próximas sub-issues: recorrência e exceções (a
 identidade da reunião não muda, então uma série pode referenciá-la), RSVP externo
 (o RSVP é um valor por participante, sem acoplamento a provider), outbox/eventos
 (nenhum consumidor existe ainda), paginação do roster (#1054), convites no
-create (#1053), transferência de organizer e idempotência do RSVP (#1059: repetir
-a mesma resposta hoje regrava `updated_at`).
+create (#1053) e transferência de organizer. A idempotência do RSVP foi resolvida
+na #1059: repetir a mesma resposta não escreve nada, então `updated_at` guarda o
+instante da última mudança real.
 
 ## Evolução #1054 — participantes internos
 

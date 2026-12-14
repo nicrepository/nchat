@@ -8,6 +8,7 @@ const (
 	RouteMeetings               = "/api/chat/meetings"
 	RouteMeeting                = "/api/chat/meetings/{meetingID}"
 	RouteMeetingCancel          = "/api/chat/meetings/{meetingID}/cancel"
+	RouteMeetingRSVP            = "/api/chat/meetings/{meetingID}/rsvp"
 	RouteHealthz                = "/healthz"
 	RouteReadyz                 = "/readyz"
 	RouteVersion                = "/version"

@@ -35,6 +35,8 @@ type meetingRouteProvider struct {
 	view storage.MeetingView
 	// roster is what the roster route lists.
 	roster storage.MeetingParticipantPage
+	// rsvp is the answer the RSVP route passed on (issue #1059).
+	rsvp domain.MeetingRSVP
 }
 
 func (p *meetingRouteProvider) CreateMeeting(_ context.Context, in service.CreateMeetingInput) (service.CreateMeetingResult, error) {
