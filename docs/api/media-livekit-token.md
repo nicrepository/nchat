@@ -62,6 +62,15 @@ Na mesma consulta, o serviço exige workspace e membership ativos e chamada com
   `call.resource.sync` ou por receber o broadcast `call.accepted` — nunca
   cria lease e nunca equivale a participar dela.
 
+- **Reunião** (`target_type = 'meeting'`, issue #1060): o `sub` precisa do
+  mesmo lease vivo e com o mesmo `participation_id`, e a reunião precisa estar
+  no workspace da chamada, nem cancelada nem encerrada. Quem pode estar na
+  chamada é decidido pelas regras da própria reunião (roster, política de
+  entrada, acesso à conversa). O chat-service aplica essas regras pelo domínio a
+  cada admissão e a cada renovação do lease. O lease só existe enquanto essa
+  decisão vale, e expira dentro de um intervalo de renovação depois que ela
+  deixa de valer.
+
 Durante o rollout, a ausência de `participation_id` só pode autorizar uma lease
 legacy cujo valor no banco também seja `NULL`; nunca significa "qualquer lease
 do mesmo usuário". Novas admissões sempre recebem e persistem UUID não nulo.
