@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  wantsPreviewRegeneration,
   canShowOriginalForFailedPreview,
   MAX_INLINE_ORIGINAL_IMAGE_BYTES,
   canShowOriginalInline,
@@ -159,5 +160,30 @@ describe("canShowOriginalForFailedPreview", () => {
         attachment({ ...failed, size: MAX_INLINE_ORIGINAL_IMAGE_BYTES + 1 }),
       ),
     ).toBe(false);
+  });
+});
+
+describe("wantsPreviewRegeneration", () => {
+  it("asks for a clean PNG, JPEG or GIF whose preview failed", () => {
+    for (const contentType of ["image/png", "image/jpeg", "image/GIF"]) {
+      expect(wantsPreviewRegeneration(attachment({ contentType, previewStatus: "failed" }))).toBe(
+        true,
+      );
+    }
+  });
+
+  it("asks for nothing else", () => {
+    const failed = { contentType: "image/png", previewStatus: "failed" } as const;
+    expect(wantsPreviewRegeneration(attachment({ ...failed, previewStatus: "ready" }))).toBe(false);
+    expect(wantsPreviewRegeneration(attachment({ ...failed, previewStatus: "pending" }))).toBe(
+      false,
+    );
+    expect(wantsPreviewRegeneration(attachment({ ...failed, contentType: "image/webp" }))).toBe(
+      false,
+    );
+    expect(wantsPreviewRegeneration(attachment({ ...failed, contentType: "image/svg+xml" }))).toBe(
+      false,
+    );
+    expect(wantsPreviewRegeneration(attachment({ ...failed, status: "pending_scan" }))).toBe(false);
   });
 });

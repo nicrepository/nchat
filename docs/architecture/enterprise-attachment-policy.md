@@ -210,8 +210,13 @@ Regeneração após falha usa cooldown de 24 horas no CAS existente, baseado em
 rodadas de três tentativas por attachment, inclusive após reinício; alterações
 conservadoras de metadata podem alongar a espera. Pedidos concorrentes não reiniciam
 uma rodada pendente. Expiração normal (30 dias) conserva regeneração imediata.
-Não há mudança de estados/colunas/migration 000019. Binaries antigos não aplicam os
-novos guardas: atualizar e drenar todos os consumidores antes de habilitar famílias.
+
+Desde a #1310 a expiração é renovada no uso:
+
+- **Renovação:** servir a prévia (`GET /attachments/{id}/preview`) devolve o prazo a 30 dias quando faltam menos de 15. É uma escrita a cada quinze dias por prévia vista, e não mexe em `updated_at`, que mede o cooldown.
+- **Expiradas:** uma imagem PNG/JPEG/GIF com prévia `failed` que entra na tela pede uma regeneração por sessão do navegador e continua mostrando o original até a miniatura voltar.
+  Não há mudança de estados/colunas/migration 000019. Binaries antigos não aplicam os
+  novos guardas: atualizar e drenar todos os consumidores antes de habilitar famílias.
 
 Evidências e limitações estão em
 [correções de segurança](../testing/enterprise-attachment-security-corrections.md).

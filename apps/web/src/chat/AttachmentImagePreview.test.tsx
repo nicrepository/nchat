@@ -17,17 +17,20 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import AttachmentImagePreview from "./AttachmentImagePreview";
+import { resetPreviewRegenerationRequests } from "./imagePreviewRegeneration";
 import { MAX_INLINE_ORIGINAL_IMAGE_BYTES } from "./attachmentImageRules";
 import { AttachmentHydrationContext, type AttachmentGate } from "./lazyAttachment";
 import type { ChannelAttachment } from "./chatTypes";
 
-const { mockPreview, mockContent } = vi.hoisted(() => ({
+const { mockPreview, mockContent, mockRegenerate } = vi.hoisted(() => ({
   mockPreview: vi.fn(),
   mockContent: vi.fn(),
+  mockRegenerate: vi.fn(),
 }));
 vi.mock("./filesApi", () => ({
   fetchAttachmentPreview: (...args: unknown[]) => mockPreview(...args),
   fetchAttachmentContent: (...args: unknown[]) => mockContent(...args),
+  regenerateDocumentPreview: (...args: unknown[]) => mockRegenerate(...args),
 }));
 
 const createObjectURL = vi.fn();
@@ -62,6 +65,8 @@ const fallback = <span data-testid="fallback-icon">icon</span>;
 beforeEach(() => {
   mockPreview.mockReset().mockResolvedValue(new Blob(["preview-bytes"]));
   mockContent.mockReset().mockResolvedValue(new Blob(["original-bytes"]));
+  mockRegenerate.mockReset().mockResolvedValue(undefined);
+  resetPreviewRegenerationRequests();
   onOpen.mockReset();
   createObjectURL.mockReset();
   revokeObjectURL.mockReset();
@@ -300,6 +305,71 @@ describe("PNG/JPEG whose server preview failed for good", () => {
   });
 });
 
+describe("regenerating a preview that failed or expired (issue #1310)", () => {
+  // An image older than a month comes back with its preview "failed": the
+  // server expired it. Once on screen, the card asks for one fresh render and
+  // keeps showing the original meanwhile; the server decides whether to accept.
+  const failedJpeg = { contentType: "image/jpeg", previewStatus: "failed" } as const;
+
+  it("asks once per session for a visible image whose preview failed", async () => {
+    const first = render(
+      <AttachmentImagePreview
+        attachment={attachment(failedJpeg)}
+        fallback={fallback}
+        onOpen={onOpen}
+      />,
+    );
+    await waitFor(() => expect(mockRegenerate).toHaveBeenCalledWith("img-1"));
+    first.unmount();
+    render(
+      <AttachmentImagePreview
+        attachment={attachment(failedJpeg)}
+        fallback={fallback}
+        onOpen={onOpen}
+      />,
+    );
+    await screen.findByTestId("chat-message-attachment-image-img-1");
+    expect(mockRegenerate).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the original on screen when the server refuses", async () => {
+    mockRegenerate.mockRejectedValue(new Error("409"));
+    render(
+      <AttachmentImagePreview
+        attachment={attachment(failedJpeg)}
+        fallback={fallback}
+        onOpen={onOpen}
+      />,
+    );
+    expect(await screen.findByTestId("chat-message-attachment-image-img-1")).toBeInTheDocument();
+  });
+
+  it("asks nothing for a ready preview, a WebP or a file still being scanned", () => {
+    render(
+      <AttachmentImagePreview attachment={attachment()} fallback={fallback} onOpen={onOpen} />,
+    );
+    render(
+      <AttachmentImagePreview
+        attachment={attachment({
+          id: "webp",
+          contentType: "image/webp",
+          previewStatus: "unsupported",
+        })}
+        fallback={fallback}
+        onOpen={onOpen}
+      />,
+    );
+    render(
+      <AttachmentImagePreview
+        attachment={attachment({ id: "scan", ...failedJpeg, status: "pending_scan" })}
+        fallback={fallback}
+        onOpen={onOpen}
+      />,
+    );
+    expect(mockRegenerate).not.toHaveBeenCalled();
+  });
+});
+
 describe("WebP", () => {
   it("draws the file-type icon and fetches nothing, having no derived preview to show", () => {
     // Issue #675: WebP has no server preview, and the timeline is not where an
@@ -449,6 +519,14 @@ describe("proximity", () => {
     expect(screen.getByTestId("chat-message-attachment-image-loading-img-1")).toBeInTheDocument();
     moveTo(VISIBLE);
     await waitFor(() => expect(mockContent).toHaveBeenCalledTimes(1));
+  });
+
+  it("asks for a fresh render only once the row is on screen", async () => {
+    const { moveTo } = renderAt(NEAR, { contentType: "image/png", previewStatus: "failed" });
+
+    expect(mockRegenerate).not.toHaveBeenCalled();
+    moveTo(VISIBLE);
+    await waitFor(() => expect(mockRegenerate).toHaveBeenCalledTimes(1));
   });
 
   it("asks for nothing at all while the row is far from the scrollport", () => {

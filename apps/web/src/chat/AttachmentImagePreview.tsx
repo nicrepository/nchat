@@ -52,18 +52,20 @@
  * canvas-capture workaround would add real risk for.
  */
 
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import {
   canShowOriginalForFailedPreview,
   canShowOriginalInline,
   isGifAttachment,
+  wantsPreviewRegeneration,
 } from "./attachmentImageRules";
 import { useAttachmentGate } from "./lazyAttachment";
 import { useAttachmentBlobUrl } from "./useAttachmentBlobUrl";
 import { canShowPreview, isPreviewWorkPending } from "./useAttachmentPreview";
 import { usePrefersReducedMotion } from "./useReducedMotion";
 import { fetchAttachmentContent, fetchAttachmentPreview } from "./filesApi";
+import { requestPreviewRegenerationOnce } from "./imagePreviewRegeneration";
 import type { ChannelAttachment } from "./chatTypes";
 
 export interface AttachmentImageOpenPayload {
@@ -112,6 +114,15 @@ export default function AttachmentImagePreview({
   // already a fresh mount with this back at its initial false — there is no
   // render in which the id changes under an existing instance.
   const [userPlayedGif, setUserPlayedGif] = useState(false);
+
+  // An image whose preview failed or expired asks the server for one fresh
+  // render once it is on screen, and keeps showing its original meanwhile: the
+  // next time the conversation opens, the light thumbnail is back. Fire and
+  // forget — the server decides, and a refusal changes nothing on screen.
+  const regenerate = wantsPreviewRegeneration(attachment) && gate.proximity === "visible";
+  useEffect(() => {
+    if (regenerate) requestPreviewRegenerationOnce(attachment.id);
+  }, [attachment.id, regenerate]);
 
   const hasReadyPreview = canShowPreview(attachment);
 
