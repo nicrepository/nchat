@@ -749,14 +749,31 @@ um JPEG pequeno e nao ha caso de uso para servi-lo em partes. `no-store` existe 
 -- perder acesso ao canal precisa apagar tambem as miniaturas, e um cache
 compartilhado nao sabe decidir isso.
 
-| Status | Codigo                  | Quando                                            |
-| ------ | ----------------------- | ------------------------------------------------- |
-| 200    | -                       | anexo `clean`, visivel, com preview `ready`       |
-| 401    | `unauthorized`          | token invalido ou sessao inativa                  |
-| 403    | `file_not_scanned`      | anexo existe e e visivel, mas nao esta `clean`    |
-| 404    | `not_found`             | anexo inexistente, removido ou fora do alcance    |
-| 409    | `preview_not_available` | sem preview servivel (pending/unsupported/failed) |
-| 503    | `service_unavailable`   | storage indisponivel ou objeto ausente            |
+| Status | Codigo                  | Quando                                                                       |
+| ------ | ----------------------- | ---------------------------------------------------------------------------- |
+| 200    | -                       | anexo `clean`, visivel, com preview `ready`                                  |
+| 401    | `unauthorized`          | token invalido ou sessao inativa                                             |
+| 403    | `file_not_scanned`      | anexo existe e e visivel, mas nao esta `clean`                               |
+| 404    | `not_found`             | anexo inexistente, removido ou fora do alcance                               |
+| 409    | `preview_not_available` | sem preview servivel (pending/unsupported/failed)                            |
+| 503    | `service_unavailable`   | storage indisponivel, objeto ausente, ou original que nao confere com o selo |
+
+**Original verificado antes do preview (#1244, #1305).** Um preview so e servido
+se o **original** ainda confere com o selo SHA-256 do scan. Original adulterado,
+truncado, ou que deveria ter selo e nao tem, resulta em `503`, fail-closed (runbook
+`clamav-baseline-1129`). Como a rota nao entrega o original, a verificacao le e
+hasheia o original em streaming: nao grava snapshot em disco nem disputa os 4
+slots por processo que a entrega de originais usa. Ela tem seu proprio limite de
+8 verificacoes simultaneas por processo e, quando ele esta cheio, **espera** dentro
+do contexto da requisicao em vez de recusar. Antes da #1305, a verificacao usava
+o caminho de entrega e recebia `503` sempre que 4 originais estavam em voo, e a
+timeline desenhava o icone no lugar da imagem.
+
+**Cliente.** Para o web, `503`, `429`, `408` e falha de rede sao transitorios: a
+timeline tenta de novo depois de 1, 2 e 4 s, so enquanto a linha esta ativa na
+janela de virtualizacao. Ao sair da janela, a tentativa pendente e cancelada, e
+recomeca quando a linha volta. `403`, `404` e `409` sao definitivos e mostram o
+icone sem novo pedido.
 
 As duas recusas tem status e mensagens diferentes de proposito: `403` diz que o
 anexo nao foi aprovado pelo antimalware e que nada que o cliente faca muda isso;
