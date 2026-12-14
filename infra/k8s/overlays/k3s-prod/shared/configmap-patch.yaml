@@ -158,5 +158,10 @@ data:
   # generic event line, not a card (#948), so it opens with
   # `make prod-meeting-timeline-cards` once the previous slot has no pods.
   CHAT_MEETING_TIMELINE_CARDS_ENABLED: "false"
+  # Issue #1060: entering a scheduled meeting's call. A chat-service from before
+  # #1060 cannot renew a meeting call's leases, and a media-service from before
+  # it cannot issue its token, so it opens with `make prod-meeting-calls` once
+  # the previous slot has no pods and media-service runs #1060.
+  CHAT_MEETING_CALLS_ENABLED: "false"
 
   SMTP_WORKER_ENABLED: "true"

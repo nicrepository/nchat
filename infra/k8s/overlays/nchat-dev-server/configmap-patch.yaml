@@ -63,6 +63,8 @@ data:
   CHAT_MEETING_REALTIME_ENABLED: "true"
   # Issue #1057: one release runs here, so no older slot reads the anchor.
   CHAT_MEETING_TIMELINE_CARDS_ENABLED: "true"
+  # Issue #1060: one release runs here, chat and media together.
+  CHAT_MEETING_CALLS_ENABLED: "true"
   # RF-21 capacity. Stated explicitly per environment rather than left to the
   # application default, because the right numbers depend on the Cloudflare plan
   # this cluster is billed under and no code may assume one.
