@@ -533,6 +533,8 @@ export interface Message {
    * participants, direct profile), applied by the same safeAvatarUrl.
    */
   senderAvatarUrl?: string;
+  /** True only when the backend created this message via an incoming webhook (#499). */
+  isIntegration?: boolean;
   kind: MessageKind;
   /**
    * Set only on `kind: "system"` (issue #527). The database enforces that

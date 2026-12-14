@@ -14,13 +14,19 @@ import (
 
 // MemberService handles workspace and channel membership use cases.
 type MemberService struct {
-	members    storage.MemberStore
-	channels   storage.ChannelStore
-	workspaces storage.WorkspaceStore
+	members         storage.MemberStore
+	channels        storage.ChannelStore
+	workspaces      storage.WorkspaceStore
+	webhookEnqueuer WebhookEventEnqueuer
 }
 
 func NewMemberService(members storage.MemberStore, channels storage.ChannelStore, workspaces storage.WorkspaceStore) *MemberService {
 	return &MemberService{members: members, channels: channels, workspaces: workspaces}
+}
+
+// SetWebhookEnqueuer attaches the best-effort outgoing webhook outbox enqueuer.
+func (s *MemberService) SetWebhookEnqueuer(enqueuer WebhookEventEnqueuer) {
+	s.webhookEnqueuer = enqueuer
 }
 
 // SearchChannelMembers returns active members of one channel by display-name prefix.
@@ -171,6 +177,18 @@ func (s *MemberService) AddChannelMembers(ctx context.Context, input AddChannelM
 			return storage.AddMembersResult{}, err
 		}
 		return storage.AddMembersResult{}, fmt.Errorf("add channel members: %w", err)
+	}
+	if s.webhookEnqueuer != nil && result.Added > 0 {
+		s.webhookEnqueuer.EnqueueConversationEvent(ctx, EnqueueConversationWebhookInput{
+			WorkspaceID: input.WorkspaceID,
+			ChannelID:   channel.ID,
+			EventType:   domain.WebhookEventMemberAdded,
+			Data: map[string]any{
+				"added_user_ids": result.AddedUserIDs,
+				"added_count":    result.Added,
+				"member_count":   result.TotalCount,
+			},
+		})
 	}
 	return result, nil
 }
@@ -414,6 +432,17 @@ func (s *MemberService) RemoveMemberFromChannel(ctx context.Context, workspaceID
 	event, err := s.members.RemoveChannelMemberByAdmin(ctx, workspaceID, channelID, callerID, targetUserID)
 	if err != nil {
 		return domain.Message{}, fmt.Errorf("remove channel member: %w", err)
+	}
+	if s.webhookEnqueuer != nil && event.ID != "" {
+		s.webhookEnqueuer.EnqueueConversationEvent(ctx, EnqueueConversationWebhookInput{
+			WorkspaceID: workspaceID,
+			ChannelID:   channelID,
+			EventType:   domain.WebhookEventMemberRemoved,
+			Data: map[string]any{
+				"removed_user_id": targetUserID,
+				"actor_user_id":   callerID,
+			},
+		})
 	}
 	return event, nil
 }

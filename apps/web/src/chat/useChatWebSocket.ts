@@ -85,6 +85,7 @@ export interface WSMessagePayload {
    * every other avatar_url this app already validates.
    */
   sender_avatar_url?: unknown;
+  is_integration?: unknown;
   kind: string;
   body_text: string;
   /** Missing means legacy v1 during rolling deploys. */

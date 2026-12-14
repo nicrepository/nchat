@@ -133,6 +133,7 @@ interface RawMessage {
   sender_id: string;
   sender_display_name: string;
   sender_avatar_url?: string;
+  is_integration?: boolean;
   sender_email: string;
   kind: "user" | "system";
   body_text?: string;
@@ -523,6 +524,7 @@ export function makeMessage(overrides: Partial<RawMessage> = {}): RawMessage {
     sender_id: overrides.sender_id ?? CURRENT_USER_ID,
     sender_display_name: overrides.sender_display_name ?? CURRENT_USER_NAME,
     sender_avatar_url: overrides.sender_avatar_url,
+    is_integration: overrides.is_integration,
     sender_email: overrides.sender_email ?? "author@example.test",
     kind: overrides.kind ?? "user",
     body_text: isRemoved ? undefined : (overrides.body_text ?? "Mensagem E2E"),
@@ -871,6 +873,7 @@ export function messageCreatedEvent(options: {
       sender_id: options.message.sender_id,
       sender_display_name: options.message.sender_display_name,
       sender_avatar_url: options.message.sender_avatar_url,
+      is_integration: options.message.is_integration,
       kind: options.message.kind,
       body_text: options.message.body_text ?? "",
       body_format: options.message.body_format,
@@ -1409,6 +1412,38 @@ async function installChannelDetailsMocks(
   scenario: MessagingScenario,
   assertConversationAccess: ConversationAccessGuard,
 ) {
+  await page.route("**/api/chat/channels/*/webhooks", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        data: {
+          can_manage: false,
+          is_dm: false,
+          active_count: 0,
+          pending_consent_count: 0,
+          webhooks: [],
+        },
+      }),
+    });
+  });
+
+  await page.route("**/api/chat/dm/*/webhooks", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        data: {
+          can_manage: false,
+          is_dm: true,
+          active_count: 0,
+          pending_consent_count: 0,
+          webhooks: [],
+        },
+      }),
+    });
+  });
+
   await page.route("**/api/chat/channels/*/details", async (route) => {
     const channelId = pathSegmentAfter(route.request().url(), "channels");
     if (!channelId || !assertConversationAccess(channelId)) {

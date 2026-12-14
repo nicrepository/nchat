@@ -257,7 +257,7 @@ func TestPGXFavoriteStore_ListFavorites_WithEditedAt_ScansTimestamps(t *testing.
 		false,
 		// persistent_notifications (issue #825).
 		false,
-		"Test User", "test@example.com", "", true,
+		"Test User", "test@example.com", "", false, true,
 		now.Add(-time.Hour),
 	}
 	mock.ExpectQuery(listFavoritesSQL).

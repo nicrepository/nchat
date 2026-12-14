@@ -1027,6 +1027,7 @@ interface MessageResponse {
   sender_email?: string;
   /** RF-495. Absent on a pre-#495 server and on a sender with none set. */
   sender_avatar_url?: unknown;
+  is_integration?: unknown;
   kind: string;
   /** Structured conversation event, on system messages only (issue #527). */
   event_type?: unknown;
@@ -1312,12 +1313,16 @@ function messageStatus(status: unknown, isRemoved: boolean): Message["status"] {
 /** Who wrote a message, as the list endpoints report them. */
 function mapMessageAuthor(
   r: MessageResponse,
-): Pick<Message, "senderId" | "senderDisplayName" | "senderEmail" | "senderAvatarUrl"> {
+): Pick<
+  Message,
+  "senderId" | "senderDisplayName" | "senderEmail" | "senderAvatarUrl" | "isIntegration"
+> {
   return {
     senderId: r.sender_id,
     senderDisplayName: r.sender_display_name ?? "",
     senderEmail: r.sender_email ?? "",
     senderAvatarUrl: safeAvatarUrl(r.sender_avatar_url),
+    ...(r.is_integration === true ? { isIntegration: true } : {}),
   };
 }
 

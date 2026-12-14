@@ -358,6 +358,7 @@ type MessagePayload struct {
 	// same-origin validation the sidebar/profile avatars already apply.
 	// Omitted for the overwhelming majority of senders, who have none set.
 	SenderAvatarURL string `json:"sender_avatar_url,omitempty"`
+	IsIntegration   bool   `json:"is_integration,omitempty"`
 	Kind            string `json:"kind"`
 	BodyText        string `json:"body_text"`
 	BodyFormat      string `json:"body_format"`
