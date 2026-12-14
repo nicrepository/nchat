@@ -769,6 +769,17 @@ do contexto da requisicao em vez de recusar. Antes da #1305, a verificacao usava
 o caminho de entrega e recebia `503` sempre que 4 originais estavam em voo, e a
 timeline desenhava o icone no lugar da imagem.
 
+**Entrega de originais (#1305).** `/content` (Baixar, lightbox, GIF animado) e o
+derivado MP3 servem o original a partir de uma copia cifrada ja verificada,
+gravada em `/tmp`, para que o que sai seja exatamente o que foi conferido. Essa
+copia e limitada por **orcamento em bytes**, nao por contagem: cabem 4 originais
+do tamanho maximo (4 x 512 MiB de ciphertext), que e para o que o `/tmp` do pod
+de API esta dimensionado em producao (2204Mi). Cada entrega consome o tamanho
+cifrado do proprio arquivo, entao muitas imagens pequenas cabem ao mesmo tempo.
+A que nao couber **espera** (fila FIFO, dentro do contexto da requisicao) em vez
+de receber `503`. O orcamento volta quando a resposta termina ou falha. Antes,
+4 entregas em voo de qualquer tamanho faziam a quinta responder `503`.
+
 **Cliente.** Para o web, `503`, `429`, `408` e falha de rede sao transitorios: a
 timeline tenta de novo depois de 1, 2 e 4 s, so enquanto a linha esta ativa na
 janela de virtualizacao. Ao sair da janela, a tentativa pendente e cancelada, e

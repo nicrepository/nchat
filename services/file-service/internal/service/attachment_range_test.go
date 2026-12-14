@@ -7,9 +7,11 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/nicrepository/nchat/services/file-service/internal/crypto"
 	"github.com/nicrepository/nchat/services/file-service/internal/domain"
+	"github.com/nicrepository/nchat/services/file-service/internal/service"
 )
 
 // rangeFixture stores one clean, multi-chunk attachment and returns its
@@ -338,5 +340,110 @@ func TestVerifiedDeliveryRequiresAScanSeal(t *testing.T) {
 	f.store.authorized.IntegrityRequired = true
 	if _, err := f.service.Download(t.Context(), downloadInput(f.store.authorized.ID)); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("missing seal did not withhold delivery: %v", err)
+	}
+}
+
+// sealedRangeFixture is a clean original with its scan seal, delivered through
+// the verified snapshot.
+func sealedRangeFixture(t *testing.T, size int) (*fixture, []byte, service.AttachmentAuthInput) {
+	t.Helper()
+	f, payload := rangeFixture(t, size)
+	digest := sha256.Sum256(payload)
+	f.store.authorized.ContentDigest = digest[:]
+	f.store.authorized.IntegrityRequired = true
+	return f, payload, downloadInput(f.store.authorized.ID)
+}
+
+// Issue #1305: the spool is bounded by bytes, not by a count of four. Small
+// originals delivered at the same time — a screen of GIFs, the lightbox, a
+// download — no longer exhaust it after the fourth and answer 503.
+func TestManySmallVerifiedDeliveriesShareTheSpool(t *testing.T) {
+	f, payload, input := sealedRangeFixture(t, 2048)
+	opened := make([]io.ReadCloser, 0, 12)
+	t.Cleanup(func() {
+		for _, content := range opened {
+			_ = content.Close()
+		}
+	})
+	for i := range 12 {
+		download, err := f.service.Download(t.Context(), input)
+		if err != nil {
+			t.Fatalf("delivery %d while %d are open: %v", i+1, i, err)
+		}
+		opened = append(opened, download.Content)
+	}
+	got, err := io.ReadAll(opened[11])
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("twelfth delivery bytes: %v", err)
+	}
+}
+
+// A delivery that does not fit the spool waits for room, and gives up only with
+// its request; it never answers 503 just because others are in flight.
+func TestVerifiedDeliveryWaitsForSpoolRoomWithinItsRequest(t *testing.T) {
+	f, payload, input := sealedRangeFixture(t, 2048)
+	release := service.HoldSpoolSlotsForTest()
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			release()
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := f.service.Download(ctx, input); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("a cancelled request did not give up: %v", err)
+	}
+
+	done := make(chan []byte, 1)
+	go func() {
+		download, err := f.service.Download(t.Context(), input)
+		if err != nil {
+			done <- nil
+			return
+		}
+		defer func() { _ = download.Content.Close() }()
+		got, _ := io.ReadAll(download.Content)
+		done <- got
+	}()
+	select {
+	case <-done:
+		t.Fatal("delivery did not wait for spool room")
+	case <-time.After(20 * time.Millisecond):
+	}
+	release()
+	released = true
+	if got := <-done; !bytes.Equal(got, payload) {
+		t.Fatal("delivery after room freed returned the wrong bytes")
+	}
+}
+
+// Every byte taken from the budget comes back: on close (twice is harmless),
+// and when the original fails verification before delivery.
+func TestVerifiedDeliveryReturnsItsSpoolBudget(t *testing.T) {
+	f, _, input := sealedRangeFixture(t, 2048)
+	download, err := f.service.Download(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if service.SpoolBudgetIsFreeForTest() {
+		t.Fatal("an open delivery holds no budget")
+	}
+	if err := download.Content.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_ = download.Content.Close()
+	if !service.SpoolBudgetIsFreeForTest() {
+		t.Fatal("a closed delivery kept its budget")
+	}
+
+	object, ciphertext := f.objects.only(t)
+	f.objects.replace(object, ciphertext[:len(ciphertext)-1])
+	if _, err := f.service.Download(t.Context(), input); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("a truncated original was delivered: %v", err)
+	}
+	if !service.SpoolBudgetIsFreeForTest() {
+		t.Fatal("a refused delivery kept its budget")
 	}
 }

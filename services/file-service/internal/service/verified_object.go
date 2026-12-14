@@ -8,10 +8,12 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/nicrepository/nchat/services/file-service/internal/crypto"
 	"github.com/nicrepository/nchat/services/file-service/internal/domain"
+	"golang.org/x/sync/semaphore"
 )
 
 type encryptedObjectReader interface {
@@ -19,9 +21,19 @@ type encryptedObjectReader interface {
 	OpenRange(context.Context, string, int64) (io.ReadCloser, error)
 }
 
-// Bound spool usage to four originals per process, independently of requests.
-// The temporary file contains only the already-encrypted NCF1 stream.
-var verifiedObjectSlots = make(chan struct{}, 4)
+// spoolBudgetBytes is how much ciphertext may be spooled to disk at once per
+// process: four originals of the largest size an upload may have. It is the
+// same worst case the earlier four-slot bound allowed, and what the API pod's
+// /tmp volume is sized for (2204Mi in production).
+var spoolBudgetBytes = 4 * crypto.CiphertextSize(domain.MaxMaxUploadBytes)
+
+// spoolBudget weighs each spooled original by its own ciphertext size (issue
+// #1305). A count of four treated a 400 KB image like a 512 MiB one, so the
+// fifth delivery in flight — however small — answered 503. Weighed, many small
+// originals share what four large ones would take, and a delivery that does
+// not fit waits, within its request, instead of refusing. The semaphore is
+// FIFO, so a large original is not starved by a stream of small ones.
+var spoolBudget = semaphore.NewWeighted(spoolBudgetBytes)
 
 // previewVerificationSlots bounds how many originals are decrypted and hashed
 // at once to vouch for their previews. Unlike the spool slots it waits for a
@@ -63,13 +75,19 @@ func verifyOriginalSeal(
 }
 
 type verifiedSnapshot struct {
-	file *os.File
-	size int64
+	file   *os.File
+	size   int64
+	weight int64
+	closed sync.Once
 }
 
+// Close removes the spooled copy and returns its share of the budget, once.
 func (s *verifiedSnapshot) Close() error {
-	err := s.file.Close()
-	<-verifiedObjectSlots
+	var err error
+	s.closed.Do(func() {
+		err = s.file.Close()
+		spoolBudget.Release(s.weight)
+	})
 	return err
 }
 
@@ -88,16 +106,17 @@ func verifiedObjectSnapshot(ctx context.Context, r *rangeReader) (*verifiedSnaps
 	if !sealUsable(r.object) {
 		return nil, fmt.Errorf("%w: attachment integrity seal unavailable", domain.ErrUnavailable)
 	}
-	select {
-	case verifiedObjectSlots <- struct{}{}:
-	default:
-		return nil, domain.ErrUnavailable
+	weight := crypto.CiphertextSize(r.object.size)
+	if err := spoolBudget.Acquire(ctx, weight); err != nil {
+		return nil, fmt.Errorf("%w: %w", domain.ErrUnavailable, err)
 	}
 	s, err := captureVerifiedSnapshot(ctx, r)
 	if err != nil {
-		<-verifiedObjectSlots
+		spoolBudget.Release(weight)
+		return nil, err
 	}
-	return s, err
+	s.weight = weight
+	return s, nil
 }
 
 func captureVerifiedSnapshot(ctx context.Context, r *rangeReader) (*verifiedSnapshot, error) {

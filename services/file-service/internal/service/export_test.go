@@ -62,18 +62,24 @@ func (s *MalwareScanService) ResetScanCooldownForTest() { s.cooldownUntil.Store(
 
 func (s *MalwareScanService) ResetScanQueueRefreshForTest() { s.nextDepthRefresh.Store(0) }
 
-// HoldSpoolSlotsForTest takes every slot that bounds spooled originals, as
-// that many deliveries in flight would, and returns the function that gives
-// them back.
+// HoldSpoolSlotsForTest takes the whole spool budget, as deliveries of four
+// of the largest originals in flight would, and returns the function that
+// gives it back.
 func HoldSpoolSlotsForTest() func() {
-	for range cap(verifiedObjectSlots) {
-		verifiedObjectSlots <- struct{}{}
+	if !spoolBudget.TryAcquire(spoolBudgetBytes) {
+		panic("spool budget already in use")
 	}
-	return func() {
-		for range cap(verifiedObjectSlots) {
-			<-verifiedObjectSlots
-		}
+	return func() { spoolBudget.Release(spoolBudgetBytes) }
+}
+
+// SpoolBudgetIsFreeForTest reports whether every byte of the spool budget has
+// been given back.
+func SpoolBudgetIsFreeForTest() bool {
+	if !spoolBudget.TryAcquire(spoolBudgetBytes) {
+		return false
 	}
+	spoolBudget.Release(spoolBudgetBytes)
+	return true
 }
 
 // HoldPreviewVerificationSlotsForTest takes every slot that bounds original
