@@ -96,11 +96,37 @@ type meetingJSON struct {
 }
 
 // meetingViewJSON is the GET representation: the meeting plus the size of its
-// roster (issue #1057). Only the read carries it; mutation responses keep the
-// shape they had.
+// roster (issue #1057), how the roster answered, its organizer's name and what
+// this reader may do with it (issue #1058). Only the read carries them;
+// mutation responses keep the shape they had.
 type meetingViewJSON struct {
 	meetingJSON
-	ParticipantCount int `json:"participant_count"`
+	ParticipantCount int                        `json:"participant_count"`
+	RSVPSummary      meetingRSVPSummaryJSON     `json:"rsvp_summary"`
+	OrganizerName    string                     `json:"organizer_name"`
+	Capabilities     []domain.MeetingCapability `json:"capabilities"`
+}
+
+type meetingRSVPSummaryJSON struct {
+	Accepted  int `json:"accepted"`
+	Tentative int `json:"tentative"`
+	Declined  int `json:"declined"`
+	Pending   int `json:"pending"`
+}
+
+func mapMeetingViewJSON(view storage.MeetingView) meetingViewJSON {
+	capabilities := view.Capabilities
+	if capabilities == nil {
+		capabilities = []domain.MeetingCapability{}
+	}
+	return meetingViewJSON{
+		meetingJSON:      mapMeetingJSON(view.Meeting),
+		ParticipantCount: view.ParticipantCount,
+		RSVPSummary: meetingRSVPSummaryJSON{Accepted: view.RSVP.Accepted, Tentative: view.RSVP.Tentative,
+			Declined: view.RSVP.Declined, Pending: view.RSVP.Pending},
+		OrganizerName: view.OrganizerName,
+		Capabilities:  capabilities,
+	}
 }
 
 func mapMeetingJSON(m domain.Meeting) meetingJSON {

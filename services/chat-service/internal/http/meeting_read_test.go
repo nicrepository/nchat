@@ -3,8 +3,10 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,7 +20,9 @@ func (p *meetingRouteProvider) GetMeeting(_ context.Context, scope storage.Meeti
 	if p.err != nil {
 		return storage.MeetingView{}, p.err
 	}
-	return storage.MeetingView{Meeting: p.m, ParticipantCount: p.participantCount}, nil
+	view := p.view
+	view.Meeting, view.ParticipantCount = p.m, p.participantCount
+	return view, nil
 }
 
 // A bare GET: no body, no content type, no preconditions — what the client's
@@ -59,6 +63,45 @@ func TestMeetingReadReturnsTheCurrentRepresentation(t *testing.T) {
 	want := storage.MeetingScope{WorkspaceID: testWorkspaceID, ActorID: testUserID, MeetingID: meetingRouteID}
 	if env.provider.scope != want {
 		t.Fatalf("scope = %+v, want the session's workspace and actor", env.provider.scope)
+	}
+}
+
+// Issue #1058: the read says how the roster answered, who organizes the
+// meeting and what this reader may do, so details never decide it themselves.
+func TestMeetingReadCarriesWhatTheDetailsShow(t *testing.T) {
+	env := newMeetingRouteEnv(t, allowAllSessionValidator{})
+	env.provider.view = storage.MeetingView{
+		RSVP:          storage.MeetingRSVPSummary{Accepted: 2, Tentative: 1, Declined: 3, Pending: 4},
+		OrganizerName: "Ana Souza",
+		Capabilities:  []domain.MeetingCapability{domain.MeetingCapabilityUpdate, domain.MeetingCapabilityCancel},
+	}
+
+	w := env.read(meetingRoutePath)
+
+	var body struct {
+		Data struct {
+			RSVP          map[string]int `json:"rsvp_summary"`
+			OrganizerName string         `json:"organizer_name"`
+			Capabilities  []string       `json:"capabilities"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("get = %d %s (%v)", w.Code, w.Body.String(), err)
+	}
+	want := map[string]int{"accepted": 2, "tentative": 1, "declined": 3, "pending": 4}
+	if !maps.Equal(body.Data.RSVP, want) || body.Data.OrganizerName != "Ana Souza" ||
+		!slices.Equal(body.Data.Capabilities, []string{"meeting:update", "meeting:cancel"}) {
+		t.Fatalf("representation = %s", w.Body.String())
+	}
+}
+
+// A reader who may do nothing is told so with an empty list, never null, so a
+// client cannot mistake it for a server that does not send capabilities.
+func TestMeetingReadSendsNoCapabilitiesAsAnEmptyList(t *testing.T) {
+	env := newMeetingRouteEnv(t, allowAllSessionValidator{})
+	w := env.read(meetingRoutePath)
+	if !strings.Contains(w.Body.String(), `"capabilities":[]`) {
+		t.Fatalf("representation = %s", w.Body.String())
 	}
 }
 

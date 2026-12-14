@@ -9,12 +9,25 @@ import (
 	"github.com/nicrepository/nchat/services/chat-service/internal/domain"
 )
 
-// MeetingView is a meeting as a reader may see it, plus the size of its roster
-// (issue #1057): enough for a card to say how many take part without paging the
-// roster, whose route stays the only way to learn who.
+// MeetingView is a meeting as a reader may see it: the size of its roster
+// (issue #1057), and what the details of a meeting show without paging that
+// roster (issue #1058) — how its participants answered, who organizes it and
+// what this reader may do with it. The roster's route stays the only way to
+// learn who takes part.
 type MeetingView struct {
 	Meeting          domain.Meeting
 	ParticipantCount int
+	RSVP             MeetingRSVPSummary
+	// OrganizerName is empty when the organizer's account no longer exists.
+	OrganizerName string
+	// Capabilities is a hint for what a client offers, decided for this reader
+	// under the same locks; every write decides again.
+	Capabilities []domain.MeetingCapability
+}
+
+// MeetingRSVPSummary counts the roster by answer.
+type MeetingRSVPSummary struct {
+	Accepted, Tentative, Declined, Pending int
 }
 
 // ViewMeeting returns the meeting the actor may see now, without its roster
@@ -22,8 +35,8 @@ type MeetingView struct {
 // meeting.updated hint or a reconnect; the roster stays on its paginated route.
 // Invisible, foreign and missing meetings are the same ErrNotFound.
 //
-// The count is read under the same FOR SHARE on the meeting row that every
-// roster change must pass with FOR UPDATE, so it is the roster of the same
+// The counts are read under the same FOR SHARE on the meeting row that every
+// roster change must pass with FOR UPDATE, so they are the roster of the same
 // instant as the meeting returned.
 func (s *PGXMeetingStore) ViewMeeting(ctx context.Context, scope MeetingScope) (MeetingView, error) {
 	var view MeetingView
@@ -32,13 +45,36 @@ func (s *PGXMeetingStore) ViewMeeting(ctx context.Context, scope MeetingScope) (
 			return err
 		}
 		view.Meeting = st.meeting
-		return st.tx.QueryRow(ctx, `SELECT count(*) FROM chat.meeting_participants WHERE meeting_id = $1`,
-			st.meeting.ID).Scan(&view.ParticipantCount)
+		view.Capabilities = domain.MeetingViewerCapabilities(st.meeting, st.actor)
+		return scanMeetingViewFacts(st.tx.QueryRow(ctx, meetingViewFactsQuery,
+			st.meeting.ID, st.meeting.OrganizerUserID), &view)
 	})
 	if err != nil {
 		return MeetingView{}, err
 	}
 	return view, nil
+}
+
+// The organizer's name is the one meeting candidates are listed by.
+const meetingViewFactsQuery = `SELECT count(*),
+ count(*) FILTER (WHERE rsvp = 'accepted'),
+ count(*) FILTER (WHERE rsvp = 'tentative'),
+ count(*) FILTER (WHERE rsvp = 'declined'),
+ count(*) FILTER (WHERE rsvp = 'pending'),
+ (SELECT COALESCE(NULLIF(btrim(u.full_name), ''), u.display_name)
+  FROM auth.users u WHERE u.id = $2::uuid AND u.deleted_at IS NULL)
+ FROM chat.meeting_participants WHERE meeting_id = $1`
+
+func scanMeetingViewFacts(row pgx.Row, view *MeetingView) error {
+	var organizer *string
+	if err := row.Scan(&view.ParticipantCount, &view.RSVP.Accepted, &view.RSVP.Tentative,
+		&view.RSVP.Declined, &view.RSVP.Pending, &organizer); err != nil {
+		return err
+	}
+	if organizer != nil {
+		view.OrganizerName = *organizer
+	}
+	return nil
 }
 
 // MeetingConversation returns the conversation a meeting is attached to, or nil

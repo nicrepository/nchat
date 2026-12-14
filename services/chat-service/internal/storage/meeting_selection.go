@@ -53,8 +53,16 @@ type MeetingCandidatePage struct {
 }
 
 type MeetingParticipantPage struct {
-	Items      []domain.MeetingParticipant
+	Items      []MeetingRosterEntry
 	NextCursor string
+}
+
+// MeetingRosterEntry is a participant as the roster lists it: with the name the
+// meeting's readers know them by (issue #1058), empty when the account no
+// longer exists.
+type MeetingRosterEntry struct {
+	domain.MeetingParticipant
+	DisplayName string
 }
 
 type MeetingCandidateScope struct {
@@ -159,7 +167,7 @@ func (s *PGXMeetingStore) ListMeetingParticipants(ctx context.Context, scope Mee
 	if err != nil || q.Search != "" {
 		return MeetingParticipantPage{}, domain.ErrInvalidInput
 	}
-	page := MeetingParticipantPage{Items: make([]domain.MeetingParticipant, 0)}
+	page := MeetingParticipantPage{Items: make([]MeetingRosterEntry, 0)}
 	err = s.withMeeting(ctx, scope, meetingRead, "", func(st *meetingTx) error {
 		if err := domain.AuthorizeMeeting(st.meeting, st.actor, domain.MeetingCapabilityView); err != nil {
 			return err
@@ -178,21 +186,26 @@ func (s *PGXMeetingStore) ListMeetingParticipants(ctx context.Context, scope Mee
 	return page, nil
 }
 
-func queryMeetingParticipantPage(ctx context.Context, tx pgx.Tx, meetingID string, q MeetingPageQuery) ([]domain.MeetingParticipant, error) {
-	rows, err := tx.Query(ctx, `SELECT meeting_id::text, user_id::text, role, rsvp, invited_at, updated_at
- FROM chat.meeting_participants WHERE meeting_id = $1 AND ($2::uuid IS NULL OR user_id > $2::uuid)
- ORDER BY user_id LIMIT $3`, meetingID, nullableMeetingCursor(q.After), q.Limit+1)
+func queryMeetingParticipantPage(ctx context.Context, tx pgx.Tx, meetingID string, q MeetingPageQuery) ([]MeetingRosterEntry, error) {
+	rows, err := tx.Query(ctx, `SELECT p.meeting_id::text, p.user_id::text, p.role, p.rsvp, p.invited_at, p.updated_at,
+ COALESCE(NULLIF(btrim(u.full_name), ''), u.display_name, '')
+ FROM chat.meeting_participants p
+ LEFT JOIN auth.users u ON u.id = p.user_id AND u.deleted_at IS NULL
+ WHERE p.meeting_id = $1 AND ($2::uuid IS NULL OR p.user_id > $2::uuid)
+ ORDER BY p.user_id LIMIT $3`, meetingID, nullableMeetingCursor(q.After), q.Limit+1)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := make([]domain.MeetingParticipant, 0)
+	items := make([]MeetingRosterEntry, 0)
 	for rows.Next() {
-		p, err := scanMeetingParticipant(rows)
-		if err != nil {
+		var item MeetingRosterEntry
+		p := &item.MeetingParticipant
+		if err := rows.Scan(&p.MeetingID, &p.UserID, &p.Role, &p.RSVP, &p.InvitedAt, &p.UpdatedAt, &item.DisplayName); err != nil {
 			return nil, err
 		}
-		items = append(items, p)
+		p.InvitedAt, p.UpdatedAt = p.InvitedAt.UTC(), p.UpdatedAt.UTC()
+		items = append(items, item)
 	}
 	return items, rows.Err()
 }

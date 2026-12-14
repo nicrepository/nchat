@@ -254,6 +254,9 @@ case "$MODULE" in
       # Issue #1057: the meeting card's anchor in the timeline.
       TestMeetingTimelineAnchorIsUniquePostgreSQL
       TestMeetingTimelineAnchorFollowsTheConversationPostgreSQL
+      # Issue #1058: what the meeting details read beside the meeting.
+      TestMeetingViewTellsWhatTheDetailsShowPostgreSQL
+      TestMeetingRosterNamesItsParticipantsPostgreSQL
       TestMeetingAPISimultaneousClaimsPostgreSQL
       TestMeetingAPIClaimWaitsForRollbackPostgreSQL
       TestMeetingAPIMutationsSerializePostgreSQL

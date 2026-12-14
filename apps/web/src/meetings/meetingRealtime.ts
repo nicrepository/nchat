@@ -292,6 +292,15 @@ function handleFrame(frame: Record<string, unknown>): void {
   }
 }
 
+/**
+ * Reads a tracked meeting again now (issue #1058): after this tab's own edit or
+ * cancellation, or a 412 that says the shown version is stale. Coalesced like
+ * every other signal; a meeting nobody shows is not read.
+ */
+export function refreshMeeting(meetingId: string): void {
+  invalidateMeeting(meetingId);
+}
+
 function invalidateMeeting(meetingId: unknown): void {
   if (typeof meetingId !== "string") return;
   const entry = entries.get(normalizeMeetingId(meetingId));

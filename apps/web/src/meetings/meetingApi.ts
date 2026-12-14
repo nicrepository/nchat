@@ -3,7 +3,9 @@ import { ApiRequestError, apiFetch } from "../lib/api";
 import type {
   Candidate,
   CreateMeetingPayload,
+  MeetingPatch,
   MeetingResult,
+  MeetingRosterEntry,
   MeetingSnapshot,
   MeetingTarget,
 } from "./meetingTypes";
@@ -123,13 +125,40 @@ function hasSnapshotShape(data: Record<string, unknown>): boolean {
   return (
     isMeetingConversation(data["conversation"]) &&
     SNAPSHOT_STRINGS.every((field) => typeof data[field] === "string") &&
-    isParticipantCount(data["participant_count"])
+    isOptionalCount(data["participant_count"]) &&
+    hasDetailsShape(data)
   );
 }
 
-/** Absent (a pre-#1057 server) or a non-negative integer. */
-function isParticipantCount(value: unknown): boolean {
-  return value === undefined || (Number.isSafeInteger(value) && (value as number) >= 0);
+/** Absent (a server from before the field) or a non-negative integer. */
+function isOptionalCount(value: unknown): boolean {
+  return value === undefined || isCount(value);
+}
+
+function isCount(value: unknown): boolean {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+/** Issue #1058's fields: each absent (an older server) or well formed. */
+function hasDetailsShape(data: Record<string, unknown>): boolean {
+  const { rsvp_summary: summary, organizer_name: organizer, capabilities } = data;
+  return (
+    (summary === undefined || isRSVPSummary(summary)) &&
+    (organizer === undefined || typeof organizer === "string") &&
+    (capabilities === undefined || isStringList(capabilities))
+  );
+}
+
+const RSVP_ANSWERS = ["accepted", "tentative", "declined", "pending"] as const;
+
+function isRSVPSummary(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const summary = value as Record<string, unknown>;
+  return RSVP_ANSWERS.every((answer) => isCount(summary[answer]));
+}
+
+function isStringList(value: unknown): boolean {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
 /**
@@ -145,6 +174,73 @@ export async function getMeeting(meetingId: string, signal: AbortSignal): Promis
   if (!isMeetingSnapshot(response?.data, meetingId))
     throw new ApiRequestError(0, "invalid_response", "Invalid response");
   return response.data;
+}
+
+/** One mutation of an existing meeting, against the version the user saw. */
+function mutateMeeting(meetingId: string, path: string, init: RequestInit, version: number) {
+  return authenticatedFetch<{ data: unknown }>(
+    `${base}/meetings/${encodeURIComponent(meetingId)}${path}`,
+    { ...init, headers: { "If-Match": `"${version}"` } },
+    undefined,
+    meetingMutationSender(),
+  ).then((response) => {
+    if (!isMeetingSnapshot(response?.data, meetingId))
+      throw new ApiRequestError(0, "invalid_response", "Invalid response");
+    return response.data;
+  });
+}
+
+/**
+ * Changes the fields in `patch` (issue #1058). 412 means `version` is no longer
+ * the meeting's: someone else changed it first.
+ */
+export function updateMeeting(
+  meetingId: string,
+  version: number,
+  patch: MeetingPatch,
+): Promise<MeetingSnapshot> {
+  return mutateMeeting(meetingId, "", { method: "PATCH", body: JSON.stringify(patch) }, version);
+}
+
+/** Cancels the meeting. Repeating a cancel that already happened succeeds. */
+export function cancelMeeting(meetingId: string, version: number): Promise<MeetingSnapshot> {
+  return mutateMeeting(meetingId, "/cancel", { method: "POST", body: "{}" }, version);
+}
+
+const MEETING_ROLES: readonly string[] = ["organizer", "cohost", "attendee"];
+
+function isRosterEntry(value: unknown): value is MeetingRosterEntry {
+  if (typeof value !== "object" || value === null) return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    typeof entry["user_id"] === "string" &&
+    MEETING_ROLES.includes(entry["role"] as string) &&
+    (RSVP_ANSWERS as readonly unknown[]).includes(entry["rsvp"]) &&
+    typeof entry["display_name"] === "string"
+  );
+}
+
+export interface MeetingRosterPage {
+  items: MeetingRosterEntry[];
+  next_cursor?: string;
+}
+
+/** One page of the roster, in the server's stable order. */
+export async function meetingRoster(
+  meetingId: string,
+  cursor: string,
+  signal: AbortSignal,
+): Promise<MeetingRosterPage> {
+  const params = new URLSearchParams({ limit: "50" });
+  if (cursor) params.set("cursor", cursor);
+  const response = await authenticatedFetch<{ data: unknown }>(
+    `${base}/meetings/${encodeURIComponent(meetingId)}/participants?${params}`,
+    { signal },
+  );
+  const page = response?.data as Partial<MeetingRosterPage> | undefined;
+  if (!Array.isArray(page?.items) || !page.items.every(isRosterEntry))
+    throw new ApiRequestError(0, "invalid_response", "Invalid response");
+  return { items: page.items, next_cursor: page.next_cursor || undefined };
 }
 
 export function meetingError(error: unknown, bulk = false): string {

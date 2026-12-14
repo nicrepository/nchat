@@ -18,6 +18,7 @@ import {
   MEETING_RATE_LIMIT_RETRY_MS,
   MEETING_REVALIDATE_INTERVAL_MS,
   MEETING_VIEW_MEMORY_LIMIT,
+  refreshMeeting,
   subscribeMeeting,
 } from "./meetingRealtime";
 import type { MeetingSnapshot } from "./meetingTypes";
@@ -209,6 +210,23 @@ describe("meetingRealtime", () => {
     socket().push({ type: "meeting.updated", meeting_id: MEETING });
     await answer(snapshot({ version: 2, updated_at: "2026-11-02T10:00:00Z" }));
     expect(getMeetingView(MEETING).meeting?.updated_at).toBe("2026-11-02T10:00:00Z");
+  });
+
+  // Issue #1058: the details' own edit or cancellation, or a 412, reads again
+  // at once rather than waiting for the hint.
+  it("reads a tracked meeting again on demand, coalesced like any signal", async () => {
+    track();
+    open();
+    await answer(snapshot());
+    refreshMeeting(MEETING.toUpperCase());
+    refreshMeeting(MEETING);
+    expect(reads).toHaveLength(1);
+    await answer(snapshot({ version: 2 }));
+    expect(reads).toHaveLength(1);
+    await answer(snapshot({ version: 2 }));
+    expect(getMeetingView(MEETING).meeting?.version).toBe(2);
+    refreshMeeting(OTHER_MEETING);
+    expect(reads).toHaveLength(0);
   });
 
   it("ignores hints for meetings it does not track and malformed frames", async () => {

@@ -20,6 +20,7 @@ import {
 
 import "./AppShell.css";
 import { restoreOpenerFocus } from "./restoreOpenerFocus";
+import MeetingDetailsProvider from "../meetings/MeetingDetailsProvider";
 import MeetingSchedulingProvider from "../meetings/MeetingSchedulingProvider";
 import ChatSidebar, { chatNavigationId } from "./ChatSidebar";
 import InAppMessageAlert, { type InAppAlert } from "./InAppMessageAlert";
@@ -626,80 +627,84 @@ export default function AppShell() {
       confirmingIdentity={sidebar.confirmingIdentity}
       restoreFocus={restoreMeetingFocus}
     >
-      <div
-        className="chat-app"
-        data-testid="chat-shell"
-        data-nav-open={dataFlag(navOpen)}
-        data-details-open={dataFlag(openDetailsTarget !== null)}
-        onKeyDown={handleShellKeyDown}
-      >
-        {/* The toggle keeps focus through open and close alike, so closing from
+      <MeetingDetailsProvider channels={channels} dms={dms}>
+        <div
+          className="chat-app"
+          data-testid="chat-shell"
+          data-nav-open={dataFlag(navOpen)}
+          data-details-open={dataFlag(openDetailsTarget !== null)}
+          onKeyDown={handleShellKeyDown}
+        >
+          {/* The toggle keeps focus through open and close alike, so closing from
           here needs no focus restoration of its own — unlike the backdrop, the
           Escape key and the row menu below, which all hand it back. */}
-        <ChatNavBar open={navOpen} onToggle={toggleNav} toggleRef={navToggleRef} />
-        <ChatSidebar
-          state={state}
-          retry={retry}
-          setPinned={setPinned}
-          markRead={markRead}
-          renameChannel={renameChannel}
-          renameGroup={renameGroup}
-          setGroupAvatar={setGroupAvatar}
-          setMuted={setMuted}
-          leaveConversation={leaveConversation}
-          onOpenDetails={openSidebarDetails}
-          onOpenSearch={() => commandRegistry.execute("search.open")}
-          searchButtonRef={searchButtonRef}
-          onNavigateRelativeChange={setSidebarNavigation}
-          draftSummaries={drafts.summaries}
-        />
-        {/* Pointer half of "the background is not interactive while the drawer is
+          <ChatNavBar open={navOpen} onToggle={toggleNav} toggleRef={navToggleRef} />
+          <ChatSidebar
+            state={state}
+            retry={retry}
+            setPinned={setPinned}
+            markRead={markRead}
+            renameChannel={renameChannel}
+            renameGroup={renameGroup}
+            setGroupAvatar={setGroupAvatar}
+            setMuted={setMuted}
+            leaveConversation={leaveConversation}
+            onOpenDetails={openSidebarDetails}
+            onOpenSearch={() => commandRegistry.execute("search.open")}
+            searchButtonRef={searchButtonRef}
+            onNavigateRelativeChange={setSidebarNavigation}
+            draftSummaries={drafts.summaries}
+          />
+          {/* Pointer half of "the background is not interactive while the drawer is
           open"; `inert` below is the keyboard and assistive-technology half.
           A real named button rather than a decorative overlay: it sits between
           the drawer and the conversation in tab order, so tabbing past the end
           of the drawer reaches an explicit way out instead of nothing. */}
-        {navModal && (
-          <button
-            type="button"
-            className="chat-app__nav-backdrop"
-            aria-label="Fechar a navegação"
-            onClick={closeNav}
-            data-testid="chat-nav-backdrop"
+          {navModal && (
+            <button
+              type="button"
+              className="chat-app__nav-backdrop"
+              aria-label="Fechar a navegação"
+              onClick={closeNav}
+              data-testid="chat-nav-backdrop"
+            />
+          )}
+          <main className="chat-app__main" aria-label={mainAriaLabel(pathname)} inert={navModal}>
+            <Outlet context={{ ...sidebar, drafts, directMessage, goBack }} />
+          </main>
+          <SidebarDetailsPanel
+            target={openDetailsTarget}
+            currentUserId={currentUserId}
+            workspaceId={workspaceId}
+            onRename={renameDetailsTarget}
+            canonicalName={detailsCanonicalName}
+            // The same coordinator the conversation's own surfaces use, so a
+            // recipient already being resolved there is joined rather than
+            // requested again. The panel declares its own lifetime on top of it.
+            coordinator={directMessage}
+            onClose={closeSidebarDetails}
           />
-        )}
-        <main className="chat-app__main" aria-label={mainAriaLabel(pathname)} inert={navModal}>
-          <Outlet context={{ ...sidebar, drafts, directMessage, goBack }} />
-        </main>
-        <SidebarDetailsPanel
-          target={openDetailsTarget}
-          currentUserId={currentUserId}
-          workspaceId={workspaceId}
-          onRename={renameDetailsTarget}
-          canonicalName={detailsCanonicalName}
-          // The same coordinator the conversation's own surfaces use, so a
-          // recipient already being resolved there is joined rather than
-          // requested again. The panel declares its own lifetime on top of it.
-          coordinator={directMessage}
-          onClose={closeSidebarDetails}
-        />
-        <DirectMessageError coordinator={directMessage} />
-        {/* The in-app channel of the delivery plan (issue #744). Whether it is
+          <DirectMessageError coordinator={directMessage} />
+          {/* The in-app channel of the delivery plan (issue #744). Whether it is
           here at all was decided by chat-service for this recipient; this shell
           only renders what the decision allowed. Keyed by the message so a newer
           alert replaces the current one outright rather than inheriting its
           dismissal timer. */}
-        {inAppAlert && (
-          <InAppMessageAlert
-            key={inAppAlert.messageId}
-            alert={inAppAlert}
-            workspaceId={workspaceId}
-            onOpen={openInAppAlert}
-            onDismiss={dismissInAppAlert}
-          />
-        )}
-        <SoundUnlockNotice />
-        {shortcutHelpOpen && <KeyboardShortcutsDialog onClose={() => setShortcutHelpOpen(false)} />}
-      </div>
+          {inAppAlert && (
+            <InAppMessageAlert
+              key={inAppAlert.messageId}
+              alert={inAppAlert}
+              workspaceId={workspaceId}
+              onOpen={openInAppAlert}
+              onDismiss={dismissInAppAlert}
+            />
+          )}
+          <SoundUnlockNotice />
+          {shortcutHelpOpen && (
+            <KeyboardShortcutsDialog onClose={() => setShortcutHelpOpen(false)} />
+          )}
+        </div>
+      </MeetingDetailsProvider>
     </MeetingSchedulingProvider>
   );
 }

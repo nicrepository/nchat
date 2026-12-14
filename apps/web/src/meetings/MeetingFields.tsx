@@ -38,10 +38,13 @@ export default function MeetingFields({
   draft,
   errors,
   change,
+  joinPolicyLocked = false,
 }: Readonly<{
   draft: MeetingDraft;
   errors: MeetingErrors;
   change: <K extends keyof MeetingDraft>(key: K, value: MeetingDraft[K]) => void;
+  /** Shown, not editable: only the organizer changes who may join (#1058). */
+  joinPolicyLocked?: boolean;
 }>) {
   const a11y = (key: keyof MeetingDraft) => fieldA11y(key, errors);
   let choices: ReturnType<typeof startChoices> = [];
@@ -161,6 +164,7 @@ export default function MeetingFields({
       <MeetingField name="joinPolicy" label="Quem pode entrar" error={errors.joinPolicy}>
         <select
           {...a11y("joinPolicy")}
+          disabled={joinPolicyLocked}
           value={draft.joinPolicy}
           onChange={(e) => change("joinPolicy", e.target.value as MeetingDraft["joinPolicy"])}
         >
@@ -170,7 +174,11 @@ export default function MeetingFields({
             Membros do workspace com o link (exceto guests)
           </option>
         </select>
-        <p className="meeting-hint">A política de entrada não convida pessoas automaticamente.</p>
+        <p className="meeting-hint">
+          {joinPolicyLocked
+            ? "Somente quem organiza a reunião altera quem pode entrar."
+            : "A política de entrada não convida pessoas automaticamente."}
+        </p>
       </MeetingField>
     </>
   );

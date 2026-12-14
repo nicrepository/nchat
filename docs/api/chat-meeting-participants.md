@@ -71,8 +71,10 @@ com ID anterior ao cursor exigem reiniciar a listagem; remoções não deslocam
 os demais itens. Trocar conversa ou prefixo exige reiniciar o cursor.
 
 Roster exige `meeting:view`, independentemente da permissão para descobrir a
-conversa. Retorna `user_id`, `role`, `rsvp`, `invited_at`, `updated_at`. Ele é
-histórico: perder elegibilidade não remove silenciosamente linhas existentes.
+conversa. Retorna `user_id`, `role`, `rsvp`, `invited_at`, `updated_at` e, desde
+a #1058, `display_name` (o mesmo nome dos candidatos; vazio quando a conta foi
+excluída). Ele é histórico: perder elegibilidade não remove silenciosamente
+linhas existentes.
 A consulta HTTP é limitada; o `GetMeeting` interno legado continua compatível.
 
 ### Mutação individual
