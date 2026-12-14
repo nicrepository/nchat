@@ -21,6 +21,12 @@ type meetingParticipantJSON struct {
 	UpdatedAt time.Time          `json:"updated_at"`
 }
 
+// meetingRosterEntryJSON is a participant as the roster lists it (issue #1058).
+type meetingRosterEntryJSON struct {
+	meetingParticipantJSON
+	DisplayName string `json:"display_name"`
+}
+
 func mapMeetingParticipant(p domain.MeetingParticipant) meetingParticipantJSON {
 	return meetingParticipantJSON{p.UserID, p.Role, p.RSVP, p.InvitedAt, p.UpdatedAt}
 }
@@ -77,12 +83,12 @@ func (h *MeetingHandler) Participants(w http.ResponseWriter, r *http.Request) {
 		writeMeetingError(w, err)
 		return
 	}
-	items := make([]meetingParticipantJSON, 0, len(page.Items))
-	for _, p := range page.Items {
-		items = append(items, mapMeetingParticipant(p))
+	items := make([]meetingRosterEntryJSON, 0, len(page.Items))
+	for _, entry := range page.Items {
+		items = append(items, meetingRosterEntryJSON{mapMeetingParticipant(entry.MeetingParticipant), entry.DisplayName})
 	}
 	writeMeetingRosterJSON(w, http.StatusOK, struct {
-		Items      []meetingParticipantJSON `json:"items"`
+		Items      []meetingRosterEntryJSON `json:"items"`
 		NextCursor string                   `json:"next_cursor,omitempty"`
 	}{items, page.NextCursor})
 }

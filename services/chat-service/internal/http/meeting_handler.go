@@ -214,8 +214,7 @@ func writeMeeting(w http.ResponseWriter, status int, m domain.Meeting) {
 func writeMeetingView(w http.ResponseWriter, view storage.MeetingView) {
 	w.Header().Set("ETag", `"`+strconv.FormatInt(view.Meeting.Version, 10)+`"`)
 	w.Header().Set("Cache-Control", "no-store")
-	httputil.WriteJSON(w, http.StatusOK, meetingViewJSON{meetingJSON: mapMeetingJSON(view.Meeting),
-		ParticipantCount: view.ParticipantCount})
+	httputil.WriteJSON(w, http.StatusOK, mapMeetingViewJSON(view))
 }
 
 func writeMeetingError(w http.ResponseWriter, err error) {
