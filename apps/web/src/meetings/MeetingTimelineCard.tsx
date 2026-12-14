@@ -67,6 +67,7 @@ export default function MeetingTimelineCard({
       ref={setMessageRef ? (el) => setMessageRef(message.id, el) : undefined}
       data-message-id={message.id}
       data-testid="meeting-card"
+      data-meeting-id={meetingId}
       data-state={view.state}
       className="meeting-card"
       aria-labelledby={view.meeting ? titleId : originId}
@@ -140,7 +141,7 @@ const PHASES: Record<MeetingCardPhase, { icon: string; label: string }> = {
   cancelled: { icon: "event_busy", label: "Cancelada" },
 };
 
-function MeetingCardStatus({
+export function MeetingCardStatus({
   meeting,
   phase,
   now,
@@ -168,7 +169,7 @@ function MeetingCardStatus({
  * and the meeting's zone. When the two zones differ the meeting's own times are
  * given too, so neither reader has to convert.
  */
-function MeetingCardTime({ meeting, now }: { meeting: MeetingSnapshot; now: number }) {
+export function MeetingCardTime({ meeting, now }: { meeting: MeetingSnapshot; now: number }) {
   const viewerZone = viewerTimeZone();
   const local = meetingCardWhen(meeting, viewerZone, now);
   const zone = meetingZoneLabel(meeting.timezone, meeting.starts_at);
@@ -205,6 +206,7 @@ function MeetingCardActionRow({
         <button
           type="button"
           className="meeting-card__action"
+          data-action="details"
           aria-label={`Detalhes da reunião ${meeting.title}`}
           onClick={() => openDetails(meeting.id)}
         >

@@ -70,4 +70,46 @@ export interface MeetingSnapshot {
    * send it, and the card then simply does not count.
    */
   participant_count?: number;
+  /**
+   * What the details show beside the meeting (issue #1058). Optional for the
+   * same reason; only the read carries them, never a mutation response.
+   */
+  rsvp_summary?: MeetingRSVPSummary;
+  /** Empty when the organizer's account no longer exists. */
+  organizer_name?: string;
+  /**
+   * What this reader may do now, as the server decided it. Absent means
+   * nothing: details offer no action the server has not granted.
+   */
+  capabilities?: MeetingCapability[];
 }
+export type MeetingCapability =
+  | "meeting:update"
+  | "meeting:change_join_policy"
+  | "meeting:cancel"
+  | "meeting:manage_participants"
+  | "meeting:join"
+  | "meeting:rsvp";
+export interface MeetingRSVPSummary {
+  accepted: number;
+  tentative: number;
+  declined: number;
+  pending: number;
+}
+export type MeetingRSVP = keyof MeetingRSVPSummary;
+export type MeetingRole = "organizer" | "cohost" | "attendee";
+/** A participant as GET …/participants lists it (issue #1058). */
+export interface MeetingRosterEntry {
+  user_id: string;
+  role: MeetingRole;
+  rsvp: MeetingRSVP;
+  /** Empty when the account no longer exists. */
+  display_name: string;
+}
+/** The fields PATCH /api/chat/meetings/{id} changes; an absent one is kept. */
+export type MeetingPatch = Partial<
+  Pick<
+    MeetingSnapshot,
+    "title" | "description" | "starts_at" | "ends_at" | "timezone" | "join_policy"
+  >
+>;
