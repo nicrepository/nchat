@@ -2104,3 +2104,36 @@ func TestPGXMessageStore_ForwardChannelMessage_WritesTheSuppliedSnapshot(t *test
 	}
 	checkExpectations(t, mock)
 }
+
+func TestPGXMessageStore_LookupCreateReplay_HydratesAttachments(t *testing.T) {
+	mock := newMock(t)
+	now := time.Now()
+	row := append(listMessageWithQuoteRow("msg-replay", "ws-1", "ch-1", "", now), "fp-1")
+	mock.ExpectQuery(`(?s)SELECT.*FROM chat\.messages m.*m\.create_idempotency_key = \$4`).
+		WithArgs("ws-1", "user-1", pgxmock.AnyArg(), "idem-1").
+		WillReturnRows(pgxmock.NewRows(append(listMessageWithQuoteCols(), "create_request_fingerprint")).AddRow(row...))
+
+	attachmentRows := pgxmock.NewRows([]string{
+		"message_id", "id", "original_filename", "content_type",
+		"size_bytes", "status", "preview_status", "audio_kind", "declared_duration_ms",
+	}).AddRow("msg-replay", "att-1", "relatorio.pdf", "application/pdf", int64(1024), "clean", "ready", "", int64(0))
+	expectAttachmentBatch(mock, attachmentRows)
+
+	msg, err := storage.NewPGXMessageStore(mock).LookupCreateReplay(t.Context(), storage.CreateReplayInput{
+		WorkspaceID:        "ws-1",
+		ChannelID:          "ch-1",
+		SenderID:           "user-1",
+		IdempotencyKey:     "idem-1",
+		RequestFingerprint: "fp-1",
+	})
+	if err != nil {
+		t.Fatalf("LookupCreateReplay: %v", err)
+	}
+	if msg.CreateFingerprint != "fp-1" {
+		t.Fatalf("CreateFingerprint = %q, want fp-1", msg.CreateFingerprint)
+	}
+	if len(msg.Attachments) != 1 || msg.Attachments[0].ID != "att-1" {
+		t.Fatalf("Attachments = %+v, want [att-1]", msg.Attachments)
+	}
+	checkExpectations(t, mock)
+}

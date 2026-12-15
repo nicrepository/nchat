@@ -13,7 +13,7 @@
  * for user-submitted content.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useEditor } from "@tiptap/react";
 import { Extension, type Editor } from "@tiptap/core";
 import Bold from "@tiptap/extension-bold";
@@ -122,6 +122,8 @@ export interface UseChatEditorOptions {
    * and an empty composer sends nothing.
    */
   canSendEmpty?: boolean;
+  /** Synchronous pre-submit guard (e.g., pending uploads or unreconciled draft mirrors). */
+  canSubmit?: () => boolean;
   onSend: (body: string) => Promise<SendResult>;
   /**
    * Called on real, content-changing editor activity — the typing indicator's
@@ -181,6 +183,7 @@ export function useChatEditor({
   clearOnSend = true,
   testId = "chat-composer-input",
   canSendEmpty = false,
+  canSubmit,
   onSend,
   onActivity,
   onTextChange,
@@ -195,7 +198,7 @@ export function useChatEditor({
   // instance, so a new onActivity identity each render must not require
   // recreating the editor.
   const onActivityRef = useRef(onActivity);
-  useEffect(() => {
+  useLayoutEffect(() => {
     onActivityRef.current = onActivity;
   });
 
@@ -203,8 +206,13 @@ export function useChatEditor({
   // instance (issue #769: draft text must keep flowing to the store across
   // renders that change the identity of onTextChange).
   const onTextChangeRef = useRef(onTextChange);
-  useEffect(() => {
+  useLayoutEffect(() => {
     onTextChangeRef.current = onTextChange;
+  });
+
+  const canSubmitRef = useRef(canSubmit);
+  useLayoutEffect(() => {
+    canSubmitRef.current = canSubmit;
   });
 
   /**
@@ -353,6 +361,7 @@ export function useChatEditor({
 
   async function handleSend() {
     if (!canSend || !editor || pending.current) return;
+    if (canSubmitRef.current && !canSubmitRef.current()) return;
     const body = tiptapDocToMarkdown(editor.getJSON(), bodyFormat).trim();
     if (!validBody(body)) return;
     pending.current = true;
@@ -386,8 +395,8 @@ export function useChatEditor({
     }
   }
 
-  // Keep ref in sync with latest handleSend after every render.
-  useEffect(() => {
+  // Keep ref in sync with latest handleSend before any user event after commit.
+  useLayoutEffect(() => {
     handleSendRef.current = handleSend;
   });
 
