@@ -75,4 +75,9 @@ afterEach(() => {
   // attachment as permanently far away.
   resetPreviewScheduler();
   resetAttachmentProximityObservers();
+  const resetNotificationStore = (globalThis as Record<string, unknown>)
+    .__nchatNotificationStoreReset;
+  if (typeof resetNotificationStore === "function") {
+    (resetNotificationStore as () => void)();
+  }
 });

@@ -365,11 +365,15 @@ function useLoginEntry(): boolean {
   return atChatHome && isFreshLogin();
 }
 
-/** "/profile" or "/profile/..." gets the settings label; everything else (today, only "/chat/...") gets the chat one. */
+/** "/profile" or "/profile/..." gets the settings label; "/notifications" gets its label; everything else gets the chat one. */
 function mainAriaLabel(pathname: string): string {
-  return pathname === "/profile" || pathname.startsWith("/profile/")
-    ? "Configurações da conta"
-    : "Área de mensagens";
+  if (pathname === "/profile" || pathname.startsWith("/profile/")) {
+    return "Configurações da conta";
+  }
+  if (pathname === "/notifications" || pathname.startsWith("/notifications/")) {
+    return "Central de notificações";
+  }
+  return "Área de mensagens";
 }
 
 export default function AppShell() {

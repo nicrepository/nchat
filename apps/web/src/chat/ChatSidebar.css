@@ -796,10 +796,12 @@
 .chat-sidebar__footer {
   margin-top: auto;
   padding-top: 12px;
+  padding-bottom: env(safe-area-inset-bottom);
   border-top: 1px solid var(--cs-sidebar-divider);
   display: flex;
   flex-direction: column;
   gap: 2px;
+  overflow: visible;
 }
 
 .chat-sidebar__footer-item {

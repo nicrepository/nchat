@@ -1,0 +1,143 @@
+package storage_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	pgxmock "github.com/pashagolub/pgxmock/v2"
+
+	"github.com/nicrepository/nchat/services/notification-service/internal/domain"
+	"github.com/nicrepository/nchat/services/notification-service/internal/storage"
+)
+
+func TestNotificationCenterSummaryScopesByPrincipal(t *testing.T) {
+	mock := newPushMock(t)
+	mock.ExpectQuery(`FROM chat\.notification_outbox`).
+		WithArgs(testWorkspace, testUser).
+		WillReturnRows(pgxmock.NewRows([]string{"unread", "high", "normal", "low"}).AddRow(7, 3, 3, 1))
+
+	summary, err := storage.NewPGXNotificationCenterStore(mock).Summary(context.Background(), testPrincipal())
+	if err != nil {
+		t.Fatalf("Summary: %v", err)
+	}
+	if summary.UnreadCount != 7 || summary.ByPriority.High != 3 || summary.ByPriority.Normal != 3 || summary.ByPriority.Low != 1 {
+		t.Fatalf("unexpected summary: %+v", summary)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet expectations: %v", err)
+	}
+}
+
+func TestNotificationCenterSummaryPropagatesQueryError(t *testing.T) {
+	mock := newPushMock(t)
+	mock.ExpectQuery(`FROM chat\.notification_outbox`).
+		WithArgs(testWorkspace, testUser).
+		WillReturnError(errors.New("db down"))
+
+	_, err := storage.NewPGXNotificationCenterStore(mock).Summary(context.Background(), testPrincipal())
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+}
+
+func TestNotificationCenterListUnreadOnlyAndAll(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0).UTC()
+	cols := []string{"id", "kind", "priority", "source_type", "message_id", "channel_id", "dm_conversation_id", "occurred_at", "read_at"}
+
+	t.Run("unreadOnly true filters read_at IS NULL", func(t *testing.T) {
+		mock := newPushMock(t)
+		mock.ExpectQuery(`AND o\.read_at IS NULL`).
+			WithArgs(testWorkspace, testUser, 20).
+			WillReturnRows(pgxmock.NewRows(cols).AddRow(
+				"notif-1", "mention", "high", "message", "msg-1", "ch-1", "", now, (*time.Time)(nil),
+			))
+
+		items, err := storage.NewPGXNotificationCenterStore(mock).List(context.Background(), testPrincipal(), 20, true)
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		if len(items) != 1 || items[0].ID != "notif-1" || items[0].ChannelID != "ch-1" || items[0].ReadAt != nil {
+			t.Fatalf("unexpected items: %+v", items)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatalf("unmet expectations: %v", err)
+		}
+	})
+
+	t.Run("unreadOnly false returns read and unread items", func(t *testing.T) {
+		mock := newPushMock(t)
+		readAt := now.Add(time.Minute)
+		mock.ExpectQuery(`FROM chat\.notification_outbox o`).
+			WithArgs(testWorkspace, testUser, 10).
+			WillReturnRows(pgxmock.NewRows(cols).AddRow(
+				"notif-2", "direct_message", "normal", "message", "msg-2", "", "dm-1", now, &readAt,
+			))
+
+		items, err := storage.NewPGXNotificationCenterStore(mock).List(context.Background(), testPrincipal(), 10, false)
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		if len(items) != 1 || items[0].DMConversationID != "dm-1" || items[0].ReadAt == nil {
+			t.Fatalf("unexpected items: %+v", items)
+		}
+	})
+}
+
+func TestNotificationCenterMarkRead(t *testing.T) {
+	t.Run("updates scoped row and returns refreshed summary", func(t *testing.T) {
+		mock := newPushMock(t)
+		mock.ExpectQuery(`UPDATE chat\.notification_outbox`).
+			WithArgs(testWorkspace, testUser, "notif-1").
+			WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow("notif-1"))
+		mock.ExpectQuery(`FROM chat\.notification_outbox`).
+			WithArgs(testWorkspace, testUser).
+			WillReturnRows(pgxmock.NewRows([]string{"unread", "high", "normal", "low"}).AddRow(2, 1, 1, 0))
+
+		summary, err := storage.NewPGXNotificationCenterStore(mock).MarkRead(context.Background(), testPrincipal(), "notif-1")
+		if err != nil {
+			t.Fatalf("MarkRead: %v", err)
+		}
+		if summary.UnreadCount != 2 {
+			t.Fatalf("UnreadCount = %d, want 2", summary.UnreadCount)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatalf("unmet expectations: %v", err)
+		}
+	})
+
+	t.Run("returns ErrNotificationNotFound when row does not belong to principal", func(t *testing.T) {
+		mock := newPushMock(t)
+		mock.ExpectQuery(`UPDATE chat\.notification_outbox`).
+			WithArgs(testWorkspace, testUser, "notif-other").
+			WillReturnError(pgx.ErrNoRows)
+
+		_, err := storage.NewPGXNotificationCenterStore(mock).MarkRead(context.Background(), testPrincipal(), "notif-other")
+		if !errors.Is(err, domain.ErrNotificationNotFound) {
+			t.Fatalf("err = %v, want ErrNotificationNotFound", err)
+		}
+	})
+}
+
+func TestNotificationCenterMarkAllRead(t *testing.T) {
+	mock := newPushMock(t)
+	mock.ExpectExec(`UPDATE chat\.notification_outbox`).
+		WithArgs(testWorkspace, testUser).
+		WillReturnResult(pgxmock.NewResult("UPDATE", 4))
+	mock.ExpectQuery(`FROM chat\.notification_outbox`).
+		WithArgs(testWorkspace, testUser).
+		WillReturnRows(pgxmock.NewRows([]string{"unread", "high", "normal", "low"}).AddRow(0, 0, 0, 0))
+
+	marked, summary, err := storage.NewPGXNotificationCenterStore(mock).MarkAllRead(context.Background(), testPrincipal())
+	if err != nil {
+		t.Fatalf("MarkAllRead: %v", err)
+	}
+	if marked != 4 || summary.UnreadCount != 0 {
+		t.Fatalf("marked=%d summary=%+v, want marked=4 unread=0", marked, summary)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet expectations: %v", err)
+	}
+}
