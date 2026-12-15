@@ -7,6 +7,7 @@
  */
 
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useChatEditor } from "./useChatEditor";
 
@@ -644,5 +645,64 @@ describe("list editing boundaries", () => {
     });
     expect(tab.defaultPrevented).toBe(false);
     expect(editor.view.dom.querySelectorAll("ul")).toHaveLength(6);
+  });
+
+  it("does not invoke onSend or enter sending state when synchronous canSubmit returns false", async () => {
+    let allowSubmit = false;
+    const { result } = renderHook(() =>
+      useChatEditor({ ...defaults, canSubmit: () => allowSubmit }),
+    );
+    await waitForEditor(result);
+    await fill(result, "Texto em espera");
+
+    act(() => {
+      result.current.editor!.view.dom.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(mockOnSend).not.toHaveBeenCalled();
+    expect(result.current.sending).toBe(false);
+    expect(result.current.editor!.isEditable).toBe(true);
+    expect(result.current.editor!.getText()).toBe("Texto em espera");
+
+    allowSubmit = true;
+    mockOnSend.mockResolvedValue({ status: "sent" });
+    act(() => {
+      result.current.editor!.view.dom.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+    });
+    await waitFor(() => expect(mockOnSend).toHaveBeenCalledWith("Texto em espera"));
+    await waitFor(() => expect(result.current.editor!.isEmpty).toBe(true));
+  });
+
+  it("syncs handleSendRef in useLayoutEffect so Enter uses latest closure before passive effects run", async () => {
+    const firstSend = vi.fn<OnSend>().mockResolvedValue({ status: "stale" });
+    const latestSend = vi.fn<OnSend>().mockResolvedValue({ status: "sent" });
+    let fireInLayout = false;
+
+    const { result, rerender } = renderHook(
+      ({ onSend }: { onSend: OnSend }) => {
+        const hook = useChatEditor({ ...defaults, onSend });
+        useLayoutEffect(() => {
+          if (!fireInLayout || !hook.editor) return;
+          fireInLayout = false;
+          hook.editor.view.dom.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+          );
+        });
+        return hook;
+      },
+      { initialProps: { onSend: firstSend } },
+    );
+
+    await waitForEditor(result);
+    await fill(result, "Commit sincronizado");
+
+    fireInLayout = true;
+    rerender({ onSend: latestSend });
+
+    await waitFor(() => expect(latestSend).toHaveBeenCalledWith("Commit sincronizado"));
+    expect(firstSend).not.toHaveBeenCalled();
   });
 });

@@ -796,6 +796,22 @@ const isPublished = (item: AttachmentUploadItem): item is PublishedUploadItem =>
   item.attachment !== null;
 
 /**
+ * Resolves all currently queued attachments if and only if every item has
+ * completed uploading with a server attachment id. Returns null while any item
+ * is queued, uploading, or failed so a composite send never emits a partial message.
+ */
+function resolvePublishableAttachments(
+  items: readonly AttachmentUploadItem[],
+): PublishedUploadItem[] | null {
+  const ready: PublishedUploadItem[] = [];
+  for (const item of items) {
+    if (item.status !== "success" || !isPublished(item)) return null;
+    ready.push(item);
+  }
+  return ready;
+}
+
+/**
  * An attachment is content, so a composer holding one may send an empty
  * document — but not while its own upload is still running.
  */
@@ -1056,10 +1072,6 @@ export default function ChatComposer({
     draftKey,
   });
   const recording = recorder.phase !== "idle";
-  // The attachments a send can carry right now: uploaded, so they have a
-  // server id to reference (RF-32) — and a localId, which is the identity
-  // the draft consumes them by once the send is confirmed (issue #929).
-  const publishableAttachments = upload.items.filter(isPublished);
 
   /**
    * The one place a send is assembled (RF-32).
@@ -1080,14 +1092,15 @@ export default function ChatComposer({
   // revision the snapshot captured (issue #929). Both count the same TipTap
   // onUpdate, so they cannot disagree.
   const handleComposerSend = async (body: string): Promise<SendResult> => {
-    if (uploading) return { status: "stale" };
-    const publishedLocalIds = publishableAttachments.map((item) => item.localId);
+    const readyAttachments = resolvePublishableAttachments(upload.getItems());
+    if (readyAttachments === null) return { status: "stale" };
+    const publishedLocalIds = readyAttachments.map((item) => item.localId);
     const snapshot = drafts.createSendSnapshot(draftKey ?? "", {
       text: true,
       attachmentLocalIds: publishedLocalIds,
       voice: false,
     });
-    const publishedAttachmentIds = publishableAttachments.map((item) => item.attachment.id);
+    const publishedAttachmentIds = readyAttachments.map((item) => item.attachment.id);
     const result = await sendStatingPriority(
       body,
       publishedAttachmentIds.length ? publishedAttachmentIds : undefined,
@@ -1116,6 +1129,8 @@ export default function ChatComposer({
     // An attachment is content, so a composer holding one may send an empty
     // document — but not while its own upload is still running.
     canSendEmpty: hasSendableAttachment(upload),
+    canSubmit: () =>
+      mirrors.canIssueSend() && resolvePublishableAttachments(upload.getItems()) !== null,
     // Issue #769: seeds this fresh editor instance with whatever was typed
     // for this conversation before — read once, at creation, exactly like
     // every other TipTap-instance-scoped option here (useEditor only
