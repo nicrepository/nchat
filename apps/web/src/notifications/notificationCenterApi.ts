@@ -1,3 +1,4 @@
+import { safeAvatarUrl } from "../chat/avatarUrl";
 import { authenticatedFetch } from "../lib/authClient";
 
 const NOTIFICATIONS_BASE = import.meta.env.VITE_NOTIFICATIONS_API_BASE_URL ?? "/api/notifications";
@@ -25,6 +26,14 @@ export interface NotificationItem {
   dmConversationId?: string;
   occurredAt: string;
   readAt: string | null;
+  senderId?: string;
+  senderDisplayName?: string;
+  senderAvatarUrl?: string;
+  conversationName?: string;
+  isGroupDm?: boolean;
+  bodyPreview?: string;
+  hasAttachments?: boolean;
+  messageRemoved?: boolean;
 }
 
 export interface NotificationListResult {
@@ -59,6 +68,14 @@ interface RawNotificationItem {
   dm_conversation_id?: string;
   occurred_at: string;
   read_at?: string | null;
+  sender_id?: unknown;
+  sender_display_name?: unknown;
+  sender_avatar_url?: unknown;
+  conversation_name?: unknown;
+  is_group_dm?: unknown;
+  body_preview?: unknown;
+  has_attachments?: unknown;
+  message_removed?: unknown;
 }
 
 interface RawListResponse {
@@ -89,6 +106,10 @@ function normalizePriority(value: unknown): NotificationPriority {
   return "normal";
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+
 function normalizeSummary(
   raw: { unread_count?: unknown; by_priority?: RawPriorityCounts } | undefined,
 ): NotificationSummary {
@@ -113,6 +134,14 @@ function normalizeItem(raw: RawNotificationItem): NotificationItem {
     dmConversationId: raw.dm_conversation_id || undefined,
     occurredAt: raw.occurred_at,
     readAt: raw.read_at ?? null,
+    senderId: nonEmptyString(raw.sender_id),
+    senderDisplayName: nonEmptyString(raw.sender_display_name),
+    senderAvatarUrl: safeAvatarUrl(raw.sender_avatar_url),
+    conversationName: nonEmptyString(raw.conversation_name),
+    isGroupDm: raw.is_group_dm === true ? true : undefined,
+    bodyPreview: nonEmptyString(raw.body_preview),
+    hasAttachments: raw.has_attachments === true ? true : undefined,
+    messageRemoved: raw.message_removed === true ? true : undefined,
   };
 }
 
