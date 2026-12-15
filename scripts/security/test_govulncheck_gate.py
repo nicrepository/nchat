@@ -12,9 +12,13 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+import yaml
 
 
 SCRIPT_PATH = Path(__file__).with_name("govulncheck_gate.py")
@@ -24,7 +28,12 @@ govulncheck_gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(govulncheck_gate)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-ACCEPTED_ADVISORY = "GO-2026-6452"
+# Was accepted until #925 removed it with excelize; now an ordinary called finding.
+REMOVED_ADVISORY = "GO-2026-6452"
+SYNTHETIC_ADVISORY = "GO-0000-0001"
+# The day the removed exception lapsed, and the days either side of it.
+LAST_VALID_DAY = datetime.date(2026, 12, 17)
+AROUND_EXPIRY = (LAST_VALID_DAY, datetime.date(2026, 12, 18), datetime.date(2026, 12, 19))
 
 
 def finding(advisory: str, *, called: bool) -> dict:
@@ -105,47 +114,119 @@ class ExceptionsTest(unittest.TestCase):
         self.assertEqual((accepted, problems), (set(), []))
 
 
+def run_gate(body: str) -> int:
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "report.json"
+        path.write_text(body)
+        return govulncheck_gate.main(["govulncheck_gate.py", str(path)])
+
+
 class GateVerdictTest(unittest.TestCase):
-    def run_gate(self, body: str) -> int:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "report.json"
-            path.write_text(body)
-            return govulncheck_gate.main(["govulncheck_gate.py", str(path)])
+    """The real gate against the committed policy, which accepts nothing."""
 
-    def test_repository_exception_lets_its_own_advisory_through(self) -> None:
-        self.assertEqual(self.run_gate(report(finding(ACCEPTED_ADVISORY, called=True))), 0)
+    def test_removed_advisory_is_no_longer_accepted(self) -> None:
+        self.assertEqual(run_gate(report(finding(REMOVED_ADVISORY, called=True))), 1)
 
-    # The one that matters: accepting an advisory must not blunt the gate.
     def test_a_different_called_advisory_still_fails(self) -> None:
-        self.assertEqual(self.run_gate(report(finding("GO-2099-9999", called=True))), 1)
-
-    def test_accepted_advisory_does_not_carry_a_second_one(self) -> None:
-        self.assertEqual(
-            self.run_gate(
-                report(
-                    finding(ACCEPTED_ADVISORY, called=True),
-                    finding("GO-2099-9999", called=True),
-                )
-            ),
-            1,
-        )
+        self.assertEqual(run_gate(report(finding("GO-2099-9999", called=True))), 1)
 
     def test_uncalled_advisory_is_not_a_failure(self) -> None:
-        self.assertEqual(self.run_gate(report(finding("GO-2099-9999", called=False))), 0)
+        self.assertEqual(run_gate(report(finding("GO-2099-9999", called=False))), 0)
 
     def test_clean_report_passes(self) -> None:
-        self.assertEqual(self.run_gate(""), 0)
+        self.assertEqual(run_gate(""), 0)
+
+    def test_unreadable_report_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            path.write_text('{"finding": ')
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT_PATH), str(path)],
+                capture_output=True, text=True, check=False,
+            )
+        self.assertNotEqual(result.returncode, 0)
+
+
+class SyntheticPolicyVerdictTest(unittest.TestCase):
+    """The real gate, with only the policy and the day replaced.
+
+    Keeps the exception contract covered now that the committed policy is
+    empty: a valid entry admits its own advisory and nothing else, and stops
+    admitting it the day after expired_at.
+    """
+
+    POLICY = (
+        "vulnerabilities:\n"
+        f"  - id: {SYNTHETIC_ADVISORY}\n"
+        "    statement: why\n"
+        "    tracking: https://example.com/1\n"
+        f"    expired_at: {LAST_VALID_DAY.isoformat()}\n"
+    )
+
+    def run_gate(self, policy: str, body: str, today: datetime.date) -> int:
+        real_load = govulncheck_gate.load_exceptions
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ignore.yaml"
+            path.write_text(policy)
+            with mock.patch.object(
+                govulncheck_gate, "load_exceptions", lambda _path, _today: real_load(path, today)
+            ):
+                return run_gate(body)
+
+    def test_valid_exception_lets_its_own_advisory_through(self) -> None:
+        body = report(finding(SYNTHETIC_ADVISORY, called=True))
+        self.assertEqual(self.run_gate(self.POLICY, body, LAST_VALID_DAY), 0)
+
+    def test_exception_stops_admitting_after_expired_at(self) -> None:
+        body = report(finding(SYNTHETIC_ADVISORY, called=True))
+        for today in AROUND_EXPIRY[1:]:
+            with self.subTest(today=today):
+                self.assertEqual(self.run_gate(self.POLICY, body, today), 1)
+
+    # The one that matters: accepting an advisory must not blunt the gate.
+    def test_accepted_advisory_does_not_carry_a_second_one(self) -> None:
+        body = report(
+            finding(SYNTHETIC_ADVISORY, called=True),
+            finding("GO-2099-9999", called=True),
+        )
+        self.assertEqual(self.run_gate(self.POLICY, body, LAST_VALID_DAY), 1)
+
+    def test_empty_policy_verdict_does_not_depend_on_the_day(self) -> None:
+        for today in AROUND_EXPIRY:
+            with self.subTest(today=today):
+                self.assertEqual(self.run_gate("vulnerabilities: []\n", "", today), 0)
+                self.assertEqual(
+                    self.run_gate(
+                        "vulnerabilities: []\n",
+                        report(finding(REMOVED_ADVISORY, called=True)),
+                        today,
+                    ),
+                    1,
+                )
 
 
 class RepositoryExceptionFileTest(unittest.TestCase):
     """The committed file itself, so a careless edit is caught here."""
 
-    def test_accepts_exactly_the_documented_advisory(self) -> None:
-        accepted, problems = govulncheck_gate.load_exceptions(
-            REPO_ROOT / ".govulncheckignore.yaml", datetime.date.today()
-        )
-        self.assertEqual(problems, [])
-        self.assertEqual(accepted, {ACCEPTED_ADVISORY})
+    # load_exceptions reads a missing file, `vulnerabilities: null` and an absent
+    # key as "nothing accepted"; #925 asks for an explicit empty list, so the
+    # document is checked as written, not through the gate's lenient reading.
+    def test_declares_an_explicit_empty_list(self) -> None:
+        path = REPO_ROOT / ".govulncheckignore.yaml"
+        self.assertTrue(path.is_file(), f"{path} is missing")
+        document = yaml.safe_load(path.read_text())
+        self.assertIsInstance(document, dict)
+        self.assertIn("vulnerabilities", document)
+        self.assertIsInstance(document["vulnerabilities"], list)
+        self.assertEqual(document["vulnerabilities"], [])
+
+    def test_accepts_no_advisory_on_any_day(self) -> None:
+        for today in (*AROUND_EXPIRY, datetime.date.today()):
+            with self.subTest(today=today):
+                self.assertEqual(
+                    govulncheck_gate.load_exceptions(REPO_ROOT / ".govulncheckignore.yaml", today),
+                    (set(), []),
+                )
 
 
 class ScanRetryTest(unittest.TestCase):
