@@ -11,10 +11,12 @@ import { initialsFrom, localParticipantDisplayName } from "../chat/messageDispla
 import { isTerminalCall, type Call } from "../chat/callState";
 import { resolveCall } from "../chat/resourceCallSignaling";
 import { useSelfProfile } from "../profile/selfProfile";
+import { callTarget, resourceCallKind, type CallDirectory } from "./callTarget";
 import DedicatedCallStage from "./DedicatedCallStage";
 import { useCallSession } from "./CallSessionProvider";
 import { emitCallTechnicalEvent } from "./callTelemetry";
 import GlobalCallIndicator from "./GlobalCallIndicator";
+import { useMeetingCallTitle } from "./useMeetingCallTitle";
 
 const callIDPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -40,9 +42,7 @@ export default function DedicatedCallPage() {
     releaseDirectTerminal,
   } = session;
   const [resolved, setResolved] = useState<Call | null>(null);
-  const [directory, setDirectory] = useState<Awaited<ReturnType<typeof fetchSidebarData>> | null>(
-    null,
-  );
+  const [directory, setDirectory] = useState<CallDirectory | null>(null);
   const [error, setError] = useState("");
   const currentPageCall = useRef(callId);
   useLayoutEffect(() => {
@@ -91,32 +91,18 @@ export default function DedicatedCallPage() {
     };
   }, [announceDedicated, callId, invalidCallID, registerDirectory]);
 
-  const target = useMemo(() => {
-    if (!resolved || !directory) return null;
-    if (resolved.target_type === "channel") {
-      const channel = directory.channels.find((candidate) => candidate.id === resolved.target_id);
-      // A channel/group name is never an individual's identity (issue #612)
-      // — avatarUrl stays undefined here, never a room-level picture.
-      return channel ? { id: channel.id, name: channel.name, avatarUrl: undefined } : null;
-    }
-    if (resolved.target_type === "dm") {
-      const dm = directory.dms.find((candidate) => candidate.id === resolved.target_id);
-      return dm ? { id: dm.id, name: dm.name, avatarUrl: undefined } : null;
-    }
-    const peerID =
-      resolved.caller_id === directory.currentUserId ? resolved.callee_id : resolved.caller_id;
-    const peer = directory.dms.find((dm) => dm.counterpart?.userId === peerID)?.counterpart;
-    // The direct peer's real avatar (issue #612), already resolved by the
-    // existing DMCounterpart contract — reused here rather than fetched
-    // again, and only ever attached to the header when the call actually is
-    // one specific person (this branch), never for a channel/group above.
-    return { id: peerID, name: peer?.displayName ?? "Participante", avatarUrl: peer?.avatarUrl };
-  }, [directory, resolved]);
+  const meetingTitle = useMeetingCallTitle(resolved);
+  const target = useMemo(
+    () => (resolved && directory ? callTarget(resolved, directory, meetingTitle) : null),
+    [directory, meetingTitle, resolved],
+  );
 
   // Batch-resolves every currently-known resource participant's identity
   // (issue #612) — never one request per tile. Direct calls have no
   // resourceTarget and skip this entirely, since the counterpart contract
-  // already carries their identity.
+  // already carries their identity. A meeting's call (issue #1060) skips it
+  // too: it has no participant-profile endpoint, and each LiveKit participant
+  // already carries the display name media-service signed into its token.
   //
   // The dependency key is canonical and set-like — deduplicated and sorted —
   // so [A, B] and [B, A] (an SDK/event reorder with no membership change)
@@ -170,11 +156,15 @@ export default function DedicatedCallPage() {
       activationCall.current === resolved.call_id
     )
       return;
-    if (resolved.target_type === "user" && calls.call?.call_id !== resolved.call_id) return;
-    activationCall.current = resolved.call_id;
     if (resolved.target_type === "user") {
+      if (calls.call?.call_id !== resolved.call_id) return;
+      activationCall.current = resolved.call_id;
       void calls.activateMedia();
-    } else if (resolved.target_type === "channel" || resolved.target_type === "dm") {
+      return;
+    }
+    const kind = resourceCallKind(resolved);
+    if (kind) {
+      activationCall.current = resolved.call_id;
       // activateResourceParticipation both runs the real join() and — only
       // once it actually confirms success (issue #570 follow-up) —
       // registers the new participation; never inferred from
@@ -187,8 +177,11 @@ export default function DedicatedCallPage() {
       // — treating that as a fresh join intent would risk masking a real,
       // currently-accepted "left" for it (issue #594 adversarial follow-up,
       // round 3).
+      // A meeting's call (issue #1060) rejoins the same way: without this the
+      // tab took media ownership but never reconnected the room, leaving the
+      // user alone in it.
       void activateResourceParticipation({
-        kind: resolved.target_type,
+        kind,
         id: resolved.target_id!,
         name: target.name,
         callId: resolved.call_id,
@@ -196,6 +189,9 @@ export default function DedicatedCallPage() {
     }
   }, [activateResourceParticipation, calls, ownerState, resolved, target]);
 
+  // `target` is a dependency only to re-run after the activation effect above:
+  // a meeting's target (issue #1060) settles a render after `resolved`, once its
+  // title is read, so activation can come later than resolution.
   useEffect(() => {
     if (!resolved || acknowledged.current || activationCall.current !== resolved.call_id) return;
     if (media.status === "connected") {
@@ -205,7 +201,7 @@ export default function DedicatedCallPage() {
       acknowledged.current = true;
       acknowledgeDedicated(resolved.call_id, false);
     }
-  }, [acknowledgeDedicated, media.status, resolved]);
+  }, [acknowledgeDedicated, media.status, resolved, target]);
 
   // Terminal convergence is correlated against the route's own callId and
   // calls.call — never `resolved` (issue #614 follow-up blocker).

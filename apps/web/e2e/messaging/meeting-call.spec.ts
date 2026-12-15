@@ -8,6 +8,8 @@
  * journeys stop at the admission — what the client asks, when it may ask, and
  * what it says when the server refuses.
  */
+import { randomUUID } from "node:crypto";
+
 import { expect, test, type Page } from "@playwright/test";
 
 import {
@@ -189,5 +191,53 @@ test.describe("meeting call", () => {
       page.getByTestId("meeting-details").getByRole("button", { name: "Entrar" }),
     ).toHaveCount(0);
     expect(await meetingCallStarts(page)).toHaveLength(0);
+  });
+  test("the meeting's dedicated tab rejoins the meeting's room under its title", async ({
+    page,
+  }) => {
+    const callId = randomUUID();
+    const call = {
+      call_id: callId,
+      request_id: randomUUID(),
+      caller_id: OTHER_USER_ID,
+      callee_id: "",
+      call_type: "audio",
+      status: "active",
+      version: 1,
+      created_at: "2026-11-03T12:45:00.000Z",
+      occurred_at: "2026-11-03T12:45:00.000Z",
+      expires_at: "2026-11-03T14:30:00.000Z",
+      accepted_at: "2026-11-03T12:45:00.000Z",
+      target_type: "meeting",
+      target_id: meetingId,
+    };
+    const scenario = createScenario({
+      kind: "channel",
+      targetId: conversationId,
+      targetName: "Equipe",
+      messages: [],
+    });
+    await installMessagingMocks(page, scenario, { knownCalls: [{ callId, event: { call } }] });
+    await page.route(`**/api/chat/meetings/${meetingId}`, (route) =>
+      route.fulfill({ json: { data: meeting() } }),
+    );
+    // No LiveKit here (see the file header): the admission is where this stops.
+    await page.route("**/api/media/media/livekit/token", () => undefined);
+
+    await page.goto(`/call/${callId}`);
+
+    await expect(page.getByRole("main", { name: "Chamada Planejamento" })).toBeVisible();
+    const joins = async () =>
+      (
+        await page.evaluate(() =>
+          (window as unknown as { __e2eWebSocketMessages: () => Frame[] }).__e2eWebSocketMessages(),
+        )
+      ).filter((frame) => frame["type"] === "call.join");
+    await expect.poll(joins).toHaveLength(1);
+    expect((await joins())[0]).toMatchObject({
+      call_id: callId,
+      target_type: "meeting",
+      target_id: meetingId,
+    });
   });
 });
