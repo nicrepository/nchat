@@ -10,7 +10,7 @@ require (
 	github.com/nicrepository/nchat/libs/go/platform v0.0.0
 	github.com/prometheus/client_golang v1.23.2
 	github.com/tetratelabs/wazero v1.12.0
-	github.com/valkey-io/valkey-go v1.0.75
+	github.com/valkey-io/valkey-go v1.0.80
 	golang.org/x/sync v0.25.0
 )
 
