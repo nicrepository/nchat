@@ -144,6 +144,12 @@ describe("parseCall", () => {
     expect(parseCall({ ...resourceCall, target_id: undefined })).toBeNull();
   });
 
+  it("accepts a meeting's call and rejects one missing its meeting id (issue #1060)", () => {
+    const meetingCall = { ...resourceCall, target_type: "meeting" as const };
+    expect(parseCall(meetingCall)).toEqual(meetingCall);
+    expect(parseCall({ ...meetingCall, target_id: undefined })).toBeNull();
+  });
+
   it("rejects a direct call (target_type user/undefined) missing callee_id", () => {
     expect(parseCall({ ...directCall, callee_id: undefined })).toBeNull();
     expect(parseCall({ ...directCall, target_type: "user", callee_id: undefined })).toBeNull();

@@ -688,6 +688,14 @@ da sessão de chamadas, a mesma porta das chamadas de canal. A janela flutuante,
 aba dedicada e o handoff vêm junto. `call_not_open` vira "A reunião ainda não
 está aberta para entrar.", e as demais recusas mantêm a mensagem genérica.
 
+A aba dedicada (`/call/<call_id>`) reconhece a chamada pela `target_type` que o
+`call.sync` autenticado devolve. Para `meeting`, ela lê o título pelo `GET` da
+reunião (o mesmo que autoriza a leitura; se falhar, o cabeçalho diz "Reunião") e
+reentra na sala com `call.join` como qualquer chamada de recurso, que o servidor
+admite pelas regras da reunião. Sem isso a aba tomava a posse da mídia e não
+reconectava a sala, deixando a pessoa sozinha nela. Os nomes dos participantes
+vêm do token do LiveKit; reunião não tem endpoint de perfis de chamada.
+
 ### Compatibilidade Blue/Green (#948)
 
 Migration `000075_meeting_calls`, só de expansão: o `calls_target_check` passa a
