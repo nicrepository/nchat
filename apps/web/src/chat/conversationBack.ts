@@ -60,7 +60,7 @@ interface ConversationRef {
 export type Availability = "available" | "unavailable" | "unknown";
 
 const CONVERSATION_PATH = /^\/chat\/(channel|dm)\/([^/]+)$/;
-const RETURN_SURFACES = new Set(["/chat/search", "/chat/favorites"]);
+const RETURN_SURFACES = new Set(["/chat/search", "/chat/favorites", "/notifications"]);
 const PROFILE_PATHS = new Set([
   "/profile",
   "/profile/notifications",

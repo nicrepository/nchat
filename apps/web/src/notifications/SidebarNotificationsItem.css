@@ -1,0 +1,81 @@
+.chat-sidebar__notifications-item {
+  position: relative;
+  min-height: 40px;
+  overflow: visible;
+}
+
+.chat-sidebar__notifications-item:focus-visible {
+  outline: 2px solid var(--cs-primary-soft);
+  outline-offset: 2px;
+}
+
+.chat-sidebar__footer-item--active {
+  background: var(--cs-sidebar-active);
+  color: #fff;
+}
+
+.chat-sidebar__footer-item--active::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--cs-primary-soft);
+}
+
+.chat-sidebar__notifications-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.chat-sidebar__notifications-badge {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  background: var(--cs-primary);
+  color: #fff;
+  border: 1.5px solid var(--cs-sidebar-bg);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.chat-sidebar__notifications-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-sidebar__notifications-item--compact {
+  justify-content: center;
+  padding: 8px 6px;
+  margin: 2px auto;
+  width: 44px;
+  min-width: 40px;
+  min-height: 40px;
+}
+
+.chat-sidebar__notifications-item--compact .chat-sidebar__notifications-badge {
+  top: -6px;
+  right: -10px;
+}
