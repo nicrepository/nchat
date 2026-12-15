@@ -71,7 +71,7 @@ quality:
 
 backend:
   stage: backend
-  image: golang:${GO_VERSION}-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
+  image: golang:${GO_VERSION}-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
   # The RF-21 Link Safety tests only run against a real PostgreSQL and the
   # coverage gate merges their profile in. Ephemeral service credentials, local
   # to this job; the database name must end in _test because the suites refuse
@@ -143,10 +143,15 @@ manifests:
 
 security-govulncheck:
   stage: security
-  image: golang:${GO_VERSION}-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
+  image: golang:${GO_VERSION}-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
   before_script:
+    # scripts/security/govulncheck_gate.py reads .govulncheckignore.yaml with
+    # PyYAML, which the golang image does not ship (GitHub's runner does).
+    - apt-get update
+    - apt-get install -y --no-install-recommends python3 python3-yaml
+    - rm -rf /var/lib/apt/lists/*
     - export PATH="$(go env GOPATH)/bin:$PATH"
-    - go install golang.org/x/vuln/cmd/govulncheck@latest
+    - go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
   script:
     - bash scripts/security/govulncheck.sh
 
