@@ -39,6 +39,7 @@ import { UserAvatar } from "./UserAvatar";
 import PresenceDot from "./PresenceDot";
 import PresenceStatusMenu from "./PresenceStatusMenu";
 import SidebarUserMenu from "./SidebarUserMenu";
+import SidebarNotificationsItem from "../notifications/SidebarNotificationsItem";
 import { sortByActivity } from "./sidebarOrder";
 import {
   adjacentSidebarConversation,
@@ -1070,6 +1071,8 @@ interface ChatSidebarProps {
    * re-rendering this whole sidebar.
    */
   draftSummaries?: ReadonlyMap<string, DraftSummary>;
+  /** Compact rail mode (issue #796): keeps icon + badge without widening rail. */
+  compact?: boolean;
 }
 
 /**
@@ -1103,6 +1106,7 @@ export default function ChatSidebar({
   searchButtonRef,
   onNavigateRelativeChange,
   draftSummaries = EMPTY_DRAFT_SUMMARIES,
+  compact = false,
 }: ChatSidebarProps) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -1414,9 +1418,10 @@ export default function ChatSidebar({
     <DraftSummariesContext.Provider value={draftSummaries}>
       <aside
         id={chatNavigationId}
-        className="chat-sidebar"
+        className={`chat-sidebar${compact ? " chat-sidebar--compact" : ""}`}
         aria-label="Navegação do workspace Nchat"
         data-testid="chat-sidebar"
+        data-compact={compact ? "true" : undefined}
       >
         {/* ── Top: brand + global search (issue #550) ──
           Global actions live at the top. The search button is the brand's
@@ -1561,6 +1566,11 @@ export default function ChatSidebar({
             <IconStar />
             <span>Favoritos</span>
           </Link>
+          <SidebarNotificationsItem
+            userId={readyUserId ?? ""}
+            workspaceId={state.status === "ready" ? state.workspaceId : ""}
+            compact={compact}
+          />
           <SidebarUser workspaceId={state.status === "ready" ? state.workspaceId : ""} />
         </div>
         <SidebarRenameDialog

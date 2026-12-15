@@ -36,6 +36,8 @@ type routerOptions struct {
 	// pushSubscriptions serves those routes once they are authenticated. Nil is
 	// what mountPushSubscriptionRoutes reads as "nothing to serve them with".
 	pushSubscriptions *PushSubscriptionHandler
+	// notificationCenter serves the Notification Center summary/list/read routes.
+	notificationCenter *NotificationCenterHandler
 }
 
 // WithSMTPWorkerProbe lets readiness observe the worker rather than only the
@@ -75,6 +77,17 @@ func WithPushSubscriptions(
 	}
 }
 
+// WithNotificationCenter mounts the Notification Center routes (issue #796).
+func WithNotificationCenter(
+	validator accessTokenValidator, resolver PrincipalResolver, handler *NotificationCenterHandler,
+) Option {
+	return func(o *routerOptions) {
+		o.tokenValidator = validator
+		o.principalResolver = resolver
+		o.notificationCenter = handler
+	}
+}
+
 func NewRouter(cfg config.Config, logger *slog.Logger, opts ...Option) http.Handler {
 	options := routerOptions{}
 	for _, apply := range opts {
@@ -94,6 +107,7 @@ func NewRouter(cfg config.Config, logger *slog.Logger, opts ...Option) http.Hand
 	mux.Handle(RouteVersion, httputil.MethodNotAllowed(http.MethodGet, Version(cfg)))
 	mux.Handle(RouteMetrics, metrics.Handler())
 	mountPushSubscriptionRoutes(mux, cfg, options)
+	mountNotificationCenterRoutes(mux, options)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusNotFound, httputil.ErrCodeNotFound, "not found")
 	})
@@ -129,4 +143,22 @@ func mountPushSubscriptionRoutes(mux *http.ServeMux, cfg config.Config, options 
 		authenticate(http.HandlerFunc(options.pushSubscriptions.List)))
 	mux.Handle("DELETE "+RoutePushSubscription,
 		authenticate(http.HandlerFunc(options.pushSubscriptions.Disable)))
+}
+
+func mountNotificationCenterRoutes(mux *http.ServeMux, options routerOptions) {
+	validator, resolver := options.tokenValidator, options.principalResolver
+	var summaryHandler, listHandler, markReadHandler, markAllReadHandler http.HandlerFunc
+	if options.notificationCenter != nil {
+		summaryHandler = options.notificationCenter.Summary
+		listHandler = options.notificationCenter.List
+		markReadHandler = options.notificationCenter.MarkRead
+		markAllReadHandler = options.notificationCenter.MarkAllRead
+	} else {
+		validator, resolver = nil, nil
+	}
+	authenticate := Authenticate(validator, resolver)
+	mux.Handle("GET "+RouteNotificationSummary, authenticate(summaryHandler))
+	mux.Handle("GET "+RouteNotifications, authenticate(listHandler))
+	mux.Handle("POST "+RouteNotificationRead, authenticate(markReadHandler))
+	mux.Handle("POST "+RouteNotificationsReadAll, authenticate(markAllReadHandler))
 }
