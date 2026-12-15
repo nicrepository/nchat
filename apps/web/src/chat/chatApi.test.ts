@@ -2593,6 +2593,24 @@ describe("postChannelMessage", () => {
     expect(msg.bodyText).toBe("Hello");
     expect(msg.senderId).toBe("user-abc");
   });
+
+  it("rejects malformed or missing-id confirmation responses with invalid_send_response", async () => {
+    for (const malformed of [
+      undefined,
+      null,
+      {},
+      { data: null },
+      { data: {} },
+      { data: { id: "   " } },
+    ]) {
+      mockAuthFetch.mockResolvedValueOnce(malformed);
+      await expect(
+        postChannelMessage("geral", "Hello", { attachmentIds: ["att-1"] }),
+      ).rejects.toMatchObject({
+        code: "invalid_send_response",
+      });
+    }
+  });
 });
 
 describe("forwardChannelMessage", () => {
@@ -2827,6 +2845,15 @@ describe("postDMMessage", () => {
     expect(msg.bodyText).toBe("Oi!");
     expect(msg.senderId).toBe("user-abc");
     expect(msg.createdConversationEventId).toBe("event-member-added");
+  });
+
+  it("rejects malformed or missing-id DM confirmation responses with invalid_send_response", async () => {
+    mockAuthFetch.mockResolvedValueOnce({ data: { body_text: "Oi!" } });
+    await expect(
+      postDMMessage("dm-juliane", "Oi!", { attachmentIds: ["att-1"] }),
+    ).rejects.toMatchObject({
+      code: "invalid_send_response",
+    });
   });
 });
 

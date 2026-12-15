@@ -13,4 +13,14 @@ const (
 	// RoutePushConfig tells a browser which VAPID public key to subscribe with,
 	// or that this deployment delivers no Web Push (issue #862).
 	RoutePushConfig = "/api/notifications/push/config"
+
+	// RouteNotificationSummary returns the caller's unread notification count
+	// and priority breakdown (issue #796).
+	RouteNotificationSummary = "/api/notifications/summary"
+	// RouteNotifications lists the caller's Notification Center entries (issue #796).
+	RouteNotifications = "/api/notifications"
+	// RouteNotificationRead marks one Notification Center entry as read (issue #796).
+	RouteNotificationRead = "/api/notifications/{notificationID}/read"
+	// RouteNotificationsReadAll marks all unread Notification Center entries as read (issue #796).
+	RouteNotificationsReadAll = "/api/notifications/read-all"
 )

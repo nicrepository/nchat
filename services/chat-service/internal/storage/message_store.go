@@ -250,7 +250,11 @@ func (s *PGXMessageStore) LookupCreateReplay(
 		return domain.Message{}, fmt.Errorf("lookup create replay: %w", err)
 	}
 	message.CreateFingerprint = storedFingerprint
-	return message, nil
+	messages := []domain.Message{message}
+	if err := s.loadAttachmentBatch(ctx, messages); err != nil {
+		return domain.Message{}, err
+	}
+	return messages[0], nil
 }
 
 // replayTarget is the destination half of the key's identity: a channel or a DM

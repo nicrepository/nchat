@@ -24,6 +24,7 @@ const AdminUploadLimitPage = lazy(() => import("./admin/AdminUploadLimitPage"));
 const ChatMessageArea = lazy(() => import("./chat/ChatMessageArea"));
 const FavoritesPage = lazy(() => import("./chat/FavoritesPage"));
 const GlobalSearchPage = lazy(() => import("./search/GlobalSearchPage"));
+const NotificationsCenterPage = lazy(() => import("./notifications/NotificationsCenterPage"));
 const ProfileOverviewPage = lazy(() => import("./profile/ProfileOverviewPage"));
 const NotificationsSettingsPage = lazy(() => import("./profile/NotificationsSettingsPage"));
 const SecuritySettingsPage = lazy(() => import("./profile/SecuritySettingsPage"));
@@ -109,6 +110,16 @@ export default function App() {
 
             {/* ── A meeting's stable address (issue #1060) ─────────────── */}
             <Route path="/meet/:meetingId" element={<MeetingLinkPage />} />
+
+            {/* ── Notification Center (issue #796) ────────────────────── */}
+            <Route
+              path="/notifications"
+              element={
+                <Suspense fallback={null}>
+                  <NotificationsCenterPage />
+                </Suspense>
+              }
+            />
 
             {/* ── Profile (authenticated) ─────────────────────────────── */}
             <Route path="/profile" element={<ProfileSettingsShell />}>

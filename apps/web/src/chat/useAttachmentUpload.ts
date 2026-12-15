@@ -69,6 +69,8 @@ export interface AttachmentUploadState {
    * still running is still in the draft.
    */
   reconcileWithDraft: (attachments: readonly AttachmentUploadItem[]) => void;
+  /** Synchronous read of the latest local upload queue (avoids render-closure races). */
+  getItems: () => readonly AttachmentUploadItem[];
 }
 
 const MAX_CONCURRENT = 2;
@@ -279,6 +281,19 @@ export function useAttachmentUpload(
       commitItems(update, false),
     [commitItems],
   );
+  const settleQueueItems = useCallback(
+    (
+      store: ConversationDraftsApi | undefined,
+      originDraftKey: string | null | undefined,
+      update: (current: AttachmentUploadItem[]) => AttachmentUploadItem[],
+    ) => {
+      // When the draft store already received updateAttachment, avoid mirroring
+      // a duplicate setAttachments write on the same settlement.
+      if (store && originDraftKey) replaceLocalItems(update);
+      else replaceItems(update);
+    },
+    [replaceItems, replaceLocalItems],
+  );
 
   /**
    * What a finished upload does with the attachment the server produced.
@@ -382,7 +397,7 @@ export function useAttachmentUpload(
             attachment,
           });
         }
-        replaceItems((current) =>
+        settleQueueItems(store, originDraftKey, (current) =>
           current.map((entry) =>
             entry.localId === item.localId
               ? { ...entry, status: "success", progress: null, attachment }
@@ -401,7 +416,7 @@ export function useAttachmentUpload(
               error,
             });
           }
-          replaceItems((current) =>
+          settleQueueItems(store, originDraftKey, (current) =>
             current.map((entry) =>
               entry.localId === item.localId
                 ? { ...entry, status: "failed", progress: null, error }
@@ -413,7 +428,7 @@ export function useAttachmentUpload(
         releaseOperation(operationId, item.localId, controller);
       }
     },
-    [onUploaded, releaseOperation, replaceItems, reportProgress],
+    [onUploaded, releaseOperation, replaceItems, reportProgress, settleQueueItems],
   );
 
   /**
@@ -667,6 +682,8 @@ export function useAttachmentUpload(
     return total > 0 ? { loaded, total } : null;
   }, [items]);
 
+  const getItems = useCallback(() => itemsRef.current, []);
+
   return {
     items,
     status,
@@ -685,5 +702,6 @@ export function useAttachmentUpload(
     forgetPublished,
     resetForSessionEnd,
     reconcileWithDraft,
+    getItems,
   };
 }

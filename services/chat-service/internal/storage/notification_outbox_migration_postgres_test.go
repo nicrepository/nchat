@@ -55,6 +55,11 @@ const (
 	migrationDown50 = "000050_persistent_urgent_notifications.down.sql"
 	migrationUp51   = "000051_validate_persistent_urgent_notifications.up.sql"
 	migrationDown51 = "000051_validate_persistent_urgent_notifications.down.sql"
+	// Issue #796 adds Notification Center read state on top of the 000042
+	// outbox contract (referencing occurred_at), so it belongs to the same
+	// round-trip set rather than running in baseline before 000042.
+	migrationUp76   = "000076_notification_center_read_state.up.sql"
+	migrationDown76 = "000076_notification_center_read_state.down.sql"
 
 	// The constraints 000042 adds NOT VALID and 000043 validates. Their state is
 	// the whole difference between the two migrations, so it is what the
@@ -79,6 +84,9 @@ const (
 	reminderCountConstraint    = "message_acknowledgements_reminder_count_check"
 	reminderDueIndex           = "idx_message_acknowledgements_due"
 	acknowledgementTable       = "chat.message_acknowledgements"
+
+	// The partial index 000076 adds over unread live notifications (issue #796).
+	outboxRecipientUnreadIndex = "idx_notification_outbox_recipient_unread"
 )
 
 var outboxValidatedConstraints = []string{
@@ -182,7 +190,7 @@ func migrationsRoot(t *testing.T) string {
 // other up migration is baseline.
 var migrationsUnderTest = map[string]struct{}{
 	migrationUp42: {}, migrationUp43: {}, migrationUp44: {},
-	migrationUp50: {}, migrationUp51: {},
+	migrationUp50: {}, migrationUp51: {}, migrationUp76: {},
 }
 
 // baselineMigrations lists every up migration the canonical runner applies
@@ -807,4 +815,37 @@ func seedReminderMessage(t *testing.T, conn *pgx.Conn) string {
 		t.Fatalf("seed reminding message: %v", err)
 	}
 	return messageID
+}
+
+func assertNotificationCenterReadStateContract(t *testing.T, conn *pgx.Conn, present bool) {
+	t.Helper()
+	assertBool(t, hasColumn(t, conn, "chat", "notification_outbox", "read_at"), present,
+		"column read_at belongs to 000076")
+	assertBool(t, hasIndex(t, conn, outboxRecipientUnreadIndex), present,
+		"index "+outboxRecipientUnreadIndex+" belongs to 000076")
+}
+
+// The Notification Center read-state migration is applied, reverted and
+// applied again on top of 000042..000051 without disturbing the outbox below.
+func TestNotificationCenterReadStateMigrationRoundTripPostgreSQL(t *testing.T) {
+	conn := newMigrationRoundTripDatabase(t)
+
+	applyBaselineMigrations(t, conn)
+	applyMigration(t, conn, migrationUp42)
+	applyMigration(t, conn, migrationUp43)
+	applyMigration(t, conn, migrationUp44)
+	applyMigration(t, conn, migrationUp50)
+	applyMigration(t, conn, migrationUp51)
+	assertCurrentContract(t, conn, true)
+	assertNotificationCenterReadStateContract(t, conn, false)
+
+	applyMigration(t, conn, migrationUp76)
+	assertNotificationCenterReadStateContract(t, conn, true)
+
+	applyMigration(t, conn, migrationDown76)
+	assertNotificationCenterReadStateContract(t, conn, false)
+	assertCurrentContract(t, conn, true)
+
+	applyMigration(t, conn, migrationUp76)
+	assertNotificationCenterReadStateContract(t, conn, true)
 }

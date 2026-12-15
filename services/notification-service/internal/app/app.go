@@ -271,7 +271,7 @@ func New(cfg config.Config) *App {
 		httpapi.WithNotificationWorkerProbe(application.NotificationWorkerRunning),
 	}
 	application.Handler = httpapi.NewRouter(cfg, logger,
-		append(options, pushSubscriptionOptions(cfg, pool, logger)...)...)
+		append(options, authenticatedAPIOptions(cfg, pool, obsMetrics, logger)...)...)
 	application.TracingShutdown = shutdown
 	return application
 }
@@ -467,6 +467,12 @@ func (a *App) launchWorker(
 // The reason is in the log, not in the status code: an operator sees it here; a
 // client sees only that the service is not ready.
 func pushSubscriptionOptions(cfg config.Config, pool storage.Pool, logger *slog.Logger) []httpapi.Option {
+	return authenticatedAPIOptions(cfg, pool, nil, logger)
+}
+
+func authenticatedAPIOptions(
+	cfg config.Config, pool storage.Pool, obsMetrics *observability.Metrics, logger *slog.Logger,
+) []httpapi.Option {
 	if pool == nil {
 		logger.Warn("push subscription api disabled", "reason", "database_not_configured")
 		return nil
@@ -479,11 +485,17 @@ func pushSubscriptionOptions(cfg config.Config, pool storage.Pool, logger *slog.
 		logger.Warn("push subscription api disabled", "reason", "access_token_validation_unavailable")
 		return nil
 	}
-	handler := httpapi.NewPushSubscriptionHandler(
+	resolver := storage.NewPGXPrincipalResolver(pool)
+	pushHandler := httpapi.NewPushSubscriptionHandler(
 		service.NewPushSubscriptions(storage.NewPGXPushSubscriptionStore(pool)))
+	centerMetrics := service.NewNotificationCenterMetrics(obsMetrics)
+	centerHandler := httpapi.NewNotificationCenterHandler(
+		service.NewNotificationCenterService(storage.NewPGXNotificationCenterStore(pool), centerMetrics))
 	logger.Info("push subscription api enabled")
-	return []httpapi.Option{httpapi.WithPushSubscriptions(
-		validator, storage.NewPGXPrincipalResolver(pool), handler)}
+	return []httpapi.Option{
+		httpapi.WithPushSubscriptions(validator, resolver, pushHandler),
+		httpapi.WithNotificationCenter(validator, resolver, centerHandler),
+	}
 }
 
 // newWebPushDeliverer builds the Web Push channel, or reports why it cannot
