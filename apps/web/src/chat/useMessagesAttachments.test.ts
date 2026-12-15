@@ -258,4 +258,83 @@ describe("useMessages — attachments", () => {
 
     expect(result.current.state.messages).toBe(before);
   });
+
+  it("reuses the same idempotencyKey and avoids duplicates when retrying after invalid confirmation or WS drop", async () => {
+    const confirmed = message({
+      id: "msg-confirmed-1",
+      bodyText: "texto com anexo",
+      attachments: [attachment],
+    });
+    mockPostChannelMessage
+      .mockRejectedValueOnce(new Error("invalid_send_response"))
+      .mockResolvedValueOnce(confirmed);
+
+    const { result } = renderMessages();
+    await waitFor(() => expect(result.current.state.status).toBe("ready"));
+
+    await act(async () => {
+      await expect(
+        result.current.sendMessage("texto com anexo", undefined, ["att-1"]),
+      ).rejects.toThrow("invalid_send_response");
+    });
+
+    expect(result.current.state.messages).toHaveLength(0);
+    expect(result.current.state.sendError).toBe("invalid_send_response");
+
+    const firstKey = mockPostChannelMessage.mock.calls[0][2].idempotencyKey;
+
+    await act(async () => {
+      const res = await result.current.sendMessage("texto com anexo", undefined, ["att-1"]);
+      expect(res).toEqual({ status: "sent" });
+    });
+
+    expect(mockPostChannelMessage.mock.calls[1][2].idempotencyKey).toBe(firstKey);
+    expect(result.current.state.sendError).toBeNull();
+    expect(result.current.state.messages).toHaveLength(1);
+    expect(result.current.state.messages[0]).toMatchObject({
+      id: "msg-confirmed-1",
+      bodyText: "texto com anexo",
+      attachments: [attachment],
+    });
+
+    // Late WS redelivery must not duplicate the message
+    act(() => {
+      capturedOnMessageCreated?.({
+        type: "message.created",
+        target_type: "channel",
+        target_id: "ch-1",
+        payload: {
+          id: "msg-confirmed-1",
+          sender_id: "user-1",
+          sender_display_name: "Alice",
+          sender_email: "alice@example.test",
+          kind: "user",
+          body_text: "texto com anexo",
+          body_format: "v3",
+          status: "active",
+          is_removed: false,
+          created_at: "2026-08-03T12:00:00.000Z",
+          updated_at: "2026-08-03T12:00:00.000Z",
+          edit_count: 0,
+          is_edited: false,
+          reactions: [],
+          is_favorited: false,
+          is_forwarded: false,
+          attachments: [
+            {
+              id: "att-1",
+              filename: "relatorio.pdf",
+              content_type: "application/pdf",
+              size: 2048,
+              status: "pending_scan",
+              preview_status: "pending",
+              created_at: "",
+            },
+          ],
+        },
+      });
+    });
+
+    expect(result.current.state.messages).toHaveLength(1);
+  });
 });

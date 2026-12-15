@@ -1599,6 +1599,20 @@ function postMessageBody(bodyText: string, bodyFormat: string, options: PostMess
   });
 }
 
+function assertConfirmedCreatedMessage(res: unknown): MessageResponse {
+  const data =
+    typeof res === "object" && res !== null ? (res as { data?: unknown }).data : undefined;
+  const id = typeof data === "object" && data !== null ? (data as { id?: unknown }).id : undefined;
+  if (typeof id !== "string" || id.trim().length === 0) {
+    throw new ApiRequestError(
+      502,
+      "invalid_send_response",
+      "Não foi possível confirmar o envio da mensagem. Tente novamente.",
+    );
+  }
+  return data as MessageResponse;
+}
+
 export async function postChannelMessage(
   channelId: string,
   bodyText: string,
@@ -1613,7 +1627,7 @@ export async function postChannelMessage(
     body: postMessageBody(bodyText, "v3", options),
     signal: options.signal,
   });
-  return mapMessage(res.data);
+  return mapMessage(assertConfirmedCreatedMessage(res));
 }
 
 export async function forwardChannelMessage(
@@ -1802,7 +1816,7 @@ export async function postDMMessage(
     body: postMessageBody(bodyText, options.bodyFormat ?? "v2", options),
     signal: options.signal,
   });
-  return mapMessage(res.data);
+  return mapMessage(assertConfirmedCreatedMessage(res));
 }
 
 export async function fetchChannelMessage(

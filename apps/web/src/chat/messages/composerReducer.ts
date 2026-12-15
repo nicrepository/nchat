@@ -40,6 +40,7 @@ const sendErrorMessages: Record<string, string> = {
   // someone their link looks dangerous because a queue was full is a claim with
   // nothing behind it.
   link_check_capacity: "Não foi possível verificar os links agora. Tente novamente em instantes.",
+  invalid_send_response: "Não foi possível confirmar o envio da mensagem. Tente novamente.",
 };
 
 /**
