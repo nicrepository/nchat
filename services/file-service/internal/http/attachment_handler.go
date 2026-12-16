@@ -741,6 +741,50 @@ func (h *AttachmentHandler) GetPreview(w http.ResponseWriter, r *http.Request) {
 	h.logAttachment(r, startedAt, "preview", result, http.StatusOK, r.PathValue("attachmentID"))
 }
 
+type previewManifestProvider interface {
+	PreviewManifest(ctx context.Context, input service.AttachmentAuthInput) (domain.PreviewManifest, error)
+}
+
+// GetPreviewManifest serves the unified v1 PreviewManifest after verifying an
+// active session, destination membership, malware scan approval, and preview
+// retention/expiration.
+func (h *AttachmentHandler) GetPreviewManifest(w http.ResponseWriter, r *http.Request) {
+	startedAt := time.Now()
+	principal, ok := AuthenticatedPrincipal(r)
+	if !ok {
+		writeAttachmentError(w, domain.ErrUnauthorized)
+		return
+	}
+	if !h.Ready() {
+		writeAttachmentError(w, domain.ErrDependenciesUnavailable)
+		return
+	}
+	provider, ok := h.useCases.(previewManifestProvider)
+	if !ok {
+		writeAttachmentError(w, domain.ErrDependenciesUnavailable)
+		return
+	}
+	manifest, err := provider.PreviewManifest(r.Context(), service.AttachmentAuthInput{
+		AttachmentID: r.PathValue("attachmentID"),
+		UserID:       principal.UserID,
+		SessionID:    principal.SessionID,
+	})
+	if err != nil {
+		status, code := attachmentErrorStatus(err)
+		h.metrics.ObservePreview(code)
+		h.logAttachment(r, startedAt, "preview_manifest", code, status, "")
+		writeAttachmentError(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	h.metrics.ObservePreview("manifest_served")
+	h.logAttachment(r, startedAt, "preview_manifest", "served", http.StatusOK, manifest.AttachmentID)
+	httputil.WriteJSON(w, http.StatusOK, manifest)
+}
+
 type documentPreviewManifest struct {
 	AttachmentID string   `json:"attachmentId"`
 	Kind         string   `json:"kind"`

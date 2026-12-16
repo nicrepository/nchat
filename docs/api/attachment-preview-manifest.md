@@ -2,7 +2,22 @@
 
 Contrato tipado e versionado para o **Attachment Viewer** unificado (issue `#1197`, épico `#806`). Define a representação comum retornada pelo servidor para imagens, documentos multipágina, planilhas, texto e fallback seguro, **sem URLs públicas, URLs assinadas ou metadados internos de storage/criptografia**.
 
-> O endpoint autenticado que serve este contrato pertence à issue `#1198`. O endpoint legado `GET /api/files/attachments/{attachmentID}/document-preview` (`documentPreviewManifest`) permanece inalterado durante a transição.
+## Endpoint autenticado (`#1198`)
+
+- **Rota pública:** `GET /api/files/attachments/{attachmentID}/preview-manifest`
+- **Rota interna (`file-service`):** `GET /attachments/{attachmentID}/preview-manifest`
+- **Autenticação e cabeçalhos:** exige `Authorization: Bearer <access-token>` e sessão ativa; responde sempre com `Content-Type: application/json`, `X-Content-Type-Options: nosniff` e `Cache-Control: private, no-store`.
+- **Envelope de resposta (`200`):** `{"data": <PreviewManifest v1>}`.
+
+| Status | Código                | Quando                                                                                                                                                                  |
+| ------ | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `200`  | —                     | Sessão ativa, usuário autorizado no workspace/canal/DM, anexo `clean` e não removido. Se expirado, retorna `preview_status: "expired"` sem `pages`/`variants`/`sheets`. |
+| `401`  | `unauthorized`        | Token ausente/inválido ou sessão expirada/revogada.                                                                                                                     |
+| `403`  | `file_not_scanned`    | Anexo visível ao chamador, porém `status` diferente de `clean` (`pending_scan`, `rejected`, etc.).                                                                      |
+| `404`  | `not_found`           | Anexo inexistente, removido, UUID inválido ou fora do alcance do usuário (não-enumerante; cobre BOLA/IDOR).                                                             |
+| `503`  | `service_unavailable` | Uploads desabilitados ou dependências indisponíveis.                                                                                                                    |
+
+O endpoint legado `GET /api/files/attachments/{attachmentID}/document-preview` (`documentPreviewManifest`) permanece inalterado durante a transição.
 
 ## Invariantes de segurança
 

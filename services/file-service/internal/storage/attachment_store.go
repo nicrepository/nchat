@@ -766,6 +766,10 @@ func (s *PGXAttachmentStore) GetAuthorized(
 		previewKeyWrapVersion  pgtype.Int2
 		previewPageCount       pgtype.Int2
 		previewContentType     pgtype.Text
+		previewLifecycleStatus pgtype.Text
+		previewExpiresAt       pgtype.Timestamptz
+		formatID               pgtype.Text
+		policyVersion          pgtype.Int4
 		contentDigest          []byte
 		integrityRequired      bool
 	)
@@ -778,7 +782,8 @@ func (s *PGXAttachmentStore) GetAuthorized(
 		&audioKind, &declaredDuration,
 		&previewStatus, &previewObjectID, &previewSize, &previewWrappedDEK,
 		&previewKEKKeyID, &previewEnvelopeVersion, &previewKeyWrapVersion,
-		&previewPageCount, &previewContentType, &contentDigest, &integrityRequired,
+		&previewPageCount, &previewContentType, &previewLifecycleStatus,
+		&previewExpiresAt, &formatID, &policyVersion, &contentDigest, &integrityRequired,
 	)
 	if err != nil {
 		return service.StoredAttachment{}, fmt.Errorf("read authorized attachment: %w", err)
@@ -836,6 +841,10 @@ func (s *PGXAttachmentStore) GetAuthorized(
 		PreviewKeyWrapVersion:  int(previewKeyWrapVersion.Int16),
 		PreviewPageCount:       int(previewPageCount.Int16),
 		PreviewContentType:     previewContentType.String,
+		PreviewLifecycleStatus: domain.PreviewLifecycleStatus(previewLifecycleStatus.String),
+		PreviewExpiresAt:       previewExpiresAt.Time.UTC(),
+		FormatID:               formatID.String,
+		PolicyVersion:          int(policyVersion.Int32),
 	}, nil
 }
 
@@ -1208,7 +1217,9 @@ const authorizedAttachmentQuery = authsession.ActiveSessionCTE + `,
 		       a.preview_status, a.preview_object_id, a.preview_size_bytes,
 		       a.preview_wrapped_dek, a.preview_kek_key_id,
 		       a.preview_envelope_version, a.preview_dek_wrap_version,
-		       a.preview_page_count, a.preview_content_type, a.scan_content_sha256
+		       a.preview_page_count, a.preview_content_type,
+		       a.preview_lifecycle_status, a.preview_expires_at,
+		       a.format_id, a.format_policy_version, a.scan_content_sha256
 		FROM files.attachments AS a
 		CROSS JOIN active_session AS active
 		WHERE a.id = $3
@@ -1281,6 +1292,10 @@ const authorizedAttachmentQuery = authsession.ActiveSessionCTE + `,
 		authorized.preview_dek_wrap_version,
 		authorized.preview_page_count,
 		authorized.preview_content_type,
+		authorized.preview_lifecycle_status,
+		authorized.preview_expires_at,
+		authorized.format_id,
+		authorized.format_policy_version,
         authorized.scan_content_sha256, COALESCE(files.scan_receipts_enabled(), true)
 	FROM (SELECT 1) AS single_row
 	LEFT JOIN authorized ON true`
