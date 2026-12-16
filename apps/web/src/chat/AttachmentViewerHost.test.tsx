@@ -37,22 +37,40 @@ const attachment: ChannelAttachment = {
 
 const bytes = new Blob(["preview-bytes"]);
 
+const docAttachment: ChannelAttachment = {
+  id: "doc-1",
+  filename: "manual.pdf",
+  contentType: "application/pdf",
+  size: 4096,
+  status: "clean",
+  previewStatus: "ready",
+  createdAt: "2026-07-15T12:00:00.000Z",
+};
+
 /** A card exactly like a message's: it asks for a viewer and owns the trigger. */
 function Card() {
   const viewer = useAttachmentViewer();
   return (
-    <button
-      type="button"
-      onClick={(event) =>
-        viewer.openImage(attachment, {
-          trigger: event.currentTarget,
-          blob: bytes,
-          isOriginal: true,
-        })
-      }
-    >
-      Ampliar paisagem.png
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={(event) =>
+          viewer.openImage(attachment, {
+            trigger: event.currentTarget,
+            blob: bytes,
+            isOriginal: true,
+          })
+        }
+      >
+        Ampliar paisagem.png
+      </button>
+      <button
+        type="button"
+        onClick={(event) => viewer.openDocument(docAttachment, event.currentTarget)}
+      >
+        Visualizar manual.pdf
+      </button>
+    </>
   );
 }
 
@@ -160,6 +178,34 @@ describe("nesting", () => {
     await user.click(screen.getByRole("button", { name: "Ampliar paisagem.png" }));
 
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+  it("keeps a document viewer open after row unmount and restores fallback focus on close", async () => {
+    const user = userEvent.setup();
+    const fallback = vi.fn();
+    render(<Timeline fallback={fallback} />);
+
+    await user.click(screen.getByRole("button", { name: "Visualizar manual.pdf" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("manual.pdf");
+
+    await user.click(screen.getByRole("button", { name: "Rolar para longe" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("manual.pdf");
+
+    await user.click(screen.getByRole("button", { name: "Fechar visualização" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(fallback).toHaveBeenCalledTimes(1);
+  });
+
+  it("replaces an active image viewer when opening a document so only one shell is mounted", async () => {
+    const user = userEvent.setup();
+    render(<Timeline />);
+
+    await user.click(screen.getByRole("button", { name: "Ampliar paisagem.png" }));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("dialog")).toHaveTextContent("paisagem.png");
+
+    await user.click(screen.getByRole("button", { name: "Visualizar manual.pdf" }));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("dialog")).toHaveTextContent("manual.pdf");
   });
 });
 
