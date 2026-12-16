@@ -15,7 +15,7 @@ import (
 
 func TestNotificationCenterSummaryScopesByPrincipal(t *testing.T) {
 	mock := newPushMock(t)
-	mock.ExpectQuery(`FROM chat\.notification_outbox`).
+	mock.ExpectQuery(`FROM chat\.notification_outbox o.*o\.read_at IS NULL.*NOT\s+EXISTS`).
 		WithArgs(testWorkspace, testUser).
 		WillReturnRows(pgxmock.NewRows([]string{"unread", "high", "normal", "low"}).AddRow(7, 3, 3, 1))
 
@@ -33,7 +33,7 @@ func TestNotificationCenterSummaryScopesByPrincipal(t *testing.T) {
 
 func TestNotificationCenterSummaryPropagatesQueryError(t *testing.T) {
 	mock := newPushMock(t)
-	mock.ExpectQuery(`FROM chat\.notification_outbox`).
+	mock.ExpectQuery(`FROM chat\.notification_outbox o`).
 		WithArgs(testWorkspace, testUser).
 		WillReturnError(errors.New("db down"))
 
@@ -45,14 +45,20 @@ func TestNotificationCenterSummaryPropagatesQueryError(t *testing.T) {
 
 func TestNotificationCenterListUnreadOnlyAndAll(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0).UTC()
-	cols := []string{"id", "kind", "priority", "source_type", "message_id", "channel_id", "dm_conversation_id", "occurred_at", "read_at"}
+	cols := []string{
+		"id", "kind", "priority", "source_type", "message_id", "channel_id", "dm_conversation_id",
+		"occurred_at", "read_at", "sender_id", "sender_display_name", "sender_avatar_url",
+		"conversation_name", "is_group_dm", "body_preview", "has_attachments", "message_removed",
+	}
 
-	t.Run("unreadOnly true filters read_at IS NULL", func(t *testing.T) {
+	t.Run("unreadOnly true filters read_at and chat read_state and sanitizes preview", func(t *testing.T) {
 		mock := newPushMock(t)
-		mock.ExpectQuery(`AND o\.read_at IS NULL`).
+		mock.ExpectQuery(`chat\.channel_visible_to_user.*AND o\.read_at IS NULL\s+AND NOT`).
 			WithArgs(testWorkspace, testUser, 20).
 			WillReturnRows(pgxmock.NewRows(cols).AddRow(
 				"notif-1", "mention", "high", "message", "msg-1", "ch-1", "", now, (*time.Time)(nil),
+				"sender-1", "Alice\u202e", "/avatar/alice.png", "#geral", false,
+				"Ei @[Bob](mention:user:11111111-1111-4111-8111-111111111111)\nolha isso", true, false,
 			))
 
 		items, err := storage.NewPGXNotificationCenterStore(mock).List(context.Background(), testPrincipal(), 20, true)
@@ -61,6 +67,10 @@ func TestNotificationCenterListUnreadOnlyAndAll(t *testing.T) {
 		}
 		if len(items) != 1 || items[0].ID != "notif-1" || items[0].ChannelID != "ch-1" || items[0].ReadAt != nil {
 			t.Fatalf("unexpected items: %+v", items)
+		}
+		if items[0].SenderDisplayName != "Alice" || items[0].ConversationName != "#geral" ||
+			items[0].BodyPreview != "Ei @Bob olha isso" || !items[0].HasAttachments {
+			t.Fatalf("unexpected enriched fields: %+v", items[0])
 		}
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Fatalf("unmet expectations: %v", err)
@@ -74,13 +84,14 @@ func TestNotificationCenterListUnreadOnlyAndAll(t *testing.T) {
 			WithArgs(testWorkspace, testUser, 10).
 			WillReturnRows(pgxmock.NewRows(cols).AddRow(
 				"notif-2", "direct_message", "normal", "message", "msg-2", "", "dm-1", now, &readAt,
+				"sender-2", "Bruno", "", "Equipe", true, "Tudo pronto", false, false,
 			))
 
 		items, err := storage.NewPGXNotificationCenterStore(mock).List(context.Background(), testPrincipal(), 10, false)
 		if err != nil {
 			t.Fatalf("List: %v", err)
 		}
-		if len(items) != 1 || items[0].DMConversationID != "dm-1" || items[0].ReadAt == nil {
+		if len(items) != 1 || items[0].DMConversationID != "dm-1" || items[0].ReadAt == nil || !items[0].IsGroupDM {
 			t.Fatalf("unexpected items: %+v", items)
 		}
 	})

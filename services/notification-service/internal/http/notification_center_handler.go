@@ -40,15 +40,23 @@ type notificationSummaryView struct {
 }
 
 type notificationItemView struct {
-	ID               string     `json:"id"`
-	Kind             string     `json:"kind"`
-	Priority         string     `json:"priority"`
-	SourceType       string     `json:"source_type"`
-	MessageID        string     `json:"message_id"`
-	ChannelID        string     `json:"channel_id,omitempty"`
-	DMConversationID string     `json:"dm_conversation_id,omitempty"`
-	OccurredAt       time.Time  `json:"occurred_at"`
-	ReadAt           *time.Time `json:"read_at"`
+	ID                string     `json:"id"`
+	Kind              string     `json:"kind"`
+	Priority          string     `json:"priority"`
+	SourceType        string     `json:"source_type"`
+	MessageID         string     `json:"message_id"`
+	ChannelID         string     `json:"channel_id,omitempty"`
+	DMConversationID  string     `json:"dm_conversation_id,omitempty"`
+	OccurredAt        time.Time  `json:"occurred_at"`
+	ReadAt            *time.Time `json:"read_at"`
+	SenderID          string     `json:"sender_id,omitempty"`
+	SenderDisplayName string     `json:"sender_display_name,omitempty"`
+	SenderAvatarURL   string     `json:"sender_avatar_url,omitempty"`
+	ConversationName  string     `json:"conversation_name,omitempty"`
+	IsGroupDM         bool       `json:"is_group_dm,omitempty"`
+	BodyPreview       string     `json:"body_preview,omitempty"`
+	HasAttachments    bool       `json:"has_attachments,omitempty"`
+	MessageRemoved    bool       `json:"message_removed,omitempty"`
 }
 
 type notificationListView struct {
@@ -74,15 +82,23 @@ func newSummaryView(summary domain.NotificationSummary) notificationSummaryView 
 
 func newItemView(item domain.NotificationItem) notificationItemView {
 	return notificationItemView{
-		ID:               item.ID,
-		Kind:             item.Kind,
-		Priority:         item.Priority,
-		SourceType:       item.SourceType,
-		MessageID:        item.MessageID,
-		ChannelID:        item.ChannelID,
-		DMConversationID: item.DMConversationID,
-		OccurredAt:       item.OccurredAt,
-		ReadAt:           item.ReadAt,
+		ID:                item.ID,
+		Kind:              item.Kind,
+		Priority:          item.Priority,
+		SourceType:        item.SourceType,
+		MessageID:         item.MessageID,
+		ChannelID:         item.ChannelID,
+		DMConversationID:  item.DMConversationID,
+		OccurredAt:        item.OccurredAt,
+		ReadAt:            item.ReadAt,
+		SenderID:          item.SenderID,
+		SenderDisplayName: item.SenderDisplayName,
+		SenderAvatarURL:   item.SenderAvatarURL,
+		ConversationName:  item.ConversationName,
+		IsGroupDM:         item.IsGroupDM,
+		BodyPreview:       item.BodyPreview,
+		HasAttachments:    item.HasAttachments,
+		MessageRemoved:    item.MessageRemoved,
 	}
 }
 

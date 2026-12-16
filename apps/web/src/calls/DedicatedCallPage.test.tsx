@@ -8,6 +8,7 @@ import {
   fetchSidebarData,
 } from "../chat/chatApi";
 import { avatarColorFor } from "../chat/messageDisplay";
+import { getMeeting } from "../meetings/meetingApi";
 import { resolveCall } from "../chat/resourceCallSignaling";
 import { _resetSelfProfile } from "../profile/selfProfile";
 import type { SelfProfile } from "../profile/profileApi";
@@ -21,6 +22,7 @@ vi.mock("../chat/chatApi", () => ({
 }));
 vi.mock("../chat/resourceCallSignaling", () => ({ resolveCall: vi.fn() }));
 vi.mock("./CallSessionProvider", () => ({ useCallSession: vi.fn() }));
+vi.mock("../meetings/meetingApi", () => ({ getMeeting: vi.fn() }));
 
 // ── Mock profileApi (the local participant's identity source, issue #612) ────
 
@@ -1426,5 +1428,84 @@ describe("DedicatedCallPage", () => {
     const label = await screen.findByText("Ana (você)");
     const avatar = label.closest("article")!.querySelector(".dedicated-call__avatar")!;
     expect(avatar.querySelector("img")?.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
+  });
+  describe("a scheduled meeting's call (issue #1060)", () => {
+    const meetingId = "00000000-0000-4000-8000-000000001060";
+    const meetingCall = {
+      ...resolvedCall,
+      target_type: "meeting" as const,
+      target_id: meetingId,
+    };
+
+    beforeEach(() => {
+      vi.mocked(resolveCall).mockResolvedValue(meetingCall);
+      vi.mocked(getMeeting).mockResolvedValue({ title: "Planejamento" } as never);
+    });
+
+    it("rejoins the meeting room under the meeting's title, like any resource call", async () => {
+      renderPage();
+
+      expect(await screen.findByRole("main", { name: "Chamada Planejamento" })).toBeInTheDocument();
+      expect(vi.mocked(getMeeting).mock.calls[0]?.[0]).toBe(meetingId);
+      await waitFor(() =>
+        expect(join).toHaveBeenCalledWith({
+          kind: "meeting",
+          id: meetingId,
+          name: "Planejamento",
+          callId,
+        }),
+      );
+      await waitFor(() => expect(beginResourceParticipation).toHaveBeenCalledWith(callId));
+      expect(acknowledgeDedicated).toHaveBeenCalledWith(callId, true);
+    });
+
+    it("shows everyone in the room, named by the media session, without a profile lookup", async () => {
+      session.media.participants = [
+        { identity: "user-2", displayName: "Bia", hasVideo: false },
+        { identity: "user-3", displayName: "Caio", hasVideo: false },
+      ];
+      renderPage();
+
+      expect(await screen.findByText("Bia")).toBeInTheDocument();
+      expect(screen.getByText("Caio")).toBeInTheDocument();
+      expect(fetchChannelCallParticipantProfiles).not.toHaveBeenCalled();
+      expect(fetchGroupCallParticipantProfiles).not.toHaveBeenCalled();
+    });
+
+    it("still joins, as a plain meeting, when the meeting cannot be read", async () => {
+      vi.mocked(getMeeting).mockRejectedValue(new Error("network"));
+      renderPage();
+
+      expect(await screen.findByRole("main", { name: "Chamada Reunião" })).toBeInTheDocument();
+      await waitFor(() =>
+        expect(join).toHaveBeenCalledWith({
+          kind: "meeting",
+          id: meetingId,
+          name: "Reunião",
+          callId,
+        }),
+      );
+    });
+
+    it("waits for the meeting's title before joining", async () => {
+      vi.mocked(getMeeting).mockReturnValue(new Promise(() => undefined));
+      renderPage();
+
+      await waitFor(() => expect(getMeeting).toHaveBeenCalled());
+      expect(screen.getByRole("status")).toHaveTextContent("Preparando chamada");
+      expect(join).not.toHaveBeenCalled();
+    });
+
+    it("drops a meeting read that settles after the page is gone", async () => {
+      let settle: (value: unknown) => void = () => undefined;
+      vi.mocked(getMeeting).mockReturnValue(new Promise((resolve) => (settle = resolve)) as never);
+      const page = renderPage();
+      await waitFor(() => expect(getMeeting).toHaveBeenCalled());
+      const signal = vi.mocked(getMeeting).mock.calls[0]?.[1];
+      page.unmount();
+      expect(signal?.aborted).toBe(true);
+      await act(async () => settle({ title: "Tarde demais" }));
+      expect(join).not.toHaveBeenCalled();
+    });
   });
 });

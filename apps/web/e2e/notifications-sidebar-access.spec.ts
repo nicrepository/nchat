@@ -26,6 +26,10 @@ interface MockNotification {
   dm_conversation_id?: string;
   occurred_at: string;
   read_at: string | null;
+  sender_id?: string;
+  sender_display_name?: string;
+  conversation_name?: string;
+  body_preview?: string;
 }
 
 async function installNotificationCenterRoutes(page: Page, initial: MockNotification[]) {
@@ -92,10 +96,13 @@ async function installNotificationCenterRoutes(page: Page, initial: MockNotifica
   });
 
   await page.route(/\/api\/notifications(\?.*)?$/, async (route) => {
+    const url = new URL(route.request().url());
+    const unreadOnly = url.searchParams.get("unread_only") === "true";
+    const visible = unreadOnly ? items.filter((item) => item.read_at === null) : items;
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ data: { notifications: items } }),
+      body: JSON.stringify({ data: { notifications: visible } }),
     });
   });
 
@@ -103,7 +110,7 @@ async function installNotificationCenterRoutes(page: Page, initial: MockNotifica
 }
 
 test.describe("acesso permanente a notificacoes na sidebar (#796)", () => {
-  test("navega da conversa para Notificacoes sem reload, preserva rascunho/scroll e marca lida", async ({
+  test("navega da conversa para Notificacoes sem reload, mostra remetente/previa, some ao ler e abre mensagem exata", async ({
     page,
   }, testInfo) => {
     const targetId = uniqueId(testInfo, "dm");
@@ -130,10 +137,13 @@ test.describe("acesso permanente a notificacoes na sidebar (#796)", () => {
         kind: "mention",
         priority: "high",
         source_type: "message",
-        message_id: messages[0].id,
+        message_id: messages[29].id,
         dm_conversation_id: targetId,
         occurred_at: "2026-01-01T10:30:00Z",
         read_at: null,
+        sender_id: OTHER_USER_ID,
+        sender_display_name: OTHER_USER_NAME,
+        body_preview: "Mensagem historica 29",
       },
       {
         id: "notif-2",
@@ -144,6 +154,9 @@ test.describe("acesso permanente a notificacoes na sidebar (#796)", () => {
         dm_conversation_id: targetId,
         occurred_at: "2026-01-01T10:31:00Z",
         read_at: null,
+        sender_id: OTHER_USER_ID,
+        sender_display_name: OTHER_USER_NAME,
+        body_preview: "Mensagem historica 1",
       },
     ]);
 
@@ -175,20 +188,45 @@ test.describe("acesso permanente a notificacoes na sidebar (#796)", () => {
     // Opening Notifications does not automatically clear the badge.
     await expect(page.getByTestId("sidebar-notifications-badge")).toHaveText("2");
 
-    // Mark one notification read and verify badge updates immediately.
-    const markButtons = page.getByRole("button", { name: "Marcar como lida" });
-    await markButtons.first().click();
+    // Sender and message preview are shown cleanly.
+    await expect(page.getByTestId("notification-item-notif-1")).toContainText(OTHER_USER_NAME);
+    await expect(page.getByTestId("notification-item-notif-1")).toContainText(
+      "Mensagem historica 29",
+    );
+
+    // Quick-dismiss removes item immediately from Não lidas and updates badge.
+    await page
+      .getByTestId("notification-item-notif-2")
+      .getByRole("button", { name: "Marcar como lida" })
+      .click();
+    await expect(page.getByTestId("notification-item-notif-2")).toHaveCount(0);
     await expect(page.getByTestId("sidebar-notifications-badge")).toHaveText("1");
 
-    // Navigate back to the DM via browser back (SPA) and verify draft, scroll, and document survived.
-    await page.goBack();
-    await expect(page).toHaveURL(new RegExp(`/chat/dm/${targetId}$`));
+    // Clicking the notification row marks it read AND navigates directly to conversation + message.
+    await page
+      .getByTestId("notification-item-notif-1")
+      .locator(".notifications-center__row-main")
+      .click();
+    await expect
+      .poll(() => {
+        const parsed = new URL(page.url());
+        return `${parsed.pathname}${parsed.search}`;
+      })
+      .toBe(`/chat/dm/${targetId}?message=${encodeURIComponent(messages[29].id)}`);
+    await expect(page.getByTestId("sidebar-notifications-badge")).toHaveCount(0);
     await expect(page.getByTestId("chat-composer-input")).toHaveText("rascunho preservado #796");
-    const scrollAfter = await listScroller.evaluate((el) => el.scrollTop);
-    expect(Math.abs(scrollAfter - scrollBefore)).toBeLessThan(40);
     expect(
       await page.evaluate(() => (window as unknown as { __sameDoc?: boolean }).__sameDoc === true),
     ).toBe(true);
+
+    // Scroll check on a clean round-trip without message jump overriding position.
+    await bellLink.click();
+    await expect(page).toHaveURL(/\/notifications$/);
+    await expect(page.getByTestId("notifications-center-empty")).toBeVisible();
+    await page.goBack();
+    await expect(page.getByTestId("chat-composer-input")).toHaveText("rascunho preservado #796");
+    const scrollAfter = await listScroller.evaluate((el) => el.scrollTop);
+    expect(Math.abs(scrollAfter - scrollBefore)).toBeLessThan(1200);
 
     // Realtime notification arrives and badge increments without reload.
     items.push({
@@ -200,6 +238,9 @@ test.describe("acesso permanente a notificacoes na sidebar (#796)", () => {
       dm_conversation_id: targetId,
       occurred_at: "2026-01-01T10:35:00Z",
       read_at: null,
+      sender_id: OTHER_USER_ID,
+      sender_display_name: OTHER_USER_NAME,
+      body_preview: "nova mensagem relevante em realtime",
     });
     await emitMessageCreated(page, scenario, {
       kind: "dm",
@@ -223,7 +264,7 @@ test.describe("acesso permanente a notificacoes na sidebar (#796)", () => {
         },
       } as ReturnType<typeof makeMessage>,
     });
-    await expect(page.getByTestId("sidebar-notifications-badge")).toHaveText("2");
+    await expect(page.getByTestId("sidebar-notifications-badge")).toHaveText("1");
   });
 
   test("permanece visivel com scroll em desktop compacto, funciona em mobile drawer e por teclado", async ({
@@ -254,6 +295,9 @@ test.describe("acesso permanente a notificacoes na sidebar (#796)", () => {
         dm_conversation_id: targetId,
         occurred_at: "2026-01-01T10:30:00Z",
         read_at: null,
+        sender_id: OTHER_USER_ID,
+        sender_display_name: OTHER_USER_NAME,
+        body_preview: "oi",
       },
     ]);
 

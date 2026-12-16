@@ -135,13 +135,19 @@ func TestNotificationCenterListParsesParamsAndRejectsInvalid(t *testing.T) {
 	svc := &fakeNotificationCenterService{
 		items: []domain.NotificationItem{
 			{
-				ID:         ownedSubscript,
-				Kind:       "mention",
-				Priority:   "high",
-				SourceType: "message",
-				MessageID:  "77777777-7777-4777-8777-777777777777",
-				ChannelID:  "88888888-8888-4888-8888-888888888888",
-				OccurredAt: now,
+				ID:                ownedSubscript,
+				Kind:              "mention",
+				Priority:          "high",
+				SourceType:        "message",
+				MessageID:         "77777777-7777-4777-8777-777777777777",
+				ChannelID:         "88888888-8888-4888-8888-888888888888",
+				OccurredAt:        now,
+				SenderID:          "99999999-9999-4999-8999-999999999999",
+				SenderDisplayName: "Alice",
+				SenderAvatarURL:   "/api/files/avatar.png",
+				ConversationName:  "#geral",
+				BodyPreview:       "Bom dia @Bob",
+				HasAttachments:    true,
 			},
 		},
 	}
@@ -156,6 +162,18 @@ func TestNotificationCenterListParsesParamsAndRejectsInvalid(t *testing.T) {
 	}
 	if svc.lastLimit != 15 || !svc.lastUnread {
 		t.Fatalf("limit=%d unread=%v, want 15/true", svc.lastLimit, svc.lastUnread)
+	}
+	var env struct {
+		Data notificationListView `json:"data"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(env.Data.Notifications) != 1 || env.Data.Notifications[0].SenderDisplayName != "Alice" ||
+		env.Data.Notifications[0].ConversationName != "#geral" ||
+		env.Data.Notifications[0].BodyPreview != "Bom dia @Bob" ||
+		!env.Data.Notifications[0].HasAttachments {
+		t.Fatalf("unexpected notification payload: %+v", env.Data.Notifications)
 	}
 
 	for _, bad := range []string{"?limit=abc", "?limit=0", "?unread_only=maybe"} {

@@ -60,6 +60,12 @@ describe("notificationCenterApi", () => {
             channel_id: "ch-1",
             occurred_at: "2026-01-01T10:00:00Z",
             read_at: null,
+            sender_id: "user-2",
+            sender_display_name: "Alice Silva",
+            sender_avatar_url: "/api/files/avatar.png",
+            conversation_name: "#geral",
+            body_preview: "Ei @Bob, confira isso",
+            has_attachments: true,
           },
           {
             id: "n-2",
@@ -69,6 +75,9 @@ describe("notificationCenterApi", () => {
             dm_conversation_id: "dm-1",
             occurred_at: "2026-01-01T09:00:00Z",
             read_at: "2026-01-01T09:05:00Z",
+            sender_avatar_url: "https://evil.example/avatar.png",
+            is_group_dm: true,
+            message_removed: true,
           },
         ],
       },
@@ -85,12 +94,21 @@ describe("notificationCenterApi", () => {
       priority: "high",
       channelId: "ch-1",
       readAt: null,
+      senderId: "user-2",
+      senderDisplayName: "Alice Silva",
+      senderAvatarUrl: "/api/files/avatar.png",
+      conversationName: "#geral",
+      bodyPreview: "Ei @Bob, confira isso",
+      hasAttachments: true,
     });
     expect(result.notifications[1]).toMatchObject({
       id: "n-2",
       priority: "normal",
       sourceType: "message",
       dmConversationId: "dm-1",
+      senderAvatarUrl: undefined,
+      isGroupDm: true,
+      messageRemoved: true,
     });
 
     mockAuthenticatedFetch.mockResolvedValue({});

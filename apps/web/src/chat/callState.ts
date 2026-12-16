@@ -6,7 +6,8 @@ export interface Call {
   request_id: string;
   caller_id: string;
   callee_id: string;
-  target_type?: "user" | "channel" | "dm";
+  /** "meeting" (issue #1060): a scheduled meeting's call, never broadcast. */
+  target_type?: "user" | "channel" | "dm" | "meeting";
   target_id?: string;
   call_type: CallType;
   status: CallStatus;
@@ -90,7 +91,11 @@ export function parseCall(value: unknown): Call | null {
   ) {
     return null;
   }
-  if (call.target_type === "channel" || call.target_type === "dm") {
+  if (
+    call.target_type === "channel" ||
+    call.target_type === "dm" ||
+    call.target_type === "meeting"
+  ) {
     if (typeof call.target_id !== "string") return null;
   } else if (
     (call.target_type === "user" || call.target_type === undefined) &&
