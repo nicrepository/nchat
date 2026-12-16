@@ -201,6 +201,33 @@ func outcome(f Format, d Decision, c Code, declared string) Result {
 	return Result{Format: f, Decision: d, Code: c, Version: Version, MIMEMismatch: mismatch}
 }
 
+// LookupClassified returns the catalog entry matching a persisted policy v1
+// classification. Unknown versions, unknown IDs, non-Allow decisions, or MIME
+// mismatches fail closed.
+func LookupClassified(detectedMIME string, id FormatID, version int) (Format, bool) {
+	if version != Version {
+		return Format{}, false
+	}
+	for _, f := range catalog {
+		if f.ID == id && f.MIME == detectedMIME && f.Decision == Allow {
+			return f, true
+		}
+	}
+	return Format{}, false
+}
+
+// LookupCanonicalMIME returns the allowed catalog entry matching a canonical
+// detected MIME type. Intended only for legacy (version 0) classification; it
+// never matches filenames, extensions, or ambiguous aliases.
+func LookupCanonicalMIME(detectedMIME string) (Format, bool) {
+	for _, f := range catalog {
+		if f.MIME == detectedMIME && f.Decision == Allow {
+			return f, true
+		}
+	}
+	return Format{}, false
+}
+
 // PolicyPreviewMIME applies the persisted classification, without granting a
 // future/unknown format a renderer through a legacy MIME fallback.
 func PolicyPreviewMIME(m string, id FormatID, version int) string {
