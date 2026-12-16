@@ -3,7 +3,7 @@ module github.com/nicrepository/nchat/services/file-service
 go 1.26.12
 
 require (
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.9.2
 	github.com/klippa-app/go-pdfium v1.19.6
