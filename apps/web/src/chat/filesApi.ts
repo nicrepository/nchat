@@ -21,6 +21,7 @@ import {
   parseAudioKind,
   type ChannelAttachment,
 } from "./chatTypes";
+import { parsePreviewManifest, type PreviewManifest } from "./previewManifest";
 
 const FILES_BASE = import.meta.env.VITE_FILES_API_BASE_URL ?? "/api/files";
 
@@ -175,6 +176,25 @@ export async function fetchDocumentPreviewManifest(
     { method: "GET", signal },
   );
   return response.data;
+}
+
+/**
+ * Fetches the unified v1 preview manifest for an authorized, malware-cleared
+ * attachment (issue #1198). Fails closed if the payload violates the schema.
+ */
+export async function fetchAttachmentPreviewManifest(
+  attachmentId: string,
+  signal?: AbortSignal,
+): Promise<PreviewManifest> {
+  const response = await authenticatedFetch<{ data: unknown }>(
+    `${FILES_BASE}/attachments/${encodeURIComponent(attachmentId)}/preview-manifest`,
+    { method: "GET", signal },
+  );
+  const manifest = parsePreviewManifest(response.data);
+  if (!manifest) {
+    throw new Error("Manifesto de pré-visualização inválido.");
+  }
+  return manifest;
 }
 
 export async function fetchDocumentPreviewPage(

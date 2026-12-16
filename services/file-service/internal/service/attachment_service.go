@@ -205,6 +205,14 @@ type StoredAttachment struct {
 	// preview. Meaningless unless PreviewStatus is ready, exactly like the
 	// fields above it.
 	PreviewContentType string
+
+	// PreviewLifecycleStatus, PreviewExpiresAt, FormatID and PolicyVersion
+	// feed the unified PreviewManifest retention and capability contract
+	// (issue #1198) without introducing an extra database query.
+	PreviewLifecycleStatus domain.PreviewLifecycleStatus
+	PreviewExpiresAt       time.Time
+	FormatID               string
+	PolicyVersion          int
 }
 
 // ListDestinationAttachmentsQuery is a resolved, already-authorised listing

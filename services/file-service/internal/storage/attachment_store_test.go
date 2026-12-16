@@ -498,6 +498,10 @@ func authorizedAttachmentRow(status domain.Status) []any {
 		pgtype.Int2{Int16: 2, Valid: true},
 		pgtype.Int2{Int16: 1, Valid: true},
 		text(domain.PreviewContentTypeJPEG),
+		text(string(domain.PreviewLifecycleAvailable)),
+		timestamp(time.Now().Add(30 * 24 * time.Hour)),
+		text("pdf"),
+		pgtype.Int4{Int32: 1, Valid: true},
 		[]byte(nil), false,
 	}
 }
@@ -554,6 +558,12 @@ func TestGetAuthorizedReturnsTheStoredAttachment(t *testing.T) {
 	}
 	if record.Size != 1234 || record.Filename != "report.pdf" {
 		t.Fatalf("unexpected metadata: %+v", record)
+	}
+	if record.PreviewLifecycleStatus != domain.PreviewLifecycleAvailable ||
+		record.PreviewExpiresAt.IsZero() ||
+		record.FormatID != "pdf" ||
+		record.PolicyVersion != 1 {
+		t.Fatalf("unexpected preview lifecycle/policy metadata: %+v", record)
 	}
 }
 

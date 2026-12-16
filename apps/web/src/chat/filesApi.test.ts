@@ -11,6 +11,7 @@ vi.mock("../lib/authClient", () => ({
 import {
   deleteAttachmentDraft,
   fetchAttachmentContent,
+  fetchAttachmentPreviewManifest,
   fetchConversationAttachmentPage,
   fetchConversationAttachments,
   uploadAttachment,
@@ -523,5 +524,38 @@ describe("fetchConversationAttachmentPage (issue #897)", () => {
     await expect(
       fetchConversationAttachmentPage({ kind: "channel", id: "c" }, { limit: 5, before: "x" }),
     ).rejects.toBeInstanceOf(ApiRequestError);
+  });
+});
+
+describe("fetchAttachmentPreviewManifest (issue #1198)", () => {
+  it("fetches and validates the unified v1 manifest over authenticatedFetch", async () => {
+    const manifestPayload = {
+      schema_version: 1,
+      attachment_id: "11111111-1111-4111-8111-111111111111",
+      preview_status: "available",
+      preview_kind: "document",
+      mime_type: "application/pdf",
+      file_name: "relatorio.pdf",
+      size: 2048,
+      page_count: 1,
+      pages: [{ number: 1 }],
+    };
+    mockAuthFetch.mockResolvedValueOnce({ data: manifestPayload });
+
+    const manifest = await fetchAttachmentPreviewManifest("a 1");
+
+    expect(mockAuthFetch).toHaveBeenCalledWith("/api/files/attachments/a%201/preview-manifest", {
+      method: "GET",
+      signal: undefined,
+    });
+    expect(manifest).toEqual(manifestPayload);
+  });
+
+  it("fails closed when the server returns an invalid manifest payload", async () => {
+    mockAuthFetch.mockResolvedValueOnce({ data: { schema_version: 99 } });
+
+    await expect(fetchAttachmentPreviewManifest("a-1")).rejects.toThrow(
+      "Manifesto de pré-visualização inválido.",
+    );
   });
 });

@@ -121,14 +121,22 @@ func (s *gateStore) GetAuthorized(
 	if s.authErr != nil {
 		return service.StoredAttachment{}, s.authErr
 	}
+	detectedMIME := s.uploaded.DetectedMIME
+	if s.preview.DetectedMIME != "" {
+		detectedMIME = s.preview.DetectedMIME
+	}
+	filename := s.pending.Filename
+	if s.preview.Filename != "" {
+		filename = s.preview.Filename
+	}
 	return service.StoredAttachment{
 		ID:               s.pending.ID,
 		WorkspaceID:      s.pending.WorkspaceID,
 		Kind:             s.pending.Destination.Kind,
 		Status:           s.status,
-		Filename:         s.pending.Filename,
+		Filename:         filename,
 		DeclaredMIME:     s.pending.DeclaredMIME,
-		DetectedMIME:     s.uploaded.DetectedMIME,
+		DetectedMIME:     detectedMIME,
 		Size:             s.uploaded.Size,
 		StorageObjectKey: s.pending.StorageObjectKey,
 		EnvelopeVersion:  s.pending.EnvelopeVersion,
@@ -145,6 +153,10 @@ func (s *gateStore) GetAuthorized(
 		PreviewKeyWrapVersion:  s.preview.PreviewKeyWrapVersion,
 		PreviewPageCount:       s.preview.PreviewPageCount,
 		PreviewContentType:     s.preview.PreviewContentType,
+		PreviewLifecycleStatus: s.preview.PreviewLifecycleStatus,
+		PreviewExpiresAt:       s.preview.PreviewExpiresAt,
+		FormatID:               s.preview.FormatID,
+		PolicyVersion:          s.preview.PolicyVersion,
 	}, nil
 }
 
