@@ -24,8 +24,8 @@ function MentionButton({
   mention,
 }: {
   /*
-    Named `mentionToken` rather than the shorter name: the repository's
-    secret-marker check flags `token={...}` in JSX as a possible credential.
+    Named `mentionToken` rather than a bare `token` JSX prop so the
+    repository's secret-marker check does not flag it as a credential.
   */
   mentionToken: MentionToken;
   mention: MentionInteraction;
