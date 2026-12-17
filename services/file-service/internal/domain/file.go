@@ -26,6 +26,10 @@ var (
 	ErrFormatBlocked       = fmt.Errorf("%w: format blocked", ErrUnsupportedMedia)
 	ErrUnrecognizedContent = fmt.Errorf("%w: content unrecognized", ErrUnsupportedMedia)
 	ErrInspectionLimit     = fmt.Errorf("%w: inspection budget exceeded", ErrUnsupportedMedia)
+	ErrZIPTooManyEntries   = fmt.Errorf("%w: zip entry count exceeded", ErrInspectionLimit)
+	ErrZIPExpandedTooLarge = fmt.Errorf("%w: zip expanded size exceeded", ErrInspectionLimit)
+	ErrZIPCompressionRatio = fmt.Errorf("%w: zip compression ratio exceeded", ErrInspectionLimit)
+	ErrZIPEntryTooLarge    = fmt.Errorf("%w: zip entry size exceeded", ErrInspectionLimit)
 
 	// ErrTooLarge is returned when the plaintext exceeds the configured cap.
 	ErrTooLarge = errors.New("file too large")

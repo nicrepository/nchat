@@ -50,19 +50,24 @@ func TestOriginalAndExplicitAudioDerivativeUseDistinctRoutes(t *testing.T) {
 
 func TestPolicyErrorsArePublicUploadContracts(t *testing.T) {
 	for _, tt := range []struct {
-		err  error
-		code string
+		err     error
+		code    string
+		message string
 	}{
-		{domain.ErrFormatBlocked, "file_policy_blocked"},
-		{domain.ErrUnrecognizedContent, "file_content_unrecognized"},
-		{domain.ErrInspectionLimit, "file_inspection_limit"},
+		{domain.ErrFormatBlocked, "file_policy_blocked", "file type is not supported"},
+		{domain.ErrUnrecognizedContent, "file_content_unrecognized", "file type is not supported"},
+		{domain.ErrInspectionLimit, "file_inspection_limit", "file type is not supported"},
+		{domain.ErrZIPTooManyEntries, "file_zip_too_many_entries", "zip archive exceeds maximum entry count"},
+		{domain.ErrZIPExpandedTooLarge, "file_zip_expanded_too_large", "zip archive exceeds maximum expanded size"},
+		{domain.ErrZIPCompressionRatio, "file_zip_compression_ratio", "zip archive exceeds maximum compression ratio"},
+		{domain.ErrZIPEntryTooLarge, "file_zip_entry_too_large", "zip archive member exceeds inspection limit"},
 	} {
 		t.Run(tt.code, func(t *testing.T) {
 			f := readyUseCases()
 			f.uploadErr = fmt.Errorf("private storage path and scanner detail: %w", tt.err)
 			r := httptest.NewRecorder()
 			newTestRouter(t, f, enabledConfig()).ServeHTTP(r, uploadRequest(t, channelUploadPath(testChannelID), fileOf("business bytes")))
-			assertPublicHTTPError(t, r, 415, tt.code, "file type is not supported")
+			assertPublicHTTPError(t, r, 415, tt.code, tt.message)
 		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -171,11 +172,11 @@ func TestZIPPasswordUnknownEncodingAndMalformedMetadata(t *testing.T) {
 }
 
 func TestDeflateIsFullyConsumedAndExpansionIsBounded(t *testing.T) {
-	for _, n := range []int{100, 100000} {
+	for _, n := range []int{100, 2 << 20} {
 		compressed := deflatedFixture(t, strings.Repeat("a", n))
 		r := inspectFixture(t, "bundle.zip", "", compressed, allProfiles)
 		want := Allow
-		if n == 100000 {
+		if n == 2<<20 {
 			want = Indeterminate
 		}
 		if r.Decision != want {
@@ -223,16 +224,16 @@ func TestArchiveDeclaredResourceBudgetBoundaries(t *testing.T) {
 		want                 error
 	}{
 		{"expanded maximum", MaxExpandedBytes, (MaxExpandedBytes + MaxExpansionRatio - 1) / MaxExpansionRatio, nil},
-		{"expanded excessive", MaxExpandedBytes + 1, MaxExpandedBytes, errBudget},
+		{"expanded excessive", MaxExpandedBytes + 1, MaxExpandedBytes, errZIPExpandedTooLarge},
 		{"compressed maximum", 100, uint64(MaxContainerBytes), nil},
 		{"compressed excessive", 100, uint64(MaxContainerBytes) + 1, errBudget},
 		{"ratio maximum", 128 * MaxExpansionRatio, 128, nil},
-		{"ratio excessive", 128*MaxExpansionRatio + 1, 128, errBudget},
+		{"ratio excessive", 128*MaxExpansionRatio + 1, 128, errZIPCompressionRatio},
 	}
 	for _, tt := range cases {
 		t.Run(tt.label, func(t *testing.T) {
 			file := &zip.File{FileHeader: zip.FileHeader{Name: "notes.txt", CompressedSize64: tt.compressed, UncompressedSize64: tt.expanded}}
-			if got := zipEntryBudget(file); got != tt.want {
+			if got := zipEntryBudget(file); !errors.Is(got, tt.want) {
 				t.Fatalf("budget result %v, expected %v", got, tt.want)
 			}
 		})

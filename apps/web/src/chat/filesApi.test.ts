@@ -317,6 +317,10 @@ describe("uploadAttachment", () => {
       [new ApiRequestError(415, "file_policy_blocked", "x"), "blocked"],
       [new ApiRequestError(415, "file_content_unrecognized", "x"), "unrecognized"],
       [new ApiRequestError(415, "file_inspection_limit", "x"), "inspection_limit"],
+      [new ApiRequestError(415, "file_zip_too_many_entries", "secret"), "inspection_limit"],
+      [new ApiRequestError(415, "file_zip_expanded_too_large", "secret"), "inspection_limit"],
+      [new ApiRequestError(415, "file_zip_compression_ratio", "secret"), "inspection_limit"],
+      [new ApiRequestError(415, "file_zip_entry_too_large", "secret"), "inspection_limit"],
       [new ApiRequestError(403, "forbidden", "x"), "forbidden"],
       [new ApiRequestError(404, "not_found", "x"), "forbidden"],
       [new ApiRequestError(503, "service_unavailable", "x"), "unavailable"],
@@ -326,6 +330,29 @@ describe("uploadAttachment", () => {
       await expect(
         uploadAttachment({ kind: "channel", id: "ch-1" }, fileOfSize(1024), LIMIT),
       ).rejects.toMatchObject({ reason });
+    }
+  });
+
+  it("shows clear specific messages for ZIP inspection limits without exposing server text", async () => {
+    const cases: Array<[string, string]> = [
+      ["file_zip_too_many_entries", "ZIP com mais de 5.000 arquivos internos."],
+      ["file_zip_expanded_too_large", "Conteúdo descompactado do ZIP acima de 256 MiB."],
+      [
+        "file_zip_compression_ratio",
+        "Taxa de compressão do ZIP acima do limite permitido (1.000:1).",
+      ],
+      [
+        "file_zip_entry_too_large",
+        "Arquivo interno do ZIP acima do limite de 2 MiB para análise estrutural.",
+      ],
+    ];
+    for (const [code, message] of cases) {
+      mockAuthFetch.mockRejectedValueOnce(
+        new ApiRequestError(415, code, "internal budget failure detail"),
+      );
+      await expect(
+        uploadAttachment({ kind: "channel", id: "ch-1" }, fileOfSize(1024), LIMIT),
+      ).rejects.toMatchObject({ reason: "inspection_limit", message });
     }
   });
 

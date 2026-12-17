@@ -1036,7 +1036,13 @@ func attachmentErrorStatus(err error) (int, string) {
 		err  error
 		code string
 	}{
-		{domain.ErrFormatBlocked, "file_policy_blocked"}, {domain.ErrUnrecognizedContent, "file_content_unrecognized"}, {domain.ErrInspectionLimit, "file_inspection_limit"},
+		{domain.ErrFormatBlocked, "file_policy_blocked"},
+		{domain.ErrUnrecognizedContent, "file_content_unrecognized"},
+		{domain.ErrZIPTooManyEntries, "file_zip_too_many_entries"},
+		{domain.ErrZIPExpandedTooLarge, "file_zip_expanded_too_large"},
+		{domain.ErrZIPCompressionRatio, "file_zip_compression_ratio"},
+		{domain.ErrZIPEntryTooLarge, "file_zip_entry_too_large"},
+		{domain.ErrInspectionLimit, "file_inspection_limit"},
 	} {
 		if errors.Is(err, failure.err) {
 			return http.StatusUnsupportedMediaType, failure.code
@@ -1096,8 +1102,17 @@ func writeAttachmentError(w http.ResponseWriter, err error) {
 // pending and one that was rejected are answered identically, so the route
 // cannot be used to learn a verdict the caller was not shown.
 func attachmentErrorMessage(status int, code string) string {
-	if code == errCodePreviewUnavailable {
+	switch code {
+	case errCodePreviewUnavailable:
 		return "attachment preview is not available"
+	case "file_zip_too_many_entries":
+		return "zip archive exceeds maximum entry count"
+	case "file_zip_expanded_too_large":
+		return "zip archive exceeds maximum expanded size"
+	case "file_zip_compression_ratio":
+		return "zip archive exceeds maximum compression ratio"
+	case "file_zip_entry_too_large":
+		return "zip archive member exceeds inspection limit"
 	}
 	switch status {
 	case http.StatusRequestEntityTooLarge:

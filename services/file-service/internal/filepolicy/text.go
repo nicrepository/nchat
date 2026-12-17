@@ -54,22 +54,13 @@ func inspectPlainText(ctx context.Context, source io.Reader, size int64) error {
 	r := contextReader{ctx, source}
 	buffer := make([]byte, 64<<10)
 	var count int64
-	var runeTail, tokenTail []byte
+	var validator textChunkValidator
 	for {
 		n, err := r.Read(buffer)
 		count += int64(n)
-		runeTail = append(runeTail, buffer[:n]...)
-		window := runeTail
-		tail, validationErr := validateTextRunes(window)
-		if validationErr != nil {
+		if validationErr := validator.feed(buffer[:n]); validationErr != nil {
 			return validationErr
 		}
-		runeTail = append([]byte(nil), tail...)
-		tokens := bytes.ToLower(append(tokenTail, buffer[:n]...))
-		if forbiddenTextWindow(tokens) {
-			return fmt.Errorf("%w: forbidden text token", errActive)
-		}
-		tokenTail = append(tokenTail[:0], tokens[max(0, len(tokens)-32):]...)
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -77,22 +68,68 @@ func inspectPlainText(ctx context.Context, source io.Reader, size int64) error {
 			return err
 		}
 	}
-	return completeText(count, size, runeTail)
+	return completeText(count, size, validator.tail())
 }
 
+type textChunkValidator struct {
+	runeBuf  []byte
+	lowerBuf []byte
+}
+
+func (v *textChunkValidator) feed(chunk []byte) error {
+	if len(chunk) == 0 {
+		return nil
+	}
+	v.runeBuf = append(v.runeBuf, chunk...)
+	tail, err := validateTextRunes(v.runeBuf)
+	if err != nil {
+		return err
+	}
+	tailLen := copy(v.runeBuf, tail)
+	v.runeBuf = v.runeBuf[:tailLen]
+
+	tailKeep := min(len(v.lowerBuf), 32)
+	if tailKeep > 0 {
+		copy(v.lowerBuf, v.lowerBuf[len(v.lowerBuf)-tailKeep:])
+	}
+	v.lowerBuf = append(v.lowerBuf[:tailKeep], chunk...)
+	asciiLowerInPlace(v.lowerBuf[tailKeep:])
+	if forbiddenTextWindow(v.lowerBuf) {
+		return fmt.Errorf("%w: forbidden text token", errActive)
+	}
+	return nil
+}
+
+func asciiLowerInPlace(b []byte) {
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+}
+
+func (v *textChunkValidator) tail() []byte { return v.runeBuf }
+
 func validateTextRunes(b []byte) ([]byte, error) {
-	for len(b) > 0 {
-		ch, n := utf8.DecodeRune(b)
+	for i := 0; i < len(b); {
+		if c := b[i]; c < utf8.RuneSelf {
+			if (c < 0x20 && c != '\n' && c != '\r' && c != '\t') || c == 0x7f {
+				return nil, errActive
+			}
+			i++
+			continue
+		}
+		ch, n := utf8.DecodeRune(b[i:])
 		if ch == utf8.RuneError && n == 1 {
-			if !utf8.FullRune(b) {
-				return b, nil
+			if !utf8.FullRune(b[i:]) {
+				return b[i:], nil
 			}
 			return nil, errActive
 		}
 		if forbiddenTextRune(ch) {
 			return nil, errActive
 		}
-		b = b[n:]
+		i += n
 	}
 	return nil, nil
 }
@@ -123,6 +160,24 @@ func validateDelimited(data []byte, id FormatID) error {
 	if id == IDTSV {
 		r.Comma = '\t'
 	}
+	return scanDelimitedRecords(r)
+}
+
+// validateDelimitedStream validates passive UTF-8 text and CSV/TSV formula
+// guards in streaming without buffering an entire ZIP member in memory.
+func validateDelimitedStream(ctx context.Context, source io.Reader, size int64, id FormatID) error {
+	passive := &passiveTextReader{source: contextReader{ctx, source}}
+	r := csv.NewReader(&lineLimitReader{source: passive, limit: MaxTextBytes})
+	if id == IDTSV {
+		r.Comma = '\t'
+	}
+	if err := scanDelimitedRecords(r); err != nil {
+		return err
+	}
+	return passive.finish(size)
+}
+
+func scanDelimitedRecords(r *csv.Reader) error {
 	first, err := passiveCSVRecord(r)
 	if errors.Is(err, io.EOF) {
 		return errStructure
@@ -156,12 +211,150 @@ func passiveCSVRecord(r *csv.Reader) ([]string, error) {
 		return nil, io.EOF
 	}
 	if err != nil {
+		if errors.Is(err, errActive) || errors.Is(err, errBudget) ||
+			errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
 		return nil, errStructure
 	}
 	if activeRecord(record) {
 		return nil, errActive
 	}
 	return record, nil
+}
+
+var utf8BOM = []byte{0xef, 0xbb, 0xbf}
+
+type passiveTextReader struct {
+	source    io.Reader
+	count     int64
+	bomDone   bool
+	headDone  bool
+	bomBuf    []byte
+	unread    []byte
+	headBuf   []byte
+	validator textChunkValidator
+}
+
+func (r *passiveTextReader) Read(p []byte) (int, error) {
+	if len(r.unread) > 0 {
+		n := copy(p, r.unread)
+		r.unread = r.unread[n:]
+		return n, nil
+	}
+	n, err := r.source.Read(p)
+	if n > 0 {
+		r.count += int64(n)
+		chunk := r.consumeBOM(p[:n], errors.Is(err, io.EOF))
+		if vErr := r.validatePrefixAndFeed(chunk); vErr != nil {
+			return 0, vErr
+		}
+		return r.emitChunk(p, chunk, err)
+	}
+	if errors.Is(err, io.EOF) && len(r.bomBuf) > 0 {
+		chunk := r.consumeBOM(nil, true)
+		if vErr := r.validatePrefixAndFeed(chunk); vErr != nil {
+			return 0, vErr
+		}
+		return r.emitChunk(p, chunk, io.EOF)
+	}
+	return 0, err
+}
+
+func (r *passiveTextReader) emitChunk(p, chunk []byte, readErr error) (int, error) {
+	copied := copy(p, chunk)
+	if copied < len(chunk) {
+		r.unread = append(r.unread[:0], chunk[copied:]...)
+		return copied, nil
+	}
+	return copied, readErr
+}
+
+func (r *passiveTextReader) consumeBOM(chunk []byte, atEOF bool) []byte {
+	if r.bomDone {
+		return chunk
+	}
+	r.bomBuf = append(r.bomBuf, chunk...)
+	if bytes.Equal(r.bomBuf, utf8BOM) {
+		r.bomDone = true
+		r.bomBuf = nil
+		return nil
+	}
+	if len(r.bomBuf) >= len(utf8BOM) && bytes.HasPrefix(r.bomBuf, utf8BOM) {
+		r.bomDone = true
+		rest := append([]byte(nil), r.bomBuf[len(utf8BOM):]...)
+		r.bomBuf = nil
+		return rest
+	}
+	if !bytes.HasPrefix(utf8BOM, r.bomBuf) || atEOF {
+		r.bomDone = true
+		all := r.bomBuf
+		r.bomBuf = nil
+		return all
+	}
+	return nil
+}
+
+func (r *passiveTextReader) validatePrefixAndFeed(chunk []byte) error {
+	if len(chunk) == 0 {
+		return nil
+	}
+	if err := r.validator.feed(chunk); err != nil {
+		return err
+	}
+	if r.headDone {
+		return nil
+	}
+	trimmed := bytes.TrimLeft(chunk, " \t\r\n")
+	if len(trimmed) == 0 {
+		return nil
+	}
+	need := 16 - len(r.headBuf)
+	if need > len(trimmed) {
+		need = len(trimmed)
+	}
+	r.headBuf = append(r.headBuf, trimmed[:need]...)
+	if len(r.headBuf) >= 8 {
+		r.headDone = true
+	}
+	if dangerousHead(r.headBuf) {
+		return fmt.Errorf("%w: dangerous file header", errActive)
+	}
+	return nil
+}
+
+func (r *passiveTextReader) finish(expectedSize int64) error {
+	if dangerousHead(r.headBuf) {
+		return fmt.Errorf("%w: dangerous file header", errActive)
+	}
+	return completeText(r.count, expectedSize, r.validator.tail())
+}
+
+type lineLimitReader struct {
+	source  io.Reader
+	limit   int64
+	lineLen int64
+}
+
+func (r *lineLimitReader) Read(p []byte) (int, error) {
+	n, err := r.source.Read(p)
+	chunk := p[:n]
+	for len(chunk) > 0 {
+		if idx := bytes.IndexByte(chunk, '\n'); idx >= 0 {
+			if r.lineLen+int64(idx) > r.limit {
+				return n, errZIPEntryTooLarge
+			}
+			r.lineLen = 0
+			chunk = chunk[idx+1:]
+			continue
+		}
+		r.lineLen += int64(len(chunk))
+		if r.lineLen > r.limit {
+			return n, errZIPEntryTooLarge
+		}
+		break
+	}
+	return n, err
 }
 
 func activeRecord(record []string) bool {

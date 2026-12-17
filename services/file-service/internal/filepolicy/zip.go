@@ -12,8 +12,10 @@ import (
 	"hash/crc32"
 	"io"
 	"io/fs"
+	"math"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -37,23 +39,55 @@ func (r seekReaderAt) ReadAt(p []byte, off int64) (int, error) {
 	return n, err
 }
 
+type containerLimits struct {
+	maxContainerBytes uint64
+	maxExpandedBytes  uint64
+	maxEntries        uint32
+	maxExpansionRatio uint64
+}
+
+func limitsForStrategy(s Strategy) containerLimits {
+	if s == ZIP {
+		return containerLimits{
+			maxContainerBytes: uint64(MaxContainerBytes),
+			maxExpandedBytes:  MaxExpandedBytes,
+			maxEntries:        uint32(MaxEntries),
+			maxExpansionRatio: MaxExpansionRatio,
+		}
+	}
+	return containerLimits{
+		maxContainerBytes: uint64(MaxOfficeContainerBytes),
+		maxExpandedBytes:  MaxOfficeExpandedBytes,
+		maxEntries:        uint32(MaxOfficeEntries),
+		maxExpansionRatio: MaxOfficeExpansionRatio,
+	}
+}
+
 type zipInspection struct {
 	reader    io.ReaderAt
 	files     map[string]*zip.File
 	order     []*zip.File
 	directory int64
+	expanded  uint64
+	limits    containerLimits
 	// External hyperlink relationship Ids per source part. They may only be
 	// referenced by click-only elements (see clickOnlyLinks).
 	externalLinks map[string]map[string]bool
 }
 
 func inspectZIP(ctx context.Context, r io.ReadSeeker, size int64, f Format, p Profiles) error {
-	if size > MaxContainerBytes {
+	limits := limitsForStrategy(f.Strategy)
+	if size < 0 || uint64(size) > limits.maxContainerBytes {
 		return errBudget
 	}
-	z, err := openZIP(r, size)
+	z, err := openZIP(r, size, limits)
 	if err != nil {
 		return err
+	}
+	if f.Strategy == ZIP {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, inspectionTimeoutForBytes(z.expanded))
+		defer cancel()
 	}
 	if err = z.checkLayout(); err != nil {
 		return err
@@ -70,7 +104,7 @@ func inspectZIP(ctx context.Context, r io.ReadSeeker, size int64, f Format, p Pr
 	return z.inspectEntries(ctx, f, p)
 }
 
-func openZIP(r io.ReadSeeker, size int64) (*zipInspection, error) {
+func openZIP(r io.ReadSeeker, size int64, limits containerLimits) (*zipInspection, error) {
 	if size < 22 {
 		return nil, errStructure
 	}
@@ -83,10 +117,10 @@ func openZIP(r io.ReadSeeker, size int64) (*zipInspection, error) {
 		return nil, errStructure
 	}
 	count := binary.LittleEndian.Uint16(end[10:12])
-	if count > MaxEntries {
-		return nil, errBudget
+	if uint32(count) > limits.maxEntries {
+		return nil, errZIPTooManyEntries
 	}
-	if !validZIPEnd(end[:], size) {
+	if !validZIPEnd(end[:], size, limits) {
 		return nil, errStructure
 	}
 	zr, err := zip.NewReader(ra, size)
@@ -96,18 +130,18 @@ func openZIP(r io.ReadSeeker, size int64) (*zipInspection, error) {
 	if len(zr.File) != int(count) || count == 0 {
 		return nil, errStructure
 	}
-	z := &zipInspection{reader: ra, files: make(map[string]*zip.File), order: zr.File, directory: int64(binary.LittleEndian.Uint32(end[16:20]))}
+	z := &zipInspection{reader: ra, files: make(map[string]*zip.File), order: zr.File, directory: int64(binary.LittleEndian.Uint32(end[16:20])), limits: limits}
 	if err = z.index(); err != nil {
 		return nil, err
 	}
 	return z, nil
 }
 
-func validZIPEnd(b []byte, size int64) bool {
-	// No split disks, ZIP64 or archive comments. With the 20 MiB cap, none
-	// is needed; refusing alternate directory interpretations is intentional.
+func validZIPEnd(b []byte, size int64, limits containerLimits) bool {
+	// No split disks, ZIP64 or archive comments. Refusing alternate directory
+	// interpretations prevents parser-differential ambiguity.
 	return binary.LittleEndian.Uint32(b[4:8]) == 0 &&
-		binary.LittleEndian.Uint32(b[12:16]) <= MaxEntries*(46+MaxNameBytes+1024+MaxNameBytes) &&
+		binary.LittleEndian.Uint32(b[12:16]) <= limits.maxEntries*uint32(46+MaxNameBytes+1024+MaxNameBytes) &&
 		binary.LittleEndian.Uint16(b[8:10]) == binary.LittleEndian.Uint16(b[10:12]) &&
 		binary.LittleEndian.Uint16(b[20:22]) == 0 &&
 		int64(binary.LittleEndian.Uint32(b[12:16]))+int64(binary.LittleEndian.Uint32(b[16:20])) == size-22
@@ -123,15 +157,16 @@ func (z *zipInspection) index() error {
 		if z.files[name] != nil {
 			return errStructure
 		}
-		if err := entryMetadata(f); err != nil {
+		if err := entryMetadata(f, z.limits); err != nil {
 			return err
 		}
-		expanded += f.UncompressedSize64
-		if expanded > MaxExpandedBytes {
-			return errBudget
+		if f.UncompressedSize64 > z.limits.maxExpandedBytes || expanded > z.limits.maxExpandedBytes-f.UncompressedSize64 {
+			return errZIPExpandedTooLarge
 		}
+		expanded += f.UncompressedSize64
 		z.files[name] = f
 	}
+	z.expanded = expanded
 	return nil
 }
 
@@ -154,14 +189,14 @@ func safeEntryName(name string) bool {
 	return true
 }
 
-func entryMetadata(f *zip.File) error {
+func entryMetadata(f *zip.File, limits containerLimits) error {
 	if unsupportedZIPEncoding(f) {
 		return fmt.Errorf("%w: zip entry encoding flags 0x%04x method %d", errOpaque, f.Flags, f.Method)
 	}
 	if f.Mode().Type() != 0 && !f.Mode().IsDir() {
 		return errActive
 	}
-	if err := zipEntryBudget(f); err != nil {
+	if err := zipEntryBudgetWithLimits(f, limits); err != nil {
 		return err
 	}
 	if f.FileInfo().IsDir() {
@@ -242,7 +277,7 @@ func (z *zipInspection) localEntry(f *zip.File, start, offset int64) (int64, err
 	if err := z.localExtra(start+30+nameLen, extraLen); err != nil {
 		return 0, err
 	}
-	end, err := compressedEnd(offset, f.CompressedSize64, z.directory)
+	end, err := compressedEnd(offset, f.CompressedSize64, z.directory, z.limits.maxContainerBytes)
 	if err != nil {
 		return 0, err
 	}
@@ -291,7 +326,7 @@ func (z *zipInspection) inspectEntries(ctx context.Context, format Format, p Pro
 
 func (z *zipInspection) readEntry(ctx context.Context, f *zip.File) ([]byte, error) {
 	if f.UncompressedSize64 > uint64(MaxTextBytes) {
-		return nil, errBudget
+		return nil, errZIPEntryTooLarge
 	}
 	raw, err := f.OpenRaw()
 	if err != nil {
@@ -305,7 +340,7 @@ func (z *zipInspection) readEntry(ctx context.Context, f *zip.File) ([]byte, err
 		return nil, errStructure
 	}
 	if int64(len(b)) > MaxTextBytes {
-		return nil, errBudget
+		return nil, errZIPEntryTooLarge
 	}
 	if uint64(len(b)) != f.UncompressedSize64 || compressed.count != f.CompressedSize64 || crc32.ChecksumIEEE(b) != f.CRC32 {
 		return nil, errStructure
@@ -344,6 +379,9 @@ func (z *zipInspection) inspectEntry(ctx context.Context, f *zip.File, format Fo
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if format.Strategy == ZIP {
+		return z.inspectZIPArchiveEntry(ctx, f, p)
+	}
 	b, err := z.readEntry(ctx, f)
 	if err != nil {
 		return err
@@ -354,13 +392,81 @@ func (z *zipInspection) inspectEntry(ctx context.Context, f *zip.File, format Fo
 	if bytes.HasPrefix(b, []byte("PK")) || dangerousHead(b) {
 		return fmt.Errorf("%w: nested archive or executable in %s", errActive, partLabel(f.Name))
 	}
-	if format.Strategy == OOXML || format.Strategy == ODF {
-		if err := inspectOfficePart(ctx, f.Name, b, format.ID, z.hasPart); err != nil {
-			return err
+	if err := inspectOfficePart(ctx, f.Name, b, format.ID, z.hasPart); err != nil {
+		return err
+	}
+	return clickOnlyLinks(ctx, b, z.externalLinks[strings.ToLower(f.Name)])
+}
+
+func (z *zipInspection) inspectZIPArchiveEntry(ctx context.Context, f *zip.File, p Profiles) error {
+	entryFormat, ok := byName(f.Name)
+	if !ok {
+		if slices.Contains(blocked, strings.ToLower(path.Ext(f.Name))) {
+			return fmt.Errorf("%w: blocked archive member %s", errActive, partLabel(f.Name))
 		}
-		return clickOnlyLinks(ctx, b, z.externalLinks[strings.ToLower(f.Name)])
+		return fmt.Errorf("%w: archive member %s", errOpaque, partLabel(f.Name))
+	}
+	if containerStrategy(entryFormat.Strategy) {
+		return fmt.Errorf("%w: archive member %s", errOpaque, partLabel(f.Name))
+	}
+	if !enabled(entryFormat, p) {
+		return fmt.Errorf("%w: archive member %s %s (profile disabled)", errOpaque, partLabel(f.Name), Disabled)
+	}
+	if entryFormat.Strategy == Text || entryFormat.Strategy == Delimited {
+		return z.inspectZIPStreamEntry(ctx, f, entryFormat)
+	}
+	b, err := z.readEntry(ctx, f)
+	if err != nil {
+		return err
+	}
+	if bytes.HasPrefix(b, []byte("PK")) || dangerousHead(b) {
+		return fmt.Errorf("%w: nested archive or executable in %s", errActive, partLabel(f.Name))
 	}
 	return inspectArchiveLeaf(ctx, f.Name, b, p)
+}
+
+func (z *zipInspection) inspectZIPStreamEntry(ctx context.Context, f *zip.File, entryFormat Format) error {
+	raw, err := f.OpenRaw()
+	if err != nil {
+		return errStructure
+	}
+	compressed := &zipCompressedReader{source: contextReader{ctx, raw}}
+	reader, closeReader := zipDecoder(f.Method, compressed)
+	defer closeReader()
+	crc := crc32.NewIEEE()
+	if f.UncompressedSize64 > math.MaxInt64 {
+		return errZIPExpandedTooLarge
+	}
+	expectedSize := int64(f.UncompressedSize64)
+	limited := io.LimitReader(io.TeeReader(reader, crc), expectedSize+1)
+	head := make([]byte, min(expectedSize, 512))
+	hn, headErr := io.ReadFull(limited, head)
+	if headErr != nil && !errors.Is(headErr, io.EOF) && !errors.Is(headErr, io.ErrUnexpectedEOF) {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return errStructure
+	}
+	head = head[:hn]
+	if bytes.HasPrefix(head, []byte("PK")) || dangerousHead(head) {
+		return fmt.Errorf("%w: nested archive or executable in %s", errActive, partLabel(f.Name))
+	}
+	if expectedSize == 0 || !textSignature(head, entryFormat.Strategy) {
+		return fmt.Errorf("%w: archive member %s %s", errOpaque, partLabel(f.Name), Invalid)
+	}
+	stream := io.MultiReader(bytes.NewReader(head), limited)
+	if entryFormat.Strategy == Text {
+		err = inspectPlainText(ctx, stream, expectedSize)
+	} else {
+		err = validateDelimitedStream(ctx, stream, expectedSize, entryFormat.ID)
+	}
+	if err != nil {
+		return err
+	}
+	if compressed.count != f.CompressedSize64 || crc.Sum32() != f.CRC32 {
+		return errStructure
+	}
+	return nil
 }
 
 func inspectArchiveLeaf(ctx context.Context, name string, b []byte, p Profiles) error {
@@ -510,14 +616,18 @@ func matchingLocalGeometry(name string, start, offset, nameLen, extraLen int64) 
 }
 
 func zipEntryBudget(f *zip.File) error {
-	if f.UncompressedSize64 > MaxExpandedBytes {
+	return zipEntryBudgetWithLimits(f, limitsForStrategy(ZIP))
+}
+
+func zipEntryBudgetWithLimits(f *zip.File, limits containerLimits) error {
+	if f.UncompressedSize64 > limits.maxExpandedBytes {
+		return errZIPExpandedTooLarge
+	}
+	if f.CompressedSize64 > limits.maxContainerBytes {
 		return errBudget
 	}
-	if f.CompressedSize64 > uint64(MaxContainerBytes) {
-		return errBudget
-	}
-	if f.UncompressedSize64 > max(1, f.CompressedSize64)*MaxExpansionRatio {
-		return errBudget
+	if f.UncompressedSize64 > max(1, f.CompressedSize64)*limits.maxExpansionRatio {
+		return errZIPCompressionRatio
 	}
 	if len(f.Extra) > 1024 || len(f.Comment) > MaxNameBytes {
 		return errBudget
@@ -525,8 +635,8 @@ func zipEntryBudget(f *zip.File) error {
 	return nil
 }
 
-func compressedEnd(offset int64, size uint64, directory int64) (int64, error) {
-	if size > uint64(MaxContainerBytes) {
+func compressedEnd(offset int64, size uint64, directory int64, maxContainerBytes uint64) (int64, error) {
+	if size > maxContainerBytes || size > math.MaxInt64 {
 		return 0, errBudget
 	}
 	end := offset + int64(size)
