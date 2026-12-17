@@ -315,6 +315,9 @@ type messageJSON struct {
 	// WebhookAttachments holds structured rich cards sent by an incoming
 	// webhook (issue #1322). Omitted for human messages and empty card lists.
 	WebhookAttachments []domain.WebhookAttachment `json:"webhook_attachments,omitempty"`
+	// WebhookMentions holds server-validated mentions carried by an incoming
+	// webhook message (issue #1341). Omitted for human messages and empty lists.
+	WebhookMentions []domain.WebhookMention `json:"webhook_mentions,omitempty"`
 	// EventType and EventPayload carry a server-generated conversation event
 	// (issue #527/#685). Both are set only for Kind == "system" — EventPayload
 	// as a pointer so a user message's response has neither field at all,
@@ -741,6 +744,9 @@ func mapToMessageJSON(m domain.Message) messageJSON {
 		j.Attachments = mapAttachmentsJSON(m.Attachments)
 		if len(m.WebhookAttachments) > 0 {
 			j.WebhookAttachments = m.WebhookAttachments
+		}
+		if len(m.WebhookMentions) > 0 {
+			j.WebhookMentions = m.WebhookMentions
 		}
 	}
 	if m.Kind == domain.MessageKindSystem {

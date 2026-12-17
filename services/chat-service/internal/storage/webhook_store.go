@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/nicrepository/nchat/libs/go/platform/notificationevent"
 	"github.com/nicrepository/nchat/services/chat-service/internal/domain"
 )
 
@@ -39,24 +40,26 @@ type CreateWebhookRecord struct {
 	CredentialHash     string
 	SigningKeyEnvelope string
 	CredentialHint     string
+	AllowMassMentions  bool
 	ConsentStatus      domain.WebhookConsentStatus
 	CreatedBy          string
 }
 
 // UpdateWebhookRecord is the validated persistence input for an edit.
 type UpdateWebhookRecord struct {
-	Target        domain.WebhookTarget
-	WebhookID     string
-	ActorID       string
-	Name          string
-	AvatarURL     string
-	TargetURL     string
-	Events        []domain.WebhookEventType
-	Enabled       bool
-	ConsentStatus domain.WebhookConsentStatus
-	ResetHealth   bool
-	AuditAction   domain.WebhookAuditAction
-	AuditSummary  map[string]any
+	Target            domain.WebhookTarget
+	WebhookID         string
+	ActorID           string
+	Name              string
+	AvatarURL         string
+	TargetURL         string
+	Events            []domain.WebhookEventType
+	Enabled           bool
+	AllowMassMentions bool
+	ConsentStatus     domain.WebhookConsentStatus
+	ResetHealth       bool
+	AuditAction       domain.WebhookAuditAction
+	AuditSummary      map[string]any
 }
 
 // CreateIncomingMessageInput holds validated content from an incoming webhook.
@@ -71,6 +74,8 @@ type CreateIncomingMessageInput struct {
 	ExternalID           string
 	Metadata             map[string]string
 	Attachments          []domain.WebhookAttachment
+	Mentions             []domain.WebhookMention
+	MentionAll           bool
 }
 
 // IncomingMessageResult is the persisted message and whether an idempotency key
@@ -154,8 +159,10 @@ type WebhookStore interface {
 	UpdateConsent(ctx context.Context, target domain.WebhookTarget, webhookID, actorID string, status domain.WebhookConsentStatus) (domain.ConversationWebhook, error)
 	DeleteWebhook(ctx context.Context, target domain.WebhookTarget, webhookID, actorID string) error
 	RecordAuditLog(ctx context.Context, input WebhookAuditInput) error
+	ResolveIncomingMentionMembers(ctx context.Context, target domain.WebhookTarget, userIDs []string) (map[string]string, bool, error)
 	CreateIncomingMessage(ctx context.Context, input CreateIncomingMessageInput) (IncomingMessageResult, error)
 	ListWebhookAttachments(ctx context.Context, workspaceID string, messageIDs []string) (map[string][]domain.WebhookAttachment, error)
+	ListWebhookMentions(ctx context.Context, workspaceID string, messageIDs []string) (map[string][]domain.WebhookMention, error)
 	EnqueueEvent(ctx context.Context, input EnqueueWebhookEventInput) (int, error)
 	ClaimDueOutboxEvents(ctx context.Context, limit int) ([]OutboxDeliveryTask, error)
 	RecordOutboxDeliveryOutcome(ctx context.Context, outcome OutboxDeliveryOutcome) (bool, error)
@@ -173,7 +180,7 @@ const webhookPublicColumns = `
 	w.id::text, w.workspace_id::text,
 	COALESCE(w.channel_id::text, ''), COALESCE(w.dm_conversation_id::text, ''),
 	w.direction, w.name, w.avatar_url, w.target_url, w.events, w.credential_hint,
-	w.enabled, w.consent_status, COALESCE(w.consented_by::text, ''),
+	w.enabled, w.allow_mass_mentions, w.consent_status, COALESCE(w.consented_by::text, ''),
 	w.health_status, w.consecutive_failures,
 	w.last_delivery_at, w.last_delivery_status, w.last_delivery_error, w.next_retry_at,
 	w.created_by::text, w.created_at, w.updated_at`
@@ -187,7 +194,7 @@ func scanConversationWebhook(row pgx.Row, extra ...any) (domain.ConversationWebh
 		&hook.ID, &hook.Target.WorkspaceID,
 		&hook.Target.ChannelID, &hook.Target.DMConversationID,
 		(*string)(&hook.Direction), &hook.Name, &hook.AvatarURL, &hook.TargetURL,
-		&events, &hook.CredentialHint, &hook.Enabled,
+		&events, &hook.CredentialHint, &hook.Enabled, &hook.AllowMassMentions,
 		(*string)(&hook.ConsentStatus), &hook.ConsentedBy,
 		(*string)(&hook.Health), &hook.ConsecutiveFailures,
 		&lastDeliveryAt, &lastStatus, &hook.LastDeliveryError, &nextRetryAt,
@@ -411,17 +418,17 @@ func (s *PGXWebhookStore) CreateWebhook(ctx context.Context, input CreateWebhook
 			id, workspace_id, channel_id, dm_conversation_id,
 			direction, name, avatar_url, target_url, events,
 			credential_hash, signing_key_envelope, credential_hint,
-			consent_status, created_by
+			allow_mass_mentions, consent_status, created_by
 		)
 		SELECT $4::uuid, $1::uuid, $2::uuid, $3::uuid,
 		       $5, $6, $7, $8, $9::text[],
-		       $10, $11, $12, $13, $14::uuid
+		       $10, $11, $12, $13, $14, $15::uuid
 		FROM existing_count
-		WHERE existing_count.cnt < $15
+		WHERE existing_count.cnt < $16
 		RETURNING id::text, workspace_id::text,
 			COALESCE(channel_id::text, ''), COALESCE(dm_conversation_id::text, ''),
 			direction, name, avatar_url, target_url, events, credential_hint,
-			enabled, consent_status, COALESCE(consented_by::text, ''),
+			enabled, allow_mass_mentions, consent_status, COALESCE(consented_by::text, ''),
 			health_status, consecutive_failures,
 			last_delivery_at, last_delivery_status, last_delivery_error, next_retry_at,
 			created_by::text, created_at, updated_at`
@@ -430,7 +437,7 @@ func (s *PGXWebhookStore) CreateWebhook(ctx context.Context, input CreateWebhook
 		wsID, chID, dmID, input.ID,
 		string(input.Direction), input.Name, input.AvatarURL, input.TargetURL, eventStrings(input.Events),
 		input.CredentialHash, input.SigningKeyEnvelope, input.CredentialHint,
-		string(input.ConsentStatus), input.CreatedBy, domain.MaxWebhooksPerConversation,
+		input.AllowMassMentions, string(input.ConsentStatus), input.CreatedBy, domain.MaxWebhooksPerConversation,
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ConversationWebhook{}, fmt.Errorf("%w: webhook limit reached", domain.ErrConflict)
@@ -466,18 +473,19 @@ func (s *PGXWebhookStore) UpdateWebhook(ctx context.Context, input UpdateWebhook
 		    target_url = $7,
 		    events = $8::text[],
 		    enabled = $9,
-		    consent_status = $10,
-		    health_status = CASE WHEN $11 THEN 'active' ELSE w.health_status END,
-		    consecutive_failures = CASE WHEN $11 THEN 0 ELSE w.consecutive_failures END,
-		    last_delivery_error = CASE WHEN $11 THEN '' ELSE w.last_delivery_error END,
-		    next_retry_at = CASE WHEN $11 THEN NULL ELSE w.next_retry_at END,
+		    allow_mass_mentions = $10,
+		    consent_status = $11,
+		    health_status = CASE WHEN $12 THEN 'active' ELSE w.health_status END,
+		    consecutive_failures = CASE WHEN $12 THEN 0 ELSE w.consecutive_failures END,
+		    last_delivery_error = CASE WHEN $12 THEN '' ELSE w.last_delivery_error END,
+		    next_retry_at = CASE WHEN $12 THEN NULL ELSE w.next_retry_at END,
 		    updated_at = now()
 		WHERE w.id = $4::uuid AND ` + targetScopePredicate + `
 		RETURNING ` + webhookPublicColumns
 	hook, err := scanConversationWebhook(tx.QueryRow(ctx, updateQuery,
 		wsID, chID, dmID, input.WebhookID,
 		input.Name, input.AvatarURL, input.TargetURL, eventStrings(input.Events),
-		input.Enabled, string(input.ConsentStatus), input.ResetHealth,
+		input.Enabled, input.AllowMassMentions, string(input.ConsentStatus), input.ResetHealth,
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ConversationWebhook{}, domain.ErrNotFound
@@ -671,6 +679,9 @@ func (s *PGXWebhookStore) CreateIncomingMessage(ctx context.Context, input Creat
 	if replayed, ok, err := s.recordIncomingIdempotencyOrReplay(ctx, tx, input, msg.ID); err != nil || ok {
 		return replayed, err
 	}
+	if err := insertWebhookMentionNotificationsTx(ctx, tx, msg, input); err != nil {
+		return IncomingMessageResult{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return IncomingMessageResult{}, fmt.Errorf("commit incoming message: %w", err)
 	}
@@ -678,6 +689,7 @@ func (s *PGXWebhookStore) CreateIncomingMessage(ctx context.Context, input Creat
 	msg.SenderAvatarURL = input.IntegrationAvatarURL
 	msg.IsIntegration = true
 	msg.WebhookAttachments = cloneWebhookAttachments(input.Attachments)
+	msg.WebhookMentions = cloneWebhookMentions(input.Mentions)
 	return IncomingMessageResult{Message: msg}, nil
 }
 
@@ -716,14 +728,15 @@ func (s *PGXWebhookStore) recordIncomingIdempotencyOrReplay(
 func (s *PGXWebhookStore) lookupIncomingReplay(ctx context.Context, webhookID, externalID string) (domain.Message, bool, error) {
 	query := `
 		SELECT ` + listMessageWithQuoteColumns("m", "m.sender_id::text", "q") + `,
-		       COALESCE(mwo.attachments_json, '[]'::jsonb)
+		       COALESCE(mwo.attachments_json, '[]'::jsonb),
+		       COALESCE(mwo.mentions_json, '[]'::jsonb)
 		FROM chat.webhook_incoming_deliveries d
 		JOIN chat.messages m ON m.id = d.message_id
 		LEFT JOIN auth.users u ON u.id = m.sender_id
 		LEFT JOIN chat.message_webhook_origins mwo ON mwo.message_id = m.id` + quotedMessageJoin("m", "q") + `
 		WHERE d.webhook_id = $1::uuid AND d.idempotency_key = $2`
-	var rawAttachments []byte
-	msg, err := scanMessageWithSenderAndQuoteExtra(s.pool.QueryRow(ctx, query, webhookID, externalID), &rawAttachments)
+	var rawAttachments, rawMentions []byte
+	msg, err := scanMessageWithSenderAndQuoteExtra(s.pool.QueryRow(ctx, query, webhookID, externalID), &rawAttachments, &rawMentions)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Message{}, false, nil
 	}
@@ -734,7 +747,12 @@ func (s *PGXWebhookStore) lookupIncomingReplay(ctx context.Context, webhookID, e
 	if err != nil {
 		return domain.Message{}, false, fmt.Errorf("decode replay webhook attachments: %w", err)
 	}
+	mentions, err := unmarshalWebhookMentions(rawMentions)
+	if err != nil {
+		return domain.Message{}, false, fmt.Errorf("decode replay webhook mentions: %w", err)
+	}
 	msg.WebhookAttachments = attachments
+	msg.WebhookMentions = mentions
 	return msg, true, nil
 }
 
@@ -803,17 +821,220 @@ func insertWebhookOriginTx(ctx context.Context, tx pgx.Tx, messageID string, inp
 	if err != nil {
 		return fmt.Errorf("marshal webhook attachments: %w", err)
 	}
+	mentions := input.Mentions
+	if mentions == nil {
+		mentions = []domain.WebhookMention{}
+	}
+	mentionsJSON, err := json.Marshal(mentions)
+	if err != nil {
+		return fmt.Errorf("marshal webhook mentions: %w", err)
+	}
 	const originQuery = `
 		INSERT INTO chat.message_webhook_origins (
-			message_id, workspace_id, webhook_id, integration_name, integration_avatar_url, external_id, metadata_json, attachments_json
+			message_id, workspace_id, webhook_id, integration_name, integration_avatar_url, external_id, metadata_json, attachments_json, mentions_json
 		)
-		VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7::jsonb, $8::jsonb)`
+		VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb)`
 	_, err = tx.Exec(ctx, originQuery,
 		messageID, input.WorkspaceID, input.WebhookID,
-		input.IntegrationName, input.IntegrationAvatarURL, input.ExternalID, string(metaJSON), string(attachmentsJSON),
+		input.IntegrationName, input.IntegrationAvatarURL, input.ExternalID, string(metaJSON), string(attachmentsJSON), string(mentionsJSON),
 	)
 	if err != nil {
 		return fmt.Errorf("insert message webhook origin: %w", err)
+	}
+	return nil
+}
+
+// ResolveIncomingMentionMembers returns active conversation members (userID ->
+// display_name) for userIDs and reports whether the target conversation supports
+// @all mentions (channels and group DMs; never 1:1 DMs).
+func (s *PGXWebhookStore) ResolveIncomingMentionMembers(
+	ctx context.Context, target domain.WebhookTarget, userIDs []string,
+) (map[string]string, bool, error) {
+	members := make(map[string]string, len(userIDs))
+	if target.ChannelID != "" {
+		return s.resolveChannelMentionMembers(ctx, target.WorkspaceID, target.ChannelID, userIDs, members)
+	}
+	return s.resolveDMMentionMembers(ctx, target.WorkspaceID, target.DMConversationID, userIDs, members)
+}
+
+func (s *PGXWebhookStore) resolveChannelMentionMembers(
+	ctx context.Context, workspaceID, channelID string, userIDs []string, members map[string]string,
+) (map[string]string, bool, error) {
+	if len(userIDs) == 0 {
+		return members, true, nil
+	}
+	const query = `
+		SELECT u.id::text, u.display_name
+		FROM unnest($3::text[]) AS ids(id)
+		JOIN chat.channel_members cm
+		  ON cm.channel_id = $2::uuid AND cm.user_id = ids.id::uuid
+		JOIN chat.channels c
+		  ON c.id = cm.channel_id AND c.workspace_id = $1::uuid AND c.status = 'active'
+		JOIN chat.workspace_members wm
+		  ON wm.workspace_id = c.workspace_id AND wm.user_id = cm.user_id AND wm.status = 'active'
+		JOIN auth.users u
+		  ON u.id = cm.user_id AND u.status = 'active' AND u.deleted_at IS NULL`
+	if err := s.scanMentionMembers(ctx, query, members, workspaceID, channelID, userIDs); err != nil {
+		return nil, false, fmt.Errorf("resolve channel webhook mention members: %w", err)
+	}
+	return members, true, nil
+}
+
+func (s *PGXWebhookStore) resolveDMMentionMembers(
+	ctx context.Context, workspaceID, dmID string, userIDs []string, members map[string]string,
+) (map[string]string, bool, error) {
+	const typeQuery = `
+		SELECT dc.type
+		FROM chat.dm_conversations dc
+		JOIN chat.workspaces ws ON ws.id = dc.workspace_id AND ws.status = 'active'
+		WHERE dc.id = $2::uuid AND dc.workspace_id = $1::uuid AND dc.status = 'active'`
+	var dmType string
+	err := s.pool.QueryRow(ctx, typeQuery, workspaceID, dmID).Scan(&dmType)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return members, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("resolve dm type for webhook mentions: %w", err)
+	}
+	allowAllEligible := dmType == string(domain.DMConversationTypeGroup)
+	if len(userIDs) == 0 {
+		return members, allowAllEligible, nil
+	}
+	const membersQuery = `
+		SELECT u.id::text, u.display_name
+		FROM unnest($3::text[]) AS ids(id)
+		JOIN chat.dm_members dm
+		  ON dm.conversation_id = $2::uuid AND dm.user_id = ids.id::uuid AND dm.status = 'active'
+		JOIN chat.dm_conversations dc
+		  ON dc.id = dm.conversation_id AND dc.workspace_id = $1::uuid AND dc.status = 'active'
+		JOIN chat.workspace_members wm
+		  ON wm.workspace_id = dc.workspace_id AND wm.user_id = dm.user_id AND wm.status = 'active'
+		JOIN auth.users u
+		  ON u.id = dm.user_id AND u.status = 'active' AND u.deleted_at IS NULL`
+	if err := s.scanMentionMembers(ctx, membersQuery, members, workspaceID, dmID, userIDs); err != nil {
+		return nil, false, fmt.Errorf("resolve dm webhook mention members: %w", err)
+	}
+	return members, allowAllEligible, nil
+}
+
+func (s *PGXWebhookStore) scanMentionMembers(
+	ctx context.Context, query string, members map[string]string, workspaceID, targetID string, userIDs []string,
+) error {
+	rows, err := s.pool.Query(ctx, query, workspaceID, targetID, userIDs)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var userID, displayName string
+		if scanErr := rows.Scan(&userID, &displayName); scanErr != nil {
+			return scanErr
+		}
+		members[userID] = displayName
+	}
+	return rows.Err()
+}
+
+func insertWebhookMentionNotificationsTx(
+	ctx context.Context, tx pgx.Tx, msg domain.Message, input CreateIncomingMessageInput,
+) error {
+	if len(input.Mentions) == 0 && !input.MentionAll {
+		return nil
+	}
+	userIDs := make([]string, 0, len(input.Mentions))
+	for _, m := range input.Mentions {
+		if m.Type == "user" {
+			userIDs = append(userIDs, m.ID)
+		}
+	}
+	if len(userIDs) == 0 && !input.MentionAll {
+		return nil
+	}
+	query := `
+		WITH explicit_users AS (
+			SELECT DISTINCT ids.id::uuid AS user_id
+			FROM unnest($6::text[]) AS ids(id)
+		),
+		authorized_explicit AS (
+			SELECT cm.user_id
+			FROM explicit_users eu
+			JOIN chat.channel_members cm
+			  ON cm.channel_id = $2::uuid AND cm.user_id = eu.user_id
+			JOIN chat.channels c
+			  ON c.id = cm.channel_id AND c.workspace_id = $1::uuid AND c.status = 'active'
+			JOIN chat.workspace_members wm
+			  ON wm.workspace_id = c.workspace_id AND wm.user_id = cm.user_id AND wm.status = 'active'
+			JOIN auth.users u
+			  ON u.id = cm.user_id AND u.status = 'active' AND u.deleted_at IS NULL
+			WHERE $2::uuid IS NOT NULL
+			UNION
+			SELECT dm.user_id
+			FROM explicit_users eu
+			JOIN chat.dm_members dm
+			  ON dm.conversation_id = $3::uuid AND dm.user_id = eu.user_id AND dm.status = 'active'
+			JOIN chat.dm_conversations dc
+			  ON dc.id = dm.conversation_id AND dc.workspace_id = $1::uuid AND dc.status = 'active'
+			JOIN chat.workspace_members wm
+			  ON wm.workspace_id = dc.workspace_id AND wm.user_id = dm.user_id AND wm.status = 'active'
+			JOIN auth.users u
+			  ON u.id = dm.user_id AND u.status = 'active' AND u.deleted_at IS NULL
+			WHERE $3::uuid IS NOT NULL
+		),
+		all_recipients AS (
+			SELECT recipient_id AS user_id
+			FROM (
+				SELECT cm.user_id AS recipient_id
+				FROM chat.channel_members cm
+				JOIN chat.channels c
+				  ON c.id = cm.channel_id AND c.workspace_id = $1::uuid AND c.status = 'active'
+				JOIN chat.workspace_members wm
+				  ON wm.workspace_id = c.workspace_id AND wm.user_id = cm.user_id AND wm.status = 'active'
+				JOIN auth.users u
+				  ON u.id = cm.user_id AND u.status = 'active' AND u.deleted_at IS NULL
+				WHERE $7::boolean
+				  AND $2::uuid IS NOT NULL
+				  AND cm.channel_id = $2::uuid
+				UNION ALL
+				SELECT dm.user_id AS recipient_id
+				FROM chat.dm_members dm
+				JOIN chat.dm_conversations dc
+				  ON dc.id = dm.conversation_id AND dc.workspace_id = $1::uuid AND dc.type = 'group' AND dc.status = 'active'
+				JOIN chat.workspace_members wm
+				  ON wm.workspace_id = dc.workspace_id AND wm.user_id = dm.user_id AND wm.status = 'active'
+				JOIN auth.users u
+				  ON u.id = dm.user_id AND u.status = 'active' AND u.deleted_at IS NULL
+				WHERE $7::boolean
+				  AND $3::uuid IS NOT NULL
+				  AND dm.conversation_id = $3::uuid
+				  AND dm.status = 'active'
+			) eligible
+			ORDER BY recipient_id
+			LIMIT $8::int
+		),
+		recipients AS (
+			SELECT user_id FROM authorized_explicit
+			UNION
+			SELECT user_id FROM all_recipients
+		)
+		INSERT INTO chat.notification_outbox
+			(workspace_id, message_id, recipient_user_id, kind, status,
+			 source_type, occurred_at, priority, origin, dedupe_key)
+		SELECT $1::uuid, $4::uuid, r.user_id, 'mention', 'pending',
+		       'message', $5::timestamptz, 'high', 'live',
+		       ` + notificationevent.MessageDedupeKeySQL("$4::uuid", "'mention'") + `
+		FROM recipients r
+		ON CONFLICT DO NOTHING`
+	if _, err := tx.Exec(ctx, query,
+		input.WorkspaceID,
+		nullableUUID(input.ChannelID),
+		nullableUUID(input.DMConversationID),
+		msg.ID,
+		msg.CreatedAt,
+		userIDs,
+		input.MentionAll,
+		domain.MaxWebhookAllMentionRecipients,
+	); err != nil {
+		return fmt.Errorf("insert webhook mention notifications: %w", err)
 	}
 	return nil
 }
@@ -885,6 +1106,64 @@ func cloneWebhookAttachments(src []domain.WebhookAttachment) []domain.WebhookAtt
 		}
 	}
 	return out
+}
+
+// ListWebhookMentions returns server-validated mentions stored for integration
+// messages in workspaceID.
+func (s *PGXWebhookStore) ListWebhookMentions(ctx context.Context, workspaceID string, messageIDs []string) (map[string][]domain.WebhookMention, error) {
+	if len(messageIDs) == 0 {
+		return map[string][]domain.WebhookMention{}, nil
+	}
+	const query = `
+		SELECT message_id::text, mentions_json
+		FROM chat.message_webhook_origins
+		WHERE workspace_id = $1::uuid
+		  AND message_id = ANY($2::uuid[])`
+	rows, err := s.pool.Query(ctx, query, workspaceID, messageIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list webhook mentions: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string][]domain.WebhookMention, len(messageIDs))
+	for rows.Next() {
+		var messageID string
+		var raw []byte
+		if err := rows.Scan(&messageID, &raw); err != nil {
+			return nil, fmt.Errorf("scan webhook mention: %w", err)
+		}
+		mentions, err := unmarshalWebhookMentions(raw)
+		if err != nil {
+			return nil, fmt.Errorf("decode webhook mentions: %w", err)
+		}
+		if len(mentions) > 0 {
+			out[messageID] = mentions
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate webhook mentions: %w", err)
+	}
+	return out, nil
+}
+
+func unmarshalWebhookMentions(raw []byte) ([]domain.WebhookMention, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var mentions []domain.WebhookMention
+	if err := json.Unmarshal(raw, &mentions); err != nil {
+		return nil, err
+	}
+	if len(mentions) == 0 {
+		return nil, nil
+	}
+	return mentions, nil
+}
+
+func cloneWebhookMentions(src []domain.WebhookMention) []domain.WebhookMention {
+	if len(src) == 0 {
+		return nil
+	}
+	return append([]domain.WebhookMention(nil), src...)
 }
 
 func recordIncomingIdempotencyTx(ctx context.Context, tx pgx.Tx, webhookID, externalID, messageID string) (bool, error) {
