@@ -99,8 +99,8 @@ const notificationListBaseQuery = `
 			ELSE NULL
 		END,
 		COALESCE(CASE WHEN ` + authorizedNotificationContent + ` THEN m.sender_id::text ELSE '' END, ''),
-		COALESCE(CASE WHEN ` + authorizedNotificationContent + ` THEN left(su.display_name, ` + presentationNameChars + `) ELSE '' END, ''),
-		COALESCE(CASE WHEN ` + authorizedNotificationContent + ` THEN COALESCE(su.avatar_url, '') ELSE '' END, ''),
+		COALESCE(CASE WHEN ` + authorizedNotificationContent + ` THEN left(COALESCE(su.display_name, mwo.integration_name, ''), ` + presentationNameChars + `) ELSE '' END, ''),
+		COALESCE(CASE WHEN ` + authorizedNotificationContent + ` THEN COALESCE(NULLIF(su.avatar_url, ''), mwo.integration_avatar_url, '') ELSE '' END, ''),
 		COALESCE(CASE WHEN ` + authorizedNotificationContent + ` THEN CASE
 			WHEN m.channel_id IS NOT NULL THEN '#' || left(c.display_name, ` + presentationNameChars + `)
 			WHEN d.type = 'group' THEN left(COALESCE(d.title, ''), ` + presentationTitleChars + `)
@@ -126,6 +126,8 @@ const notificationListBaseQuery = `
 	  ON ru.id = o.recipient_user_id
 	LEFT JOIN auth.users su
 	  ON su.id = m.sender_id
+	LEFT JOIN chat.message_webhook_origins mwo
+	  ON mwo.message_id = m.id
 	LEFT JOIN chat.channels c
 	  ON c.id = m.channel_id
 	 AND c.workspace_id = m.workspace_id

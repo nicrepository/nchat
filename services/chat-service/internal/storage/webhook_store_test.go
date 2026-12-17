@@ -18,7 +18,7 @@ func webhookPublicCols() []string {
 	return []string{
 		"id", "workspace_id", "channel_id", "dm_conversation_id",
 		"direction", "name", "avatar_url", "target_url", "events", "credential_hint",
-		"enabled", "consent_status", "consented_by",
+		"enabled", "allow_mass_mentions", "consent_status", "consented_by",
 		"health_status", "consecutive_failures",
 		"last_delivery_at", "last_delivery_status", "last_delivery_error", "next_retry_at",
 		"created_by", "created_at", "updated_at",
@@ -29,7 +29,7 @@ func webhookPublicRow(id, wsID, chID, dmID, dir string, now time.Time) []any {
 	return []any{
 		id, wsID, chID, dmID,
 		dir, "GitHub", "", "https://hooks.example.com/1", []string{"message.created"}, "nchat_whk_abcd…",
-		true, "not_required", "",
+		true, false, "not_required", "",
 		"active", 0,
 		(*time.Time)(nil), (*int)(nil), "", (*time.Time)(nil),
 		"user-1", now, now,
@@ -95,7 +95,7 @@ func TestPGXWebhookStore_CRUDAndConsent(t *testing.T) {
 		mock.ExpectQuery(`WITH existing_count AS`).
 			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1",
 				"incoming", "CI", "", "", []string{},
-				"hash-1", "", "hint-abcd", "not_required", "user-1", domain.MaxWebhooksPerConversation).
+				"hash-1", "", "hint-abcd", false, "not_required", "user-1", domain.MaxWebhooksPerConversation).
 			WillReturnRows(pgxmock.NewRows(webhookPublicCols()).AddRow(webhookPublicRow("wh-1", "ws-1", "ch-1", "", "incoming", now)...))
 		mock.ExpectExec(`INSERT INTO chat\.webhook_audit_logs`).
 			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1", pgxmock.AnyArg(), "created", pgxmock.AnyArg()).
@@ -119,7 +119,7 @@ func TestPGXWebhookStore_CRUDAndConsent(t *testing.T) {
 		mock.ExpectQuery(`WITH existing_count AS`).
 			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1",
 				"incoming", "CI", "", "", []string{},
-				"h", "", "hint", "not_required", "user-1", domain.MaxWebhooksPerConversation).
+				"h", "", "hint", false, "not_required", "user-1", domain.MaxWebhooksPerConversation).
 			WillReturnError(pgx.ErrNoRows)
 		mock.ExpectRollback()
 		_, err := storage.NewPGXWebhookStore(mock).CreateWebhook(context.Background(), storage.CreateWebhookRecord{
@@ -216,7 +216,7 @@ func TestPGXWebhookStore_CreateIncomingMessageAndReplay(t *testing.T) {
 			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1", "deployed").
 			WillReturnRows(pgxmock.NewRows(messageCols()).AddRow(messageRow("msg-1", "ws-1", "ch-1", "", now)...))
 		mock.ExpectExec(`INSERT INTO chat\.message_webhook_origins`).
-			WithArgs("msg-1", "ws-1", "wh-1", "DeployBot", "https://cdn.example.com/bot.png", "dep-1", `{"env":"prod"}`, `[{"type":"card","title":"Deploy","severity":"success"}]`).
+			WithArgs("msg-1", "ws-1", "wh-1", "DeployBot", "https://cdn.example.com/bot.png", "dep-1", `{"env":"prod"}`, `[{"type":"card","title":"Deploy","severity":"success"}]`, `[]`).
 			WillReturnResult(pgxmock.NewResult("INSERT", 1))
 		mock.ExpectExec(`INSERT INTO chat\.webhook_incoming_deliveries`).
 			WithArgs("wh-1", "dep-1", "msg-1").
@@ -238,8 +238,8 @@ func TestPGXWebhookStore_CreateIncomingMessageAndReplay(t *testing.T) {
 		row := append(messageRow("msg-1", "ws-1", "ch-1", "", now),
 			"DeployBot", "", "https://cdn.example.com/bot.png", true, false)
 		row = append(row, emptyQuoteRow()...)
-		row = append(row, []byte(`[{"type":"card","title":"Deploy","severity":"success"}]`))
-		cols := append(listMessageWithQuoteCols(), "attachments_json")
+		row = append(row, []byte(`[{"type":"card","title":"Deploy","severity":"success"}]`), []byte(`[]`))
+		cols := append(listMessageWithQuoteCols(), "attachments_json", "mentions_json")
 		mock.ExpectQuery(`FROM chat\.webhook_incoming_deliveries`).
 			WithArgs("wh-1", "dep-1").
 			WillReturnRows(pgxmock.NewRows(cols).AddRow(row...))
@@ -265,6 +265,76 @@ func TestPGXWebhookStore_CreateIncomingMessageAndReplay(t *testing.T) {
 		got, err := storage.NewPGXWebhookStore(mock).ListWebhookAttachments(context.Background(), "ws-1", []string{"msg-1", "msg-2"})
 		if err != nil || len(got["msg-1"]) != 1 || len(got) != 1 {
 			t.Fatalf("list attachments got %+v %v", got, err)
+		}
+		checkExpectations(t, mock)
+	})
+
+	t.Run("list webhook mentions and resolve members", func(t *testing.T) {
+		mock := newMock(t)
+		empty, err := storage.NewPGXWebhookStore(mock).ListWebhookMentions(context.Background(), "ws-1", nil)
+		if err != nil || len(empty) != 0 {
+			t.Fatalf("empty batch got %+v %v", empty, err)
+		}
+		mock.ExpectQuery(`FROM chat\.message_webhook_origins`).
+			WithArgs("ws-1", []string{"msg-1", "msg-2"}).
+			WillReturnRows(pgxmock.NewRows([]string{"message_id", "mentions_json"}).
+				AddRow("msg-1", []byte(`[{"type":"user","id":"u-1","label":"Alice"}]`)).
+				AddRow("msg-2", []byte(`[]`)))
+		got, err := storage.NewPGXWebhookStore(mock).ListWebhookMentions(context.Background(), "ws-1", []string{"msg-1", "msg-2"})
+		if err != nil || len(got["msg-1"]) != 1 || len(got) != 1 {
+			t.Fatalf("list mentions got %+v %v", got, err)
+		}
+		checkExpectations(t, mock)
+
+		mock = newMock(t)
+		mock.ExpectQuery(`FROM unnest\(\$3::text\[\]\)`).
+			WithArgs("ws-1", "ch-1", []string{"u-1"}).
+			WillReturnRows(pgxmock.NewRows([]string{"id", "display_name"}).AddRow("u-1", "Alice"))
+		members, allowAll, err := storage.NewPGXWebhookStore(mock).ResolveIncomingMentionMembers(
+			context.Background(), domain.WebhookTarget{WorkspaceID: "ws-1", ChannelID: "ch-1"}, []string{"u-1"},
+		)
+		if err != nil || !allowAll || members["u-1"] != "Alice" {
+			t.Fatalf("channel ResolveIncomingMentionMembers got %+v %v %v", members, allowAll, err)
+		}
+		checkExpectations(t, mock)
+
+		mock = newMock(t)
+		mock.ExpectQuery(`SELECT dc\.type`).
+			WithArgs("ws-1", "dm-1").
+			WillReturnRows(pgxmock.NewRows([]string{"type"}).AddRow("direct"))
+		mock.ExpectQuery(`FROM unnest\(\$3::text\[\]\)`).
+			WithArgs("ws-1", "dm-1", []string{"u-1"}).
+			WillReturnRows(pgxmock.NewRows([]string{"id", "display_name"}).AddRow("u-1", "Alice"))
+		dmMembers, dmAllowAll, err := storage.NewPGXWebhookStore(mock).ResolveIncomingMentionMembers(
+			context.Background(), domain.WebhookTarget{WorkspaceID: "ws-1", DMConversationID: "dm-1"}, []string{"u-1"},
+		)
+		if err != nil || dmAllowAll || dmMembers["u-1"] != "Alice" {
+			t.Fatalf("dm ResolveIncomingMentionMembers got %+v %v %v", dmMembers, dmAllowAll, err)
+		}
+		checkExpectations(t, mock)
+	})
+
+	t.Run("fresh delivery with validated mentions writes notification_outbox", func(t *testing.T) {
+		mock := newMock(t)
+		mock.ExpectBegin()
+		mock.ExpectQuery(`INSERT INTO chat\.messages`).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1", "Oi @[Alice](mention:user:u-1)").
+			WillReturnRows(pgxmock.NewRows(messageCols()).AddRow(messageRow("msg-2", "ws-1", "ch-1", "", now)...))
+		mock.ExpectExec(`INSERT INTO chat\.message_webhook_origins`).
+			WithArgs("msg-2", "ws-1", "wh-1", "DeployBot", "", "", `{}`, `[]`, `[{"type":"user","id":"u-1","label":"Alice"}]`).
+			WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		mock.ExpectExec(`INSERT INTO chat\.notification_outbox`).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "msg-2", pgxmock.AnyArg(), []string{"u-1"}, false, domain.MaxWebhookAllMentionRecipients).
+			WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		mock.ExpectCommit()
+
+		res, err := storage.NewPGXWebhookStore(mock).CreateIncomingMessage(context.Background(), storage.CreateIncomingMessageInput{
+			WebhookID: "wh-1", WorkspaceID: "ws-1", ChannelID: "ch-1",
+			IntegrationName: "DeployBot", BodyText: "Oi @[Alice](mention:user:u-1)",
+			Mentions: []domain.WebhookMention{{Type: "user", ID: "u-1", Label: "Alice"}},
+		})
+		if err != nil || len(res.Message.WebhookMentions) != 1 {
+			t.Fatalf("delivery with mentions got %+v %v", res, err)
 		}
 		checkExpectations(t, mock)
 	})
@@ -337,7 +407,7 @@ func TestPGXWebhookStore_OutboxEnqueueClaimAndOutcome(t *testing.T) {
 		mock.ExpectQuery(`WITH existing_count AS`).
 			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1",
 				"incoming", "CI", "", "", []string{},
-				"h", "", "hint", "not_required", "user-1", domain.MaxWebhooksPerConversation).
+				"h", "", "hint", false, "not_required", "user-1", domain.MaxWebhooksPerConversation).
 			WillReturnError(&pgconn.PgError{Code: "23514"})
 		mock.ExpectRollback()
 		_, err := storage.NewPGXWebhookStore(mock).CreateWebhook(context.Background(), storage.CreateWebhookRecord{
@@ -418,7 +488,7 @@ func TestPGXWebhookStore_OutboxEnqueueClaimAndOutcome(t *testing.T) {
 		mock = newMock(t)
 		mock.ExpectBegin()
 		mock.ExpectQuery(`UPDATE chat\.conversation_webhooks`).
-			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1", "Renamed", "", "https://hooks.example.com/2", []string{"message.updated"}, false, "not_required", true).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1", "Renamed", "", "https://hooks.example.com/2", []string{"message.updated"}, false, false, "not_required", true).
 			WillReturnRows(pgxmock.NewRows(webhookPublicCols()).AddRow(webhookPublicRow("wh-1", "ws-1", "ch-1", "", "outgoing", now)...))
 		mock.ExpectExec(`INSERT INTO chat\.webhook_audit_logs`).
 			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1", pgxmock.AnyArg(), "updated", "{}").
@@ -479,7 +549,7 @@ func TestPGXWebhookStore_OutboxEnqueueClaimAndOutcome(t *testing.T) {
 		mock := newMock(t)
 		mock.ExpectBegin()
 		mock.ExpectQuery(`UPDATE chat\.conversation_webhooks`).
-			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-404", "N", "", "", []string{}, true, "not_required", false).
+			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-404", "N", "", "", []string{}, true, false, "not_required", false).
 			WillReturnError(pgx.ErrNoRows)
 		mock.ExpectRollback()
 		if _, err := store(mock).UpdateWebhook(context.Background(), storage.UpdateWebhookRecord{
@@ -523,7 +593,7 @@ func TestPGXWebhookStore_OutboxEnqueueClaimAndOutcome(t *testing.T) {
 			WithArgs("ws-1", pgxmock.AnyArg(), pgxmock.AnyArg(), "wh-1", "hi").
 			WillReturnRows(pgxmock.NewRows(messageCols()).AddRow(messageRow("msg-1", "ws-1", "ch-1", "", now)...))
 		mock.ExpectExec(`INSERT INTO chat\.message_webhook_origins`).
-			WithArgs("msg-1", "ws-1", "wh-1", "Bot", "", "race-1", "{}", "[]").
+			WithArgs("msg-1", "ws-1", "wh-1", "Bot", "", "race-1", "{}", "[]", "[]").
 			WillReturnResult(pgxmock.NewResult("INSERT", 1))
 		mock.ExpectExec(`INSERT INTO chat\.webhook_incoming_deliveries`).
 			WithArgs("wh-1", "race-1", "msg-1").
@@ -531,8 +601,8 @@ func TestPGXWebhookStore_OutboxEnqueueClaimAndOutcome(t *testing.T) {
 		mock.ExpectRollback()
 		replayRow := append(messageRow("msg-0", "ws-1", "ch-1", "", now), "Bot", "", "", true, false)
 		replayRow = append(replayRow, emptyQuoteRow()...)
-		replayRow = append(replayRow, []byte(`[]`))
-		cols := append(listMessageWithQuoteCols(), "attachments_json")
+		replayRow = append(replayRow, []byte(`[]`), []byte(`[]`))
+		cols := append(listMessageWithQuoteCols(), "attachments_json", "mentions_json")
 		mock.ExpectQuery(`FROM chat\.webhook_incoming_deliveries`).
 			WithArgs("wh-1", "race-1").
 			WillReturnRows(pgxmock.NewRows(cols).AddRow(replayRow...))

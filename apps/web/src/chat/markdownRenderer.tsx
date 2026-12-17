@@ -38,6 +38,8 @@ import {
   type MarkdownExtraBlock,
 } from "./markdownBlocks";
 import { parseMarkdownLinkAt, sanitizeMarkdownHref } from "./markdownSafety";
+import MentionSpan, { type MentionInteraction } from "./MentionSpan";
+import type { WebhookMention, WebhookMentionType } from "./webhookMentions";
 
 export interface ExtendedLinkRendering {
   links: readonly MessageLink[];
@@ -47,10 +49,84 @@ export interface ExtendedLinkRendering {
 type InlineToken =
   | string
   | { type: InlineMarkerType | "strike"; text: string }
-  | { type: "mdLink"; label: string; url: string; raw: string };
+  | { type: "mdLink"; label: string; url: string; raw: string }
+  | { type: "mention"; mentionType: WebhookMentionType; id: string; label: string };
+
+const MENTION_TARGET_PREFIX = "](mention:";
 
 const unescapeForFormat = (text: string, format: "v2" | "v3"): string =>
   format === "v3" ? unescapeRichTextV3(text) : unescapeRichText(text);
+
+function buildValidatedMentionMap(
+  mentions?: readonly WebhookMention[],
+): ReadonlyMap<string, WebhookMention> | undefined {
+  if (!mentions || mentions.length === 0) return undefined;
+  const map = new Map<string, WebhookMention>();
+  for (const item of mentions) {
+    map.set(`${item.type}:${item.id.toLowerCase()}`, item);
+  }
+  return map;
+}
+
+function findUnescapedLineChar(text: string, target: string, from: number): number {
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\n") return -1;
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === target) return i;
+  }
+  return -1;
+}
+
+function findLineChar(text: string, target: string, from: number): number {
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\n") return -1;
+    if (ch === target) return i;
+  }
+  return -1;
+}
+
+function matchMentionToken(
+  text: string,
+  index: number,
+  validatedMap?: ReadonlyMap<string, WebhookMention>,
+): { token: InlineToken; nextIndex: number } | null {
+  if (!text.startsWith("@[", index)) return null;
+  const closeBracket = findUnescapedLineChar(text, "]", index + 2);
+  if (closeBracket <= index + 2 || !text.startsWith(MENTION_TARGET_PREFIX, closeBracket)) {
+    return null;
+  }
+  const targetStart = closeBracket + MENTION_TARGET_PREFIX.length;
+  const closeParen = findLineChar(text, ")", targetStart);
+  if (closeParen < targetStart) return null;
+
+  const rawLabel = text.slice(index + 2, closeBracket);
+  if (!rawLabel.trim()) return null;
+
+  const target = text.slice(targetStart, closeParen);
+  const sep = target.indexOf(":");
+  const key = sep > 0 ? `${target.slice(0, sep)}:${target.slice(sep + 1).toLowerCase()}` : "";
+  const validated = key ? validatedMap?.get(key) : undefined;
+  if (validated) {
+    return {
+      token: {
+        type: "mention",
+        mentionType: validated.type,
+        id: validated.id,
+        label: validated.label,
+      },
+      nextIndex: closeParen + 1,
+    };
+  }
+  return {
+    token: `@${unescapeRichTextV3(rawLabel)}`,
+    nextIndex: closeParen + 1,
+  };
+}
 
 function matchStrikeToken(
   text: string,
@@ -97,7 +173,10 @@ function matchMdLinkToken(
   };
 }
 
-function tokenizePlainExtras(text: string): InlineToken[] {
+function tokenizePlainExtras(
+  text: string,
+  validatedMap?: ReadonlyMap<string, WebhookMention>,
+): InlineToken[] {
   const tokens: InlineToken[] = [];
   let plain = "";
   let i = 0;
@@ -107,7 +186,10 @@ function tokenizePlainExtras(text: string): InlineToken[] {
     plain = "";
   };
   while (i < text.length) {
-    const matched = matchStrikeToken(text, i, identity) ?? matchMdLinkToken(text, i, identity);
+    const matched =
+      matchMentionToken(text, i, validatedMap) ??
+      matchStrikeToken(text, i, identity) ??
+      matchMdLinkToken(text, i, identity);
     if (matched) {
       flush();
       tokens.push(matched.token);
@@ -120,7 +202,10 @@ function tokenizePlainExtras(text: string): InlineToken[] {
   return tokens;
 }
 
-function tokenizeV1Inline(text: string): InlineToken[] {
+function tokenizeV1Inline(
+  text: string,
+  validatedMap?: ReadonlyMap<string, WebhookMention>,
+): InlineToken[] {
   return text.split(LEGACY_INLINE_RE).flatMap((chunk): InlineToken[] => {
     if (!chunk) return [];
     if (chunk.startsWith(BOLD_MARKER) && chunk.endsWith(BOLD_MARKER))
@@ -129,11 +214,15 @@ function tokenizeV1Inline(text: string): InlineToken[] {
       return [{ type: "code", text: chunk.slice(CODE_MARKER.length, -CODE_MARKER.length) }];
     if (chunk.startsWith(ITALIC_MARKER) && chunk.endsWith(ITALIC_MARKER))
       return [{ type: "italic", text: chunk.slice(ITALIC_MARKER.length, -ITALIC_MARKER.length) }];
-    return tokenizePlainExtras(chunk);
+    return tokenizePlainExtras(chunk, validatedMap);
   });
 }
 
-function tokenizeCanonicalInline(text: string, format: "v2" | "v3"): InlineToken[] {
+function tokenizeCanonicalInline(
+  text: string,
+  format: "v2" | "v3",
+  validatedMap?: ReadonlyMap<string, WebhookMention>,
+): InlineToken[] {
   const tokens: InlineToken[] = [];
   let plain = "";
   let i = 0;
@@ -149,6 +238,7 @@ function tokenizeCanonicalInline(text: string, format: "v2" | "v3"): InlineToken
       continue;
     }
     const matched =
+      matchMentionToken(text, i, validatedMap) ??
       matchMdLinkToken(text, i, unescape) ??
       matchStrikeToken(text, i, unescape) ??
       matchMarkerToken(text, i, unescape);
@@ -164,8 +254,14 @@ function tokenizeCanonicalInline(text: string, format: "v2" | "v3"): InlineToken
   return tokens;
 }
 
-const tokenizeInline = (text: string, format: MessageBodyFormat): InlineToken[] =>
-  format === "v1" ? tokenizeV1Inline(text) : tokenizeCanonicalInline(text, format);
+const tokenizeInline = (
+  text: string,
+  format: MessageBodyFormat,
+  validatedMap?: ReadonlyMap<string, WebhookMention>,
+): InlineToken[] =>
+  format === "v1"
+    ? tokenizeV1Inline(text, validatedMap)
+    : tokenizeCanonicalInline(text, format, validatedMap);
 
 function linkifySafePlain(text: string, keyPrefix: string): ReactNode {
   const spans = findAutolinks(text);
@@ -232,13 +328,57 @@ function renderMarkdownLinkToken(
   );
 }
 
-function renderSingleToken(
-  token: InlineToken,
-  key: string,
-  rendering?: ExtendedLinkRendering,
-): ReactNode {
+function renderFormattedRun(text: string, keyPrefix: string, ctx: RenderContext): ReactNode {
+  if (!text.includes("@[") || !text.includes(MENTION_TARGET_PREFIX)) {
+    return linkifySafePlain(text, keyPrefix);
+  }
+  const parts: ReactNode[] = [];
+  let plain = "";
+  let i = 0;
+  const flush = () => {
+    if (plain) parts.push(linkifySafePlain(plain, `${keyPrefix}-p${i}`));
+    plain = "";
+  };
+  while (i < text.length) {
+    const matched = matchMentionToken(text, i, ctx.validatedMentionMap);
+    if (matched) {
+      flush();
+      if (typeof matched.token === "string") {
+        plain += matched.token;
+      } else if (matched.token.type === "mention") {
+        parts.push(
+          <MentionSpan
+            key={`${keyPrefix}-m${i}`}
+            mentionToken={{
+              text: matched.token.label,
+              mentionType: matched.token.mentionType,
+              id: matched.token.id,
+            }}
+            mention={ctx.mention}
+          />,
+        );
+      }
+      i = matched.nextIndex;
+      continue;
+    }
+    plain += text[i++];
+  }
+  flush();
+  return parts.length === 1 ? parts[0] : <Fragment key={`${keyPrefix}-wrap`}>{parts}</Fragment>;
+}
+
+function renderSingleToken(token: InlineToken, key: string, ctx: RenderContext): ReactNode {
   if (typeof token === "string") return linkifySafePlain(token, key);
-  if (token.type === "mdLink") return renderMarkdownLinkToken(token, key, rendering);
+  if (token.type === "mention") {
+    return (
+      <MentionSpan
+        key={key}
+        mentionToken={{ text: token.label, mentionType: token.mentionType, id: token.id }}
+        mention={ctx.mention}
+      />
+    );
+  }
+  if (token.type === "mdLink") return renderMarkdownLinkToken(token, key, ctx.links);
   if (token.type === "code") {
     return (
       <code key={key} className="rtr-inline-code">
@@ -246,7 +386,7 @@ function renderSingleToken(
       </code>
     );
   }
-  const inner = linkifySafePlain(token.text, key);
+  const inner = renderFormattedRun(token.text, key, ctx);
   if (token.type === "bold") return <strong key={key}>{inner}</strong>;
   if (token.type === "boldItalic")
     return (
@@ -397,11 +537,13 @@ function parseBlocks(text: string, format: MessageBodyFormat): Block[] {
 interface RenderContext {
   format: MessageBodyFormat;
   links?: ExtendedLinkRendering;
+  mention?: MentionInteraction;
+  validatedMentionMap?: ReadonlyMap<string, WebhookMention>;
 }
 
 function renderInlineSequence(text: string, keyPrefix: string, ctx: RenderContext): ReactNode[] {
-  return tokenizeInline(text, ctx.format).map((token, index) =>
-    renderSingleToken(token, `${keyPrefix}-${index}`, ctx.links),
+  return tokenizeInline(text, ctx.format, ctx.validatedMentionMap).map((token, index) =>
+    renderSingleToken(token, `${keyPrefix}-${index}`, ctx),
   );
 }
 
@@ -538,7 +680,14 @@ export function renderExtendedMarkdown(
   text: string,
   bodyFormat: MessageBodyFormat,
   links?: ExtendedLinkRendering,
+  mention?: MentionInteraction,
+  validatedMentions?: readonly WebhookMention[],
 ): ReactNode {
-  const ctx: RenderContext = { format: bodyFormat, links };
+  const ctx: RenderContext = {
+    format: bodyFormat,
+    links,
+    mention,
+    validatedMentionMap: buildValidatedMentionMap(validatedMentions),
+  };
   return <>{parseBlocks(text, bodyFormat).map((block, index) => renderBlock(block, index, ctx))}</>;
 }

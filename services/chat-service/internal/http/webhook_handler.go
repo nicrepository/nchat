@@ -73,6 +73,7 @@ type webhookViewJSON struct {
 	Events              []string `json:"events"`
 	CredentialHint      string   `json:"credential_hint"`
 	Enabled             bool     `json:"enabled"`
+	AllowMassMentions   bool     `json:"allow_mass_mentions"`
 	ConsentStatus       string   `json:"consent_status"`
 	ConsentedBy         string   `json:"consented_by,omitempty"`
 	Health              string   `json:"health"`
@@ -104,19 +105,21 @@ type createWebhookResponse struct {
 }
 
 type createWebhookRequest struct {
-	Direction string   `json:"direction"`
-	Name      string   `json:"name"`
-	AvatarURL string   `json:"avatar_url"`
-	TargetURL string   `json:"target_url"`
-	Events    []string `json:"events"`
+	Direction         string   `json:"direction"`
+	Name              string   `json:"name"`
+	AvatarURL         string   `json:"avatar_url"`
+	TargetURL         string   `json:"target_url"`
+	Events            []string `json:"events"`
+	AllowMassMentions bool     `json:"allow_mass_mentions"`
 }
 
 type patchWebhookRequest struct {
-	Name      *string   `json:"name"`
-	AvatarURL *string   `json:"avatar_url"`
-	TargetURL *string   `json:"target_url"`
-	Events    *[]string `json:"events"`
-	Enabled   *bool     `json:"enabled"`
+	Name              *string   `json:"name"`
+	AvatarURL         *string   `json:"avatar_url"`
+	TargetURL         *string   `json:"target_url"`
+	Events            *[]string `json:"events"`
+	Enabled           *bool     `json:"enabled"`
+	AllowMassMentions *bool     `json:"allow_mass_mentions"`
 }
 
 type consentWebhookRequest struct {
@@ -304,12 +307,13 @@ func (h *WebhookHandler) create(w http.ResponseWriter, r *http.Request, isChanne
 		return
 	}
 	out, err := h.manager.CreateWebhook(r.Context(), service.CreateWebhookInput{
-		Scope:     scope,
-		Direction: domain.WebhookDirection(strings.TrimSpace(req.Direction)),
-		Name:      req.Name,
-		AvatarURL: req.AvatarURL,
-		TargetURL: req.TargetURL,
-		Events:    req.Events,
+		Scope:             scope,
+		Direction:         domain.WebhookDirection(strings.TrimSpace(req.Direction)),
+		Name:              req.Name,
+		AvatarURL:         req.AvatarURL,
+		TargetURL:         req.TargetURL,
+		Events:            req.Events,
+		AllowMassMentions: req.AllowMassMentions,
 	})
 	if err != nil {
 		writeWebhookError(w, err)
@@ -339,12 +343,13 @@ func (h *WebhookHandler) update(w http.ResponseWriter, r *http.Request, isChanne
 		return
 	}
 	in := service.UpdateWebhookInput{
-		Scope:     scope,
-		WebhookID: webhookID,
-		Name:      req.Name,
-		AvatarURL: req.AvatarURL,
-		TargetURL: req.TargetURL,
-		Enabled:   req.Enabled,
+		Scope:             scope,
+		WebhookID:         webhookID,
+		Name:              req.Name,
+		AvatarURL:         req.AvatarURL,
+		TargetURL:         req.TargetURL,
+		Enabled:           req.Enabled,
+		AllowMassMentions: req.AllowMassMentions,
 	}
 	if req.Events != nil {
 		in.HasEvents = true
@@ -588,6 +593,7 @@ func mapWebhookViewJSON(view service.WebhookView) webhookViewJSON {
 		Events:              events,
 		CredentialHint:      h.CredentialHint,
 		Enabled:             h.Enabled,
+		AllowMassMentions:   h.AllowMassMentions,
 		ConsentStatus:       string(h.ConsentStatus),
 		ConsentedBy:         h.ConsentedBy,
 		Health:              string(h.Health),

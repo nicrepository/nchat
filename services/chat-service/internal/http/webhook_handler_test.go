@@ -145,7 +145,7 @@ func TestWebhookRoutes_ManagementAuthAndLifecycle(t *testing.T) {
 	}
 
 	req = httptest.NewRequest(http.MethodPost, "/api/chat/channels/"+webhookTestChannelID+"/webhooks",
-		strings.NewReader(`{"direction":"incoming","name":"GitHub"}`))
+		strings.NewReader(`{"direction":"incoming","name":"GitHub","allow_mass_mentions":true}`))
 	req.Header.Set("Authorization", auth)
 	req.Header.Set("Content-Type", "application/json")
 	rec = httptest.NewRecorder()
@@ -288,14 +288,25 @@ func TestWebhookRoutes_IncomingSecurityIdempotencyAndRateLimits(t *testing.T) {
 		t.Fatalf("rich delivery got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// Deleted message redacts webhook_attachments in mapToMessageJSON.
+	// Deleted message redacts webhook_attachments and webhook_mentions in mapToMessageJSON.
 	deletedJSON := httpapi.ExportMapToMessageJSON(domain.Message{
 		ID: "msg-del", SenderID: webhookTestHookID, IsIntegration: true,
 		Status:             domain.MessageStatusDeleted,
 		WebhookAttachments: []domain.WebhookAttachment{{Type: "card", Title: "Secret", Severity: "info"}},
+		WebhookMentions:    []domain.WebhookMention{{Type: "user", ID: "11111111-1111-4111-8111-111111111111", Label: "Alice"}},
 	})
-	if !deletedJSON.IsRemoved || len(deletedJSON.WebhookAttachments) != 0 {
-		t.Fatalf("deleted message must redact webhook_attachments: %+v", deletedJSON.WebhookAttachments)
+	if !deletedJSON.IsRemoved || len(deletedJSON.WebhookAttachments) != 0 || len(deletedJSON.WebhookMentions) != 0 {
+		t.Fatalf("deleted message must redact webhook_attachments and webhook_mentions: %+v %+v", deletedJSON.WebhookAttachments, deletedJSON.WebhookMentions)
+	}
+
+	// Active message serializes webhook_mentions.
+	activeJSON := httpapi.ExportMapToMessageJSON(domain.Message{
+		ID: "msg-act", SenderID: webhookTestHookID, IsIntegration: true,
+		Status:          domain.MessageStatusActive,
+		WebhookMentions: []domain.WebhookMention{{Type: "user", ID: "11111111-1111-4111-8111-111111111111", Label: "Alice"}},
+	})
+	if len(activeJSON.WebhookMentions) != 1 || activeJSON.WebhookMentions[0].Label != "Alice" {
+		t.Fatalf("active message must carry webhook_mentions: %+v", activeJSON.WebhookMentions)
 	}
 
 	// Replayed delivery -> 200 with Idempotency-Replayed header.

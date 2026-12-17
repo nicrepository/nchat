@@ -101,6 +101,11 @@ func (s *WebhookIncomingService) Deliver(ctx context.Context, input IncomingWebh
 		s.reject("invalid_payload")
 		return IncomingWebhookOutput{}, err
 	}
+	bodyText, validatedMentions, hasAll, err := s.resolveMentions(ctx, rec.Webhook, cleaned.Text)
+	if err != nil {
+		s.reject("storage_error")
+		return IncomingWebhookOutput{}, err
+	}
 	res, err := s.store.CreateIncomingMessage(ctx, storage.CreateIncomingMessageInput{
 		WebhookID:            rec.Webhook.ID,
 		WorkspaceID:          rec.Webhook.Target.WorkspaceID,
@@ -108,10 +113,12 @@ func (s *WebhookIncomingService) Deliver(ctx context.Context, input IncomingWebh
 		DMConversationID:     rec.Webhook.Target.DMConversationID,
 		IntegrationName:      rec.Webhook.Name,
 		IntegrationAvatarURL: rec.Webhook.AvatarURL,
-		BodyText:             cleaned.Text,
+		BodyText:             bodyText,
 		ExternalID:           cleaned.ExternalID,
 		Metadata:             cleaned.Metadata,
 		Attachments:          cleaned.Attachments,
+		Mentions:             validatedMentions,
+		MentionAll:           hasAll,
 	})
 	if err != nil {
 		s.reject("storage_error")
@@ -124,6 +131,24 @@ func (s *WebhookIncomingService) Deliver(ctx context.Context, input IncomingWebh
 		s.publishCreated(ctx, rec.Webhook.Target, res.Message)
 	}
 	return IncomingWebhookOutput{Message: res.Message, Replayed: res.Replayed}, nil
+}
+
+func (s *WebhookIncomingService) resolveMentions(
+	ctx context.Context, webhook domain.ConversationWebhook, text string,
+) (string, []domain.WebhookMention, bool, error) {
+	if !domain.HasWebhookMentionSyntax(text) {
+		return text, nil, false, nil
+	}
+	candidateIDs := domain.ExtractCandidateWebhookMentionUserIDs(text)
+	members, allowAllEligible, err := s.store.ResolveIncomingMentionMembers(ctx, webhook.Target, candidateIDs)
+	if err != nil {
+		return "", nil, false, err
+	}
+	allowAll := webhook.AllowMassMentions && allowAllEligible
+	rewritten, validated, hasAll := domain.ResolveWebhookMentions(
+		text, members, allowAll, domain.MaxWebhookMentionsPerMessage,
+	)
+	return rewritten, validated, hasAll, nil
 }
 
 func (s *WebhookIncomingService) checkWorkspaceIncomingRateLimit(ctx context.Context, workspaceID string) error {

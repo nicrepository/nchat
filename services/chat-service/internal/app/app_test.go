@@ -1417,17 +1417,28 @@ func TestDomainMessageToWSPayloadCarriesPersistentNotifications(t *testing.T) {
 
 func TestDomainMessageToWSPayloadCarriesAndRedactsWebhookAttachments(t *testing.T) {
 	cards := []domain.WebhookAttachment{{Type: domain.WebhookAttachmentTypeCard, Title: "Build", Severity: domain.WebhookSeveritySuccess}}
+	mentions := []domain.WebhookMention{{Type: "user", ID: "11111111-1111-4111-8111-111111111111", Label: "Alice"}}
 	active := domainMessageToWSPayload(domain.Message{
-		ID: "message-1", SenderID: "wh-1", IsIntegration: true, BodyText: "ok", WebhookAttachments: cards,
+		ID: "message-1", SenderID: "wh-1", IsIntegration: true, Kind: domain.MessageKindUser,
+		ChannelID:          "ch-1",
+		BodyText:           "Oi @[Alice](mention:user:11111111-1111-4111-8111-111111111111)",
+		WebhookAttachments: cards,
+		WebhookMentions:    mentions,
 	})
 	if len(active.WebhookAttachments) != 1 || active.WebhookAttachments[0].Title != "Build" {
 		t.Fatalf("expected active webhook attachments, got %+v", active.WebhookAttachments)
 	}
+	if len(active.WebhookMentions) != 1 || active.WebhookMentions[0].Label != "Alice" {
+		t.Fatalf("expected active webhook mentions, got %+v", active.WebhookMentions)
+	}
+	if active.NotificationPolicy == nil || len(active.NotificationPolicy.NamedUserIDs) != 1 || active.NotificationPolicy.NamedUserIDs[0] != "11111111-1111-4111-8111-111111111111" {
+		t.Fatalf("expected NamedUserIDs on NotificationPolicy, got %+v", active.NotificationPolicy)
+	}
 	removed := domainMessageToWSPayload(domain.Message{
 		ID: "message-1", SenderID: "wh-1", IsIntegration: true, BodyText: "ok",
-		Status: domain.MessageStatusDeleted, WebhookAttachments: cards,
+		Status: domain.MessageStatusDeleted, WebhookAttachments: cards, WebhookMentions: mentions,
 	})
-	if !removed.IsRemoved || len(removed.WebhookAttachments) != 0 {
-		t.Fatalf("removed message must withhold webhook_attachments, got %+v", removed.WebhookAttachments)
+	if !removed.IsRemoved || len(removed.WebhookAttachments) != 0 || len(removed.WebhookMentions) != 0 {
+		t.Fatalf("removed message must withhold webhook_attachments and webhook_mentions, got %+v %+v", removed.WebhookAttachments, removed.WebhookMentions)
 	}
 }

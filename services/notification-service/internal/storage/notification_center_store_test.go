@@ -95,6 +95,25 @@ func TestNotificationCenterListUnreadOnlyAndAll(t *testing.T) {
 			t.Fatalf("unexpected items: %+v", items)
 		}
 	})
+
+	t.Run("includes webhook origin fallback in sender projection", func(t *testing.T) {
+		mock := newPushMock(t)
+		mock.ExpectQuery(`LEFT JOIN chat\.message_webhook_origins mwo`).
+			WithArgs(testWorkspace, testUser, 10).
+			WillReturnRows(pgxmock.NewRows(cols).AddRow(
+				"notif-wh", "mention", "high", "message", "msg-wh", "ch-1", "", now, (*time.Time)(nil),
+				"wh-1", "NIC Support", "https://cdn.example.com/bot.png", "#suporte", false,
+				"Ei @[Bob](mention:user:11111111-1111-4111-8111-111111111111)", false, false,
+			))
+
+		items, err := storage.NewPGXNotificationCenterStore(mock).List(context.Background(), testPrincipal(), 10, true)
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		if len(items) != 1 || items[0].SenderDisplayName != "NIC Support" || items[0].SenderAvatarURL != "https://cdn.example.com/bot.png" {
+			t.Fatalf("unexpected webhook notification item: %+v", items)
+		}
+	})
 }
 
 func TestNotificationCenterMarkRead(t *testing.T) {

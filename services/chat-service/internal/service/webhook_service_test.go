@@ -3,10 +3,13 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/nicrepository/nchat/libs/go/platform/notificationevent"
 	"github.com/nicrepository/nchat/services/chat-service/internal/domain"
 	"github.com/nicrepository/nchat/services/chat-service/internal/storage"
 )
@@ -18,6 +21,8 @@ type fakeWebhookStore struct {
 	credHashes  map[string]string
 	envelopes   map[string]string
 	idemp       map[string]domain.Message
+	members     map[string]map[string]string
+	dmTypes     map[string]domain.DMConversationType
 	outbox      []storage.EnqueueWebhookEventInput
 	claimed     []storage.OutboxDeliveryTask
 	outcomes    []storage.OutboxDeliveryOutcome
@@ -32,6 +37,8 @@ func newFakeWebhookStore() *fakeWebhookStore {
 		credHashes: make(map[string]string),
 		envelopes:  make(map[string]string),
 		idemp:      make(map[string]domain.Message),
+		members:    make(map[string]map[string]string),
+		dmTypes:    make(map[string]domain.DMConversationType),
 	}
 }
 
@@ -98,7 +105,7 @@ func (f *fakeWebhookStore) CreateWebhook(_ context.Context, input storage.Create
 		ID: input.ID, Target: input.Target, Direction: input.Direction,
 		Name: input.Name, AvatarURL: input.AvatarURL, TargetURL: input.TargetURL,
 		Events: input.Events, CredentialHint: input.CredentialHint,
-		Enabled: true, ConsentStatus: input.ConsentStatus,
+		Enabled: true, AllowMassMentions: input.AllowMassMentions, ConsentStatus: input.ConsentStatus,
 		Health: domain.WebhookHealthActive, CreatedBy: input.CreatedBy,
 	}
 	f.hooks[h.ID] = h
@@ -120,7 +127,7 @@ func (f *fakeWebhookStore) UpdateWebhook(_ context.Context, input storage.Update
 		return domain.ConversationWebhook{}, domain.ErrNotFound
 	}
 	h.Name, h.AvatarURL, h.TargetURL = input.Name, input.AvatarURL, input.TargetURL
-	h.Events, h.Enabled, h.ConsentStatus = input.Events, input.Enabled, input.ConsentStatus
+	h.Events, h.Enabled, h.AllowMassMentions, h.ConsentStatus = input.Events, input.Enabled, input.AllowMassMentions, input.ConsentStatus
 	if input.ResetHealth {
 		h.Health, h.ConsecutiveFailures, h.LastDeliveryError = domain.WebhookHealthActive, 0, ""
 	}
@@ -196,6 +203,7 @@ func (f *fakeWebhookStore) CreateIncomingMessage(_ context.Context, input storag
 		SenderAvatarURL:    input.IntegrationAvatarURL,
 		IsIntegration:      true,
 		WebhookAttachments: input.Attachments,
+		WebhookMentions:    input.Mentions,
 		Kind:               domain.MessageKindUser,
 		BodyText:           input.BodyText,
 		BodyFormat:         domain.MessageBodyFormatV2,
@@ -215,6 +223,37 @@ func (f *fakeWebhookStore) ListWebhookAttachments(_ context.Context, _ string, m
 		for _, id := range messageIDs {
 			if msg.ID == id && len(msg.WebhookAttachments) > 0 {
 				out[id] = msg.WebhookAttachments
+			}
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeWebhookStore) ResolveIncomingMentionMembers(_ context.Context, target domain.WebhookTarget, userIDs []string) (map[string]string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	allowAll := true
+	if target.DMConversationID != "" {
+		allowAll = f.dmTypes[target.DMConversationID] == domain.DMConversationTypeGroup
+	}
+	convMembers := f.members[target.WorkspaceID+":"+target.ID()]
+	out := make(map[string]string, len(userIDs))
+	for _, id := range userIDs {
+		if name, ok := convMembers[id]; ok {
+			out[id] = name
+		}
+	}
+	return out, allowAll, nil
+}
+
+func (f *fakeWebhookStore) ListWebhookMentions(_ context.Context, _ string, messageIDs []string) (map[string][]domain.WebhookMention, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make(map[string][]domain.WebhookMention)
+	for _, msg := range f.idemp {
+		for _, id := range messageIDs {
+			if msg.ID == id && len(msg.WebhookMentions) > 0 {
+				out[id] = msg.WebhookMentions
 			}
 		}
 	}
@@ -596,5 +635,93 @@ func TestWebhookServices_UpdatesRateLimitAndEnqueuerMetrics(t *testing.T) {
 	incomingUnlimited := NewWebhookIncomingService(store, nil, metrics, nil)
 	if _, err := incomingUnlimited.Deliver(context.Background(), IncomingWebhookInput{WebhookID: inHook.Webhook.Webhook.ID, PresentedSecret: inHook.Secret, Text: "   "}); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("empty text got %v", err)
+	}
+}
+
+func TestWebhookIncomingService_MentionsAndMassMentionPermission(t *testing.T) {
+	store := newFakeWebhookStore()
+	pub := &fakeMsgPublisher{}
+	svc := NewWebhookService(store, newTestSecretBox(t), nil)
+	incoming := NewWebhookIncomingService(store, pub, nil, nil)
+
+	chTarget := domain.WebhookTarget{WorkspaceID: "ws-1", ChannelID: "ch-1"}
+	dmTarget := domain.WebhookTarget{WorkspaceID: "ws-1", DMConversationID: "dm-1"}
+	store.actors[actorKey(chTarget, "admin-1")] = domain.WebhookActor{UserID: "admin-1", Kind: domain.WebhookConversationPublicChannel, WorkspaceRole: domain.WorkspaceRoleAdmin}
+	store.actors[actorKey(dmTarget, "alice")] = domain.WebhookActor{UserID: "alice", Kind: domain.WebhookConversationDirect}
+	store.dmTypes["dm-1"] = domain.DMConversationTypeDirect
+
+	aliceID := "11111111-1111-4111-8111-111111111111"
+	outsiderID := "22222222-2222-4222-8222-222222222222"
+	store.members["ws-1:ch-1"] = map[string]string{aliceID: "Alice Real"}
+
+	scope := WebhookConversationScope{WorkspaceID: "ws-1", ChannelID: "ch-1", ActorID: "admin-1"}
+
+	// Outgoing and 1:1 DM cannot enable allow_mass_mentions.
+	if _, err := svc.CreateWebhook(context.Background(), CreateWebhookInput{
+		Scope: scope, Direction: domain.WebhookDirectionOutgoing, Name: "Out",
+		TargetURL: "https://hooks.example.com/a", Events: []string{"message.created"}, AllowMassMentions: true,
+	}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("outgoing allow_mass_mentions must fail with ErrInvalidInput, got %v", err)
+	}
+	if _, err := svc.CreateWebhook(context.Background(), CreateWebhookInput{
+		Scope:     WebhookConversationScope{WorkspaceID: "ws-1", DMConversationID: "dm-1", ActorID: "alice"},
+		Direction: domain.WebhookDirectionIncoming, Name: "DM", AllowMassMentions: true,
+	}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("1:1 DM allow_mass_mentions must fail with ErrInvalidInput, got %v", err)
+	}
+
+	hook, err := svc.CreateWebhook(context.Background(), CreateWebhookInput{
+		Scope: scope, Direction: domain.WebhookDirectionIncoming, Name: "SupportBot",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Valid member label is rewritten; outsider and @all (without permission) degrade to plain text.
+	res, err := incoming.Deliver(context.Background(), IncomingWebhookInput{
+		WebhookID: hook.Webhook.Webhook.ID, PresentedSecret: hook.Secret, ExternalID: "m-1",
+		Text: "Ei @[Spoof](mention:user:" + aliceID + "), @[Outsider](mention:user:" + outsiderID + ") e @[all](mention:all:" + uuid.Nil.String() + ")",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText := "Ei @[Alice Real](mention:user:" + aliceID + "), @Outsider e @all"
+	if res.Message.BodyText != wantText {
+		t.Fatalf("BodyText = %q, want %q", res.Message.BodyText, wantText)
+	}
+	if len(res.Message.WebhookMentions) != 1 || res.Message.WebhookMentions[0].Label != "Alice Real" {
+		t.Fatalf("WebhookMentions = %+v", res.Message.WebhookMentions)
+	}
+
+	// Hydrating from MessageService restores WebhookMentions for active integration messages only.
+	msgSvc := NewMessageService(nil, nil, nil).WithWebhookAttachmentReader(store)
+	msgs := []domain.Message{
+		{ID: res.Message.ID, IsIntegration: true, Status: domain.MessageStatusActive},
+		{ID: res.Message.ID, IsIntegration: true, Status: domain.MessageStatusDeleted},
+	}
+	if err := msgSvc.hydrateWebhookAttachments(context.Background(), "ws-1", msgs); err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs[0].WebhookMentions) != 1 || len(msgs[1].WebhookMentions) != 0 {
+		t.Fatalf("hydrated mentions mismatch: %+v", msgs)
+	}
+
+	// Enabling allow_mass_mentions unlocks @all and classifies channel notification as mention.
+	allowAll := true
+	updated, err := svc.UpdateWebhook(context.Background(), UpdateWebhookInput{
+		Scope: scope, WebhookID: hook.Webhook.Webhook.ID, AllowMassMentions: &allowAll,
+	})
+	if err != nil || !updated.Webhook.AllowMassMentions {
+		t.Fatalf("UpdateWebhook allow_mass_mentions failed: %+v %v", updated, err)
+	}
+	allRes, err := incoming.Deliver(context.Background(), IncomingWebhookInput{
+		WebhookID: hook.Webhook.Webhook.ID, PresentedSecret: hook.Secret, ExternalID: "m-2",
+		Text: "Aviso @[todos](mention:all:" + uuid.Nil.String() + ")",
+	})
+	if err != nil || !strings.Contains(allRes.Message.BodyText, "@[all](mention:all:"+uuid.Nil.String()+")") {
+		t.Fatalf("authorized @all failed: %+v %v", allRes, err)
+	}
+	if got := NotificationEventTypeFor(allRes.Message, "any-member", nil, true); got != notificationevent.EventTypeMention {
+		t.Fatalf("NotificationEventTypeFor integration @all = %q, want mention", got)
 	}
 }

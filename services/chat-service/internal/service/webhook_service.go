@@ -83,12 +83,13 @@ type ListWebhooksOutput struct {
 // CreateWebhookInput is the service input to create an incoming or outgoing
 // webhook.
 type CreateWebhookInput struct {
-	Scope     WebhookConversationScope
-	Direction domain.WebhookDirection
-	Name      string
-	AvatarURL string
-	TargetURL string
-	Events    []string
+	Scope             WebhookConversationScope
+	Direction         domain.WebhookDirection
+	Name              string
+	AvatarURL         string
+	TargetURL         string
+	Events            []string
+	AllowMassMentions bool
 }
 
 // CreateWebhookOutput returns the created webhook and the one-time plaintext
@@ -101,14 +102,15 @@ type CreateWebhookOutput struct {
 // UpdateWebhookInput updates mutable properties of an existing webhook. Nil
 // pointer fields leave the existing value unchanged.
 type UpdateWebhookInput struct {
-	Scope     WebhookConversationScope
-	WebhookID string
-	Name      *string
-	AvatarURL *string
-	TargetURL *string
-	Events    []string
-	HasEvents bool
-	Enabled   *bool
+	Scope             WebhookConversationScope
+	WebhookID         string
+	Name              *string
+	AvatarURL         *string
+	TargetURL         *string
+	Events            []string
+	HasEvents         bool
+	Enabled           *bool
+	AllowMassMentions *bool
 }
 
 // ManualWebhookTestResult is the sanitized summary of a manual test delivery.
@@ -207,13 +209,14 @@ func (s *WebhookService) buildCreateRecord(
 		return storage.CreateWebhookRecord{}, "", err
 	}
 	rec := storage.CreateWebhookRecord{
-		ID:            uuid.NewString(),
-		Target:        target,
-		Direction:     input.Direction,
-		Name:          name,
-		AvatarURL:     avatarURL,
-		ConsentStatus: actor.InitialConsent(),
-		CreatedBy:     actor.UserID,
+		ID:                uuid.NewString(),
+		Target:            target,
+		Direction:         input.Direction,
+		Name:              name,
+		AvatarURL:         avatarURL,
+		AllowMassMentions: input.AllowMassMentions,
+		ConsentStatus:     actor.InitialConsent(),
+		CreatedBy:         actor.UserID,
 	}
 	generated, err := GenerateWebhookSecret()
 	if err != nil {
@@ -225,8 +228,14 @@ func (s *WebhookService) buildCreateRecord(
 		if strings.TrimSpace(input.TargetURL) != "" || len(input.Events) > 0 {
 			return storage.CreateWebhookRecord{}, "", fmt.Errorf("%w: incoming webhook cannot set target_url or events", domain.ErrInvalidInput)
 		}
+		if input.AllowMassMentions && actor.Kind == domain.WebhookConversationDirect {
+			return storage.CreateWebhookRecord{}, "", fmt.Errorf("%w: direct message webhooks cannot enable mass mentions", domain.ErrInvalidInput)
+		}
 		rec.CredentialHash = generated.Hash
 	case domain.WebhookDirectionOutgoing:
+		if input.AllowMassMentions {
+			return storage.CreateWebhookRecord{}, "", fmt.Errorf("%w: outgoing webhook cannot set allow_mass_mentions", domain.ErrInvalidInput)
+		}
 		if avatarURL != "" {
 			return storage.CreateWebhookRecord{}, "", fmt.Errorf("%w: outgoing webhook cannot set avatar_url", domain.ErrInvalidInput)
 		}
@@ -277,7 +286,7 @@ func (s *WebhookService) UpdateWebhook(ctx context.Context, input UpdateWebhookI
 	if !canApplyWebhookUpdate(actor, current, input) {
 		return WebhookView{}, domain.ErrForbidden
 	}
-	rec, err := buildUpdateRecord(target, actor.UserID, current, input)
+	rec, err := buildUpdateRecord(target, actor, current, input)
 	if err != nil {
 		return WebhookView{}, err
 	}
@@ -294,26 +303,30 @@ func canApplyWebhookUpdate(actor domain.WebhookActor, current domain.Conversatio
 	}
 	// The non-author participant of a DM may still toggle enabled (to pause an
 	// active integration immediately) without editing URL, events or metadata.
-	return input.Name == nil && input.AvatarURL == nil && input.TargetURL == nil && !input.HasEvents && input.Enabled != nil
+	return input.Name == nil && input.AvatarURL == nil && input.TargetURL == nil && !input.HasEvents && input.AllowMassMentions == nil && input.Enabled != nil
 }
 
 func buildUpdateRecord(
-	target domain.WebhookTarget, actorID string, current domain.ConversationWebhook, input UpdateWebhookInput,
+	target domain.WebhookTarget, actor domain.WebhookActor, current domain.ConversationWebhook, input UpdateWebhookInput,
 ) (storage.UpdateWebhookRecord, error) {
 	rec := storage.UpdateWebhookRecord{
-		Target:        target,
-		WebhookID:     current.ID,
-		ActorID:       actorID,
-		Name:          current.Name,
-		AvatarURL:     current.AvatarURL,
-		TargetURL:     current.TargetURL,
-		Events:        current.Events,
-		Enabled:       current.Enabled,
-		ConsentStatus: current.ConsentStatus,
-		AuditAction:   domain.WebhookAuditUpdated,
-		AuditSummary:  map[string]any{},
+		Target:            target,
+		WebhookID:         current.ID,
+		ActorID:           actor.UserID,
+		Name:              current.Name,
+		AvatarURL:         current.AvatarURL,
+		TargetURL:         current.TargetURL,
+		Events:            current.Events,
+		Enabled:           current.Enabled,
+		AllowMassMentions: current.AllowMassMentions,
+		ConsentStatus:     current.ConsentStatus,
+		AuditAction:       domain.WebhookAuditUpdated,
+		AuditSummary:      map[string]any{},
 	}
 	if err := applyCommonUpdateFields(&rec, current, input); err != nil {
+		return storage.UpdateWebhookRecord{}, err
+	}
+	if err := applyMassMentionUpdate(&rec, actor, current, input); err != nil {
 		return storage.UpdateWebhookRecord{}, err
 	}
 	destinationChanged, err := applyDirectionUpdateFields(&rec, current, input)
@@ -354,6 +367,25 @@ func applyCommonUpdateFields(rec *storage.UpdateWebhookRecord, current domain.Co
 			return err
 		}
 		rec.AvatarURL = avatarURL
+	}
+	return nil
+}
+
+func applyMassMentionUpdate(
+	rec *storage.UpdateWebhookRecord, actor domain.WebhookActor, current domain.ConversationWebhook, input UpdateWebhookInput,
+) error {
+	if input.AllowMassMentions == nil {
+		return nil
+	}
+	if current.Direction != domain.WebhookDirectionIncoming {
+		return fmt.Errorf("%w: outgoing webhook cannot set allow_mass_mentions", domain.ErrInvalidInput)
+	}
+	if *input.AllowMassMentions && actor.Kind == domain.WebhookConversationDirect {
+		return fmt.Errorf("%w: direct message webhooks cannot enable mass mentions", domain.ErrInvalidInput)
+	}
+	if *input.AllowMassMentions != current.AllowMassMentions {
+		rec.AllowMassMentions = *input.AllowMassMentions
+		rec.AuditSummary["allow_mass_mentions"] = *input.AllowMassMentions
 	}
 	return nil
 }
