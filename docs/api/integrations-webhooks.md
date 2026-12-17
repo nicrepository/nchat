@@ -46,9 +46,12 @@ Operações:
 
 - `GET .../webhooks`: lista indicador (`active_count`, `pending_consent_count`) e
   webhooks (apenas quando `can_manage` é verdadeiro).
-- `POST .../webhooks`: cria webhook `incoming` ou `outgoing`.
+- `POST .../webhooks`: cria webhook `incoming` ou `outgoing` (para `incoming` em
+  canais e grupos, aceita opcionalmente `allow_mass_mentions: boolean`, padrão
+  `false`).
 - `PATCH .../webhooks/{webhookID}`: atualiza `name`, `avatar_url`, `target_url`,
-  `events` ou `enabled`.
+  `events`, `enabled` ou `allow_mass_mentions` (somente `incoming` em canais e
+  grupos).
 - `POST .../webhooks/{webhookID}/rotate-secret`: gera novo segredo e invalida o
   anterior imediatamente.
 - `POST .../webhooks/{webhookID}/test`: envia evento manual `webhook.test` para
@@ -123,7 +126,36 @@ Regras e limites:
   - **Imagens externas**: propositalmente não suportadas em `card` nesta versão para evitar vazamento de IP de usuários, tracking por pixel, CSP `img-src` externa e vetores de SSRF; suporte futuro deverá passar por proxy autenticado e sanitização dedicada.
 - Campos desconhecidos (incluindo tentativas de impersonation como `user_id`, `sender_id`, `username`, `role`, `avatar_url`) são recusados com HTTP `400`.
 - Mensagens criadas são gravadas em `body_format: "v2"`, marcadas com `is_integration: true` e `sender_id` igual ao UUID do webhook (nunca um `auth.users.id`), sendo renderizadas com badge `Integração`.
-- Mensagens recebidas via incoming webhook atualizam o histórico, WebSocket e marcadores de leitura normalmente, mas não geram enfileiramento de push notifications (`chat.notification_outbox`).
+- Mensagens recebidas via incoming webhook atualizam o histórico, WebSocket e marcadores de leitura normalmente; menções validadas pelo servidor geram notificações `kind = 'mention'` em `chat.notification_outbox` (push, som e Central de Notificações). Mensagens sem menções validadas não geram notificações push em massa.
+
+### Menções em Incoming Webhooks (#1341)
+
+Uma integração pode mencionar participantes no campo `text` usando o formato canônico do NChat:
+
+- **Usuário específico**: `@[Rótulo](mention:user:<uuid-do-usuario>)`
+- **Todos da conversa (`@all`)**: `@[all](mention:all:00000000-0000-0000-0000-000000000000)`
+
+Regras de validação e segurança aplicadas pelo servidor antes de gravar:
+
+1. **Membro ativo obrigatório**: somente usuários com conta ativa e participação ativa na conversa de destino (`chat.channel_members` no canal ou `chat.dm_members` em DM/grupo) são aceitos.
+2. **Reescrita autoritativa do rótulo**: o servidor substitui o rótulo enviado pelo `display_name` atual do usuário (ou `all` no caso de `@all`), impedindo spoofing de nome.
+3. **Permissão explícita para `@all`**: menções `@all` só são ativadas quando o webhook possui `allow_mass_mentions: true` (desligado por padrão; indisponível em DMs 1:1) e respeitam o teto de **200** destinatários.
+4. **Limite por mensagem**: no máximo **10** menções distintas validadas por mensagem.
+5. **Fallback seguro e sem enumeração**: qualquer marcação inválida, malformada, de usuário fora da conversa, `@all` sem permissão ou excedente ao limite é convertida em texto simples `@rótulo` sem gerar notificação e sem alterar o status HTTP (`201 Created`), evitando vazamento de existência de UUIDs.
+6. **Renderização confiável e replay idempotente**: o servidor retorna a lista validada em `webhook_mentions` (exposta ao cliente web apenas para mensagens de integração) e grava as linhas em `chat.notification_outbox` na mesma transação. Replays idempotentes (`external_id` / `Idempotency-Key`) não duplicam notificações.
+
+**Exemplo com menção a participante:**
+
+```bash
+curl -sS -X POST "https://chat.exemplo.interno/api/chat/integrations/webhooks/incoming/${WEBHOOK_ID}" \
+  -H "Authorization: Bearer ${NCHAT_WEBHOOK_SECRET}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "schema_version": "1",
+    "external_id": "ticket-4821-assigned",
+    "text": "Novo chamado atribuído para @[Ana](mention:user:11111111-1111-4111-8111-111111111111): verificar fila de suporte."
+  }'
+```
 
 ### Formatação Markdown suportada e limitações (#1322 Fase 1)
 
