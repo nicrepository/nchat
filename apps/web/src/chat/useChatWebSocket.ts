@@ -146,6 +146,8 @@ export interface WSMessagePayload {
   attachments?: unknown;
   /** Issue #1322 rich cards sent by an incoming webhook. */
   webhook_attachments?: unknown;
+  /** Issue #1341 server-validated mentions sent by an incoming webhook. */
+  webhook_mentions?: unknown;
 }
 
 export interface WSQuotePayload {

@@ -539,6 +539,7 @@ function MessageBodyContent({
       links={rendering}
       mention={mentionInteraction}
       allowMarkdownLinks={Boolean(message.isIntegration)}
+      validatedMentions={message.isIntegration ? message.webhookMentions : undefined}
     />
   );
 }

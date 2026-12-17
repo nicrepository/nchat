@@ -25,6 +25,7 @@ export interface ConversationWebhook {
   events: string[];
   credentialHint: string;
   enabled: boolean;
+  allowMassMentions: boolean;
   consentStatus: WebhookConsentStatus;
   consentedBy?: string;
   health: WebhookHealth;
@@ -68,6 +69,7 @@ export interface CreateWebhookPayload {
   avatarUrl?: string;
   targetUrl?: string;
   events?: string[];
+  allowMassMentions?: boolean;
 }
 
 export interface UpdateWebhookPayload {
@@ -76,6 +78,7 @@ export interface UpdateWebhookPayload {
   targetUrl?: string;
   events?: string[];
   enabled?: boolean;
+  allowMassMentions?: boolean;
 }
 
 interface RawWebhook {
@@ -87,6 +90,7 @@ interface RawWebhook {
   events?: string[];
   credential_hint: string;
   enabled: boolean;
+  allow_mass_mentions?: boolean;
   consent_status: string;
   consented_by?: string;
   health: string;
@@ -152,6 +156,7 @@ function mapWebhook(raw: RawWebhook): ConversationWebhook {
     events: Array.isArray(raw.events) ? raw.events : [],
     credentialHint: raw.credential_hint,
     enabled: Boolean(raw.enabled),
+    allowMassMentions: raw.allow_mass_mentions === true,
     consentStatus: (raw.consent_status as WebhookConsentStatus) || "not_required",
     consentedBy: nonEmptyString(raw.consented_by),
     health: (raw.health as WebhookHealth) || "active",
@@ -199,6 +204,7 @@ export async function createConversationWebhook(
         avatar_url: payload.avatarUrl ?? "",
         target_url: payload.targetUrl ?? "",
         events: payload.events ?? [],
+        ...(payload.allowMassMentions ? { allow_mass_mentions: true } : {}),
       }),
     },
   );
@@ -221,6 +227,9 @@ export async function updateConversationWebhook(
   if (payload.targetUrl !== undefined) body.target_url = payload.targetUrl;
   if (payload.events !== undefined) body.events = payload.events;
   if (payload.enabled !== undefined) body.enabled = payload.enabled;
+  if (payload.allowMassMentions !== undefined) {
+    body.allow_mass_mentions = payload.allowMassMentions;
+  }
   const { data: raw } = await authenticatedFetch<{ data: RawWebhook }>(
     `${webhooksBase(kind, conversationId)}/${encodeURIComponent(webhookId)}`,
     { method: "PATCH", body: JSON.stringify(body) },

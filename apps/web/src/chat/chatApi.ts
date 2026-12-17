@@ -15,6 +15,7 @@ import { authenticatedFetch, type RequestSender } from "../lib/authClient";
 import { safeAvatarUrl } from "./avatarUrl";
 import { parseMessageLinks } from "./messageLinks";
 import { parseWebhookAttachments } from "./webhookAttachments";
+import { parseWebhookMentions } from "./webhookMentions";
 import type { TimelinePosition } from "./messages/messageOrder";
 import { ApiRequestError, apiFetch } from "../lib/api";
 import { onAuthChange } from "../lib/authSession";
@@ -1063,6 +1064,8 @@ interface MessageResponse {
   attachments?: unknown;
   /** Issue #1322 rich cards sent by an incoming webhook. */
   webhook_attachments?: unknown;
+  /** Issue #1341 server-validated mentions sent by an incoming webhook. */
+  webhook_mentions?: unknown;
   /** Issue #824. Absent on a pre-#824 server, which asked nobody to confirm. */
   acknowledgement_required?: unknown;
   /** Issue #825. Absent on a pre-#825 server, which never reminded anybody. */
@@ -1371,13 +1374,17 @@ function mapMessageBody(
 function mapMessageContext(
   r: MessageResponse,
   isRemoved: boolean,
-): Pick<Message, "quoted" | "reference" | "attachments" | "webhookAttachments"> {
+): Pick<
+  Message,
+  "quoted" | "reference" | "attachments" | "webhookAttachments" | "webhookMentions"
+> {
   if (isRemoved) {
     return {
       quoted: undefined,
       reference: undefined,
       attachments: undefined,
       webhookAttachments: undefined,
+      webhookMentions: undefined,
     };
   }
   return {
@@ -1386,6 +1393,8 @@ function mapMessageContext(
     attachments: parseMessageAttachments(r.attachments),
     webhookAttachments:
       r.is_integration === true ? parseWebhookAttachments(r.webhook_attachments) : undefined,
+    webhookMentions:
+      r.is_integration === true ? parseWebhookMentions(r.webhook_mentions) : undefined,
   };
 }
 

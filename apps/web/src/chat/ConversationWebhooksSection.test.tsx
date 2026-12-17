@@ -26,6 +26,7 @@ describe("ConversationWebhooksSection", () => {
     events: ["message.created"],
     credentialHint: "nchat_whk_abcd…",
     enabled: true,
+    allowMassMentions: false,
     consentStatus: "not_required",
     health: "active",
     consecutiveFailures: 0,
@@ -163,5 +164,91 @@ describe("ConversationWebhooksSection", () => {
     await waitFor(() =>
       expect(webhookApi.deleteConversationWebhook).toHaveBeenCalledWith("direct", "dm-1", "wh-1"),
     );
+  });
+
+  it("supports opt-in allowMassMentions for incoming channel webhooks and hides it in DMs", async () => {
+    const incomingHook: webhookApi.ConversationWebhook = {
+      ...baseHook,
+      id: "wh-in-1",
+      direction: "incoming",
+      name: "NIC Support",
+      targetUrl: undefined,
+      events: [],
+      allowMassMentions: false,
+    };
+    vi.mocked(webhookApi.listConversationWebhooks)
+      .mockResolvedValueOnce({
+        canManage: true,
+        isDM: false,
+        activeCount: 1,
+        pendingConsentCount: 0,
+        webhooks: [incomingHook],
+      })
+      .mockResolvedValue({
+        canManage: true,
+        isDM: false,
+        activeCount: 1,
+        pendingConsentCount: 0,
+        webhooks: [{ ...incomingHook, allowMassMentions: true }],
+      });
+    vi.mocked(webhookApi.createConversationWebhook).mockResolvedValue({
+      webhook: { ...incomingHook, id: "wh-in-2", allowMassMentions: true },
+      secret: "nchat_whk_secret",
+      incomingUrl: "/api/chat/integrations/webhooks/incoming/wh-in-2",
+    });
+    vi.mocked(webhookApi.updateConversationWebhook).mockResolvedValue({
+      ...incomingHook,
+      allowMassMentions: true,
+    });
+
+    render(<ConversationWebhooksSection kind="channel" conversationId="ch-1" />);
+
+    const toggleMassBtn = await screen.findByTestId("chat-webhook-mass-mentions-wh-in-1");
+    expect(toggleMassBtn).toHaveTextContent("Permitir @all");
+    fireEvent.click(toggleMassBtn);
+
+    await waitFor(() =>
+      expect(webhookApi.updateConversationWebhook).toHaveBeenCalledWith(
+        "channel",
+        "ch-1",
+        "wh-in-1",
+        {
+          allowMassMentions: true,
+        },
+      ),
+    );
+    expect(await screen.findByText("@all permitido")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("chat-webhooks-new"));
+    const checkbox = screen.getByTestId("chat-webhook-allow-mass-mentions") as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(true);
+    fireEvent.change(screen.getByLabelText("Nome da integração"), { target: { value: "Alerts" } });
+    fireEvent.click(screen.getByRole("button", { name: "Criar webhook" }));
+
+    await waitFor(() =>
+      expect(webhookApi.createConversationWebhook).toHaveBeenCalledWith("channel", "ch-1", {
+        direction: "incoming",
+        name: "Alerts",
+        allowMassMentions: true,
+      }),
+    );
+  });
+
+  it("does not expose allowMassMentions in 1:1 DM webhook creation or cards", async () => {
+    vi.mocked(webhookApi.listConversationWebhooks).mockResolvedValue({
+      canManage: true,
+      isDM: true,
+      activeCount: 1,
+      pendingConsentCount: 0,
+      webhooks: [{ ...baseHook, direction: "incoming", targetUrl: undefined, events: [] }],
+    });
+
+    render(<ConversationWebhooksSection kind="direct" conversationId="dm-1" />);
+    await screen.findByTestId("chat-webhooks-new");
+    expect(screen.queryByTestId("chat-webhook-mass-mentions-wh-1")).toBeNull();
+    fireEvent.click(screen.getByTestId("chat-webhooks-new"));
+    expect(screen.queryByTestId("chat-webhook-allow-mass-mentions")).toBeNull();
   });
 });

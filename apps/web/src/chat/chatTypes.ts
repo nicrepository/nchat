@@ -379,6 +379,7 @@ export interface LinkSafetyRecheck {
 }
 
 import type { MessageLink } from "./messageLinks";
+import type { WebhookMention } from "./webhookMentions";
 
 export type { LinkPreview, LinkSafety, LinkClick, MessageLink } from "./messageLinks";
 
@@ -655,6 +656,8 @@ export interface Message {
   attachments?: ChannelAttachment[];
   /** Structured rich cards sent by an incoming webhook (issue #1322). */
   webhookAttachments?: WebhookAttachment[];
+  /** Server-validated mentions carried by an incoming webhook message (issue #1341). */
+  webhookMentions?: WebhookMention[];
 }
 
 /**

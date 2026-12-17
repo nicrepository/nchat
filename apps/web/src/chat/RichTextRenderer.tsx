@@ -6,19 +6,15 @@
 import { Fragment } from "react";
 import type { ReactNode } from "react";
 import { richTextToTiptapDoc, type TTNode } from "./tiptapSerializer";
-import type { MentionType } from "./richTextMarkers";
 import { findAutolinks } from "./autolink";
-import { useDirectMessagePending, type DirectMessagePendingSource } from "./directMessage";
 import type { MessageBodyFormat } from "./chatTypes";
 import { LINK_BLOCKED_MARKER, linkForText, type MessageLink } from "./messageLinks";
 import MessageLinkSpan, { BlockedLinkChip } from "./MessageLinkSpan";
 import { renderExtendedMarkdown } from "./markdownRenderer";
+import MentionSpan, { type MentionInteraction } from "./MentionSpan";
+import type { WebhookMention } from "./webhookMentions";
 
-interface MentionToken {
-  text: string;
-  mentionType: MentionType;
-  id: string;
-}
+export type { MentionInteraction } from "./MentionSpan";
 
 /**
  * The link entities and the interstitial callback, threaded through the
@@ -100,108 +96,6 @@ function renderInlineText(text: string, keyPrefix: string, rendering?: LinkRende
   return rendering ? linkifyPlain(text, keyPrefix, rendering) : text;
 }
 
-/**
- * Opt-in "open a DM" affordance for individual user mentions (issue #795).
- *
- * Omitted entirely for `@all`/other non-`"user"` mentions and for a mention
- * of the reader themself — those render exactly as before: a plain `<span>`,
- * inert and unfocusable, never a no-op control.
- */
-export interface MentionInteraction {
-  /**
-   * Required, not optional: the self-mention guard below is entirely
-   * `token.id !== currentUserId`, so a caller that forgot this field would
-   * silently make every mention clickable, including of the reader.
-   */
-  currentUserId: string;
-  onMentionClick: (mentionType: MentionType, id: string) => void;
-  /**
-   * Answers whether *one* person's DM is being resolved, for a discreet busy
-   * state (issue #895).
-   *
-   * A read-only port rather than the set of everyone pending: this renderer
-   * draws text, and handing it the set made every message holding a mention
-   * re-render whenever anybody anywhere was being resolved. A mention names one
-   * person and watches that one. It is also all the authority this file gets —
-   * there is no way to start or cancel an operation from here.
-   */
-  pendingSource?: DirectMessagePendingSource;
-}
-
-/**
- * A clickable `@user` mention.
- *
- * A component rather than a branch inside `renderMentionToken`, for one reason:
- * the busy state has to be *reactive* per mention, and only a component can
- * subscribe. An inert mention stays a plain span and subscribes to nothing.
- */
-function MentionButton({
-  mentionToken,
-  mention,
-}: {
-  /*
-    Named `mentionToken` rather than the obvious shorter name: the repository's
-    secret-marker check reads that shorter name, assigned in JSX, as a possible
-    credential. What this carries is a parsed span of message text, so the prop
-    is renamed rather than excused — see
-    scripts/ci/governance-secret-markers-check.py.
-  */
-  mentionToken: MentionToken;
-  mention: MentionInteraction;
-}) {
-  const pending = useDirectMessagePending(mention.pendingSource, mentionToken.id);
-  const activate = () => mention.onMentionClick(mentionToken.mentionType, mentionToken.id);
-  return (
-    <span
-      className="rtr-mention"
-      data-mention-type={mentionToken.mentionType}
-      data-mention-id={mentionToken.id}
-      data-mention-clickable="true"
-      role="button"
-      tabIndex={0}
-      aria-label={`Abrir conversa com ${mentionToken.text}`}
-      aria-busy={pending || undefined}
-      onClick={activate}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          activate();
-        }
-      }}
-    >
-      @{mentionToken.text}
-    </span>
-  );
-}
-
-/**
- * A `@user` mention token: inert text, or — when the caller opted into mention
- * navigation (issue #795) and the mention is of somebody else — a button that
- * opens the DM. Never an anchor, and never linkified: its destination is a
- * mention id, not a URL.
- */
-function renderMentionToken(
-  token: MentionToken,
-  key: string,
-  mention?: MentionInteraction,
-): ReactNode {
-  const clickable =
-    mention !== undefined && token.mentionType === "user" && token.id !== mention.currentUserId;
-  if (!clickable) {
-    return (
-      <span
-        key={key}
-        className="rtr-mention"
-        data-mention-type={token.mentionType}
-        data-mention-id={token.id}
-      >
-        @{token.text}
-      </span>
-    );
-  }
-  return <MentionButton key={key} mentionToken={token} mention={mention} />;
-}
-
 function renderInline(
   node: TTNode,
   key: string,
@@ -211,7 +105,13 @@ function renderInline(
   if (node.type === "mention") {
     const { label, mentionType, id } = node.attrs!;
     if (mentionType === "user" || mentionType === "channel" || mentionType === "all")
-      return renderMentionToken({ text: String(label), mentionType, id: String(id) }, key, mention);
+      return (
+        <MentionSpan
+          key={key}
+          mentionToken={{ text: String(label), mentionType, id: String(id) }}
+          mention={mention}
+        />
+      );
   }
   return renderMarkedText(node, key, links);
 }
@@ -294,12 +194,24 @@ export interface RichTextRendererProps {
    * for human messages.
    */
   allowMarkdownLinks?: boolean;
+  /**
+   * Server-validated mentions for incoming integration messages (issue #1341).
+   * Only tokens present here render as highlighted mention chips in v2 bodies;
+   * any unvalidated or malformed mention marker degrades to plain `@label`.
+   */
+  validatedMentions?: readonly WebhookMention[];
 }
 
 export default function RichTextRenderer(props: RichTextRendererProps) {
   if (!props.text) return null;
   if (props.allowMarkdownLinks) {
-    return renderExtendedMarkdown(props.text, props.bodyFormat ?? "v1", props.links);
+    return renderExtendedMarkdown(
+      props.text,
+      props.bodyFormat ?? "v1",
+      props.links,
+      props.mention,
+      props.validatedMentions,
+    );
   }
   const doc = richTextToTiptapDoc(props.text, props.bodyFormat ?? "v1");
   return <>{renderBlocks(doc.content ?? [], props)}</>;

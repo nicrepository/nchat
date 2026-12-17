@@ -462,6 +462,12 @@ type WebhookAttachmentReader interface {
 	ListWebhookAttachments(ctx context.Context, workspaceID string, messageIDs []string) (map[string][]domain.WebhookAttachment, error)
 }
 
+// WebhookMentionReader optionally loads server-validated mentions stored for
+// incoming webhook messages on read paths.
+type WebhookMentionReader interface {
+	ListWebhookMentions(ctx context.Context, workspaceID string, messageIDs []string) (map[string][]domain.WebhookMention, error)
+}
+
 // WithWebhookAttachmentReader attaches the reader used to hydrate
 // integration message rich cards on read paths.
 func (s *MessageService) WithWebhookAttachmentReader(reader WebhookAttachmentReader) *MessageService {
@@ -2127,9 +2133,17 @@ func (s *MessageService) hydrateWebhookAttachments(ctx context.Context, workspac
 	if len(ids) == 0 {
 		return nil
 	}
-	loaded, err := s.webhookAttachments.ListWebhookAttachments(ctx, workspaceID, uniqueStrings(ids))
+	uniqueIDs := uniqueStrings(ids)
+	loaded, err := s.webhookAttachments.ListWebhookAttachments(ctx, workspaceID, uniqueIDs)
 	if err != nil {
 		return fmt.Errorf("hydrate webhook attachments: %w", err)
+	}
+	var loadedMentions map[string][]domain.WebhookMention
+	if mentionReader, ok := s.webhookAttachments.(WebhookMentionReader); ok {
+		loadedMentions, err = mentionReader.ListWebhookMentions(ctx, workspaceID, uniqueIDs)
+		if err != nil {
+			return fmt.Errorf("hydrate webhook mentions: %w", err)
+		}
 	}
 	for i := range messages {
 		if !shouldHydrateWebhookAttachments(messages[i]) {
@@ -2137,6 +2151,9 @@ func (s *MessageService) hydrateWebhookAttachments(ctx context.Context, workspac
 		}
 		if cards, ok := loaded[messages[i].ID]; ok {
 			messages[i].WebhookAttachments = cards
+		}
+		if mentions, ok := loadedMentions[messages[i].ID]; ok {
+			messages[i].WebhookMentions = mentions
 		}
 	}
 	return nil

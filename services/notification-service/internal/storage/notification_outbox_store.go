@@ -336,7 +336,7 @@ const (
 const presentationProjection = `
 	(
 		SELECT jsonb_build_object(
-			'sender', left(sender_user.display_name, ` + presentationNameChars + `),
+			'sender', left(COALESCE(sender_user.display_name, mwo.integration_name, ''), ` + presentationNameChars + `),
 			'context', CASE
 				WHEN m.channel_id IS NOT NULL
 					THEN '#' || left(c.display_name, ` + presentationNameChars + `)
@@ -356,8 +356,10 @@ const presentationProjection = `
 		JOIN chat.workspace_members wm
 		  ON wm.workspace_id = m.workspace_id
 		 AND wm.user_id = o.recipient_user_id AND wm.status = 'active'
-		JOIN auth.users sender_user
+		LEFT JOIN auth.users sender_user
 		  ON sender_user.id = m.sender_id
+		LEFT JOIN chat.message_webhook_origins mwo
+		  ON mwo.message_id = m.id
 		LEFT JOIN chat.channels c
 		  ON c.id = m.channel_id AND c.workspace_id = m.workspace_id
 		LEFT JOIN chat.dm_conversations d
@@ -390,6 +392,7 @@ const presentationProjection = `
 		      AND recipient_user.status = 'active'
 		      AND recipient_user.deleted_at IS NULL
 		  )
+		  AND (sender_user.id IS NOT NULL OR mwo.message_id IS NOT NULL)
 		  AND m.kind = 'user'
 		  AND m.status = 'active'
 		  AND m.deleted_at IS NULL

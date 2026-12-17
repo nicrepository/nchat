@@ -615,6 +615,7 @@ func TestPresentationProjectionIsScopedAndGuarded(t *testing.T) {
 		// projection already had, and what made the gap invisible.
 		"a globally suspended recipient": `recipient_user\.id = o\.recipient_user_id\s+AND recipient_user\.status = 'active'`,
 		"a soft-deleted recipient":       `recipient_user\.deleted_at IS NULL`,
+		"webhook sender fallback":        `LEFT JOIN chat\.message_webhook_origins mwo`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			mock := newNotificationMock(t)
