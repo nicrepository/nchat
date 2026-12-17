@@ -115,4 +115,22 @@ describe("MessageBubble integration identity", () => {
       "https://ci.example.com/art",
     );
   });
+
+  it("renders server-validated webhook mentions and degrades unvalidated ones to plain text", () => {
+    const anaId = "11111111-1111-4111-8111-111111111111";
+    const outsiderId = "22222222-2222-4222-8222-222222222222";
+    const { container } = renderBubble({
+      message: makeMessage({
+        bodyFormat: "v2",
+        bodyText: `Ola @[Ana](mention:user:${anaId}) e @[Fora](mention:user:${outsiderId})`,
+        webhookMentions: [{ type: "user", id: anaId, label: "Ana Silva" }],
+      }),
+    });
+
+    const chips = container.querySelectorAll(".rtr-mention");
+    expect(chips).toHaveLength(1);
+    expect(chips[0]).toHaveTextContent("@Ana Silva");
+    expect(container.textContent).toContain("@Fora");
+    expect(container.textContent).not.toContain("mention:user:");
+  });
 });

@@ -385,5 +385,66 @@ describe("RichTextRenderer", () => {
       expect(anchors[0]).toHaveAttribute("href", "https://status.example.com");
       expect(anchors[1]).toHaveAttribute("href", "https://status.example.com/inc");
     });
+
+    it("highlights server-validated mentions in v2 and degrades unvalidated or malformed tokens to @label", () => {
+      const anaId = "11111111-1111-4111-8111-111111111111";
+      const outsiderId = "22222222-2222-4222-8222-222222222222";
+      const allId = "00000000-0000-0000-0000-000000000000";
+      const onMentionClick = vi.fn();
+
+      const md = [
+        `Oi @[Falso](mention:user:${anaId}), veja **@[Falso](mention:user:${anaId})**`,
+        `e @[Fora](mention:user:${outsiderId}), @[Broken](mention:user:bad-id)`,
+        `e @[all](mention:all:${allId})`,
+        "",
+        `| Pessoa | Link |`,
+        `| --- | --- |`,
+        `| @[Falso](mention:user:${anaId}) | [doc](https://docs.example.com) |`,
+      ].join("\n");
+
+      const { container } = render(
+        <RichTextRenderer
+          text={md}
+          bodyFormat="v2"
+          allowMarkdownLinks
+          validatedMentions={[
+            { type: "user", id: anaId, label: "Ana Real" },
+            { type: "all", id: allId, label: "all" },
+          ]}
+          mention={{ currentUserId: "viewer-1", onMentionClick }}
+        />,
+      );
+
+      const mentions = container.querySelectorAll(".rtr-mention");
+      expect(mentions).toHaveLength(4);
+      expect(mentions[0]).toHaveTextContent("@Ana Real");
+      expect(mentions[0]).toHaveAttribute("data-mention-clickable", "true");
+      expect(mentions[1]).toHaveTextContent("@Ana Real");
+      expect(mentions[2]).toHaveTextContent("@all");
+      expect(mentions[2]).not.toHaveAttribute("data-mention-clickable");
+      expect(mentions[3]).toHaveTextContent("@Ana Real");
+
+      // Unvalidated and malformed mentions degrade to plain text, never raw markup.
+      expect(container.textContent).toContain("@Fora");
+      expect(container.textContent).toContain("@Broken");
+      expect(container.textContent).not.toContain("mention:user:");
+      expect(container.textContent).not.toContain("mention:all:");
+
+      fireEvent.click(mentions[0]);
+      expect(onMentionClick).toHaveBeenCalledWith("user", anaId);
+    });
+
+    it("degrades every v2 mention token to @label when validatedMentions is omitted", () => {
+      const anaId = "11111111-1111-4111-8111-111111111111";
+      const { container } = render(
+        <RichTextRenderer
+          text={`Teste @[Teste de menção](mention:user:${anaId})`}
+          bodyFormat="v2"
+          allowMarkdownLinks
+        />,
+      );
+      expect(container.querySelectorAll(".rtr-mention")).toHaveLength(0);
+      expect(container.textContent).toBe("Teste @Teste de menção");
+    });
   });
 });
