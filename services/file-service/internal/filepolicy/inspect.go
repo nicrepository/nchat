@@ -5,33 +5,74 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path"
 	"slices"
 	"strings"
+	"time"
 )
 
-// Inspection budgets fit inside the existing 20 MiB preview input budget and
-// 512 MiB process limit. Text parsers retain at most 2 MiB per upload; ZIP
-// expansion is streamed, never retained or extracted. See supported-file-types.
+// Inspection budgets fit inside the 512 MiB process memory limit. Plain text
+// and ZIP text/delimited entries stream without full entry buffering; parsers
+// that retain input (JSON, XML, EML, Office parts, standalone CSV/TSV) stay
+// capped at MaxTextBytes (2 MiB). ZIP budgets relax container limits while
+// keeping Office (OOXML/ODF) containers at their stricter v1 ceilings.
 const (
 	MaxTextBytes      int64  = 2 << 20
-	MaxContainerBytes int64  = 20 << 20
-	MaxExpandedBytes  uint64 = 20 << 20
-	MaxEntries               = 256
-	MaxExpansionRatio uint64 = 100
+	MaxContainerBytes int64  = 512 << 20
+	MaxExpandedBytes  uint64 = 256 << 20
+	MaxEntries               = 5000
+	MaxExpansionRatio uint64 = 1000
 	MaxNameBytes             = 255
 	MaxXMLDepth              = 64
 	MaxXMLAttributes         = 64
+
+	MaxOfficeContainerBytes int64  = 20 << 20
+	MaxOfficeExpandedBytes  uint64 = 20 << 20
+	MaxOfficeEntries               = 256
+	MaxOfficeExpansionRatio uint64 = 100
+
+	BaseInspectionTimeout = 10 * time.Second
+	MaxInspectionTimeout  = 60 * time.Second
+	TimeoutStepBytes      = uint64(25 << 20)
+	TimeoutStepDuration   = time.Second
 )
 
 var (
-	errStructure = errors.New("invalid structure")
-	errActive    = errors.New("active content")
-	errBudget    = errors.New("inspection budget exceeded")
-	errOpaque    = errors.New("opaque content")
+	errStructure           = errors.New("invalid structure")
+	errActive              = errors.New("active content")
+	errBudget              = errors.New("inspection budget exceeded")
+	errOpaque              = errors.New("opaque content")
+	errZIPTooManyEntries   = fmt.Errorf("%w: zip entry count exceeded", errBudget)
+	errZIPExpandedTooLarge = fmt.Errorf("%w: zip expanded size exceeded", errBudget)
+	errZIPCompressionRatio = fmt.Errorf("%w: zip compression ratio exceeded", errBudget)
+	errZIPEntryTooLarge    = fmt.Errorf("%w: zip entry size exceeded", errBudget)
 )
+
+// InspectionTimeout returns the format-inspection deadline for a payload of the
+// given byte size. Non-ZIP uploads scale linearly from 10s by 1s per 25 MiB up
+// to 60s. ZIP uploads receive the 60s outer cap because compressed length does
+// not reveal expanded size until the central directory is indexed, at which point
+// inspectZIP tightens the deadline using the actual expanded byte sum.
+func InspectionTimeout(size int64, filename string) time.Duration {
+	if strings.EqualFold(path.Ext(filename), ".zip") {
+		return MaxInspectionTimeout
+	}
+	if size <= 0 {
+		return BaseInspectionTimeout
+	}
+	return inspectionTimeoutForBytes(uint64(size))
+}
+
+func inspectionTimeoutForBytes(bytes uint64) time.Duration {
+	timeout := BaseInspectionTimeout
+	for rem := bytes; rem >= TimeoutStepBytes && timeout < MaxInspectionTimeout; rem -= TimeoutStepBytes {
+		timeout += TimeoutStepDuration
+	}
+	return timeout
+}
 
 // Inspect does not modify source. Callers must supply the authenticated exact
 // plaintext size, and must not share its seek cursor with another operation.
@@ -112,7 +153,9 @@ func classify(f Format, declared string, err error) (Result, error) {
 	case errors.Is(err, errActive):
 		return outcome(f, Reject, Active, declared), nil
 	case errors.Is(err, errBudget):
-		return outcome(f, Indeterminate, BudgetExceeded, declared), nil
+		r := outcome(f, Indeterminate, BudgetExceeded, declared)
+		r.LimitReason = budgetLimitReason(err)
+		return r, nil
 	case errors.Is(err, errOpaque):
 		return outcome(f, Restricted, Opaque, declared), nil
 	case errors.Is(err, errStructure):
@@ -120,6 +163,23 @@ func classify(f Format, declared string, err error) (Result, error) {
 	default:
 		return Result{}, err
 	}
+}
+
+func budgetLimitReason(err error) LimitReason {
+	for _, mapping := range []struct {
+		target error
+		reason LimitReason
+	}{
+		{errZIPTooManyEntries, LimitZIPTooManyEntries},
+		{errZIPExpandedTooLarge, LimitZIPExpandedTooLarge},
+		{errZIPCompressionRatio, LimitZIPCompressionRatio},
+		{errZIPEntryTooLarge, LimitZIPEntryTooLarge},
+	} {
+		if errors.Is(err, mapping.target) {
+			return mapping.reason
+		}
+	}
+	return ""
 }
 
 func inspectFormat(ctx context.Context, r io.ReadSeeker, size int64, head []byte, f Format, p Profiles) error {

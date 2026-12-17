@@ -50,7 +50,7 @@ func ClassifyPreviewCapability(in PreviewCapabilityInput) PreviewCapability {
 	if in.PolicyVersion == 0 {
 		return classifyLegacyPreviewCapability(mime, in.Size)
 	}
-	if in.PolicyVersion != filepolicy.Version {
+	if in.PolicyVersion < 1 || in.PolicyVersion > filepolicy.Version {
 		return PreviewCapabilityNone
 	}
 	format, ok := filepolicy.LookupClassified(mime, in.FormatID, in.PolicyVersion)
