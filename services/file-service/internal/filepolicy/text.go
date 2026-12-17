@@ -111,18 +111,25 @@ func asciiLowerInPlace(b []byte) {
 func (v *textChunkValidator) tail() []byte { return v.runeBuf }
 
 func validateTextRunes(b []byte) ([]byte, error) {
-	for len(b) > 0 {
-		ch, n := utf8.DecodeRune(b)
+	for i := 0; i < len(b); {
+		if c := b[i]; c < utf8.RuneSelf {
+			if (c < 0x20 && c != '\n' && c != '\r' && c != '\t') || c == 0x7f {
+				return nil, errActive
+			}
+			i++
+			continue
+		}
+		ch, n := utf8.DecodeRune(b[i:])
 		if ch == utf8.RuneError && n == 1 {
-			if !utf8.FullRune(b) {
-				return b, nil
+			if !utf8.FullRune(b[i:]) {
+				return b[i:], nil
 			}
 			return nil, errActive
 		}
 		if forbiddenTextRune(ch) {
 			return nil, errActive
 		}
-		b = b[n:]
+		i += n
 	}
 	return nil, nil
 }

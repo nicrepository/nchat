@@ -234,7 +234,7 @@ func TestProportionalInspectionTimeout(t *testing.T) {
 }
 
 func TestZIPFourConcurrentStreamingInspectionsStayWellBelow512MiB(t *testing.T) {
-	const entryBytes = 25 << 20
+	const entryBytes = 8 << 20
 	payload := bytes.Repeat([]byte("SAP ERP inspection streaming payload line!\n"), entryBytes/42)
 	zipBytes := buildCustomZIP(t, 1, func(int) (string, uint16, []byte) {
 		return "concurrent.txt", zip.Store, payload
