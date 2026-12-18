@@ -96,13 +96,21 @@ func sequenceScalar[T comparable](t *testing.T, conn *pgx.Conn, sql string, want
 	}
 }
 
-func sequenceError(t *testing.T, err error, code string) *pgconn.PgError {
+// sequenceError fails the test unless err carries SQLSTATE code.
+func sequenceError(t *testing.T, err error, code string) {
+	t.Helper()
+	sequenceRejection(t, err, code)
+}
+
+// sequenceRejection is sequenceError for the cases that also assert what the
+// rejection reveals: it returns the server's message and detail.
+func sequenceRejection(t *testing.T, err error, code string) (message, detail string) {
 	t.Helper()
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != code {
 		t.Fatalf("expected SQLSTATE %s, got %v", code, err)
 	}
-	return pgErr
+	return pgErr.Message, pgErr.Detail
 }
 
 func sequenceConnection(t *testing.T, dsn, role string) *pgx.Conn {
@@ -322,11 +330,11 @@ func TestMessageSequencePostgreSQL_Activation(t *testing.T) {
 	sequenceScalar(t, app, "SELECT message_seq IS NULL FROM chat.messages WHERE id=$1", true, sequenceID(1))
 	sequenceExpectInsert(t, app, 2, sequenceW, sequenceC, 1)
 	_, err = sequenceInsert(t.Context(), app, 3, sequenceW, sequenceC, "pending_link_scan", "2025-01-01T00:00:00Z")
-	if sequenceError(t, err, "23514").Detail != "" {
+	if _, detail := sequenceRejection(t, err, "23514"); detail != "" {
 		t.Fatal("pending insert rejected with row details")
 	}
 	_, err = app.Exec(t.Context(), "UPDATE chat.messages SET status='pending_link_scan' WHERE id=$1", sequenceID(2))
-	if sequenceError(t, err, "23514").Detail != "" {
+	if _, detail := sequenceRejection(t, err, "23514"); detail != "" {
 		t.Fatal("pending update rejected with row details")
 	}
 }
@@ -381,14 +389,14 @@ func TestMessageSequencePostgreSQL_NoSilentReactivation(t *testing.T) {
 	sequenceScalar(t, owner, "SELECT message_sequence_private.activation_state()", "inconsistent")
 	for _, writer := range []*pgx.Conn{old, app} {
 		_, err := sequenceInsert(t.Context(), writer, 51, sequenceW, sequenceC, "active", "2020-01-01T00:00:00Z")
-		rejection := sequenceError(t, err, "55000")
-		if rejection.Message != "published message requires a positive sequence" || rejection.Detail != "" {
+		message, detail := sequenceRejection(t, err, "55000")
+		if message != "published message requires a positive sequence" || detail != "" {
 			t.Fatalf("unexpected publication rejection: %v", err)
 		}
 	}
 	sequenceExec(t, old, "ROLLBACK")
 	_, err = owner.Exec(t.Context(), sequenceScript(t, "grant-runtime.sql"))
-	if !strings.Contains(sequenceError(t, err, "55000").Message, "inconsistent") {
+	if message, _ := sequenceRejection(t, err, "55000"); !strings.Contains(message, "inconsistent") {
 		t.Fatalf("grant verification: %v", err)
 	}
 	sequenceExec(t, owner, "ROLLBACK")

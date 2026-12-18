@@ -67,15 +67,33 @@ as_app() {
 }
 scalar() { as_admin -tA -c "$1" | tr -d '\r'; }
 
+# expect_refusal <what> <sqlstate> <message> <command...>: the server must refuse
+# the command with that SQLSTATE and message. Success fails the check, and so
+# does a failure of any other kind -- no connection, no container, a syntax
+# error, a missing file: none of them is the refusal being tested.
+expect_refusal() {
+  local what="$1" state="$2" message="$3" output
+  shift 3
+  if output="$("$@" -v VERBOSITY=verbose 2>&1)"; then
+    fail "$what was accepted"
+  elif ! grep -qF "ERROR:  $state: $message" <<<"$output"; then
+    fail "$what failed for another reason than $state $message: $output"
+  fi
+}
+
 start_postgres() {
   docker run -d --name "$CONTAINER" \
     -e POSTGRES_USER="$ADMIN_USER" \
     -e POSTGRES_PASSWORD="$ADMIN_PASSWORD" \
     -e POSTGRES_DB=nchat \
     "$IMAGE" >/dev/null
+  # Ready means the connection every check makes: authenticated TCP to
+  # 127.0.0.1. The image's entrypoint first runs a temporary server on the Unix
+  # socket only (listen_addresses=''), so a socket probe passes before the real
+  # server is up; only the real server accepts TCP.
   local attempt
   for attempt in $(seq 1 60); do
-    if docker exec "$CONTAINER" pg_isready -q -U "$ADMIN_USER" -d nchat 2>/dev/null; then
+    if [[ "$(scalar "SELECT 1" 2>/dev/null)" == 1 ]]; then
       ok "postgres is accepting connections ($IMAGE)"
       return 0
     fi
@@ -109,11 +127,16 @@ apply_migrations() {
 }
 
 # Everything nchat_migrator is supposed to own, and the count, so a restore that
-# leaves objects behind is caught as well as one that misassigns them.
+# leaves objects behind is caught as well as one that misassigns them. Only a
+# count is printed: a failed query or an empty or non-numeric answer fails the
+# call, and the caller stops the run instead of comparing it as zero.
 owned_tables() {
-  scalar "SELECT count(*) FROM pg_tables
+  local count
+  count="$(scalar "SELECT count(*) FROM pg_tables
           WHERE schemaname = ANY(ARRAY['auth','chat','files'])
-            AND tableowner = '$1'"
+            AND tableowner = '$1'")" && [[ "$count" =~ ^[0-9]+$ ]] ||
+    { fail "could not count the tables owned by $1 (got '$count')"; return 1; }
+  echo "$count"
 }
 
 check_schema_owner() {
@@ -132,13 +155,12 @@ check_runtime_privileges() {
   local stage="$1"
   as_app -tA -c "SELECT count(*) FROM auth.users" >/dev/null 2>&1 ||
     fail "nchat_app cannot read auth.users ($stage)"
-  if as_app -tA -c "CREATE TABLE auth.privilege_probe (id int)" >/dev/null 2>&1; then
-    fail "nchat_app was able to create a table; it must have no DDL ($stage)"
-    as_migrator -c "DROP TABLE IF EXISTS auth.privilege_probe" >/dev/null 2>&1 || true
-  fi
-  if as_app -tA -c "DROP TABLE auth.users" >/dev/null 2>&1; then
-    fail "nchat_app was able to drop a table ($stage)"
-  fi
+  expect_refusal "nchat_app creating a table ($stage)" 42501 "permission denied for schema auth" \
+    as_app -c "CREATE TABLE auth.privilege_probe (id int)"
+  # A probe nchat_app managed to create is its own, so only it can remove it.
+  as_app -c "DROP TABLE IF EXISTS auth.privilege_probe" >/dev/null 2>&1 || true
+  expect_refusal "nchat_app dropping a table ($stage)" 42501 "must be owner of table users" \
+    as_app -c "DROP TABLE auth.users"
 }
 
 # The property a restore is for: the database can still be migrated afterwards.
@@ -238,9 +260,16 @@ check_restore_into_another_cluster() {
   local source="$CONTAINER"
   local CONTAINER="$PEER_CONTAINER"
   start_postgres || return
-  [[ "$(scalar "SELECT oid FROM pg_database WHERE datname = 'nchat'")" == "$SOURCE_OID" ]] ||
-    { fail "the second cluster did not reuse the source database OID; this case proves nothing"; return; }
-  [[ "$(scalar "SELECT system_identifier FROM pg_control_system()")" != "$SOURCE_SYSTEM" ]] ||
+  # A failed query must not read as an answer: an empty identifier would pass
+  # the "different system" check below.
+  local peer_oid peer_system
+  peer_oid="$(scalar "SELECT oid FROM pg_database WHERE datname = 'nchat'")" &&
+    peer_system="$(scalar "SELECT system_identifier FROM pg_control_system()")" &&
+    [[ "$peer_oid" =~ ^[0-9]+$ && "$peer_system" =~ ^[0-9]+$ ]] ||
+    { fail "could not read the second cluster's database OID and system identifier"; return; }
+  [[ "$peer_oid" == "$SOURCE_OID" ]] ||
+    { fail "the second cluster did not reuse the source database OID ($peer_oid, source $SOURCE_OID); this case proves nothing"; return; }
+  [[ "$peer_system" != "$SOURCE_SYSTEM" ]] ||
     { fail "the second cluster shares the source system identifier"; return; }
   run_bootstrap
   docker cp "$GRANTS" "$CONTAINER:/tmp/grant-runtime.sql" >/dev/null
@@ -279,8 +308,9 @@ main() {
   as_migrator -f /tmp/grant-runtime.sql >/dev/null
   [[ "$(scalar "SELECT message_sequence_private.activation_state()")" == expanded ]] ||
     fail "a migration run activated message sequencing"
-  ! as_migrator -f /tmp/activate-message-seq.sql >/dev/null 2>&1 ||
-    fail "activation ran without an approval reference and writer releases"
+  expect_refusal "activation without an approval reference and writer releases" \
+    22023 "approval_ref is required: activation is never implicit" \
+    as_migrator -f /tmp/activate-message-seq.sql
   as_app -c "INSERT INTO chat.messages(workspace_id,channel_id,sender_id,created_at)
       SELECT workspace_id,id,gen_random_uuid(),'2099-01-01' FROM chat.channels WHERE is_general LIMIT 1" ||
     fail "could not seed an unsequenced historical message"
@@ -295,6 +325,8 @@ main() {
     fail "fresh writer did not receive the first sequence"
   # A genuine proof of an earlier snapshot: the backfill below changes what it covers.
   STALE_PROOF="$(as_migrator -tA -c 'SELECT message_sequence_private.backup_proof()')"
+  # Without it the "proof of another snapshot" refusal below would test no proof.
+  [[ "$STALE_PROOF" =~ ^[0-9a-f]{64}$ ]] || { fail "stale proof unavailable"; exit 1; }
   backfill_output="$(docker exec -e PGPASSWORD="$MIGRATOR_PASSWORD" \
     -e MIGRATIONS_DATABASE_URL='postgresql://nchat_migrator@127.0.0.1/nchat' \
     "$CONTAINER" bash /tmp/backfill-message-seq.sh all 1)" ||
@@ -304,7 +336,7 @@ main() {
   [[ "$(scalar "SELECT string_agg(message_seq::text, ',' ORDER BY created_at) FROM chat.messages")" == '1,-1' ]] ||
     fail "backfill did not distinguish history from the backdated publication"
   ok "backfill-message-seq.sh numbered only history under the activation barrier"
-  BASELINE="$(owned_tables nchat_migrator)"
+  BASELINE="$(owned_tables nchat_migrator)" || exit 1
   [[ "$BASELINE" -gt 0 ]] || fail "migrations created no tables owned by nchat_migrator"
   ok "migrations applied as nchat_migrator; it owns $BASELINE tables"
   # pgcrypto, citext and unaccent (chat 000072, issue #1303) are trusted
@@ -320,14 +352,14 @@ main() {
   echo "--- backup ---"
   # The disposable source is quiescent throughout this proof and its dump.
   BACKUP_PROOF="$(as_migrator -tA -c 'SELECT message_sequence_private.backup_proof()')"
-  [[ "$BACKUP_PROOF" =~ ^[0-9a-f]{64}$ ]] || { fail "backup proof unavailable"; return; }
+  [[ "$BACKUP_PROOF" =~ ^[0-9a-f]{64}$ ]] || { fail "backup proof unavailable"; exit 1; }
   # As the admin, which can read every object regardless of owner, and named
   # explicitly: inside the container psql would otherwise default to the Unix
   # user, which is not this role.
   docker exec -e PGPASSWORD="$ADMIN_PASSWORD" "$CONTAINER" \
     pg_dump -U "$ADMIN_USER" -h 127.0.0.1 -d nchat \
     --format=custom --no-owner --no-privileges -f /tmp/nchat.dump >/dev/null ||
-    { fail "pg_dump failed"; return; }
+    { fail "pg_dump failed"; exit 1; }
   [[ "$(docker exec "$CONTAINER" sh -c 'test -s /tmp/nchat.dump && echo yes')" == yes ]] ||
     fail "the dump file is empty"
   ok "custom-format dump created, without owners and without privileges"
@@ -352,10 +384,11 @@ main() {
   restore_as_migrator || return
   [[ "$(scalar "SELECT message_sequence_private.activation_state()")" == inconsistent ]] ||
     fail "restore did not detect replacement catalog identities"
-  ! as_migrator -f /tmp/grant-runtime.sql >/dev/null 2>&1 ||
-    fail "grant hook accepted an unverified restore"
+  expect_refusal "the grant hook on an unverified restore" \
+    55000 "message sequence activation is inconsistent; follow the reviewed recovery procedure" \
+    as_migrator -f /tmp/grant-runtime.sql
   refuse_unproved_restores
-  recover_restore "$BACKUP_PROOF" || { fail "explicit restore verification failed"; return; }
+  recover_restore "$BACKUP_PROOF" || { fail "explicit restore verification failed"; exit 1; }
   [[ "$(scalar "SELECT count(*) FROM message_sequence_private.recovery_audit
        WHERE recovered_by = 'nchat_migrator' AND recovery_kind = 'restore'
          AND (source_system_identifier, source_database) = ($SOURCE_SYSTEM, $SOURCE_OID)
@@ -366,10 +399,11 @@ main() {
   echo
 
   echo "--- after restore ---"
-  RESTORED="$(owned_tables nchat_migrator)"
+  RESTORED="$(owned_tables nchat_migrator)" || exit 1
   [[ "$RESTORED" -eq "$BASELINE" ]] ||
     fail "nchat_migrator owns $RESTORED tables after the restore, expected $BASELINE"
-  [[ "$(owned_tables "$ADMIN_USER")" -eq 0 ]] ||
+  ADMIN_OWNED="$(owned_tables "$ADMIN_USER")" || exit 1
+  [[ "$ADMIN_OWNED" -eq 0 ]] ||
     fail "tables in the application schemas are owned by the admin role after the restore"
   check_schema_owner nchat_migrator "after restore"
   ok "every schema and all $RESTORED tables are owned by nchat_migrator"
@@ -400,15 +434,24 @@ main() {
 check_restoring_as_admin_is_the_broken_path() {
   echo "--- restoring as the admin role is refused by reality ---"
   docker exec -e PGPASSWORD="$ADMIN_PASSWORD" "$CONTAINER" \
-    psql -U "$ADMIN_USER" -h 127.0.0.1 -d postgres -q \
+    psql -U "$ADMIN_USER" -h 127.0.0.1 -d postgres -q -v ON_ERROR_STOP=1 \
     -c "DROP DATABASE nchat" -c "CREATE DATABASE nchat" >/dev/null
   run_bootstrap
-  docker exec -e PGPASSWORD="$ADMIN_PASSWORD" "$CONTAINER" \
-    pg_restore -U "$ADMIN_USER" -h 127.0.0.1 -d nchat --no-owner /tmp/nchat.dump >/dev/null 2>&1 || true
-  if as_migrator -c "ALTER TABLE auth.users ADD COLUMN should_not_work integer" >/dev/null 2>&1; then
-    fail "restoring as the admin left a database nchat_migrator can still alter; this test no longer proves anything"
-    as_migrator -c "ALTER TABLE auth.users DROP COLUMN should_not_work" >/dev/null 2>&1 || true
-  else
+  # The preconditions, or the refusal below proves nothing: the admin restore
+  # ran, and it left the schemas it created and every table owned by the admin.
+  # nchat_migrator then cannot even reach auth.users.
+  local output admin_owned errors_before="$ERRORS"
+  output="$(docker exec -e PGPASSWORD="$ADMIN_PASSWORD" "$CONTAINER" \
+    pg_restore -U "$ADMIN_USER" -h 127.0.0.1 -d nchat --no-owner --exit-on-error /tmp/nchat.dump 2>&1)" ||
+    { fail "pg_restore as the admin failed; this case proves nothing: $output"; return; }
+  admin_owned="$(owned_tables "$ADMIN_USER")" || exit 1
+  [[ "$admin_owned" -eq "$BASELINE" ]] ||
+    { fail "the admin restore left $admin_owned of $BASELINE tables owned by the admin; this case proves nothing"; return; }
+  [[ "$(scalar "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'auth'")" == "$ADMIN_USER" ]] ||
+    { fail "the admin restore did not leave schema auth owned by the admin; this case proves nothing"; return; }
+  expect_refusal "nchat_migrator altering a table the admin restored" 42501 "permission denied for schema auth" \
+    as_migrator -c "ALTER TABLE auth.users ADD COLUMN should_not_work integer"
+  if [[ "$ERRORS" -eq "$errors_before" ]]; then
     ok "an admin-owned restore leaves nchat_migrator unable to migrate, as documented"
   fi
 }
