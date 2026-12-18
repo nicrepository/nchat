@@ -24,9 +24,12 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/deploy/nchat-prod/lib.sh
 source "$SCRIPT_DIR/lib.sh"
+# shellcheck source=scripts/deploy/nchat-prod/message-sequence-gate.sh
+source "$SCRIPT_DIR/message-sequence-gate.sh"
+trap sequence_unlock EXIT
 
 main() {
-  local release_root="${1:-}"
+  local release_root="${1:-}" phase artifacts release_id
   [[ -n "$release_root" && -f "$release_root/scripts/deploy/nchat-prod/deploy.sh" ]] ||
     prod_fail "usage: deploy-release.sh <release-checkout>  (no scripts/deploy/nchat-prod/deploy.sh under '${release_root}')"
   release_root="$(cd "$release_root" && pwd -P)"
@@ -36,10 +39,24 @@ main() {
     ARTIFACTS_DIR="$(cd "$ARTIFACTS_DIR" && pwd -P)" || prod_fail "ARTIFACTS_DIR '$ARTIFACTS_DIR' does not exist"
     export ARTIFACTS_DIR
   fi
+  if [[ -n "${NCHAT_PROD_RELEASE_MANIFEST_DIR:-}" ]]; then
+    NCHAT_PROD_RELEASE_MANIFEST_DIR="$(cd "$NCHAT_PROD_RELEASE_MANIFEST_DIR" && pwd -P)" || prod_fail "release manifest directory does not exist"
+    export NCHAT_PROD_RELEASE_MANIFEST_DIR
+  fi
+  require_context
+  require_namespace
+  sequence_lock
+  phase="$(sequence_phase)" || prod_fail "message sequence release state cannot be proved"
+  if [[ "$phase" == active ]]; then
+    sequence_require_checkout "$release_root" "${NCHAT_PROD_RELEASE_SHA:-}"
+    artifacts="${ARTIFACTS_DIR:-$release_root/artifacts}"
+    release_id="$(read_release_id "$artifacts")" || prod_fail "manual deploy has no sealed release identity"
+    sequence_deploy_manifest "${NCHAT_PROD_RELEASE_MANIFEST_DIR:-}" "$NCHAT_PROD_RELEASE_SHA" "$release_id" "$artifacts"
+  fi
   "$SCRIPT_DIR/require-release-capability.sh" "$release_root"
   echo "the control plane accepts $release_root; handing over to the release's deploy.sh."
   cd "$release_root"
-  exec bash scripts/deploy/nchat-prod/deploy.sh
+  bash scripts/deploy/nchat-prod/deploy.sh
 }
 
 main "$@"

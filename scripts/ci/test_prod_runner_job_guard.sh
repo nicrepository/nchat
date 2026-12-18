@@ -5,8 +5,8 @@
 # the first step of a job, whether the job may run as the identity that can read
 # the production kubeconfig. So what is proved here is refusal, not features.
 #
-# Three contexts are allowed (issue #933) -- candidate preparation from the
-# default branch, cutover and rollback dispatched from main -- and every
+# Candidate preparation from the default branch, cutover, rollback and sequence
+# activation dispatched from main are allowed. Every
 # deviation from them must exit non-zero: a different repository, workflow, ref
 # or event, a missing variable, an empty one, a value that merely looks like an
 # authorised one, and above all a *crossed* combination, where each field is
@@ -184,11 +184,17 @@ expect_allow() { check "$1" "" "${@:2}"; }
 expect_deny() { check "$1" "$2" "${@:3}"; }
 
 
-# --- the three authorised contexts -------------------------------------------
+# --- authorised contexts -----------------------------------------------------
 
 expect_allow "the cutover dispatched from main is allowed"
 expect_allow "the rollback dispatched from main is allowed" \
   "GITHUB_WORKFLOW_REF=$WORKFLOWS/rollback-nchat-prod.yml@refs/heads/main"
+expect_allow "message sequence activation dispatched from main is allowed" \
+  "GITHUB_WORKFLOW_REF=$WORKFLOWS/activate-message-sequence.yml@refs/heads/main"
+expect_deny "message sequence activation triggered from CI is refused" GITHUB_EVENT_NAME \
+  "GITHUB_WORKFLOW_REF=$WORKFLOWS/activate-message-sequence.yml@refs/heads/main" GITHUB_EVENT_NAME=workflow_run
+expect_deny "a different ref cannot dispatch message sequence activation" GITHUB_REF \
+  "GITHUB_WORKFLOW_REF=$WORKFLOWS/activate-message-sequence.yml@refs/heads/main" GITHUB_REF=refs/heads/develop
 expect_allow "candidate preparation from the default branch is allowed" \
   "GITHUB_WORKFLOW_REF=$WORKFLOWS/cd-prepare-production.yml@refs/heads/develop" \
   GITHUB_REF=refs/heads/develop GITHUB_EVENT_NAME=workflow_run

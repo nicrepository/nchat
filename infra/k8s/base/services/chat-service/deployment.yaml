@@ -38,6 +38,10 @@ spec:
         # cannot carry it: the production scripts refuse to enable manual
         # presence while, or promote a slot where, a reader lacks it.
         nchat.io/capability-manual-presence: "v1"
+        # This build never writes legacy pending Link Safety messages (issue #807,
+        # PR #922), so it keeps serving once message sequencing is activated (#1216).
+        # The rollback schema gate and the activation command read it.
+        nchat.io/capability-message-sequence-writer: "publish-first"
     spec:
       serviceAccountName: nchat-chat-service
       automountServiceAccountToken: false

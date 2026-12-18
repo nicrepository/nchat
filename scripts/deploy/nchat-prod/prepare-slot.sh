@@ -35,6 +35,9 @@ source "$SCRIPT_DIR/lib.sh"
 source "$SCRIPT_DIR/release-state.sh"
 # shellcheck source=scripts/deploy/nchat-prod/lifecycle.sh
 source "$SCRIPT_DIR/lifecycle.sh"
+# shellcheck source=scripts/deploy/nchat-prod/message-sequence-gate.sh
+source "$SCRIPT_DIR/message-sequence-gate.sh"
+trap sequence_unlock EXIT
 
 # Everything this prints that is not one of the two output lines goes to
 # stderr: stdout is a machine-readable record the caller appends to a GitHub
@@ -54,6 +57,8 @@ main() {
     prod_fail "usage: prepare-slot.sh <selectors-snapshot-file>"
   require_context
   require_namespace
+  sequence_lock
+  sequence_prepared_manifest "${NCHAT_PROD_RELEASE_MANIFEST_DIR:-}" "${NCHAT_PROD_RELEASE_SHA:-}"
   mapping="$(collect_service_slots)"
   printf '%s\n' "$mapping" >"$snapshot"
   active="$(resolve_active_slot "$mapping")"

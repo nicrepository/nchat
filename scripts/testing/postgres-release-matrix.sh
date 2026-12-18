@@ -126,7 +126,7 @@ tree_of() {
  local dir; dir="$WORK/tree-$(tr -c 'A-Za-z0-9.\n' _ <<<"$1")"
  if [[ ! -d "$dir" ]]; then
   mkdir -p "$dir"
-  git -C "$ROOT" archive "$1" migrations scripts/db/migrate.sh scripts/db/run-migrations.sh scripts/db/grant-runtime.sql | tar -x -C "$dir"
+  git -C "$ROOT" archive "$1" migrations scripts/db | tar -x -C "$dir"
  fi
  echo "$dir"
 }
@@ -286,7 +286,7 @@ SQL
 go_integration() {
  local port valkey base db
  port="$(docker port "$PG" 5432/tcp | head -n1 | sed 's/.*://')"
- for db in nchat_test admin_test auth_test media_test search_test channel_creation_test; do
+ for db in nchat_test admin_test auth_test media_test search_test channel_creation_test message_sequence_test; do
   DB=postgres super -c "CREATE DATABASE $db OWNER nchat_it"
  done
  valkey="nchat-op2-valkey-$$"; CONTAINERS+=("$valkey")
@@ -296,6 +296,7 @@ go_integration() {
  CHAT_TEST_DATABASE_URL="$base/nchat_test?$q" ADMIN_TEST_DATABASE_URL="$base/admin_test?$q" \
   AUTH_TEST_DATABASE_URL="$base/auth_test?$q" MEDIA_TEST_DATABASE_URL="$base/media_test?$q" \
   SEARCH_TEST_DATABASE_URL="$base/search_test?$q" CHANNEL_CREATION_TEST_DATABASE_URL="$base/channel_creation_test?$q" \
+  MESSAGE_SEQ_TEST_DATABASE_URL="$base/message_sequence_test?$q" \
   CHAT_TEST_VALKEY_URL="redis://127.0.0.1:$(docker port "$valkey" 6379/tcp | head -n1 | sed 's/.*://')" \
   bash "$ROOT/scripts/ci/go-integration-test.sh" || return 1
  echo 'go integration suites passed over verify-full (pg_hba admits only hostssl on TCP)'

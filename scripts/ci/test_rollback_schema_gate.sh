@@ -614,6 +614,106 @@ assert_status "no arguments" 1
 assert_contains "no arguments" "usage"
 pass
 
+# --- message sequence writer capability (issue #1216) -------------------------
+
+SEQUENCE_MANIFEST=infra/k8s/base/services/chat-service/deployment.yaml
+
+# Commits a chat-service manifest whose pod template carries the given
+# annotation block, and returns the commit.
+commit_writer_manifest() {
+  local annotations="$1" message="$2"
+  mkdir -p "$REPO/$(dirname "$SEQUENCE_MANIFEST")"
+  printf 'spec:\n  template:\n    metadata:\n      annotations:\n%s\n' "$annotations" >"$REPO/$SEQUENCE_MANIFEST"
+  git_quiet add -A
+  git_quiet commit -m "$message"
+  git -C "$REPO" rev-parse HEAD
+}
+
+write_qualifications() {
+  printf '%s\n' "$@" >"$REPO/scripts/ci/message-sequence-writer-qualifications.txt"
+}
+
+begin "message sequence: a release declaring the writer capability may be the target"
+new_repository >/dev/null
+CAPABLE="$(commit_writer_manifest '        nchat.io/capability-message-sequence-writer: "publish-first"' capable)"
+CURRENT="$(add_migration 000078_message_sequence 'ALTER TABLE messages ADD COLUMN message_seq bigint;')"
+run_gate "$CAPABLE" "$CURRENT"
+assert_status "capable target" 0
+assert_contains "capable target" "Schema compatibility: PASS"
+pass
+
+begin "message sequence: a cosmetic change to the writer's code does not matter"
+new_repository >/dev/null
+CAPABLE="$(commit_writer_manifest "        nchat.io/capability-message-sequence-writer: publish-first" unquoted)"
+mkdir -p "$REPO/services/chat-service/internal/service"
+printf 'func (decision linkDecision) messageStatus() domain.MessageStatus {\n\treturn ""\n}\n' \
+  >"$REPO/services/chat-service/internal/service/link_safety.go"
+git_quiet add -A
+git_quiet commit -m reformatted
+REFORMATTED="$(git -C "$REPO" rev-parse HEAD)"
+CURRENT="$(add_migration 000078_message_sequence 'ALTER TABLE messages ADD COLUMN message_seq bigint;')"
+run_gate "$REFORMATTED" "$CURRENT"
+assert_status "reformatted writer" 0
+pass
+
+begin "message sequence: a release without the capability is refused when rolling back over 000078"
+LEGACY="$(new_repository)"
+CURRENT="$(add_migration 000078_message_sequence 'ALTER TABLE messages ADD COLUMN message_seq bigint;')"
+run_gate "$LEGACY" "$CURRENT"
+assert_status "legacy target" 1
+assert_contains "legacy target" "publish-first writer contract"
+pass
+
+begin "message sequence: the unrelated chat migration 000077 does not engage the writer gate"
+LEGACY="$(new_repository)"
+CURRENT="$(add_migration 000077_webhook_mentions 'CREATE TABLE webhook_mentions (id uuid PRIMARY KEY);')"
+run_gate "$LEGACY" "$CURRENT"
+assert_status "webhook mentions only" 0
+[[ "$output" != *"publish-first writer contract"* ]] || fail "the webhook mentions migration engaged the writer gate"
+pass
+
+begin "message sequence: a capability with another value is refused"
+new_repository >/dev/null
+OTHER="$(commit_writer_manifest '        nchat.io/capability-message-sequence-writer: "pending"' other)"
+CURRENT="$(add_migration 000078_message_sequence 'ALTER TABLE messages ADD COLUMN message_seq bigint;')"
+run_gate "$OTHER" "$CURRENT"
+assert_status "other value" 1
+pass
+
+begin "message sequence: the serving release predates 000078 but the control plane carries it"
+LEGACY="$(new_repository)"
+SERVING="$(add_migration 000002_unrelated 'CREATE TABLE unrelated (id uuid PRIMARY KEY);')"
+add_migration 000078_message_sequence 'ALTER TABLE messages ADD COLUMN message_seq bigint;' >/dev/null
+run_gate "$LEGACY" "$SERVING"
+assert_status "activated database, pre-000078 serving release" 1
+assert_contains "activated database, pre-000078 serving release" "publish-first writer contract"
+pass
+
+begin "message sequence: a qualified release descending from the contract commit may be the target"
+new_repository >/dev/null
+CONTRACT="$(add_migration 000002_publish_first 'CREATE TABLE publish_first (id uuid PRIMARY KEY);')"
+QUALIFIED="$(add_migration 000003_later 'CREATE TABLE later (id uuid PRIMARY KEY);')"
+CURRENT="$(add_migration 000078_message_sequence 'ALTER TABLE messages ADD COLUMN message_seq bigint;')"
+write_qualifications "contract $CONTRACT" "$QUALIFIED review-1216"
+run_gate "$QUALIFIED" "$CURRENT"
+assert_status "qualified release" 0
+write_qualifications "contract $CONTRACT"
+run_gate "$QUALIFIED" "$CURRENT"
+assert_status "unlisted release" 1
+pass
+
+begin "message sequence: a qualification older than the contract commit is refused"
+PRE="$(new_repository)"
+CONTRACT="$(add_migration 000002_publish_first 'CREATE TABLE publish_first (id uuid PRIMARY KEY);')"
+CURRENT="$(add_migration 000078_message_sequence 'ALTER TABLE messages ADD COLUMN message_seq bigint;')"
+write_qualifications "contract $CONTRACT" "$PRE review-1216"
+run_gate "$PRE" "$CURRENT"
+assert_status "pre-contract release" 1
+write_qualifications "contract $CONTRACT" "contract $CONTRACT" "$PRE review-1216"
+run_gate "$PRE" "$CURRENT"
+assert_status "ambiguous contract" 1
+pass
+
 if [[ "$FAILURES" -ne 0 ]]; then
   echo "$FAILURES rollback schema gate test(s) failed." >&2
   exit 1

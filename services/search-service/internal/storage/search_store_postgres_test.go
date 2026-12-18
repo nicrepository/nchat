@@ -223,7 +223,7 @@ func openSearchTestDatabase(t *testing.T) *pgx.Conn {
 	if err := conn.QueryRow(ctx, `SELECT current_database()`).Scan(&name); err != nil || !strings.HasSuffix(name, "_test") {
 		t.Fatalf("refusing destructive search suite against %q (err=%v)", name, err)
 	}
-	if _, err := conn.Exec(ctx, `DROP SCHEMA IF EXISTS files CASCADE; DROP SCHEMA IF EXISTS chat CASCADE; DROP SCHEMA IF EXISTS auth CASCADE`); err != nil {
+	if _, err := conn.Exec(ctx, `DROP SCHEMA IF EXISTS message_sequence_private CASCADE; DROP SCHEMA IF EXISTS files CASCADE; DROP SCHEMA IF EXISTS chat CASCADE; DROP SCHEMA IF EXISTS auth CASCADE`); err != nil {
 		t.Fatalf("reset schemas: %v", err)
 	}
 	if _, err := conn.Exec(ctx, readUpMigrations(t)); err != nil {

@@ -1,0 +1,42 @@
+name: Activate production message sequencing
+
+on:
+  workflow_dispatch:
+    inputs:
+      approval_ref:
+        description: Recorded activation approval reference
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nchat-prod-release-mutation
+  cancel-in-progress: false
+
+jobs:
+  activate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, nchat-prod-deploy]
+    environment: production
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify writers and activate
+        env:
+          APPROVAL_REF: ${{ inputs.approval_ref }}
+          MIGRATIONS_DATABASE_URL: ${{ secrets.NCHAT_MESSAGE_SEQUENCE_DATABASE_URL }}
+          MIGRATIONS_PGPASS: ${{ secrets.NCHAT_MESSAGE_SEQUENCE_PGPASS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          PGPASSFILE="$(mktemp "${RUNNER_TEMP}/nchat-activation.XXXXXXXX")"
+          export PGPASSFILE
+          trap 'rm -f "$PGPASSFILE"' EXIT
+          printf '%s\n' "$MIGRATIONS_PGPASS" >"$PGPASSFILE"
+          unset MIGRATIONS_PGPASS
+          bash scripts/deploy/nchat-prod/message-sequence.sh --activate "$APPROVAL_REF"

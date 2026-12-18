@@ -35,7 +35,7 @@
 #   docker run -d --name nchat-int-pg -e POSTGRES_USER=nchat \
 #     -e POSTGRES_PASSWORD=REPLACE_ME -e POSTGRES_DB=nchat_test -p 55432:5432 \
 #     postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
-#   for db in admin_test auth_test media_test search_test channel_creation_test; do
+#   for db in admin_test auth_test media_test search_test channel_creation_test message_sequence_test; do
 #     docker exec nchat-int-pg createdb -U nchat "$db"
 #   done
 #   base="postgresql://nchat:REPLACE_ME@localhost:55432"
@@ -45,6 +45,7 @@
 #   MEDIA_TEST_DATABASE_URL="$base/media_test?sslmode=disable" \
 #   SEARCH_TEST_DATABASE_URL="$base/search_test?sslmode=disable" \
 #   CHANNEL_CREATION_TEST_DATABASE_URL="$base/channel_creation_test?sslmode=disable" \
+#   MESSAGE_SEQ_TEST_DATABASE_URL="$base/message_sequence_test?sslmode=disable" \
 #   CHAT_TEST_VALKEY_URL="redis://127.0.0.1:56379" \
 #     make test-integration-go
 #   docker rm -f nchat-int-pg nchat-int-valkey
@@ -78,6 +79,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 SUITES=(
   "services/chat-service|CHAT_TEST_DATABASE_URL|./internal/storage|-run ^(TestChannelMembershipContractPostgreSQL_|TestPresenceStorePostgreSQL_|TestCallPresencePG_|TestGroupIdentityPostgreSQL_|TestConversationReadStatePostgreSQL_)"
   "services/chat-service|CHANNEL_CREATION_TEST_DATABASE_URL|./internal/storage|-run ^TestChannelCreationPostgreSQL_"
+  "services/chat-service|MESSAGE_SEQ_TEST_DATABASE_URL|./internal/storage|-run ^TestMessageSequencePostgreSQL_"
   "services/admin-service|ADMIN_TEST_DATABASE_URL|./internal/storage|"
   "services/auth-service|AUTH_TEST_DATABASE_URL|./internal/storage|"
   "services/media-service|MEDIA_TEST_DATABASE_URL|./internal/storage|-tags integration"

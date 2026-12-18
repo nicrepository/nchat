@@ -3,9 +3,9 @@
 
 infra/k8s/bootstrap/nchat-prod is applied by a cluster administrator, never by
 a release. These checks render it the way it is applied and hold the Role to
-the production baseline plus exactly two named rules: get/patch/update on the
-one ConfigMap named nchat-release-state (#1000), and get/patch/update on the
-scale subresource of the Blue/Green application Deployments (#1108).
+the production baseline plus named rules for the lifecycle record (#1000),
+message sequence coordination (#1216) and the scale subresource of the
+Blue/Green application Deployments (#1108).
 
 Two independent checks, because each catches what the other cannot:
 
@@ -34,6 +34,7 @@ RELEASE_UNITS = [".", "shared", "slots/blue", "slots/green", "migrations", "stat
 NAME = "nchat-prod-deployer"
 NAMESPACE = "nchat-prod"
 STATE = "nchat-release-state"
+SEQUENCE_STATE = "nchat-message-sequence"
 READ = ["get", "list", "watch"]
 WRITE = READ + ["create", "patch", "update"]
 SERVICES = [
@@ -66,6 +67,10 @@ STATE_RULE = {
     "apiGroups": [""], "resources": ["configmaps"],
     "resourceNames": [STATE], "verbs": ["get", "patch", "update"],
 }
+SEQUENCE_STATE_RULE = {
+    "apiGroups": [""], "resources": ["configmaps"],
+    "resourceNames": [SEQUENCE_STATE], "verbs": ["get", "patch"],
+}
 SCALE_RULE = {
     "apiGroups": ["apps"], "resources": ["deployments/scale"],
     "resourceNames": SCALED, "verbs": ["get", "patch", "update"],
@@ -74,6 +79,8 @@ SCALE_RULE = {
 # resource name: create, list, watch of the collection.
 CONFIGMAP_MATRIX = [
     ("get", STATE, True), ("patch", STATE, True), ("update", STATE, True),
+    ("get", SEQUENCE_STATE, True), ("patch", SEQUENCE_STATE, True),
+    ("update", SEQUENCE_STATE, False), ("delete", SEQUENCE_STATE, False),
     ("create", None, False), ("create", STATE, False),
     ("delete", STATE, False), ("delete", "nchat-config", False),
     ("deletecollection", None, False),
@@ -116,7 +123,7 @@ def expected_rules():
         if names:
             rule["resourceNames"] = names
         rules.append(rule)
-    return rules + [STATE_RULE, SCALE_RULE]
+    return rules + [STATE_RULE, SEQUENCE_STATE_RULE, SCALE_RULE]
 
 
 def rule_matches(rule, group, resource, verb, name):

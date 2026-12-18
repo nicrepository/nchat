@@ -124,7 +124,9 @@ um receipt não é: `Lido por N` afirmaria ao remetente que N pessoas leram uma
 mensagem que nunca apareceu na tela delas. Os dois casos estão provados pelos
 testes de caracterização **CURRENT** (padrão da #881)
 `…_CharacterizesAPublishedWithheldMessageBehindTheCursor` e
-`…_CharacterizesALateCommitBehindTheCursor` (§15). A #1216 deve invertê-los.
+`…_CharacterizesALateCommitBehindTheCursor` (§15). A #1216 só fornece a ordem
+(`message_seq`) que permite invertê-los; a inversão cabe à #1217, quando o
+unread passar a usar a seq.
 
 ### 6.2 Sequência autoritativa e momento da atribuição
 
@@ -136,22 +138,68 @@ conversa até o commit, então a ordem de seq é igual à ordem de visibilidade.
 Sequences do PostgreSQL e `bigserial` **não** servem, porque também são
 alocadas fora da ordem de commit. Índice único `(conversa, message_seq)`.
 
-| Evento                             | Seq                                                                                                                                                                          |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Insert `active`                    | Atribuída na transação do insert                                                                                                                                             |
-| Insert `pending_link_scan`         | **Nula.** A mensagem é visível só ao autor, que a vê como "em verificação". Nenhum leitor pode cobri-la                                                                      |
-| Promoção (`promoted`, publicada)   | Atribuída no mesmo statement que muda o status. O lote toca vários contadores, que precisam ser travados em ordem estável (por conversa) para não criar deadlock com inserts |
-| Promoção bloqueada (`deleted`)     | Nula: nunca foi visível a terceiros                                                                                                                                          |
-| Edição, reação, exclusão posterior | Não mudam a seq. Uma mensagem apagada continua na sequência e não conta como unread                                                                                          |
-| Notificação da mensagem promovida  | Inalterada: `occurred_at` continua sendo o `created_at` (`link_scan_store.go:1025-1027`)                                                                                     |
+| Evento                                | Seq                                                                                                         |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Insert `active`                       | Atribuída na transação do insert                                                                            |
+| Insert `pending_link_scan`            | Antes da ativação, a seq fica nula e só o autor vê a pendência. Após a ativação, o INSERT é recusado.       |
+| Promoção da fila legada               | O worker termina a drenagem antes da ativação. A linha publicada recebe sequência no backfill do histórico. |
+| Promoção legada bloqueada (`deleted`) | Se o histórico exibe o tombstone redigido para terceiros, ele recebe sequência no backfill.                 |
+| Edição, reação, exclusão posterior    | Não mudam a seq. Uma mensagem apagada continua na sequência e não conta como unread                         |
+| Notificação da mensagem promovida     | Inalterada: `occurred_at` continua sendo o `created_at` (`link_scan_store.go:1025-1027`)                    |
 
-**Mecanismo (D-4, #1216):** a atribuição pode ser feita pela aplicação ou por
-trigger no banco (`BEFORE INSERT` com status `active` e `BEFORE UPDATE OF status`
-quando passa a `active`). O trigger funciona igual para binários antigos e
-novos durante o blue/green (§6.5). A aplicação evita lógica escondida, mas
-deixa a release antiga inserindo mensagens sem seq durante a sobreposição. A
-recomendação é o trigger, e o custo do lock por conversa no caminho quente
-precisa ser medido (#1232).
+**Mecanismo (D-4, #1216):** após a ativação explícita pelo operador, um trigger
+`BEFORE INSERT` atribui a seq para linhas publicadas. Os binários elegíveis de ambos os slots
+usam o mesmo trigger durante o blue/green (§6.5). O custo do lock por
+conversa no caminho de envio precisa ser medido (#1232).
+
+#### Implementação da ordenação na #1216
+
+A #1216 entrega só a infraestrutura de ordenação persistente. Não implementa
+`last_read_seq`, unread, API, frontend, realtime nem ack.
+
+A migration 000078 só expande: adiciona `message_seq` anulável, a marca de
+elegibilidade histórica, o schema privado com contador, checkpoint e registro de ativação, o
+guard e as funções. A 000079 cria os dois índices únicos parciais sob `SHARE`
+(leituras continuam, escritas esperam o build). Nenhuma migration ativa a
+sequência; o pós-`up` só aplica e verifica as ACLs.
+
+A ativação é um passo explícito no workflow de produção. Ele compartilha a
+coordenação de prepare, deploy, cutover e rollback, registra a intenção antes
+do SQL e confere o manifest selado, o contrato publish-first no commit
+(#807, PR #922) e os digests dos writers em execução. O banco registra as
+identidades de release, a referência de aprovação, o responsável e a origem.
+Sob `ACCESS EXCLUSIVE`, a ativação exige
+índices válidos e com a definição esperada, ausência de `pending_link_scan` e
+ACL efetiva correta. A atribuição, a validação independente `AFTER INSERT`,
+a recusa de novos `pending_link_scan` e a mudança do default histórico
+entram no mesmo commit. O estado persistente distingue
+expandido, ativo e inconsistente; um estado inconsistente nunca é reparado
+silenciosamente e exige procedimento revisado.
+
+Após a ativação, o trigger atribui seq positiva a publicações e tombstones
+visíveis. No INSERT, ele adquire os locks dos pais e das referências antes do
+contador. O lock do contador dura até o commit. Retry pode deixar lacunas.
+Alterações de conteúdo e exclusão lógica preservam a sequência. Mutações de
+ownership em `SERIALIZABLE` que esperaram por um envio passam a conflitar no
+contador (40001); o retry existente, agora com backoff exponencial limitado e
+jitter, absorve o conflito sem aumentar o número de tentativas.
+
+Tombstones que o resolvedor legado tornou visíveis antes da ativação entram
+no histórico, inclusive os bloqueios com conteúdo redigido. O backfill ordena
+o histórico anterior à ativação por `(created_at, id)`, do mais recente ao mais
+antigo, atribuindo `-1, -2, …`. O checkpoint com a última chave e a próxima
+posição é gravado na transação do lote. O advisory lock
+`pg_try_advisory_xact_lock(1216, 1)` serializa lotes e fica fora do caminho de
+envio. Só linhas com a marca histórica podem receber valores negativos.
+O runtime não pode escrever essa marca. O timestamp participa da ordenação
+dentro do histórico.
+
+O contador, o checkpoint e o registro pertencem a `nchat_migrator` em schema
+privado. A função de atribuição fica acessível via trigger, e o guard invoker
+protege a sequência mesmo se o hook antigo ampliar as ACLs. O restore lógico
+precisa de recuperação auditada com prova da origem para aceitar as novas
+identidades de catálogo e manter os contadores. Cursor legado e unread
+continuam com o contrato anterior até a #1217.
 
 ### 6.3 `last_read_at`: fronteira legada, não horário de leitura
 
@@ -289,7 +337,7 @@ Hoje o keyset é `(m.created_at, m.id) < ($4, $5)` sobre os índices
   continuam na ordem antiga.
 - **Opção (b):** o keyset continua como está.
 
-**Decisão pendente D-9 (#1216, #1221).** É preciso uma política explícita
+**Decisão pendente D-9 (#1221).** É preciso uma política explícita
 para:
 
 - versionamento de tokens;
@@ -328,15 +376,15 @@ via como "em verificação" na posição original, ela muda de lugar.
   precisam ser ajustados (#1221).
 
 A recomendação técnica é **(a)**, condicional à decisão de produto, que
-**bloqueia a #1216**. A recomendação não antecipa D-1, D-8 nem D-9.
+define a ordem da timeline na #1221. A recomendação não antecipa D-1, D-8 nem D-9.
 
 ### 6.8 Encaminhamentos
 
-#1216: seq, contador, D-3, D-4, backfill e inversão das caracterizações.
-#1216–#1218: política de transição e rollback semântico (D-8). #1217: escrita
-dupla (compatibilidade estrutural), coluna de horário efetivo e predicado por
-seq, com a combinação de reivindicações sujeita a D-8. #1218: campos e capability.
-#1216/#1221: tokens e paginação (D-9). #1221: ordem no cliente e boundary.
+#1216: seq, contador, atribuição por trigger (D-4) e backfill de ordenação.
+#1217: escrita dupla (compatibilidade estrutural), coluna de horário efetivo,
+predicado de unread por seq e atualização das caracterizações, com a combinação
+de reivindicações e o rollback semântico sujeitos a D-8. #1218: campos e
+capability. #1221: ordem no cliente (D-3), tokens e paginação (D-9) e boundary.
 
 ## 7. O cursor cumulativo e a exposição individual
 
@@ -729,28 +777,28 @@ Nenhum teste ofensivo foi executado contra ambientes reais.
 | --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | ------------------- | ---------------------- |
 | D-1 | O que "Lido" afirma: cumulativo (A) ou exposição (B/C/D). Se mark-all, saltos e envio contam                                                               | Produto + arquitetura  | #1217, #1218, #1219 | #1224, #1227, #1228    |
 | D-2 | Modelo de elegibilidade e histórico de membership (M3, M4 ou outro), armazenamento, compactação e limites sob as I-1 a I-4 (§8.4). Membro de canal público | Arquitetura + policy   | #1226 (com #883)    | #1224, #1225           |
-| D-3 | Posição da mensagem liberada pelo Link Safety: tail (a) ou posição original (b)                                                                            | Produto                | #1216, #1221        | #1216                  |
+| D-3 | Posição da mensagem liberada pelo Link Safety: tail (a) ou posição original (b)                                                                            | Produto                | #1221               | #1221                  |
 | D-4 | Atribuição da seq por trigger ou pela aplicação                                                                                                            | Arquitetura            | #1216               | #1216                  |
 | D-5 | Mensagens anteriores ao corte ficam sem receipt (sub-reporte)                                                                                              | Produto                | #1216               | #1227                  |
 | D-6 | Estratégia de versão e consistência dos snapshots batch e dos sinais (§10.3)                                                                               | Arquitetura            | #1222, #1223, #1224 | #1224                  |
 | D-7 | Nome e semântica da coluna e do campo do horário efetivo de leitura                                                                                        | Arquitetura            | #1217, #1218        | #1227 (`Lido · 10:08`) |
-| D-8 | Política de rollback semântico com ordens divergentes (§6.5.1)                                                                                             | Arquitetura + operação | #1216, #1217, #1218 | #1216                  |
-| D-9 | Política de tokens e paginação na troca de ordem (§6.6)                                                                                                    | Arquitetura            | #1216, #1221        | #1221                  |
+| D-8 | Política de rollback semântico com ordens divergentes (§6.5.1)                                                                                             | Arquitetura + operação | #1217, #1218        | #1217                  |
+| D-9 | Política de tokens e paginação na troca de ordem (§6.6)                                                                                                    | Arquitetura            | #1221               | #1221                  |
 
 ### 14.2 Encaminhamentos por subissue
 
 Registrados aqui, sem alterar issues remotas:
 
-1. **#1216:** seq atribuída na visibilidade, contador, D-3, D-4, D-5, backfill
-   só para ordem e unread, escrita dupla, D-8 e D-9 (com #1217/#1218 e #1221)
-   e inversão das duas caracterizações.
+1. **#1216:** seq atribuída na visibilidade, contador e backfill de ordenação.
+   Writers elegíveis usam o trigger (D-4) após a ativação explícita, que exige
+   a drenagem de pendências legadas. Sem leitor, API, unread ou realtime.
 2. **#1217:** predicado de unread por seq; coluna de horário efetivo (D-7);
    elegibilidade da âncora (§7.2); `404` quando o segundo statement perde a
    autorização (§11). Sobre a **combinação de reivindicações durante a
    transição**, sem prescrever união, interseção, precedência ou mecanismo de
    migração:
    - Qualquer combinação entre reivindicações legadas e baseadas em seq
-     depende de D-8 (com #1216 e #1218), que define e valida a solução.
+     depende de D-8 (com #1218), que define e valida a solução.
    - **A união não é segura.** Com o contraexemplo do §6.5.1, avançar até B
      por seq cobre {B}, mas o espelho legado ancorado em B cobre {A, B}. A união
      das duas cobre {A, B} e esconde A do unread **antes mesmo de qualquer
@@ -854,7 +902,7 @@ de canal.
 
 ### 15.3 A criar nas subissues
 
-- inversão das caracterizações (#1216);
+- inversão das caracterizações (#1217);
 - "pulou sem ver", mark-all e âncora própria conforme D-1 (#1217–#1219);
 - revogação concorrente (#1217/#1231);
 - saída e reentrada com o cenário do §8.3 (#1226);
@@ -862,7 +910,7 @@ de canal.
   respostas batch fora de ordem e snapshots com mesma versão após deleção ou
   mudança de membership (D-6, #1222–#1224);
 - rollback com ordens divergentes (§6.5.1, D-8) e tokens de paginação
-  anteriores ao corte (§6.6, D-9) (#1216, #1221);
+  anteriores ao corte (§6.6, D-9) (#1217, #1221);
 - FIRST_UNREAD com mensagens próprias, apagadas e retidas acima da fronteira
   (#1221);
 - benchmark de counts com centenas de leitores e do contador de seq (#1224/#1232);

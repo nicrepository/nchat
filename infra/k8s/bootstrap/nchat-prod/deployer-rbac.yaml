@@ -75,6 +75,10 @@ rules:
     resources: [configmaps]
     resourceNames: [nchat-release-state]
     verbs: [get, patch, update]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [nchat-message-sequence]
+    verbs: [get, patch]
   # drain-old.sh retires a slot with `kubectl scale --replicas=0`, which writes
   # deployments/<name>/scale (PATCH; GET+PUT with preconditions), a subresource
   # the deployments grant above does not cover. Only the Blue/Green application

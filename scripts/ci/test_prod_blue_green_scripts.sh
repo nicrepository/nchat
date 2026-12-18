@@ -155,6 +155,8 @@ new_state() {
   printf 'nchat-prod-deployer' >"$state/context"
   printf 'nchat-prod' >"$state/namespace"
   : >"$state/patch-log"
+  printf '%s\n' '{"data":{"schema":"nchat-message-sequence/v1","holder":"","phase":"open","approval":"","origin":"","manifest_blue":"","manifest_green":""}}' \
+    >"$state/message-sequence-state.json"
   for secret in "${REQUIRED_SECRETS[@]}"; do
     : >"$state/secrets/$secret"
   done
@@ -1159,12 +1161,17 @@ provision_release_state() {
 }
 
 release_run() {
-  local state="$1"; shift
+  local state="$1" manifest_dir
+  shift
+  case "${1##*/}" in
+    deploy.sh|deploy-release.sh) manifest_dir="${MANIFEST_DIR:-}" ;;
+    *) manifest_dir="${MANIFEST_DIR:-$MANIFEST_A}" ;;
+  esac
   FAKE_STATE_DIR="$state" NCHAT_PROD_ASSUME_YES=1 \
     NCHAT_PROD_CANDIDATE_SLOT="${CANDIDATE_SLOT:-}" \
     NCHAT_PROD_RELEASE_SHA="${RELEASE_SHA:-$RELEASE_A}" \
     NCHAT_PROD_CAPACITY_EVIDENCE_DIR="${EVIDENCE:-}" \
-    NCHAT_PROD_RELEASE_MANIFEST_DIR="${MANIFEST_DIR:-$MANIFEST_A}" \
+    NCHAT_PROD_RELEASE_MANIFEST_DIR="$manifest_dir" \
     NCHAT_PROD_TOPOLOGY_FILE="$TOPOLOGY" ARTIFACTS_DIR="$ARTIFACTS" \
     "$@" >"$WORK/out.txt" 2>"$WORK/err.txt"
 }
@@ -3536,6 +3543,267 @@ expect_exit 0 "$status"
 status=0; identity_run "$state" green "$ID_B" || status=$?
 expect_exit 0 "$status"
 assert_equals "identity" "$ID_B" "$(cat "$WORK/out.txt")"
+pass
+
+echo "--- message sequence activation (issue #1216) ---"
+
+# psql stands in for the database: it records the variables it was handed.
+cat >"$FAKE_BIN/psql" <<'FAKE'
+#!/usr/bin/env bash
+set -eu
+phase="$(jq -r .data.phase "$FAKE_STATE_DIR/message-sequence-state.json")"
+[[ "$phase" == intent || "$phase" == active ]]
+printf '%s\n' "$*" >>"$FAKE_STATE_DIR/psql-log"
+if [[ -f "$FAKE_STATE_DIR/hold-psql" ]]; then
+  for ((attempt=0; attempt<200; attempt++)); do
+    [[ -f "$FAKE_STATE_DIR/release-psql" ]] && break
+    sleep 0.05
+  done
+  [[ -f "$FAKE_STATE_DIR/release-psql" ]]
+fi
+[[ ! -f "$FAKE_STATE_DIR/fail-psql" ]]
+FAKE
+chmod +x "$FAKE_BIN/psql"
+
+# Keep the fixture SHA distinct from any real release while exercising the
+# ancestry and committed capability checks against the same designated SHA.
+NCHAT_TEST_REAL_GIT="$(command -v git)"
+export NCHAT_TEST_REAL_GIT
+cat >"$FAKE_BIN/git" <<'FAKE'
+#!/usr/bin/env bash
+if [[ -f "${FAKE_STATE_DIR:-/nonexistent}/fixture-qualified-sha" ]]; then
+  qualified="$(cat "$FAKE_STATE_DIR/fixture-qualified-sha")"
+  if [[ "$3" == merge-base && "$4" == --is-ancestor && "$6" == "$qualified" ]]; then exit 0; fi
+  if [[ "$3" == show && "$4" == "$qualified:infra/k8s/base/services/chat-service/deployment.yaml" ]]; then
+    printf '%s\n' '        nchat.io/capability-message-sequence-writer: publish-first'
+    exit 0
+  fi
+  if [[ "$3" == rev-parse && "$4" == HEAD ]]; then printf '%s\n' "$qualified"; exit 0; fi
+  if [[ "$3" == diff && "$4" == --quiet && "$5" == HEAD ]]; then exit 0; fi
+fi
+exec "$NCHAT_TEST_REAL_GIT" "$@"
+FAKE
+chmod +x "$FAKE_BIN/git"
+
+cat >"$FAKE_BIN/docker" <<'FAKE'
+#!/usr/bin/env bash
+[[ "$*" == "buildx imagetools inspect --raw "* ]] || exit 2
+printf '%s\n' '{"manifests":[{"platform":{"os":"linux","architecture":"amd64"},"digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001"}]}'
+FAKE
+chmod +x "$FAKE_BIN/docker"
+
+make_sequence_writer() {
+  local state="$1" slot="$2" digest manifest
+  mkdir -p "$state/capability-message-sequence" "$state/pod-capability-message-sequence" "$state/runtime-image"
+  digest="$(jq -r '.images["chat-service"]' "$MANIFEST_A/release-manifest.json")"
+  manifest="$(base64 -w 0 "$MANIFEST_A/release-manifest.json")"
+  jq --arg slot "$slot" --arg manifest "$manifest" '.data["manifest_" + $slot] = $manifest' \
+    "$state/message-sequence-state.json" >"$state/manifest-update"
+  mv "$state/manifest-update" "$state/message-sequence-state.json"
+  printf '%s' "$RELEASE_A" >"$state/fixture-qualified-sha"
+  printf 'publish-first' >"$state/capability-message-sequence/chat-service-$slot"
+  printf 'publish-first' >"$state/pod-capability-message-sequence/chat-$slot"
+  printf 'ghcr.io/nicrepository/nchat/chat-service@%s' "$digest" >"$state/image/chat-service-$slot"
+  cp "$state/image/chat-service-$slot" "$state/runtime-image/chat-service-$slot"
+}
+
+run_sequence() {
+  local state="$1"; shift
+  GITHUB_ACTIONS=true GITHUB_RUN_ID=1234 GITHUB_RUN_ATTEMPT=1 GITHUB_ACTOR_ID=333 \
+    GITHUB_WORKFLOW_REF='nicrepository/nchat/.github/workflows/activate-message-sequence.yml@refs/heads/main' \
+    GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch \
+    MIGRATIONS_DATABASE_URL="${SEQUENCE_URL:-postgresql://nchat_migrator@db/nchat}" run "$state" bash "$SCRIPTS/message-sequence.sh" "$@"
+}
+
+assert_not_activated() {
+  [[ ! -s "$1/psql-log" ]] || fail "the activation ran"
+}
+
+begin "message-sequence activates with the releases proved from both slots"
+state="$(new_state blue "blue green")"
+make_sequence_writer "$state" blue
+make_sequence_writer "$state" green
+status=0; run_sequence "$state" --activate '#1216-change' || status=$?
+expect_exit 0 "$status"
+expected="blue=$(identity "$RELEASE_A" "$RELEASE_ID_A"),green=$(identity "$RELEASE_A" "$RELEASE_ID_A")"
+grep -qF -- "-v writer_releases=$expected " "$state/psql-log" || fail "releases not derived from the cluster: $(cat "$state/psql-log")"
+grep -qF -- "-v approval_ref=#1216-change " "$state/psql-log" || fail "approval reference not passed"
+grep -qF -- "-v activation_origin=github:1234:1:333 " "$state/psql-log" || fail "workflow origin not passed"
+assert_equals "activation state" active "$(jq -r .data.phase "$state/message-sequence-state.json")"
+grep -qF -- "activate-message-seq.sql" "$state/psql-log" || fail "not the reviewed activation script"
+pass
+
+begin "message-sequence skips a slot that was never deployed"
+state="$(new_state blue "blue")"
+make_sequence_writer "$state" blue
+status=0; run_sequence "$state" --activate '#1216-change' || status=$?
+expect_exit 0 "$status"
+grep -qF -- "-v writer_releases=blue=$(identity "$RELEASE_A" "$RELEASE_ID_A") " "$state/psql-log" || fail "$(cat "$state/psql-log")"
+pass
+
+begin "message-sequence refuses a slot whose template predates the contract"
+state="$(new_state blue "blue green")"
+make_sequence_writer "$state" blue
+make_sequence_writer "$state" green
+rm "$state/capability-message-sequence/chat-service-green"
+status=0; run_sequence "$state" --activate '#1216-change' || status=$?
+[[ "$status" -ne 0 ]] || fail "activated with an incompatible template"
+grep -q "chat-service-green's pod template does not declare" "$WORK/err.txt" || fail "the template was not named"
+assert_not_activated "$state"
+pass
+
+begin "an activation in flight excludes deploy and cutover and leaves intent on SQL failure"
+state="$(new_state blue "blue green")"
+make_sequence_writer "$state" blue
+make_sequence_writer "$state" green
+touch "$state/hold-psql" "$state/fail-psql"
+(run_sequence "$state" --activate '#1216-change') >"$WORK/activate-out" 2>"$WORK/activate-err" &
+activation_pid=$!
+for ((attempt=0; attempt<200; attempt++)); do
+  [[ -s "$state/psql-log" ]] && break
+  sleep 0.05
+done
+[[ -s "$state/psql-log" ]] || fail "activation never reached the database"
+assert_equals "in-flight activation state" intent "$(jq -r .data.phase "$state/message-sequence-state.json")"
+release_run "$state" "$SCRIPTS/deploy.sh" && fail "deployed while activation held the lock"
+grep -q "message sequence lock" "$WORK/err.txt" || fail "deploy did not contend for the lock"
+run "$state" "$SCRIPTS/cutover.sh" --target green && fail "cut over while activation held the lock"
+grep -q "message sequence lock" "$WORK/err.txt" || fail "cutover did not contend for the lock"
+touch "$state/release-psql"
+wait "$activation_pid" && fail "activation reported a failed database operation as successful"
+assert_equals "persistent activation state" intent "$(jq -r .data.phase "$state/message-sequence-state.json")"
+run "$state" "$SCRIPTS/rollback.sh" --target green incident && fail "rollback ignored the unresolved activation"
+grep -q "activation is unresolved" "$WORK/err.txt" || fail "rollback did not check the intent"
+[[ ! -s "$state/patch-log" && ! -s "$state/apply-log" ]] || fail "release mutated during activation"
+pass
+
+begin "an active sequence fence refuses incompatible prepare, deploy, cutover and rollback"
+state="$(new_state blue "blue green")"
+make_sequence_writer "$state" blue
+make_sequence_writer "$state" green
+run_sequence "$state" --activate '#1216-change' || fail "fixture activation failed"
+rm "$state/fixture-qualified-sha"
+NCHAT_PROD_RELEASE_SHA="$RELEASE_A" run "$state" "$SCRIPTS/require-release-capability.sh" "$ROOT_DIR" &&
+  fail "prepare accepted an incompatible source"
+grep -q "publish-first writer" "$WORK/err.txt" || fail "prepare refused for the wrong reason"
+MANIFEST_DIR="$MANIFEST_A" release_run "$state" "$SCRIPTS/deploy.sh" &&
+  fail "deploy accepted an incompatible source"
+grep -q "publish-first writer" "$WORK/err.txt" || fail "deploy refused for the wrong reason"
+run "$state" "$SCRIPTS/cutover.sh" --target green && fail "cutover accepted an incompatible source"
+grep -q "publish-first release" "$WORK/err.txt" || fail "cutover refused for the wrong reason"
+run "$state" "$SCRIPTS/rollback.sh" --target green incident && fail "rollback accepted an incompatible source"
+grep -q "publish-first release" "$WORK/err.txt" || fail "rollback refused for the wrong reason"
+[[ ! -s "$state/patch-log" && ! -s "$state/apply-log" ]] || fail "incompatible release mutated the cluster"
+pass
+
+begin "after activation deploy starts only the artifacts matching the sealed release"
+state="$(new_state blue "blue green")"
+make_sequence_writer "$state" blue
+make_sequence_writer "$state" green
+run_sequence "$state" --activate '#1216-change' || fail "fixture activation failed"
+original_artifacts="$ARTIFACTS"
+ARTIFACTS="$WORK/sequence-sealed-artifacts"
+NCHAT_PROD_RELEASE_SHA="$RELEASE_A" "$SCRIPTS/release-digests.sh" "$MANIFEST_A" "$ARTIFACTS" >/dev/null ||
+  fail "could not prepare sealed fixture artifacts"
+printf 'sha256:%064d' 3 >"$ARTIFACTS/digest-chat-service.txt"
+MANIFEST_DIR="$MANIFEST_A" release_run "$state" "$SCRIPTS/deploy.sh" &&
+  fail "deploy accepted image digests differing from the sealed manifest"
+grep -q "deployment digest differs from sealed manifest" "$WORK/err.txt" ||
+  fail "deploy did not check its artifact digest"
+[[ ! -s "$state/apply-log" ]] || fail "mismatched release was applied"
+jq -r '.images["chat-service"]' "$MANIFEST_A/release-manifest.json" >"$ARTIFACTS/digest-chat-service.txt"
+MANIFEST_DIR="$MANIFEST_A" release_run "$state" "$SCRIPTS/deploy.sh" ||
+  fail "a verified release could not be deployed: $(tail -2 "$WORK/err.txt")"
+ARTIFACTS="$original_artifacts"
+pass
+
+for operation in deploy cutover; do
+  begin "activation is blocked after $operation crosses its prechecks"
+  state="$(new_state blue "blue green")"
+  make_sequence_writer "$state" blue
+  make_sequence_writer "$state" green
+  touch "$state/hold-release-mutation"
+  (
+    if [[ "$operation" == deploy ]]; then
+      release_run "$state" "$SCRIPTS/deploy.sh"
+    else
+      SMOKE="$(evidence green "$RELEASE_A" "$RELEASE_ID_A")" run "$state" "$SCRIPTS/cutover.sh" --target green
+    fi
+  ) &
+  operation_pid=$!
+  for ((attempt=0; attempt<200; attempt++)); do
+    [[ -f "$state/release-mutation-started" ]] && break
+    sleep 0.05
+  done
+  [[ -f "$state/release-mutation-started" ]] || fail "$operation never reached its first mutation"
+  run_sequence "$state" --activate '#1216-change' && fail "activation ran during $operation"
+  grep -q "message sequence lock" "$WORK/err.txt" || fail "activation did not contend for the lock"
+  assert_not_activated "$state"
+  touch "$state/release-mutation-continue"
+  wait "$operation_pid" || fail "$operation failed after releasing its test barrier"
+  pass
+done
+
+begin "message-sequence refuses while a pod without the writer contract runs"
+state="$(new_state blue "blue green")"
+make_sequence_writer "$state" blue
+make_sequence_writer "$state" green
+rm "$state/pod-capability-message-sequence/chat-blue"
+status=0; run_sequence "$state" --activate '#1216-change' || status=$?
+[[ "$status" -ne 0 ]] || fail "activated with an old pod alive"
+assert_not_activated "$state"
+pass
+
+begin "message-sequence refuses forged annotations when the runtime image differs"
+state="$(new_state blue "blue")"
+make_sequence_writer "$state" blue
+printf 'sha256:%064d' 2 >"$state/runtime-image/chat-service-blue"
+run_sequence "$state" --activate '#1216-change' && fail "activated a writer with an unrelated image digest"
+grep -q "running chat-service image differs" "$WORK/err.txt" || fail "the runtime digest mismatch was not detected"
+assert_not_activated "$state"
+pass
+
+begin "message-sequence refuses a missing coordination record"
+state="$(new_state blue "blue")"
+make_sequence_writer "$state" blue
+rm "$state/message-sequence-state.json"
+run_sequence "$state" --activate '#1216-change' && fail "activated without persistent coordination"
+assert_not_activated "$state"
+pass
+
+begin "message-sequence refuses a slot on more than one release"
+state="$(new_state blue "blue green")"
+make_sequence_writer "$state" blue
+make_sequence_writer "$state" green
+set_release "$state" file-service green "$RELEASE_B"
+status=0; run_sequence "$state" --activate '#1216-change' || status=$?
+[[ "$status" -ne 0 ]] || fail "activated a mixed slot"
+grep -q "slot green does not run one settled release" "$WORK/err.txt" || fail "$(tail -1 "$WORK/err.txt")"
+assert_not_activated "$state"
+pass
+
+begin "message-sequence fails closed when pods cannot be listed"
+state="$(new_state blue "blue green")"
+make_sequence_writer "$state" blue
+make_sequence_writer "$state" green
+printf '1' >"$state/pods-list-fails"
+status=0; run_sequence "$state" --activate '#1216-change' || status=$?
+[[ "$status" -ne 0 ]] || fail "activated without reading the pods"
+assert_not_activated "$state"
+pass
+
+begin "message-sequence refuses the wrong context, a password in the URL, or no approval"
+state="$(new_state blue "blue green")"
+make_sequence_writer "$state" blue
+make_sequence_writer "$state" green
+status=0; SEQUENCE_URL='postgresql://nchat_migrator:secret@db/nchat' run_sequence "$state" --activate '#1216-change' || status=$?
+[[ "$status" -ne 0 ]] || fail "accepted a password in argv"
+status=0; run_sequence "$state" --activate || status=$?
+expect_exit 2 "$status"
+printf 'some-other-cluster' >"$state/context"
+status=0; run_sequence "$state" --activate '#1216-change' || status=$?
+[[ "$status" -ne 0 ]] || fail "activated from another context"
+assert_not_activated "$state"
 pass
 
 echo

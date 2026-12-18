@@ -92,6 +92,8 @@ new_state() {
   : >"$state/patch-log"
   : >"$state/scale-log"
   : >"$state/apply-log"
+  printf '%s\n' '{"data":{"schema":"nchat-message-sequence/v1","holder":"","phase":"open","approval":"","origin":"","manifest_blue":"","manifest_green":""}}' \
+    >"$state/message-sequence-state.json"
   for service in "${SERVICES[@]}"; do
     printf '%s' "$active" >"$state/services/$service"
   done

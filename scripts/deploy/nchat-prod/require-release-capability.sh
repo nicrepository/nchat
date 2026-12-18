@@ -25,13 +25,22 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/deploy/nchat-prod/lib.sh
 source "$SCRIPT_DIR/lib.sh"
+# shellcheck source=scripts/deploy/nchat-prod/message-sequence-gate.sh
+source "$SCRIPT_DIR/message-sequence-gate.sh"
+trap sequence_unlock EXIT
 
 main() {
-  local release_root="${1:-}" activated
+  local release_root="${1:-}" activated phase
   [[ -n "$release_root" && -d "$release_root/infra/k8s" ]] ||
     prod_fail "usage: require-release-capability.sh <release-checkout>  (no infra/k8s under '${release_root}')"
   require_context
   require_namespace
+  sequence_lock
+  sequence_prepared_manifest "${NCHAT_PROD_RELEASE_MANIFEST_DIR:-}" "${NCHAT_PROD_RELEASE_SHA:-}"
+  phase="$(sequence_phase)" || prod_fail "message sequence release state cannot be proved"
+  if [[ "$phase" == active ]]; then
+    sequence_require_checkout "$release_root" "${NCHAT_PROD_RELEASE_SHA:-}"
+  fi
   activated="$(manual_presence_activated)" ||
     prod_fail "could not read whether manual presence was ever enabled ($NCHAT_PROD_CONFIGMAP); no release is prepared without knowing"
   if [[ -z "$activated" ]]; then

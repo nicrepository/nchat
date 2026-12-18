@@ -325,15 +325,21 @@ echo
 # ---------------------------------------------------------------------------
 echo "--- down migrations are domain-scoped and safe ---"
 check_down_statement() {
-  local file="$1" statement="$2" domain_dir targets target table schema
+  local file="$1" statement="$2" domain_dir targets target table schema sequence_exception=false
   domain_dir="$(basename "$(dirname "$file")")"
+  # #1216: the chat migration owns a private schema for its trigger state; its own
+  # down may drop exactly its private tables and the then-empty schema.
+  [[ "$domain_dir/$(basename "$file")" != chat/000078_message_sequence.down.sql ]] || sequence_exception=true
   shopt -s nocasematch
 
   if [[ "$statement" =~ DROP[[:space:]]+DATABASE ]]; then
     fail "down migration must not DROP DATABASE: $(basename "$file")"
   fi
   if [[ "$statement" =~ DROP[[:space:]]+SCHEMA ]]; then
-    fail "down migration must not DROP SCHEMA: $(basename "$file")"
+    # Only this empty, dedicated schema may be removed (RESTRICT is the default).
+    if [[ "$sequence_exception" != true || ! "$statement" =~ ^[[:space:]]*DROP[[:space:]]+SCHEMA[[:space:]]+message_sequence_private[[:space:]]*\;[[:space:]]*$ ]]; then
+      fail "down migration must not DROP SCHEMA: $(basename "$file")"
+    fi
   fi
   if [[ "$statement" =~ DROP[[:space:]]+OWNED ]]; then
     fail "down migration must not DROP OWNED: $(basename "$file")"
@@ -363,7 +369,7 @@ check_down_statement() {
       schema="${table%%.*}"
       if [[ "$schema" == "public" ]]; then
         fail "down migration must not DROP TABLE public.* in $(basename "$file")"
-      elif [[ "$schema" != "$domain_dir" ]]; then
+      elif [[ "$schema" != "$domain_dir" ]] && ! [[ "$sequence_exception" == true && "$table" =~ ^message_sequence_private\.(counters|activation|installation|recovery_audit)$ ]]; then
         fail "DROP TABLE '$table' is outside domain '$domain_dir' in $(basename "$file")"
       fi
     done
@@ -371,6 +377,42 @@ check_down_statement() {
 
   shopt -u nocasematch
 }
+
+# CQ-16: the #1216 exception admits exactly its own statements. Each case runs the
+# real check above, so widening the exception fails here rather than in review.
+down_exception_case() {
+  local want="$1" file="$2" statement="$3" got
+  got="$(ERRORS=0; fail() { ERRORS=$((ERRORS + 1)); }
+         check_down_statement "$file" "$statement"; [ "$ERRORS" -eq 0 ] && echo allowed || echo rejected)"
+  [ "$got" = "$want" ] || fail "down exception case: expected $want, got $got: '$statement' in $file"
+}
+sequence_down=migrations/chat/000078_message_sequence.down.sql
+index_down=migrations/chat/000079_message_sequence_indexes.down.sql
+foreign_down=migrations/files/000078_message_sequence.down.sql
+# The chat migration before this one is unrelated (webhook mentions, #1343).
+neighbour_down=migrations/chat/000077_webhook_mentions.down.sql
+errors_before_cases="$ERRORS"
+down_exception_case allowed  "$sequence_down" "DROP SCHEMA message_sequence_private;"
+down_exception_case allowed  "$sequence_down" "drop schema MESSAGE_SEQUENCE_PRIVATE ;"
+down_exception_case rejected "$sequence_down" "DROP SCHEMA message_sequence_private CASCADE;"
+down_exception_case rejected "$sequence_down" "DROP SCHEMA IF EXISTS message_sequence_private;"
+down_exception_case rejected "$sequence_down" "DROP SCHEMA chat;"
+down_exception_case rejected "$sequence_down" "DROP SCHEMA message_sequence_private, chat;"
+down_exception_case rejected "$index_down"    "DROP SCHEMA message_sequence_private;"
+down_exception_case rejected "$foreign_down"  "DROP SCHEMA message_sequence_private;"
+down_exception_case rejected "$neighbour_down" "DROP SCHEMA message_sequence_private;"
+down_exception_case allowed  "$sequence_down" "DROP TABLE message_sequence_private.counters;"
+down_exception_case allowed  "$sequence_down" "DROP TABLE message_sequence_private.activation;"
+down_exception_case allowed  "$sequence_down" "DROP TABLE message_sequence_private.installation;"
+down_exception_case allowed  "$sequence_down" "DROP TABLE message_sequence_private.recovery_audit;"
+down_exception_case rejected "$sequence_down" "DROP TABLE message_sequence_private.other;"
+down_exception_case rejected "$sequence_down" "DROP TABLE auth.users;"
+down_exception_case rejected "$index_down"    "DROP TABLE message_sequence_private.counters;"
+down_exception_case rejected "$sequence_down" "DROP TABLE message_sequence_private.counters, auth.users;"
+down_exception_case rejected "$sequence_down" "DROP OWNED BY nchat_app;"
+down_exception_case rejected "$sequence_down" "DROP DATABASE nchat;"
+[ "$ERRORS" -ne "$errors_before_cases" ] ||
+  ok "the #1216 down-migration exception admits only its own statements (19 cases)"
 
 for down in "${DOWN_FILES[@]}"; do
   [ -f "$down" ] || continue

@@ -9,11 +9,12 @@
 # executes through ACTIONS_RUNNER_HOOK_JOB_STARTED before the first step of
 # every job it accepts.
 #
-# Three contexts are authorised, and they are an exact list, not a pattern:
+# The authorised contexts are an exact list:
 #
 #   cd-prepare-production.yml   on the default branch, from workflow_run
 #   cutover-nchat-prod.yml      on main, dispatched by hand
 #   rollback-nchat-prod.yml     on main, dispatched by hand
+#   activate-message-sequence.yml on main, dispatched by hand
 #
 # Every other repository, workflow, ref and event is a refusal, and so is a
 # variable the runner did not set -- an absent value authorises nothing.
@@ -47,11 +48,12 @@ ALLOWED_REPOSITORY="nicrepository/nchat"
 WORKFLOW_PREFIX="nicrepository/nchat/.github/workflows"
 # One record per authorised context: "<workflow ref>|<git ref>|<event>".
 # Written out rather than composed from parts, so the whole authorised surface
-# of the production runner is nine readable fields in one place.
+# of the production runner is in one place.
 ALLOWED_CONTEXTS=(
   "$WORKFLOW_PREFIX/cd-prepare-production.yml@refs/heads/develop|refs/heads/develop|workflow_run"
   "$WORKFLOW_PREFIX/cutover-nchat-prod.yml@refs/heads/main|refs/heads/main|workflow_dispatch"
   "$WORKFLOW_PREFIX/rollback-nchat-prod.yml@refs/heads/main|refs/heads/main|workflow_dispatch"
+  "$WORKFLOW_PREFIX/activate-message-sequence.yml@refs/heads/main|refs/heads/main|workflow_dispatch"
 )
 
 # What disagreed, never what it said. The values are strings an untrusted

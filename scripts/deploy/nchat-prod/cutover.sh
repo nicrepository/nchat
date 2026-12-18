@@ -21,6 +21,9 @@ source "$SCRIPT_DIR/lib.sh"
 # identity from the sealed manifest instead of accepting one it was handed.
 # shellcheck source=scripts/deploy/nchat-prod/release-manifest.sh
 source "$SCRIPT_DIR/release-manifest.sh"
+# shellcheck source=scripts/deploy/nchat-prod/message-sequence-gate.sh
+source "$SCRIPT_DIR/message-sequence-gate.sh"
+trap sequence_unlock EXIT
 
 verify_final_state() {
   local expected="$1" mapping actual
@@ -101,6 +104,7 @@ main() {
   target="$(require_target_slot "$@")"
   require_context
   require_namespace
+  sequence_lock
   mapping="$(collect_service_slots)"
   # The reading that decides the mutation is the reading that gets classified,
   # and it is classified here rather than only by whoever called this.
@@ -128,6 +132,7 @@ main() {
   echo "target release: $release"
   # "<sha>:<id>" -- the commit and the sealed build, checked as one identity.
   require_release_identity "${release#*:}" || return 1
+  sequence_require_slot "$target" "$release"
   if all_services_on_slot "$mapping" "$target"; then
     report_no_op "$target"
     return 0

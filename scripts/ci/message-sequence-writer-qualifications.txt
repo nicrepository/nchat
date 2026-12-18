@@ -1,0 +1,11 @@
+# Releases from before nchat.io/capability-message-sequence-writer that a reviewer
+# established are Link Safety publish-first writers (issue #1216). The rollback
+# schema gate accepts such a release as a target only when it is listed here AND
+# descends from the contract commit below; anything else is refused.
+#
+#   contract <sha>            the commit that made sends publish-first: 23505ac2,
+#                             PR #922, implementing issue #807. Exactly one line.
+#   <release-sha> <evidence>  a full 40-character release SHA and a review reference.
+#
+# No release is listed yet: each entry needs its own review and approval.
+contract 23505ac2ee13be2e0dd8c10d493cb18097543645
