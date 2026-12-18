@@ -38,10 +38,11 @@ func applyChatMigrations(t *testing.T, pool *pgxpool.Pool) {
 	if !strings.HasSuffix(db, "_test") {
 		t.Fatalf("refusing to run destructive migration on non-test database %q", db)
 	}
-	if _, err := pool.Exec(ctx, `DROP SCHEMA IF EXISTS chat CASCADE`); err != nil {
+	const resetChat = `DROP SCHEMA IF EXISTS message_sequence_private CASCADE; DROP SCHEMA IF EXISTS chat CASCADE`
+	if _, err := pool.Exec(ctx, resetChat); err != nil {
 		t.Fatalf("reset chat schema: %v", err)
 	}
-	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DROP SCHEMA IF EXISTS chat CASCADE`) })
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), resetChat) })
 
 	_, currentFile, _, _ := runtime.Caller(0)
 	root := filepath.Join(filepath.Dir(currentFile), "..", "..", "..", "..")

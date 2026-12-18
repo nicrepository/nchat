@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -66,19 +67,29 @@ func applyMigrations(t *testing.T, pool *pgxpool.Pool, domains ...string) {
 	if !strings.HasSuffix(database, "_test") {
 		t.Fatalf("refusing to run destructive migrations on non-test database %q", database)
 	}
-	for i := len(domains) - 1; i >= 0; i-- {
-		if _, err := pool.Exec(ctx, `DROP SCHEMA IF EXISTS `+domains[i]+` CASCADE`); err != nil {
-			t.Fatalf("reset %s schema: %v", domains[i], err)
+	resetDomains := schemasToReset(domains)
+	for i := len(resetDomains) - 1; i >= 0; i-- {
+		if _, err := pool.Exec(ctx, `DROP SCHEMA IF EXISTS `+resetDomains[i]+` CASCADE`); err != nil {
+			t.Fatalf("reset %s schema: %v", resetDomains[i], err)
 		}
 	}
 	t.Cleanup(func() {
-		for i := len(domains) - 1; i >= 0; i-- {
-			_, _ = pool.Exec(context.Background(), `DROP SCHEMA IF EXISTS `+domains[i]+` CASCADE`)
+		for i := len(resetDomains) - 1; i >= 0; i-- {
+			_, _ = pool.Exec(context.Background(), `DROP SCHEMA IF EXISTS `+resetDomains[i]+` CASCADE`)
 		}
 	})
 	for _, domain := range domains {
 		applyMigrationDomain(t, pool, domain)
 	}
+}
+
+// Chat keeps its message sequence state (#1216) in a schema of its own, which is
+// reset with chat: it references chat's tables.
+func schemasToReset(domains []string) []string {
+	if slices.Contains(domains, "chat") {
+		return append(slices.Clone(domains), "message_sequence_private")
+	}
+	return domains
 }
 
 func applyMigrationDomain(t *testing.T, pool *pgxpool.Pool, domain string) {

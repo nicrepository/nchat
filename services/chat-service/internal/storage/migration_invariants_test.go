@@ -22,6 +22,9 @@ func readChatMigration(t *testing.T, name string) string {
 	return string(contents)
 }
 
+// readAllChatUpMigrations returns the SQL that rebuilds the chat domain from
+// scratch: it first drops message_sequence_private, which lives outside the chat
+// schema that callers reset, then applies every chat up migration in order.
 func readAllChatUpMigrations(t *testing.T) string {
 	t.Helper()
 	_, currentFile, _, ok := runtime.Caller(0)
@@ -33,6 +36,7 @@ func readAllChatUpMigrations(t *testing.T) string {
 		t.Fatalf("list chat migrations: %v", err)
 	}
 	var migrations strings.Builder
+	migrations.WriteString("DROP SCHEMA IF EXISTS message_sequence_private CASCADE;\n")
 	for _, path := range paths {
 		contents, err := os.ReadFile(path) //nolint:gosec // Glob is restricted to the repository migration directory.
 		if err != nil {

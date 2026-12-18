@@ -22,7 +22,7 @@
 #                        as the namespaced production deploy identity is refused
 #   cluster-wide-log     every attempt at either, refused or not
 #   configmap/<KEY>      the value `get configmap -o jsonpath={.data.<KEY>}`
-#                        returns, and `patch configmap` writes — so a patch
+#                        returns, and `patch configmap` writes â€” so a patch
 #                        really does change what the next read sees
 #   configmap-patch-fails "1" makes `patch configmap` fail, as a refused write
 #   configmap-patch-log  appended to on every successful configmap patch
@@ -50,6 +50,9 @@
 #                        so a fixture listing it is refused outright
 #   configmap-create-log every ConfigMap create attempted, allowed or not, so a
 #                        case can prove the deploy identity never tried one
+#   capability-message-sequence/<deployment>, pod-capability-message-sequence/
+#                        <component>-<slot>  the #1216 writer annotation on a
+#                        pod template and on that workload's pods
 #   observed/<component>-<slot>  one "<sha>:<id>" per Ready pod of a workload
 #   pods/<component>-<slot>.json the PodList answered verbatim instead
 #   pods-list-fails      "1" refuses every namespaced `get pods -o json`
@@ -234,7 +237,18 @@ if [[ "${1:-}" == "get" && "${2:-}" == "services" ]]; then
 fi
 
 # kubectl patch service <name> -n <ns> --type=merge -p {...}
+pause_release_mutation() {
+  [[ -f "$STATE/hold-release-mutation" ]] || return 0
+  : >"$STATE/release-mutation-started"
+  for ((attempt=0; attempt<200; attempt++)); do
+    [[ -f "$STATE/release-mutation-continue" ]] && return 0
+    sleep 0.05
+  done
+  return 1
+}
+
 if [[ "${1:-}" == "patch" && "${2:-}" == "service" ]]; then
+  pause_release_mutation || exit 1
   service="$3"
   if grep -Fxq "$service" <<<"$(read_state patch-fails)"; then
     echo "fake: patch refused for $service" >&2
@@ -244,6 +258,28 @@ if [[ "${1:-}" == "patch" && "${2:-}" == "service" ]]; then
   printf '%s' "$slot" >"$STATE/services/$service"
   printf '%s %s\n' "$service" "$slot" >>"$STATE/patch-log"
   echo "service/$service patched"
+  exit 0
+fi
+
+if [[ "${2:-}" == configmap && "${3:-}" == nchat-message-sequence ]]; then
+  file="$STATE/message-sequence-state.json"
+  [[ -f "$file" && ! -f "$STATE/message-sequence-read-fails" ]] || exit 1
+  if [[ "$1" == get ]]; then
+    cat "$file"
+    exit 0
+  fi
+  [[ "$1" == patch && "$*" == *--type=json* ]] || exit 2
+  patch="${*: -1}"
+  exec 9>"$STATE/message-sequence.lock"
+  flock 9
+  next="$(jq -ce --argjson patch "$patch" '
+    reduce $patch[] as $op (.;
+      ($op.path | split("/") | .[1:]) as $path |
+      if $op.op == "test" and getpath($path) == $op.value then .
+      elif $op.op == "replace" and getpath($path) != null then setpath($path; $op.value)
+      else error("patch precondition failed") end)' "$file")" || exit 1
+  printf '%s\n' "$next" >"$file.next"
+  mv "$file.next" "$file"
   exit 0
 fi
 
@@ -290,7 +326,7 @@ fi
 if [[ "${1:-}" == "exec" ]]; then
   printf '%s\n' "$*" >>"$STATE/exec-log"
   # The variable printenv was asked for: the last positional parameter.
-  # `${*##* }` would not do it — prefix removal on $* applies to each argument
+  # `${*##* }` would not do it â€” prefix removal on $* applies to each argument
   # separately and then joins, so it returns the whole command line unchanged.
   key="${*: -1}"
   pod_slot=""
@@ -373,6 +409,7 @@ if [[ "${1:-}" == "get" && "${2:-}" == "deployment" ]]; then
         "$updated" "$ready" "$available" "$unavailable"
       ;;
     *"capability-manual-presence"*) read_state "capability/$deployment" ;;
+    *"capability-message-sequence-writer"*) read_state "capability-message-sequence/$deployment" ;;
     *"matchLabels"*) read_state "component/$deployment" ;;
     *".spec.replicas"*) printf '%s' "$desired" ;;
     *"readyReplicas"*) printf '%s' "$ready" ;;
@@ -422,7 +459,10 @@ if [[ "${1:-}" == "get" && "${2:-}" == "pods" && "$*" == *"-o json"* && "$*" != 
     exit 0
   fi
   read_state "observed/$component-$slot" | jq -R -s --arg component "$component" --arg slot "$slot" \
-    --arg capability "$(read_state "pod-capability/$component-$slot")" '
+    --arg capability "$(read_state "pod-capability/$component-$slot")" \
+    --arg sequence "$(read_state "pod-capability-message-sequence/$component-$slot")" \
+    --arg image "$(read_state "image/chat-service-$slot")" \
+    --arg imageID "$(read_state "runtime-image/chat-service-$slot")" '
     def present($key; $value): if $value == "" then {} else {($key): $value} end;
     split("\n") | map(select(length > 0)) | to_entries
     | { apiVersion: "v1", kind: "List", items: map(
@@ -432,8 +472,11 @@ if [[ "${1:-}" == "get" && "${2:-}" == "pods" && "$*" == *"-o json"* && "$*" != 
               labels: { "app.kubernetes.io/component": $component, "nchat.io/release-slot": $slot },
               annotations: (present("nchat.io/release-sha"; .value[:$colon])
                 + present("nchat.io/release-id"; .value[$colon + 1:])
-                + present("nchat.io/capability-manual-presence"; $capability)) },
-            status: { conditions: [{ type: "Ready", status: "True" }] } }) }'
+                + present("nchat.io/capability-manual-presence"; $capability)
+                + present("nchat.io/capability-message-sequence-writer"; $sequence)) },
+            spec: {containers: [{name: "chat-service", image: $image}]},
+            status: { conditions: [{ type: "Ready", status: "True" }],
+                      containerStatuses: [{name: "chat-service", imageID: $imageID}] } }) }'
   # The cluster moves on after this read, not before it: the listing above is
   # what the caller saw, and only a later one can see the change.
   if [[ -f "$STATE/observed-next/$component-$slot" ]]; then
@@ -443,7 +486,7 @@ if [[ "${1:-}" == "get" && "${2:-}" == "pods" && "$*" == *"-o json"* && "$*" != 
 fi
 
 # Capacity inputs. A fixture that sets none of these leaves the preflight with
-# nothing to read, which is INCONCLUSIVE — the fail-safe answer under test.
+# nothing to read, which is INCONCLUSIVE â€” the fail-safe answer under test.
 if [[ "${1:-}" == "get" && "${2:-}" == "resourcequota" ]]; then
   # A quota key that contains a dot is answered only in its escaped form, which
   # is the one real kubectl resolves.
@@ -647,6 +690,7 @@ if [[ "${1:-}" == "apply" && "${2:-}" == "-f" && "${3:-}" == "-" ]]; then
 fi
 
 if [[ "${1:-}" == "apply" ]]; then
+  pause_release_mutation || exit 1
   printf '%s\n' "$*" >>"$STATE/apply-log"
   # Keep what was applied, not just that something was. The manifests are
   # rendered into a temporary tree the caller deletes on exit, so a test that

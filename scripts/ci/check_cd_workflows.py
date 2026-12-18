@@ -62,10 +62,12 @@ UPLOAD = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
 PREPARE = "cd-prepare-production.yml"
 CUTOVER = "cutover-nchat-prod.yml"
 ROLLBACK = "rollback-nchat-prod.yml"
+ACTIVATE_MESSAGE_SEQUENCE = "activate-message-sequence.yml"
 DEVELOP = "cd-develop.yml"
 DEV_DEPLOY = "deploy-nchat-dev.yml"
 
-# One mutation of nchat-prod at a time, across all three workflows. They share
+# One mutation of nchat-prod at a time, including message sequence activation.
+# The workflows share
 # the group deliberately: a candidate deployed underneath a cutover, or a
 # rollback racing the drain inside a preparation, is a namespace nobody can
 # reason about afterwards.
@@ -144,6 +146,7 @@ ELIGIBLE_SHA = "${{ needs.eligibility.outputs.sha }}"
 CANDIDATE_SLOT = "${{ steps.slot.outputs.candidate }}"
 ACTIVE_SLOT = "${{ steps.slot.outputs.active }}"
 PREPARED_RELEASE = "${{ needs.eligibility.outputs.sha }}:${{ steps.release.outputs.release_id }}"
+PREPARED_MANIFEST_DIRECTORY = "${{ github.workspace }}/release-manifest"
 
 PREPARE_JOBS = {
     # The eligibility gate, and it must be the first thing in the graph: every
@@ -259,9 +262,13 @@ PREPARE_JOBS = {
             # release's own scripts can never protect against that release.
             {
                 "uses": CHECKOUT,
-                "with": {"ref": "${{ github.sha }}", "path": "control-plane", "persist-credentials": False},
+                "with": {"ref": "${{ github.sha }}", "path": "control-plane", "fetch-depth": 0, "persist-credentials": False},
             },
             {
+                "env": {
+                    "NCHAT_PROD_RELEASE_MANIFEST_DIR": PREPARED_MANIFEST_DIRECTORY,
+                    "NCHAT_PROD_RELEASE_SHA": ELIGIBLE_SHA,
+                },
                 "run": ['control-plane/scripts/deploy/nchat-prod/require-release-capability.sh "$GITHUB_WORKSPACE"'],
             },
             # One read of the cluster feeding the snapshot, the slot decision
@@ -274,12 +281,15 @@ PREPARE_JOBS = {
                 "env": {
                     "SELECTORS_BEFORE": SELECTORS_BEFORE,
                     "NCHAT_PROD_ROLLBACK_RETENTION_SECONDS": "${{ vars.NCHAT_PROD_ROLLBACK_RETENTION_SECONDS }}",
+                    "NCHAT_PROD_RELEASE_MANIFEST_DIR": PREPARED_MANIFEST_DIRECTORY,
+                    "NCHAT_PROD_RELEASE_SHA": ELIGIBLE_SHA,
                 },
                 "run": ['scripts/deploy/nchat-prod/prepare-slot.sh "$SELECTORS_BEFORE" >>"$GITHUB_OUTPUT"'],
             },
             {
                 "env": {
                     "ARTIFACTS_DIR": "${{ github.workspace }}/artifacts",
+                    "NCHAT_PROD_RELEASE_MANIFEST_DIR": PREPARED_MANIFEST_DIRECTORY,
                     # The evidence the capacity job collected, not a directory
                     # an operator filled by hand: a repository variable here
                     # would be a path the pipeline never verified was refreshed.
@@ -837,6 +847,41 @@ CONTRACTS = {
         "concurrency": MUTATION_CONCURRENCY,
         "root_keys": ROOT_KEYS,
     },
+    ACTIVATE_MESSAGE_SEQUENCE: {
+        "triggers": {"workflow_dispatch"},
+        "inputs": {"approval_ref": {"required": True, "type": "string"}},
+        "concurrency": MUTATION_CONCURRENCY,
+        "root_keys": ROOT_KEYS,
+        "jobs": {
+            "activate": {
+                "kind": "steps",
+                "if": "github.ref == 'refs/heads/main'",
+                "runs-on": DEPLOY_RUNNER,
+                "environment": "production",
+                "timeout-minutes": 10,
+                "steps": [
+                    {"uses": CHECKOUT, "with": {"fetch-depth": 0, "persist-credentials": False}},
+                    {
+                        "env": {
+                            "APPROVAL_REF": "${{ inputs.approval_ref }}",
+                            "MIGRATIONS_DATABASE_URL": "${{ secrets.NCHAT_MESSAGE_SEQUENCE_DATABASE_URL }}",
+                            "MIGRATIONS_PGPASS": "${{ secrets.NCHAT_MESSAGE_SEQUENCE_PGPASS }}",
+                        },
+                        "run": [
+                            "set -euo pipefail",
+                            "umask 077",
+                            'PGPASSFILE="$(mktemp "${RUNNER_TEMP}/nchat-activation.XXXXXXXX")"',
+                            "export PGPASSFILE",
+                            """trap 'rm -f "$PGPASSFILE"' EXIT""",
+                            "printf '%s\\n' \"$MIGRATIONS_PGPASS\" >\"$PGPASSFILE\"",
+                            "unset MIGRATIONS_PGPASS",
+                            'bash scripts/deploy/nchat-prod/message-sequence.sh --activate "$APPROVAL_REF"',
+                        ],
+                    },
+                ],
+            }
+        },
+    },
     DEVELOP: {
         "triggers": {"workflow_run"},
         "jobs": DEVELOP_JOBS,
@@ -1008,12 +1053,14 @@ def check_called_job(label: str, job: dict, want: dict) -> list[str]:
 # at all" are one comparison: a contract that names no `environment` requires
 # the job to declare none, and a job that grows one is refused by the same line
 # that would refuse the wrong one.
-WIRING_KEYS = ("needs", "permissions", "runs-on", "environment", "concurrency")
+WIRING_KEYS = ("needs", "permissions", "runs-on", "environment", "concurrency", "if")
 
 
 def check_step_job(label: str, job: dict, want: dict) -> list[str]:
     """A job with steps: its settings, its wiring, and its steps in order."""
     allowed = ENVIRONMENT_JOB_KEYS if "environment" in want else STEP_JOB_KEYS
+    if "if" in want:
+        allowed = allowed | {"if"}
     unexpected = sorted(set(job) - allowed)
     problems = [f"{label} must not declare {unexpected}"] if unexpected else []
     problems += [

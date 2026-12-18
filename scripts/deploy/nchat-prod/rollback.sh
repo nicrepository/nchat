@@ -20,6 +20,9 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/deploy/nchat-prod/lib.sh
 source "$SCRIPT_DIR/lib.sh"
+# shellcheck source=scripts/deploy/nchat-prod/message-sequence-gate.sh
+source "$SCRIPT_DIR/message-sequence-gate.sh"
+trap sequence_unlock EXIT
 
 # Everything that must hold before traffic may be pointed at a slot.
 #
@@ -80,6 +83,7 @@ main() {
     prod_fail "usage: rollback.sh --target <blue|green> <reason>  (the reason is recorded in the release log)"
   require_context
   require_namespace
+  sequence_lock
   mapping="$(collect_service_slots)"
   print_context_banner "$mapping"
   echo "rollback target: $target"
@@ -89,6 +93,7 @@ main() {
   # Never pick a different slot because this one fails — rolling traffic onto a
   # slot that cannot serve it turns one incident into two.
   release="$(assert_target_serviceable "$target")" || return 1
+  sequence_require_slot "$target" "$release"
   echo "target release : $release"
   if all_services_on_slot "$mapping" "$target"; then
     report_no_op "$target" "$release"

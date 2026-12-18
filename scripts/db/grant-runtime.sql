@@ -72,4 +72,13 @@ DO $$ BEGIN
   PERFORM files.apply_scan_receipt_grants();
  END IF;
 END $$;
+DO $$ BEGIN
+ IF to_regnamespace('message_sequence_private') IS NOT NULL THEN
+  PERFORM message_sequence_private.restrict_runtime();
+  PERFORM message_sequence_private.verify_runtime();
+ ELSIF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('chat.messages')
+               AND attname = 'message_seq' AND NOT attisdropped) THEN
+  RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'message sequence private schema is missing';
+ END IF;
+END $$;
 COMMIT;

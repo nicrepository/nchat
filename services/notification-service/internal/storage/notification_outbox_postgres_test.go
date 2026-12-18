@@ -79,33 +79,52 @@ type outboxFixture struct {
 	ids       []string
 }
 
+type outboxTarget struct {
+	workspace string
+	channel   string
+	dm        string
+}
+
 // seedOutbox writes count notification rows in the given state, oldest first.
 func seedOutbox(t *testing.T, state notificationevent.State, count int) *outboxFixture {
 	t.Helper()
-	pool := newNotificationTestPool(t)
-	fixture := &outboxFixture{pool: pool}
+	f := newOutboxFixture(t, count)
+	f.seed(t, state, outboxTarget{workspace: notifyWorkerWorkspace, channel: notifyWorkerChannel})
+	return f
+}
 
-	// Every identifier is minted by the database, so two runs of the suite — or
-	// two tests in it — can never collide on a primary key or on the unique
-	// e-mail the users table enforces.
-	sender := newFixtureUser(t, pool, "sender")
-	fixture.users = append(fixture.users, sender)
-	if err := pool.QueryRow(t.Context(), `
+func newOutboxFixture(t *testing.T, count int) *outboxFixture {
+	t.Helper()
+	pool := newNotificationTestPool(t)
+	f := &outboxFixture{pool: pool}
+	f.users = append(f.users, newFixtureUser(t, pool, "sender"))
+	for i := 0; i < count; i++ {
+		f.users = append(f.users, newFixtureUser(t, pool, "recipient"))
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = pool.Exec(ctx, `DELETE FROM chat.messages WHERE id = NULLIF($1, '')::uuid`, f.messageID)
+		_, _ = pool.Exec(ctx, `DELETE FROM auth.users WHERE id = ANY($1::uuid[])`, f.users)
+	})
+	return f
+}
+
+func (f *outboxFixture) seed(t *testing.T, state notificationevent.State, target outboxTarget) {
+	t.Helper()
+	if err := f.pool.QueryRow(t.Context(), `
 		INSERT INTO chat.messages
-			(workspace_id, channel_id, sender_id, kind, body_text, body_format, status)
-		VALUES ($1::uuid, $2::uuid, $3::uuid, 'user', 'worker fixture', 'v2', 'active')
+			(workspace_id, channel_id, dm_conversation_id, sender_id, kind, body_text, body_format, status)
+		VALUES ($1::uuid, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, $4::uuid, 'user', 'worker fixture', 'v2', 'active')
 		RETURNING id::text`,
-		notifyWorkerWorkspace, notifyWorkerChannel, sender).Scan(&fixture.messageID); err != nil {
+		target.workspace, target.channel, target.dm, f.users[0]).Scan(&f.messageID); err != nil {
 		t.Fatalf("seed message: %v", err)
 	}
 
-	occurred := time.Now().Add(-time.Duration(count) * time.Minute)
-	for i := 0; i < count; i++ {
-		recipient := newFixtureUser(t, pool, "recipient")
-		fixture.users = append(fixture.users, recipient)
-
+	recipients := f.users[1:]
+	occurred := time.Now().Add(-time.Duration(len(recipients)) * time.Minute)
+	for i, recipient := range recipients {
 		var id string
-		if err := pool.QueryRow(t.Context(), `
+		if err := f.pool.QueryRow(t.Context(), `
 			INSERT INTO chat.notification_outbox
 				(workspace_id, message_id, recipient_user_id, kind, status,
 				 source_type, occurred_at, priority, origin, dedupe_key, suppressed_reason,
@@ -119,21 +138,12 @@ func seedOutbox(t *testing.T, state notificationevent.State, count int) *outboxF
 			        CASE WHEN $4::text IN ('eligible', 'retrying', 'processing')
 			             THEN $5::timestamptz END)
 			RETURNING id::text`,
-			notifyWorkerWorkspace, fixture.messageID, recipient, string(state),
+			target.workspace, f.messageID, recipient, string(state),
 			occurred.Add(time.Duration(i)*time.Minute), seedSuppressedReason(state)).Scan(&id); err != nil {
 			t.Fatalf("seed notification %d: %v", i, err)
 		}
-		fixture.ids = append(fixture.ids, id)
+		f.ids = append(f.ids, id)
 	}
-
-	t.Cleanup(func() {
-		ctx := context.Background()
-		// The outbox rows cascade from both the message and the users; removing
-		// the message is enough, and the users go with their own rows.
-		_, _ = pool.Exec(ctx, `DELETE FROM chat.messages WHERE id = $1::uuid`, fixture.messageID)
-		_, _ = pool.Exec(ctx, `DELETE FROM auth.users WHERE id = ANY($1::uuid[])`, fixture.users)
-	})
-	return fixture
 }
 
 // seedSuppressedReason satisfies the contract 000042 enforces: exactly the
@@ -1148,28 +1158,43 @@ type presentationFixture struct {
 
 func seedPresentation(t *testing.T) *presentationFixture {
 	t.Helper()
-	fixture := seedOutbox(t, notificationevent.StatePending, 1)
-	recipient := fixture.recipientOf(t, fixture.ids[0])
-	workspace := newIsolatedWorkspace(t, fixture.pool)
-	var channel string
-	if err := fixture.pool.QueryRow(t.Context(), `
-		INSERT INTO chat.channels (workspace_id, slug, display_name, type)
-		VALUES ($1::uuid, 'preview', 'Preview', 'private') RETURNING id::text`, workspace).Scan(&channel); err != nil {
-		t.Fatalf("seed preview channel: %v", err)
-	}
-	execFixture(t, fixture.pool, `
-		INSERT INTO chat.workspace_members (workspace_id, user_id, role, status)
-		VALUES ($1::uuid, $2::uuid, 'member', 'active')`, workspace, recipient)
-	execFixture(t, fixture.pool, `INSERT INTO chat.channel_members (channel_id, user_id)
-		VALUES ($1::uuid, $2::uuid)`, channel, recipient)
-	execFixture(t, fixture.pool, `UPDATE chat.messages SET workspace_id = $1::uuid,
-		channel_id = $2::uuid WHERE id = $3::uuid`, workspace, channel, fixture.messageID)
-	execFixture(t, fixture.pool, `UPDATE chat.notification_outbox SET workspace_id = $1::uuid
-		WHERE id = $2::uuid`, workspace, fixture.ids[0])
-	return &presentationFixture{outboxFixture: fixture, recipient: recipient, workspaceID: workspace, channelID: channel}
+	return seedPresentationFor(t, "channel", nil)
 }
 
-func (f *presentationFixture) useDM(t *testing.T, kind string, title *string) {
+func seedPresentationFor(t *testing.T, kind string, title *string) *presentationFixture {
+	t.Helper()
+	outbox := newOutboxFixture(t, 1)
+	f := &presentationFixture{
+		outboxFixture: outbox,
+		recipient:     outbox.users[1],
+		workspaceID:   newIsolatedWorkspace(t, outbox.pool),
+	}
+	execFixture(t, f.pool, `
+		INSERT INTO chat.workspace_members (workspace_id, user_id, role, status)
+		VALUES ($1::uuid, $2::uuid, 'member', 'active')`, f.workspaceID, f.recipient)
+	if kind == "channel" {
+		f.createChannel(t)
+	} else {
+		f.createDM(t, kind, title)
+	}
+	outbox.seed(t, notificationevent.StatePending, outboxTarget{
+		workspace: f.workspaceID, channel: f.channelID, dm: f.conversationID,
+	})
+	return f
+}
+
+func (f *presentationFixture) createChannel(t *testing.T) {
+	t.Helper()
+	if err := f.pool.QueryRow(t.Context(), `
+		INSERT INTO chat.channels (workspace_id, slug, display_name, type)
+		VALUES ($1::uuid, 'preview', 'Preview', 'private') RETURNING id::text`, f.workspaceID).Scan(&f.channelID); err != nil {
+		t.Fatalf("seed preview channel: %v", err)
+	}
+	execFixture(t, f.pool, `INSERT INTO chat.channel_members (channel_id, user_id)
+		VALUES ($1::uuid, $2::uuid)`, f.channelID, f.recipient)
+}
+
+func (f *presentationFixture) createDM(t *testing.T, kind string, title *string) {
 	t.Helper()
 	if err := f.pool.QueryRow(t.Context(), `
 		INSERT INTO chat.dm_conversations (workspace_id, type, title, created_by, direct_pair_key)
@@ -1180,8 +1205,6 @@ func (f *presentationFixture) useDM(t *testing.T, kind string, title *string) {
 	}
 	execFixture(t, f.pool, `INSERT INTO chat.dm_members (conversation_id, user_id)
 		VALUES ($1::uuid, $2::uuid), ($1::uuid, $3::uuid)`, f.conversationID, f.users[0], f.recipient)
-	execFixture(t, f.pool, `UPDATE chat.messages SET channel_id = NULL, dm_conversation_id = $1::uuid
-		WHERE id = $2::uuid`, f.conversationID, f.messageID)
 }
 
 // claimFirst makes this fixture's notification the oldest claimable row.
@@ -1233,19 +1256,6 @@ func (f *presentationFixture) presentation(t *testing.T) storage.MessagePresenta
 	return f.claimOwn(t, store).Presentation
 }
 
-// recipientOf reads a notification's recipient back from the row, so a test
-// never has to assume which of the fixture's users it addressed.
-func (f *outboxFixture) recipientOf(t *testing.T, id string) string {
-	t.Helper()
-	var recipient string
-	if err := f.pool.QueryRow(t.Context(), `
-		SELECT recipient_user_id::text FROM chat.notification_outbox WHERE id = $1::uuid`,
-		id).Scan(&recipient); err != nil {
-		t.Fatalf("read recipient: %v", err)
-	}
-	return recipient
-}
-
 // The channel happy path.
 func TestNotificationPresentationProjectsTheMessagePostgreSQL(t *testing.T) {
 	fixture := seedPresentation(t)
@@ -1266,8 +1276,7 @@ func TestNotificationPresentationProjectsTheMessagePostgreSQL(t *testing.T) {
 func TestNotificationPresentationDMReadAccessPostgreSQL(t *testing.T) {
 	for _, kind := range []string{"direct", "group"} {
 		t.Run(kind, func(t *testing.T) {
-			fixture := seedPresentation(t)
-			fixture.useDM(t, kind, nil)
+			fixture := seedPresentationFor(t, kind, nil)
 			got := fixture.presentation(t)
 			if got.Sender != "Outbox sender" || got.Body != "worker fixture" || got.GroupDM != (kind == "group") {
 				t.Fatalf("active DM member received %+v", got)
@@ -1285,8 +1294,7 @@ func TestNotificationPresentationPreservesGroupKindWithAnyTitlePostgreSQL(t *tes
 		{"null", nil}, {"named", &named}, {"empty", &empty}, {"whitespace", &whitespace},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			fixture := seedPresentation(t)
-			fixture.useDM(t, "group", test.title)
+			fixture := seedPresentationFor(t, "group", test.title)
 			got := fixture.presentation(t)
 			wantContext := ""
 			if test.title != nil {
@@ -1315,10 +1323,7 @@ func TestNotificationPresentationRevokedReadAccessPostgreSQL(t *testing.T) {
 				continue
 			}
 			t.Run(kind+"/"+test.name, func(t *testing.T) {
-				fixture := seedPresentation(t)
-				if kind != "channel" {
-					fixture.useDM(t, kind, nil)
-				}
+				fixture := seedPresentationFor(t, kind, nil)
 				id := map[string]string{
 					"workspace": fixture.workspaceID, "recipient": fixture.recipient,
 					"channel": fixture.channelID, "dm": fixture.conversationID,
@@ -1335,10 +1340,7 @@ func TestNotificationPresentationRevokedReadAccessPostgreSQL(t *testing.T) {
 func TestNotificationPresentationUsesTheOutboxRecipientPostgreSQL(t *testing.T) {
 	for _, kind := range []string{"channel", "direct", "group"} {
 		t.Run(kind, func(t *testing.T) {
-			fixture := seedPresentation(t)
-			if kind != "channel" {
-				fixture.useDM(t, kind, nil)
-			}
+			fixture := seedPresentationFor(t, kind, nil)
 			other := newFixtureUser(t, fixture.pool, "non-member")
 			fixture.users = append(fixture.users, other)
 			execFixture(t, fixture.pool, `INSERT INTO chat.workspace_members (workspace_id, user_id)
@@ -1387,10 +1389,7 @@ func TestNotificationPresentationRefusesUnpublishableStatesPostgreSQL(t *testing
 		                      WHERE id = $1::uuid`,
 		} {
 			t.Run(kind+"/"+name, func(t *testing.T) {
-				fixture := seedPresentation(t)
-				if kind != "channel" {
-					fixture.useDM(t, kind, nil)
-				}
+				fixture := seedPresentationFor(t, kind, nil)
 				execFixture(t, fixture.pool, mutation, fixture.messageID)
 
 				if got := fixture.presentation(t); got != (storage.MessagePresentation{}) {
@@ -1412,10 +1411,7 @@ func TestNotificationPresentationRefusesUnpublishableStatesPostgreSQL(t *testing
 func TestNotificationPresentationIsScopedToTheTenantPostgreSQL(t *testing.T) {
 	for _, kind := range []string{"channel", "direct", "group"} {
 		t.Run(kind, func(t *testing.T) {
-			fixture := seedPresentation(t)
-			if kind != "channel" {
-				fixture.useDM(t, kind, nil)
-			}
+			fixture := seedPresentationFor(t, kind, nil)
 			other := newIsolatedWorkspace(t, fixture.pool)
 
 			execFixture(t, fixture.pool, `
@@ -1506,9 +1502,8 @@ func TestNotificationPresentationBoundsTheSenderAndContextPostgreSQL(t *testing.
 	})
 
 	t.Run("a group title at its own ceiling is whole", func(t *testing.T) {
-		fixture := seedPresentation(t)
 		title := strings.Repeat("g", 120)
-		fixture.useDM(t, "group", &title)
+		fixture := seedPresentationFor(t, "group", &title)
 
 		if got := fixture.presentation(t); got.Context != title {
 			t.Fatalf("a %d-character group title arrived as %d characters",
@@ -1613,10 +1608,7 @@ func (f *presentationFixture) setAccount(t *testing.T, status string, deleted bo
 // fixture, so each account-state case below reads as one line.
 func presentationForKind(t *testing.T, kind string) *presentationFixture {
 	t.Helper()
-	fixture := seedPresentation(t)
-	if kind != "channel" {
-		fixture.useDM(t, kind, nil)
-	}
+	fixture := seedPresentationFor(t, kind, nil)
 	return fixture
 }
 

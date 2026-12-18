@@ -38,6 +38,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 PREPARE = checker.PREPARE
 CUTOVER = checker.CUTOVER
 ROLLBACK = checker.ROLLBACK
+ACTIVATE_MESSAGE_SEQUENCE = checker.ACTIVATE_MESSAGE_SEQUENCE
 DEVELOP = checker.DEVELOP
 DEV_DEPLOY = checker.DEV_DEPLOY
 DEPLOY_RUNNER = checker.DEPLOY_RUNNER
@@ -59,7 +60,7 @@ class ProductionWorkflowContracts(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.source = {
             name: yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
-            for name in (PREPARE, CUTOVER, ROLLBACK, DEVELOP, DEV_DEPLOY)
+            for name in (PREPARE, CUTOVER, ROLLBACK, ACTIVATE_MESSAGE_SEQUENCE, DEVELOP, DEV_DEPLOY)
         }
 
     def verdict(self, mutations: dict) -> int:
@@ -75,6 +76,13 @@ class ProductionWorkflowContracts(unittest.TestCase):
 
     def refuses(self, name: str, mutate, because: str) -> None:
         self.assertEqual(1, self.verdict({name: mutate}), because)
+
+    def test_message_sequence_activation_must_share_the_release_lock(self):
+        self.refuses(
+            ACTIVATE_MESSAGE_SEQUENCE,
+            lambda workflow: workflow["concurrency"].update(group="message-sequence-only"),
+            "activation cannot race a deployment that already passed its prechecks",
+        )
 
     # --- the automatic half may not promote --------------------------------
 

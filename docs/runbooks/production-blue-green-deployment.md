@@ -607,7 +607,7 @@ kubectl -n nchat-prod get secret nchat-postgres-migrator \
 kubectl -n nchat-prod exec -i statefulset/postgres -- sh -c '
   PGPASSFILE=/tmp/.pgpass pg_restore \
     --username=nchat_migrator --host=127.0.0.1 --dbname=nchat \
-    --no-owner --exit-on-error
+    --no-owner --no-privileges --exit-on-error
 ' < nchat-prod-YYYY-MM-DD.dump
 
 # 3c. Remove it, whether or not the restore succeeded.
@@ -626,15 +626,212 @@ authentication. Over the Unix socket the container's `trust`/`peer` rules can
 apply instead, and the restore could silently run as the wrong role — which is
 the exact failure this whole procedure exists to prevent.
 
-Then re-apply the runtime grants. `run-migrations.sh up` does this as
-`nchat_migrator`: it applies any pending migrations and then
-`grant-runtime.sql`, in one connection, as the role that now owns the restored
-objects — which is why its `GRANT`s succeed where the admin's restore would have
-left them failing.
+Then re-apply and verify runtime grants as `nchat_migrator` using the
+migrations image that owns the restored schema. When recovering the same
+schema version, run `scripts/db/grant-runtime.sql` from that image before
+admitting application traffic: it re-applies the grants and, once chat/000078
+exists, verifies the effective message sequence ACL, ownership and activation
+state before its transaction commits. For a deliberate schema upgrade, use the
+digest of the intended target migrations image and run `run-migrations.sh up`.
 
 ```bash
-make migrations-up
+bash scripts/db/run-migrations.sh up
 ```
+
+#### Message sequence activation (chat/000078)
+
+Migrations 000078 and 000079 only expand the schema. Nothing is numbered until
+an operator activates sequencing, and a migration run never activates it.
+
+1. **Expansion locks and window.** Measure, on a restored copy of production,
+   the size of `chat.messages` (`pg_total_relation_size`), the duration of one
+   sequential scan of it and the write rate at the planned time.
+   - 000078 adds the nullable sequence and the constant default for historical
+     eligibility without rewriting messages. It takes `ACCESS EXCLUSIVE` on `chat.messages`. While that
+     request waits behind a long transaction, every later read **and** write of
+     the table queues behind it. `lock_timeout = 5s` bounds that queue; a
+     timeout fails the Job with nothing applied, to retry in a quieter moment.
+   - 000079 builds the two partial unique indexes under `SHARE`: reads
+     continue, writes wait for the whole build. The build scans the entire table
+     even though both indexes start empty. `lock_timeout = 5s` bounds only the
+     wait for the lock; `statement_timeout = 60s` bounds the build itself.
+   - If the measured scan does not fit comfortably within 60s and the approved
+     write pause, build both indexes beforehand with `CREATE UNIQUE INDEX
+CONCURRENTLY`, outside any transaction, using exactly the definitions in 000079. The migration then skips them (`IF NOT EXISTS`). Activation refuses
+     an index that is invalid or whose definition differs, so a failed
+     concurrent build must be dropped and rebuilt, never ignored.
+2. **Run the migrations Job** of the release digest. Post-up re-applies the
+   runtime grants and verifies them; it never activates. The schema is now
+   "expanded": writers keep publishing with null sequences.
+3. **Provision the release coordination record.** After applying the named
+   ConfigMap permission in the production bootstrap RBAC, have the cluster
+   administrator create the record once, before allowing release operations
+   to run through the new control plane:
+
+   ```bash
+   kubectl create configmap nchat-message-sequence -n nchat-prod \
+     --from-literal=schema=nchat-message-sequence/v1 --from-literal=phase=open \
+     --from-literal=holder= --from-literal=approval= --from-literal=origin= \
+     --from-literal=manifest_blue= --from-literal=manifest_green=
+   ```
+
+   Keep this object with the release control plane's recovery records. A missing
+   or unreadable object blocks all four release operations. Prepare eligible
+   releases through the updated pipeline before activation so the approved,
+   sealed manifests for both deployed slots are retained. Manual deploys must
+   supply the trusted build manifest via `NCHAT_PROD_RELEASE_MANIFEST_DIR`.
+
+4. **Activate** through **Activate production message sequencing** on `main`,
+   with the recorded approval reference. The job uses the production
+   environment and the same concurrency group as prepare, cutover and rollback.
+   Install the reviewed host-side runner guard that permits this exact workflow
+   and ref before dispatch.
+   The production environment supplies `NCHAT_MESSAGE_SEQUENCE_DATABASE_URL`
+   (passwordless URI with the required TLS settings) and
+   `NCHAT_MESSAGE_SEQUENCE_PGPASS`. The script also takes the same Kubernetes
+   lock as the manual release entry points. A lock held by an interrupted
+   process requires an administrator to verify the original mutation stopped
+   before clearing that exact holder value. The lock has no automatic expiry.
+
+   Each deployed slot must prove one settled SHA and release ID, the writer
+   contract in that commit, a verified manifest from the trusted build, and the
+   image in the Deployment and each Pod, including non-Ready and terminating
+   Pods. The deploy runner needs authenticated read access to the registry and
+   Docker Buildx if the runtime reports the platform digest within an OCI index.
+   The workflow persists activation intent before calling PostgreSQL. Only a
+   successful database operation changes it to `active`. If the SQL result is
+   uncertain, release mutations remain blocked. Investigate the database state
+   and retry the approved workflow with the original reference. Do not reset
+   the record to `open`.
+
+   SQL records `session_user`, the workflow run, attempt and numeric actor ID,
+   the approval reference and the proved releases. Under a two-second
+   `ACCESS EXCLUSIVE` lock timeout, it checks the indexes, ownership and runtime
+   ACLs, refuses any legacy pending row and switches the protected history
+   default to false. The same transaction installs assignment and an independent
+   `AFTER INSERT` validator. Routine edits and soft deletes of historical rows
+   can still proceed. Local synthetic testing can call the SQL file directly.
+   Production access by the database owner or a superuser through `psql`
+   bypasses the Kubernetes intent and workflow coordination. Keep that route
+   under administrative change control and reconcile both systems before serving.
+
+5. **Backfill history** as the migration owner, outside any deploy:
+
+   ```bash
+   MIGRATIONS_DATABASE_URL='postgresql://nchat_migrator@<host>:5432/nchat' \
+     bash scripts/db/backfill-message-seq.sh all 500
+   ```
+
+   It refreshes the `message_seq` statistics first (without them the planner
+   can sort the remaining history on each batch), numbers marked rows in batches of at most
+   2000 rows, one transaction per batch with its checkpoint, prints progress per
+   conversation and finally the count still unsequenced. Re-run the same
+   command after an interruption: it resumes from the checkpoints. The advisory
+   key `(1216, 1)` keeps two runs from interleaving without blocking writers.
+   The immutable eligibility flag determines membership in history.
+   `created_at` and `id` only determine order within that set.
+
+6. Before enabling any future sequence reader, verify in an approved window
+   that no visible message lacks a sequence and that history follows
+   `(created_at, id)`:
+
+   ```sql
+   SELECT count(*) AS missing
+   FROM chat.messages
+   WHERE status IN ('active', 'deleted') AND message_seq IS NULL;
+
+   WITH history AS (
+     SELECT message_seq, lag(message_seq) OVER (
+       PARTITION BY workspace_id, channel_id, dm_conversation_id
+       ORDER BY created_at, id
+     ) AS previous_seq
+     FROM chat.messages
+     WHERE message_seq <= 0
+   )
+   SELECT count(*) AS out_of_order
+   FROM history
+   WHERE previous_seq >= message_seq;
+   ```
+
+**Inconsistent activation.** Readiness checks catalog definitions, enabled
+triggers, function configuration and identity, owners, grants, valid indexes
+and data against the counter bounds. The database records object identities at
+activation. Recreating a trigger with the same definition leaves the recorded
+identity different. Activation, backfill and normal runtime grants refuse
+that state. While the insert validator survives, loss of assignment rejects
+publication with SQLSTATE `55000`.
+
+**Logical restore.** Keep application connections off the destination. Use a
+trusted archive with a recorded SHA-256 and a message sequence proof captured
+from the healthy source at the same snapshot. For a quiescent source, keep
+writes stopped until both the proof and dump finish. For an online dump, use
+one `REPEATABLE READ READ ONLY` session to run
+`SELECT message_sequence_private.backup_proof(), pg_export_snapshot();`.
+Pass that snapshot to `pg_dump --snapshot` and keep the exporting session open
+until the dump finishes. Store the proof with the archive seal in the trusted
+backup store and verify that binding before restore. Create a fresh database
+and restore as `nchat_migrator`. The activation records its database as the
+pair of the cluster's `system_identifier` (from `pg_control_system()`) and the
+database OID, and the proof covers that origin. A new cluster may reuse the
+source OID: the first database of every cluster initialized from the same
+manifest gets the same one, so a restore there is accepted. In the source
+cluster, never restore over a database dropped and recreated under the source
+OID (`CREATE DATABASE ... OID`): that pair is the original database, and the
+recovery refuses it. Create the destination with a new OID instead. Every
+control function needs `EXECUTE` on `pg_control_system()`, which PostgreSQL
+grants to `PUBLIC`. Without it, activation, readiness checks, backup proofs and
+recovery fail closed. Replacement catalog identities report `inconsistent`
+until an authorized run of:
+
+```bash
+psql -X -v approval_ref='<approval-ref>' -v backup_proof='<verified-source-proof>' \
+  -f scripts/db/recover-message-seq-restore.sql "$MIGRATIONS_DATABASE_URL"
+```
+
+The recovery checks that the database (cluster and OID) and protected objects
+have replacement identities, compares definitions, verifies the source proof
+against the restored messages, counters and origin, checks ownership and grants,
+and audits the migration identity, the approval, and the source and destination
+cluster and OID. Run the unmodified runtime grant hook afterwards. Check
+that the next publication continues above the restored counter before reopening
+traffic. `pg_upgrade` keeps the database OID but replaces the trigger and
+function identities, so neither recovery accepts it: plan a major-version
+upgrade as a logical restore with a source proof.
+
+**Assignment-only repair.** Hold writers out of the database. Recreate the
+assignment trigger with the exact migration definition and keep the other
+controls in place. The assignment recovery script requires a proof captured
+on the healthy source before the incident, with the same sequence metadata
+and counters, the same cluster and database OID, and the original identities
+on the remaining controls. It records `assignment` in the recovery audit and
+preserves the counters.
+
+```bash
+psql -X -v approval_ref='<approval-ref>' -v backup_proof='<verified-source-proof>' \
+  -f scripts/db/recover-message-seq-assignment.sql "$MIGRATIONS_DATABASE_URL"
+```
+
+If another control changed or the publication interval cannot be proved,
+leave the database inconsistent and use a separately approved incident
+recovery with authoritative evidence. An owner or superuser can
+alter catalogs, data and audit rows or forge backup inputs. Database evidence
+cannot attest to those administrative actions, so preserve independent backup
+and administrative logs.
+
+Application rollback moves traffic and does not run migrations. The rollback
+schema gate (`rollback-schema-gate.sh`, run from `main`) applies whenever
+000078 may be applied, judged from the control plane's migrations as well as
+from the current and target releases. It admits a target whose
+`infra/k8s/base/services/chat-service/deployment.yaml` declares the writer
+capability, or one listed in `scripts/ci/message-sequence-writer-qualifications.txt`
+with its evidence and descending from the contract commit recorded there.
+A database recovery with an older contract requires its own reviewed procedure.
+Never apply an older migrations image or grant hook to an expanded schema.
+If that hook runs by mistake, the private counter and guard still prevent
+adulteration; run the current `grant-runtime.sql` before readmitting traffic.
+A deliberate down of 000079 and 000078 removes the ordering values, the
+activation record and the fencing. Do not use down as an application rollback
+after a consumer depends on message sequences.
 
 #### 3b.7.4 Verifying a restore
 
@@ -1657,7 +1854,7 @@ environment to that job — but record the trade in the incident procedure.
 
 ### Concurrency
 
-All three workflows take one concurrency group,
+Prepare, cutover, rollback and message sequence activation take one concurrency group,
 `nchat-prod-release-mutation`, with `cancel-in-progress: false`. Candidate
 preparation, cutover, rollback and the retirement that happens inside
 preparation therefore cannot overlap: a candidate deployed underneath a cutover,
@@ -1684,7 +1881,7 @@ deploy keeps its own `nchat-dev-deploy`. The two environments share no lock.
 
 ### What the workflows prove, and how it is enforced
 
-`scripts/ci/check_cd_workflows.py` enforces all five structurally,
+`scripts/ci/check_cd_workflows.py` enforces all six structurally,
 and as a closed allowlist rather than a search for dangerous commands: every
 job, step, command, env binding and ordering each file may contain is written
 out there, and anything else is refused for not being in the contract.
@@ -1798,11 +1995,12 @@ the first step of every job it accepts, and a non-zero exit ends the job there.
 must be one of exactly three authorised contexts, matched as a whole — the
 workflow file, the ref it was read from, and the event, together:
 
-| Workflow                    | `GITHUB_REF`         | `GITHUB_EVENT_NAME` |
-| --------------------------- | -------------------- | ------------------- |
-| `cd-prepare-production.yml` | `refs/heads/develop` | `workflow_run`      |
-| `cutover-nchat-prod.yml`    | `refs/heads/main`    | `workflow_dispatch` |
-| `rollback-nchat-prod.yml`   | `refs/heads/main`    | `workflow_dispatch` |
+| Workflow                        | `GITHUB_REF`         | `GITHUB_EVENT_NAME` |
+| ------------------------------- | -------------------- | ------------------- |
+| `cd-prepare-production.yml`     | `refs/heads/develop` | `workflow_run`      |
+| `cutover-nchat-prod.yml`        | `refs/heads/main`    | `workflow_dispatch` |
+| `rollback-nchat-prod.yml`       | `refs/heads/main`    | `workflow_dispatch` |
+| `activate-message-sequence.yml` | `refs/heads/main`    | `workflow_dispatch` |
 
 Matched as a whole, not as three independent allowlists: preparation is the
 only workflow that may run from `develop` and the only one that may run without
@@ -2938,7 +3136,7 @@ What _has_ been executed is the simulated half, against a fake kubectl with no
 cluster and no network:
 
 ```bash
-make cd-workflows-check             # the five workflow contracts
+make cd-workflows-check             # the six workflow contracts
 make cd-workflows-test              # and the mutations they must refuse
 make prod-lifecycle-test            # reservation, retention, drain, preflights
 make prod-rollback-schema-test      # the schema gate, both directions

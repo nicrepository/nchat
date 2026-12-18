@@ -708,9 +708,13 @@ annotation_jsonpath() {
 
 # What a Deployment's pod template claims, and how many replicas it asks for:
 # empty when the Deployment does not exist, a failure when it cannot be read.
-deployment_presence_capability() {
+deployment_template_annotation() {
   kubectl get deployment "$1" -n "$NCHAT_PROD_NAMESPACE" --ignore-not-found \
-    -o "jsonpath=$(annotation_jsonpath .spec.template.metadata "$NCHAT_PROD_PRESENCE_CAPABILITY_ANNOTATION")"
+    -o "jsonpath=$(annotation_jsonpath .spec.template.metadata "$2")"
+}
+
+deployment_presence_capability() {
+  deployment_template_annotation "$1" "$NCHAT_PROD_PRESENCE_CAPABILITY_ANNOTATION"
 }
 
 deployment_replicas() {
@@ -719,17 +723,21 @@ deployment_replicas() {
 
 # Every pod of a workload in a slot that can still serve — Ready or not: one
 # starting or draining can hold a WebSocket or claim an outbox row — and does
-# not carry the capability. A listing that fails is a failure, never "none".
-pods_lacking_presence_capability() {
-  local component="$1" slot="$2" pods
+# not carry the annotation value. A listing that fails is a failure, never "none".
+pods_lacking_annotation() {
+  local component="$1" slot="$2" key="$3" value="$4" pods
   command -v jq >/dev/null || prod_fail "jq is required"
   pods="$(kubectl get pods -n "$NCHAT_PROD_NAMESPACE" \
     -l "app.kubernetes.io/component=$component,$NCHAT_PROD_SLOT_LABEL=$slot" -o json)" || return 1
-  jq -r --arg key "$NCHAT_PROD_PRESENCE_CAPABILITY_ANNOTATION" --arg value "$NCHAT_PROD_PRESENCE_CAPABILITY_VALUE" '
+  jq -r --arg key "$key" --arg value "$value" '
     .items[]
     | select((.status.phase // "") != "Succeeded" and (.status.phase // "") != "Failed")
     | select((.metadata.annotations[$key] // "") != $value)
     | .metadata.name' <<<"$pods"
+}
+
+pods_lacking_presence_capability() {
+  pods_lacking_annotation "$1" "$2" "$NCHAT_PROD_PRESENCE_CAPABILITY_ANNOTATION" "$NCHAT_PROD_PRESENCE_CAPABILITY_VALUE"
 }
 
 # One line per way a slot could serve a manual presence reader without the

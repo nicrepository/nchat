@@ -14,6 +14,8 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
 source "$SCRIPT_DIR/lib.sh"
 # shellcheck source=scripts/deploy/nchat-dev/lib.sh
 source "$ROOT_DIR/scripts/deploy/nchat-dev/lib.sh"
+# shellcheck source=scripts/deploy/nchat-prod/message-sequence-gate.sh
+source "$SCRIPT_DIR/message-sequence-gate.sh"
 
 ARTIFACTS_DIR="${ARTIFACTS_DIR:-$ROOT_DIR/artifacts}"
 RELEASE_SHA="${NCHAT_PROD_RELEASE_SHA:-}"
@@ -26,7 +28,7 @@ TOPOLOGY_FILE="${NCHAT_PROD_TOPOLOGY_FILE:-}"
 # manual flow, which derives it here as it always has.
 CANDIDATE_SLOT="${NCHAT_PROD_CANDIDATE_SLOT:-}"
 TEMPORARY_ROOT="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nchat-prod-deploy.XXXXXX")"
-trap 'rm -rf "$TEMPORARY_ROOT"' EXIT
+trap 'sequence_unlock; rm -rf "$TEMPORARY_ROOT"' EXIT
 
 render_candidate() {
   local slot="$1" overlay
@@ -106,7 +108,7 @@ resolve_candidate_slot() {
 }
 
 main() {
-  local mapping active candidate
+  local mapping active candidate manifest="${NCHAT_PROD_RELEASE_MANIFEST_DIR:-}" encoded_manifest="" phase
   command -v kustomize >/dev/null || prod_fail "kustomize is required"
   validate_commit_sha "$RELEASE_SHA" ||
     prod_fail "NCHAT_PROD_RELEASE_SHA must be the release's full 40-character commit SHA"
@@ -114,6 +116,15 @@ main() {
     prod_fail "no release identity in $ARTIFACTS_DIR/$NCHAT_PROD_RELEASE_ID_FILE; pin the digests with release-digests.sh first"
   require_context
   require_namespace
+  sequence_lock
+  sequence_deploy_manifest "$manifest" "$RELEASE_SHA" "$RELEASE_ID" "$ARTIFACTS_DIR"
+  phase="$(sequence_phase)" || prod_fail "message sequence release state cannot be proved"
+  if [[ "$phase" == active ]]; then
+    sequence_require_checkout "$ROOT_DIR" "$RELEASE_SHA"
+  fi
+  if [[ -n "$manifest" ]]; then
+    encoded_manifest="$(base64 -w 0 "$manifest/$RELEASE_MANIFEST_JSON")"
+  fi
   mapping="$(collect_service_slots)"
   active="$(resolve_active_slot "$mapping")"
   # Before the banner, before the confirmation, and before every mutation.
@@ -125,6 +136,10 @@ main() {
   echo "candidate slot: $candidate"
   confirm "Deploy the release into slot '$candidate' with no traffic"
   render_candidate "$candidate"
+  if [[ "$phase" == active ]] &&
+     ! sequence_rendered_writer "$TEMPORARY_ROOT/candidate.yaml" "$candidate" "$manifest"; then
+    prod_fail "the rendered chat-service does not match the sealed publish-first release"
+  fi
   # Issue #798. The control plane already refused an incompatible release
   # before this script was reached (require-release-capability.sh, run from the
   # default branch); this is the same rule on the exact manifest about to be
@@ -135,6 +150,9 @@ main() {
   run_migrations
   kubectl apply -f "$TEMPORARY_ROOT/candidate.yaml"
   wait_for_candidate "$candidate"
+  sequence_state_change "manifest_$candidate" "$NCHAT_SEQUENCE_LOCK" "$encoded_manifest" ||
+    prod_fail "could not retain the manifest for candidate slot $candidate"
+  sequence_require_slot "$candidate" "$RELEASE_SHA:$RELEASE_ID"
   echo
   echo "Slot $candidate is Ready and carries no production traffic."
   echo "Next: smoke.sh $candidate, then cutover.sh"

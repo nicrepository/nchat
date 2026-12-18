@@ -258,6 +258,60 @@ require_release_pair() {
   require_release_sha "the currently serving release" "$current"
 }
 
+# --- message sequence writer (issue #1216) ----------------------------------
+#
+# Once message sequencing is activated, a release that still writes legacy
+# pending Link Safety messages cannot send them. Activation is an operator step
+# recorded in the database, which this gate cannot read, so whenever 000078 may
+# be applied -- it is in this checkout (the control plane, main), the target or
+# the serving release -- the target must prove the publish-first writer:
+#
+#   1. its chat-service pod template declares the versioned capability, the same
+#      declaration the activation command checks on the running pods; or
+#   2. it is a release from before that declaration, qualified by SHA in
+#      $MESSAGE_SEQUENCE_QUALIFICATIONS_FILE after review, and it descends from
+#      the contract commit named there.
+#
+# Anything else, including what git cannot answer, is a refusal.
+MESSAGE_SEQUENCE_MIGRATION=migrations/chat/000078_message_sequence.up.sql
+MESSAGE_SEQUENCE_WRITER_MANIFEST=infra/k8s/base/services/chat-service/deployment.yaml
+MESSAGE_SEQUENCE_CAPABILITY='nchat.io/capability-message-sequence-writer'
+MESSAGE_SEQUENCE_QUALIFICATIONS_FILE="$ROOT_DIR/scripts/ci/message-sequence-writer-qualifications.txt"
+
+message_sequence_may_be_applied() {
+  local target="$1" current="$2"
+  [[ -f "$ROOT_DIR/$MESSAGE_SEQUENCE_MIGRATION" ]] ||
+    git -C "$ROOT_DIR" cat-file -e "$current:$MESSAGE_SEQUENCE_MIGRATION" 2>/dev/null ||
+    git -C "$ROOT_DIR" cat-file -e "$target:$MESSAGE_SEQUENCE_MIGRATION" 2>/dev/null
+}
+
+message_sequence_capability_declared() {
+  local manifest
+  manifest="$(git -C "$ROOT_DIR" show "$1:$MESSAGE_SEQUENCE_WRITER_MANIFEST" 2>/dev/null)" || return 1
+  grep -Eq "^[[:space:]]+${MESSAGE_SEQUENCE_CAPABILITY//./\\.}:[[:space:]]*\"?publish-first\"?[[:space:]]*$" <<<"$manifest"
+}
+
+message_sequence_release_qualified() {
+  local target="$1" contract
+  [[ -f "$MESSAGE_SEQUENCE_QUALIFICATIONS_FILE" ]] || return 1
+  contract="$(awk '$1 == "contract" && NF == 2 { print $2; n++ } END { if (n != 1) exit 1 }' \
+    "$MESSAGE_SEQUENCE_QUALIFICATIONS_FILE")" || return 1
+  [[ "$contract" =~ ^[a-f0-9]{40}$ ]] || return 1
+  awk -v sha="$target" '$1 == sha && NF >= 2 { found = 1 } END { exit !found }' \
+    "$MESSAGE_SEQUENCE_QUALIFICATIONS_FILE" || return 1
+  git -C "$ROOT_DIR" merge-base --is-ancestor "$contract" "$target" 2>/dev/null
+}
+
+require_message_sequence_writer() {
+  local target="$1" current="$2"
+  message_sequence_may_be_applied "$target" "$current" || return 0
+  if message_sequence_capability_declared "$target" || message_sequence_release_qualified "$target"; then
+    return 0
+  fi
+  echo "Rollback target $target does not prove the Link Safety publish-first writer contract required once message sequencing is active: its chat-service declares no $MESSAGE_SEQUENCE_CAPABILITY and it is not a qualified release." >&2
+  return 1
+}
+
 main() {
   local target="${1:-}" current="${2:-}" file listing attestations policy_status=0 blocked=0
   local -a added=()
@@ -268,6 +322,10 @@ main() {
   attestations="$(rollback_attestations_load)" || policy_status=$?
   ((policy_status != 1)) ||
     prod_fail "the rollback attestation policy $ROLLBACK_ATTESTATIONS_FILE is malformed; fix it in review, it is never skipped"
+  if ! require_message_sequence_writer "$target" "$current"; then
+    report_incident_procedure
+    return 1
+  fi
   if [[ "$target" == "$current" ]]; then
     echo "The target slot carries the release already serving traffic; the schema is by definition compatible."
     return 0

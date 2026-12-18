@@ -198,8 +198,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: control-plane
+          fetch-depth: 0
           persist-credentials: false
       - name: Refuse a release that cannot honour manual presence
+        env:
+          NCHAT_PROD_RELEASE_MANIFEST_DIR: ${{ github.workspace }}/release-manifest
+          NCHAT_PROD_RELEASE_SHA: ${{ needs.eligibility.outputs.sha }}
         run: control-plane/scripts/deploy/nchat-prod/require-release-capability.sh "$GITHUB_WORKSPACE"
       # One read of the cluster, used for everything that depends on it: the
       # snapshot the selector invariant is proved against, the slot the deploy
@@ -222,6 +226,8 @@ jobs:
         env:
           SELECTORS_BEFORE: ${{ runner.temp }}/stable-selectors-before.txt
           NCHAT_PROD_ROLLBACK_RETENTION_SECONDS: ${{ vars.NCHAT_PROD_ROLLBACK_RETENTION_SECONDS }}
+          NCHAT_PROD_RELEASE_MANIFEST_DIR: ${{ github.workspace }}/release-manifest
+          NCHAT_PROD_RELEASE_SHA: ${{ needs.eligibility.outputs.sha }}
         run: scripts/deploy/nchat-prod/prepare-slot.sh "$SELECTORS_BEFORE" >>"$GITHUB_OUTPUT"
       # Context, namespace, topology, capacity, migrations, apply and rollout,
       # in that order and each fail-closed. It patches no stable Service.
@@ -233,6 +239,7 @@ jobs:
       - name: Deploy the candidate slot
         env:
           ARTIFACTS_DIR: ${{ github.workspace }}/artifacts
+          NCHAT_PROD_RELEASE_MANIFEST_DIR: ${{ github.workspace }}/release-manifest
           NCHAT_PROD_CAPACITY_EVIDENCE_DIR: ${{ github.workspace }}/capacity-evidence
           # The slot resolved above, handed over rather than derived again.
           # deploy.sh revalidates it against the cluster and refuses if the
