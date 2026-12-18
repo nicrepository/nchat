@@ -11,6 +11,7 @@ vi.mock("../lib/authClient", () => ({
 import {
   deleteAttachmentDraft,
   fetchAttachmentContent,
+  fetchAttachmentPreviewManifest,
   fetchConversationAttachmentPage,
   fetchConversationAttachments,
   uploadAttachment,
@@ -316,6 +317,10 @@ describe("uploadAttachment", () => {
       [new ApiRequestError(415, "file_policy_blocked", "x"), "blocked"],
       [new ApiRequestError(415, "file_content_unrecognized", "x"), "unrecognized"],
       [new ApiRequestError(415, "file_inspection_limit", "x"), "inspection_limit"],
+      [new ApiRequestError(415, "file_zip_too_many_entries", "secret"), "inspection_limit"],
+      [new ApiRequestError(415, "file_zip_expanded_too_large", "secret"), "inspection_limit"],
+      [new ApiRequestError(415, "file_zip_compression_ratio", "secret"), "inspection_limit"],
+      [new ApiRequestError(415, "file_zip_entry_too_large", "secret"), "inspection_limit"],
       [new ApiRequestError(403, "forbidden", "x"), "forbidden"],
       [new ApiRequestError(404, "not_found", "x"), "forbidden"],
       [new ApiRequestError(503, "service_unavailable", "x"), "unavailable"],
@@ -325,6 +330,29 @@ describe("uploadAttachment", () => {
       await expect(
         uploadAttachment({ kind: "channel", id: "ch-1" }, fileOfSize(1024), LIMIT),
       ).rejects.toMatchObject({ reason });
+    }
+  });
+
+  it("shows clear specific messages for ZIP inspection limits without exposing server text", async () => {
+    const cases: Array<[string, string]> = [
+      ["file_zip_too_many_entries", "ZIP com mais de 5.000 arquivos internos."],
+      ["file_zip_expanded_too_large", "Conteúdo descompactado do ZIP acima de 256 MiB."],
+      [
+        "file_zip_compression_ratio",
+        "Taxa de compressão do ZIP acima do limite permitido (1.000:1).",
+      ],
+      [
+        "file_zip_entry_too_large",
+        "Arquivo interno do ZIP acima do limite de 2 MiB para análise estrutural.",
+      ],
+    ];
+    for (const [code, message] of cases) {
+      mockAuthFetch.mockRejectedValueOnce(
+        new ApiRequestError(415, code, "internal budget failure detail"),
+      );
+      await expect(
+        uploadAttachment({ kind: "channel", id: "ch-1" }, fileOfSize(1024), LIMIT),
+      ).rejects.toMatchObject({ reason: "inspection_limit", message });
     }
   });
 
@@ -523,5 +551,38 @@ describe("fetchConversationAttachmentPage (issue #897)", () => {
     await expect(
       fetchConversationAttachmentPage({ kind: "channel", id: "c" }, { limit: 5, before: "x" }),
     ).rejects.toBeInstanceOf(ApiRequestError);
+  });
+});
+
+describe("fetchAttachmentPreviewManifest (issue #1198)", () => {
+  it("fetches and validates the unified v1 manifest over authenticatedFetch", async () => {
+    const manifestPayload = {
+      schema_version: 1,
+      attachment_id: "11111111-1111-4111-8111-111111111111",
+      preview_status: "available",
+      preview_kind: "document",
+      mime_type: "application/pdf",
+      file_name: "relatorio.pdf",
+      size: 2048,
+      page_count: 1,
+      pages: [{ number: 1 }],
+    };
+    mockAuthFetch.mockResolvedValueOnce({ data: manifestPayload });
+
+    const manifest = await fetchAttachmentPreviewManifest("a 1");
+
+    expect(mockAuthFetch).toHaveBeenCalledWith("/api/files/attachments/a%201/preview-manifest", {
+      method: "GET",
+      signal: undefined,
+    });
+    expect(manifest).toEqual(manifestPayload);
+  });
+
+  it("fails closed when the server returns an invalid manifest payload", async () => {
+    mockAuthFetch.mockResolvedValueOnce({ data: { schema_version: 99 } });
+
+    await expect(fetchAttachmentPreviewManifest("a-1")).rejects.toThrow(
+      "Manifesto de pré-visualização inválido.",
+    );
   });
 });

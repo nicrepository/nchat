@@ -53,7 +53,7 @@ func NotificationEventTypeFor(
 	// #776 gave it and the scope the outbox enforces with `dc.type = 'group'`.
 	// Treating a channel-wide @all as a personal mention here would let the
 	// realtime path allow an alert the push path calls an ordinary message.
-	if slices.Contains(named, recipientID) || (everyone && msg.DMConversationID != "") {
+	if slices.Contains(named, recipientID) || (everyone && (msg.DMConversationID != "" || msg.IsIntegration)) {
 		return notificationevent.EventTypeMention
 	}
 	// The canonical reply fact, never the quoted preview beside it: that DTO is

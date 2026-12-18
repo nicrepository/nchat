@@ -378,7 +378,11 @@ type Message struct {
 	// WebhookAttachments holds structured rich cards sent by an incoming
 	// webhook (issue #1322). Populated only for integration messages.
 	WebhookAttachments []WebhookAttachment
-	Reactions          []MessageReaction
+	// WebhookMentions holds the server-validated mentions carried by an
+	// incoming webhook message (issue #1341). Populated only for integration
+	// messages; never trusted from client input.
+	WebhookMentions []WebhookMention
+	Reactions       []MessageReaction
 
 	// IsFavorited reports whether the requesting user favorited this message.
 	// Always scoped to the caller — never exposes other users' favorites.

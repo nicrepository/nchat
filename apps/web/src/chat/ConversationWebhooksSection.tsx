@@ -159,6 +159,7 @@ function WebhookCreateForm({
     name: string;
     targetUrl?: string;
     events?: string[];
+    allowMassMentions?: boolean;
   }) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -166,12 +167,20 @@ function WebhookCreateForm({
   const [name, setName] = useState("");
   const [targetUrl, setTargetUrl] = useState("");
   const [events, setEvents] = useState<string[]>(["message.created"]);
+  const [allowMassMentions, setAllowMassMentions] = useState(false);
   const [formError, setFormError] = useState("");
 
   function toggleEvent(value: string) {
     setEvents((prev) =>
       prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value],
     );
+  }
+
+  function handleDirectionChange(next: WebhookDirection) {
+    setDirection(next);
+    if (next !== "incoming") {
+      setAllowMassMentions(false);
+    }
   }
 
   async function handleSubmit(event: FormEvent) {
@@ -188,6 +197,9 @@ function WebhookCreateForm({
     await onSubmit({
       direction,
       name: name.trim(),
+      ...(direction === "incoming" && !isDM && allowMassMentions
+        ? { allowMassMentions: true }
+        : {}),
       ...(direction === "outgoing" ? { targetUrl: targetUrl.trim(), events } : {}),
     });
   }
@@ -208,7 +220,7 @@ function WebhookCreateForm({
         <select
           className="chat-webhooks__input"
           value={direction}
-          onChange={(e) => setDirection(e.target.value as WebhookDirection)}
+          onChange={(e) => handleDirectionChange(e.target.value as WebhookDirection)}
           aria-label="Tipo de webhook"
         >
           <option value="incoming">Entrada (Incoming)</option>
@@ -226,6 +238,23 @@ function WebhookCreateForm({
           maxLength={80}
         />
       </label>
+      {direction === "incoming" && !isDM && (
+        <label className="chat-webhooks__toggle-field">
+          <input
+            type="checkbox"
+            checked={allowMassMentions}
+            onChange={(e) => setAllowMassMentions(e.target.checked)}
+            data-testid="chat-webhook-allow-mass-mentions"
+          />
+          <span className="chat-webhooks__toggle-copy">
+            <span className="chat-webhooks__toggle-title">Permitir menções em massa (@all)</span>
+            <span className="chat-webhooks__toggle-hint">
+              Desativado por padrão. Quando ativo, a integração pode notificar todos os membros
+              desta conversa.
+            </span>
+          </span>
+        </label>
+      )}
       {direction === "outgoing" && (
         <>
           <label className="chat-webhooks__field">
@@ -312,6 +341,11 @@ function WebhookCardMeta({
     <>
       <span className="chat-webhooks__meta">
         {directionLabel} · Segredo <code>{hook.credentialHint}</code>
+        {hook.direction === "incoming" && hook.allowMassMentions && (
+          <span className="chat-webhooks__badge" title="Esta integração pode usar @all">
+            @all permitido
+          </span>
+        )}
       </span>
       {hook.targetUrl && <span className="chat-webhooks__meta">{hook.targetUrl}</span>}
       {hook.events.length > 0 && (
@@ -418,20 +452,25 @@ function WebhookConfirmDialog({
 
 function WebhookCardActions({
   hook,
+  isDM,
   busy,
   onToggle,
+  onToggleMassMentions,
   onTest,
   onConsent,
   onRequestConfirm,
 }: {
   hook: ConversationWebhook;
+  isDM: boolean;
   busy: boolean;
   onToggle: (hook: ConversationWebhook) => void;
+  onToggleMassMentions: (hook: ConversationWebhook) => void;
   onTest: (hook: ConversationWebhook) => void;
   onConsent: (hook: ConversationWebhook, approved: boolean) => void;
   onRequestConfirm: (action: WebhookConfirmKind) => void;
 }) {
   const canTest = hook.canEdit && hook.direction === "outgoing";
+  const canConfigureMassMentions = hook.canEdit && hook.direction === "incoming" && !isDM;
   return (
     <div className="chat-webhooks__actions">
       <WebhookConsentActions hook={hook} busy={busy} onConsent={onConsent} />
@@ -443,6 +482,18 @@ function WebhookCardActions({
       >
         {hook.enabled ? "Desabilitar" : "Habilitar"}
       </button>
+      {canConfigureMassMentions && (
+        <button
+          type="button"
+          className="chat-webhooks__btn"
+          disabled={busy}
+          aria-pressed={hook.allowMassMentions}
+          data-testid={`chat-webhook-mass-mentions-${hook.id}`}
+          onClick={() => onToggleMassMentions(hook)}
+        >
+          {hook.allowMassMentions ? "Bloquear @all" : "Permitir @all"}
+        </button>
+      )}
       {canTest && (
         <button
           type="button"
@@ -479,18 +530,22 @@ function WebhookCardActions({
 
 function WebhookCard({
   hook,
+  isDM,
   busy,
   testResult,
   onToggle,
+  onToggleMassMentions,
   onRotate,
   onDelete,
   onTest,
   onConsent,
 }: {
   hook: ConversationWebhook;
+  isDM: boolean;
   busy: boolean;
   testResult?: ManualWebhookTestResult;
   onToggle: (hook: ConversationWebhook) => void;
+  onToggleMassMentions: (hook: ConversationWebhook) => void;
   onRotate: (hook: ConversationWebhook) => void;
   onDelete: (hook: ConversationWebhook) => void;
   onTest: (hook: ConversationWebhook) => void;
@@ -515,8 +570,10 @@ function WebhookCard({
 
       <WebhookCardActions
         hook={hook}
+        isDM={isDM}
         busy={busy}
         onToggle={onToggle}
+        onToggleMassMentions={onToggleMassMentions}
         onTest={onTest}
         onConsent={onConsent}
         onRequestConfirm={setConfirmAction}
@@ -548,6 +605,7 @@ function WebhookListBlock({
   busy,
   testResults,
   onToggle,
+  onToggleMassMentions,
   onRotate,
   onDelete,
   onTest,
@@ -558,6 +616,7 @@ function WebhookListBlock({
   busy: boolean;
   testResults: Record<string, ManualWebhookTestResult>;
   onToggle: (hook: ConversationWebhook) => void;
+  onToggleMassMentions: (hook: ConversationWebhook) => void;
   onRotate: (hook: ConversationWebhook) => void;
   onDelete: (hook: ConversationWebhook) => void;
   onTest: (hook: ConversationWebhook) => void;
@@ -575,9 +634,11 @@ function WebhookListBlock({
         <WebhookCard
           key={hook.id}
           hook={hook}
+          isDM={state.isDM}
           busy={busy}
           testResult={testResults[hook.id]}
           onToggle={onToggle}
+          onToggleMassMentions={onToggleMassMentions}
           onRotate={onRotate}
           onDelete={onDelete}
           onTest={onTest}
@@ -694,6 +755,13 @@ export default function ConversationWebhooksSection({ kind, conversationId }: Pr
               enabled: !item.enabled,
             });
           }, "Não foi possível atualizar o webhook.")
+        }
+        onToggleMassMentions={(item) =>
+          void runAction(async () => {
+            await updateConversationWebhook(kind, conversationId, item.id, {
+              allowMassMentions: !item.allowMassMentions,
+            });
+          }, "Não foi possível atualizar a permissão de menções em massa.")
         }
         onRotate={(item) =>
           void runAction(async () => {

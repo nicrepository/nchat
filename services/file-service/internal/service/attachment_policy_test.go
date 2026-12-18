@@ -1,9 +1,11 @@
 package service_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -68,5 +70,40 @@ func TestClassifiedUploadPreviewFollowsCatalog(t *testing.T) {
 				t.Fatalf("persisted preview=%s", uploaded[0].PreviewStatus)
 			}
 		})
+	}
+}
+
+func TestZIPLimitsMapToSpecificDomainErrorsAndAllowManyTextFiles(t *testing.T) {
+	buildZIP := func(entries int) []byte {
+		var buf bytes.Buffer
+		w := zip.NewWriter(&buf)
+		for i := range entries {
+			fw, err := w.Create(fmt.Sprintf("notes/sap_%04d.txt", i))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fw.Write([]byte("ABAP enhancement export\n")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	f := newFixture(t)
+	f.service.SetFormatProfiles(filepolicy.Profiles{Archives: true})
+
+	okView, err := f.upload(context.Background(), bytes.NewReader(buildZIP(400)), "docs.zip")
+	if err != nil {
+		t.Fatalf("400 txt entries upload failed: %v", err)
+	}
+	if okView.Status != string(domain.StatusPendingScan) {
+		t.Fatalf("expected pending_scan, got %s", okView.Status)
+	}
+
+	if _, err := f.upload(context.Background(), bytes.NewReader(buildZIP(filepolicy.MaxEntries+1)), "too-many.zip"); !errors.Is(err, domain.ErrZIPTooManyEntries) {
+		t.Fatalf("expected ErrZIPTooManyEntries, got %v", err)
 	}
 }

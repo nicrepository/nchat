@@ -41,6 +41,7 @@ describe("webhookApi", () => {
           events: [],
           credential_hint: "nchat_whk_abcd…",
           enabled: true,
+          allow_mass_mentions: true,
           consent_status: "not_required",
           health: "active",
           created_by: "u-1",
@@ -64,7 +65,48 @@ describe("webhookApi", () => {
       id: "wh-1",
       direction: "incoming",
       name: "CI",
+      allowMassMentions: true,
       canEdit: true,
+    });
+  });
+
+  it("forwards allow_mass_mentions on create and update", async () => {
+    const rawWebhook = {
+      id: "wh-3",
+      direction: "incoming",
+      name: "Pager",
+      events: [],
+      credential_hint: "nchat_whk_9999…",
+      enabled: true,
+      allow_mass_mentions: true,
+      consent_status: "not_required",
+      health: "active",
+      created_by: "u-1",
+      created_at: "2026-10-01T00:00:00Z",
+      updated_at: "2026-10-01T00:00:00Z",
+      can_edit: true,
+      can_delete: true,
+      can_decide_consent: false,
+    };
+
+    mockJSON({ webhook: rawWebhook, secret: "nchat_whk_once" }, 201);
+    const created = await createConversationWebhook("channel", "ch-1", {
+      direction: "incoming",
+      name: "Pager",
+      allowMassMentions: true,
+    });
+    expect(created.webhook.allowMassMentions).toBe(true);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toMatchObject({
+      allow_mass_mentions: true,
+    });
+
+    mockJSON({ ...rawWebhook, allow_mass_mentions: false });
+    const updated = await updateConversationWebhook("channel", "ch-1", "wh-3", {
+      allowMassMentions: false,
+    });
+    expect(updated.allowMassMentions).toBe(false);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toEqual({
+      allow_mass_mentions: false,
     });
   });
 

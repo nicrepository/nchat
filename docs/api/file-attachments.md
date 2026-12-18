@@ -117,18 +117,22 @@ nem qualquer detalhe de topologia.
 
 ### Erros de upload
 
-| Status | Codigo                      | Quando                                                                                            |
-| ------ | --------------------------- | ------------------------------------------------------------------------------------------------- |
-| 400    | `bad_request`               | destino invalido, parte ausente, arquivo vazio, mais de um arquivo, campo extra, request truncada |
-| 401    | `unauthorized`              | token ausente/invalido ou sessao inativa                                                          |
-| 404    | `not_found`                 | destino inexistente ou fora do alcance do usuario                                                 |
-| 413    | `payload_too_large`         | conteudo acima do limite efetivo do workspace (ver "Limite de tamanho")                           |
-| 415    | `unsupported_media_type`    | corpo nao multipart ou multipart sem boundary                                                     |
-| 415    | `file_policy_blocked`       | família/perfil, conteúdo ativo ou opaco bloqueado                                                 |
-| 415    | `file_content_unrecognized` | assinatura, estrutura ou MIME específico incompatível                                             |
-| 415    | `file_inspection_limit`     | inspeção não pode terminar dentro dos budgets de formato                                          |
-| 429    | `rate_limited`              | limite de uploads por usuario                                                                     |
-| 503    | `service_unavailable`       | uploads desabilitados ou dependencia indisponivel                                                 |
+| Status | Codigo                        | Quando                                                                                            |
+| ------ | ----------------------------- | ------------------------------------------------------------------------------------------------- |
+| 400    | `bad_request`                 | destino invalido, parte ausente, arquivo vazio, mais de um arquivo, campo extra, request truncada |
+| 401    | `unauthorized`                | token ausente/invalido ou sessao inativa                                                          |
+| 404    | `not_found`                   | destino inexistente ou fora do alcance do usuario                                                 |
+| 413    | `payload_too_large`           | conteudo acima do limite efetivo do workspace (ver "Limite de tamanho")                           |
+| 415    | `unsupported_media_type`      | corpo nao multipart ou multipart sem boundary                                                     |
+| 415    | `file_policy_blocked`         | família/perfil, conteúdo ativo ou opaco bloqueado                                                 |
+| 415    | `file_content_unrecognized`   | assinatura, estrutura ou MIME específico incompatível                                             |
+| 415    | `file_inspection_limit`       | inspeção não pode terminar dentro dos budgets de formato                                          |
+| 415    | `file_zip_too_many_entries`   | ZIP/Office excede o limite de entradas internas (5.000 no ZIP; 256 no Office)                     |
+| 415    | `file_zip_expanded_too_large` | conteúdo descompactado do ZIP/Office excede o limite (256 MiB no ZIP; 20 MiB no Office)           |
+| 415    | `file_zip_compression_ratio`  | razão de compressão do arquivo no ZIP/Office excede o limite (1.000:1 no ZIP; 100:1 no Office)    |
+| 415    | `file_zip_entry_too_large`    | arquivo retido dentro do ZIP/Office excede o limite de 2 MiB para análise estrutural              |
+| 429    | `rate_limited`                | limite de uploads por usuario                                                                     |
+| 503    | `service_unavailable`         | uploads desabilitados ou dependencia indisponivel                                                 |
 
 Destino inexistente e destino inacessivel retornam o mesmo `404`, sem indicar a
 existencia do UUID.

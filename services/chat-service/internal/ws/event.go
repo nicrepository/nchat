@@ -436,6 +436,7 @@ type MessagePayload struct {
 	// event relayed over the bus, where a remote instance re-reads it instead.
 	Attachments        []MessageAttachmentPayload `json:"attachments,omitempty"`
 	WebhookAttachments []domain.WebhookAttachment `json:"webhook_attachments,omitempty"`
+	WebhookMentions    []domain.WebhookMention    `json:"webhook_mentions,omitempty"`
 	// NotificationPolicy is the central delivery decision for this event
 	// (issue #744): what libs/go/platform/notificationpolicy allowed, so a
 	// subscriber consumes the decision instead of recomputing it.

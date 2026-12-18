@@ -9,13 +9,11 @@ import (
 	"github.com/nicrepository/nchat/services/file-service/internal/filepolicy"
 )
 
-const inspectionTimeout = 10 * time.Second
-
 func (s *AttachmentService) SetFormatProfiles(p filepolicy.Profiles)  { s.profiles = p }
 func (s *MalwareScanService) SetFormatProfiles(p filepolicy.Profiles) { s.profiles = p }
 
 func (s *AttachmentService) inspectPending(ctx context.Context, target uploadTarget, p pendingAttachment, size int64) (filepolicy.Result, error) {
-	ctx, cancel := context.WithTimeout(ctx, inspectionTimeout)
+	ctx, cancel := context.WithTimeout(ctx, filepolicy.InspectionTimeout(size, target.filename))
 	defer cancel()
 	r := &rangeReader{ctx: ctx, objects: s.objects, logger: s.logger, dataKey: p.dataKey, objectID: p.id,
 		object: encryptedObject{objectID: p.id.String(), objectKey: p.objectKey, size: size, workspaceID: target.workspaceID}}
@@ -43,11 +41,26 @@ func policyError(r filepolicy.Result) error {
 	case filepolicy.Unsupported:
 		return domain.ErrUnsupportedMedia
 	case filepolicy.BudgetExceeded:
-		return domain.ErrInspectionLimit
+		return budgetPolicyError(r.LimitReason)
 	case filepolicy.Invalid, filepolicy.Mismatch:
 		return domain.ErrUnrecognizedContent
 	default:
 		return domain.ErrFormatBlocked
+	}
+}
+
+func budgetPolicyError(reason filepolicy.LimitReason) error {
+	switch reason {
+	case filepolicy.LimitZIPTooManyEntries:
+		return domain.ErrZIPTooManyEntries
+	case filepolicy.LimitZIPExpandedTooLarge:
+		return domain.ErrZIPExpandedTooLarge
+	case filepolicy.LimitZIPCompressionRatio:
+		return domain.ErrZIPCompressionRatio
+	case filepolicy.LimitZIPEntryTooLarge:
+		return domain.ErrZIPEntryTooLarge
+	default:
+		return domain.ErrInspectionLimit
 	}
 }
 

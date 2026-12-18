@@ -21,6 +21,7 @@ import {
   parseAudioKind,
   type ChannelAttachment,
 } from "./chatTypes";
+import { parsePreviewManifest, type PreviewManifest } from "./previewManifest";
 
 const FILES_BASE = import.meta.env.VITE_FILES_API_BASE_URL ?? "/api/files";
 
@@ -175,6 +176,25 @@ export async function fetchDocumentPreviewManifest(
     { method: "GET", signal },
   );
   return response.data;
+}
+
+/**
+ * Fetches the unified v1 preview manifest for an authorized, malware-cleared
+ * attachment (issue #1198). Fails closed if the payload violates the schema.
+ */
+export async function fetchAttachmentPreviewManifest(
+  attachmentId: string,
+  signal?: AbortSignal,
+): Promise<PreviewManifest> {
+  const response = await authenticatedFetch<{ data: unknown }>(
+    `${FILES_BASE}/attachments/${encodeURIComponent(attachmentId)}/preview-manifest`,
+    { method: "GET", signal },
+  );
+  const manifest = parsePreviewManifest(response.data);
+  if (!manifest) {
+    throw new Error("Manifesto de pré-visualização inválido.");
+  }
+  return manifest;
 }
 
 export async function fetchDocumentPreviewPage(
@@ -344,6 +364,26 @@ function formatUploadError(code: string): AttachmentUploadError {
       return new AttachmentUploadError(
         "unrecognized",
         "O conteúdo não corresponde a um formato válido.",
+      );
+    case "file_zip_too_many_entries":
+      return new AttachmentUploadError(
+        "inspection_limit",
+        "ZIP com mais de 5.000 arquivos internos.",
+      );
+    case "file_zip_expanded_too_large":
+      return new AttachmentUploadError(
+        "inspection_limit",
+        "Conteúdo descompactado do ZIP acima de 256 MiB.",
+      );
+    case "file_zip_compression_ratio":
+      return new AttachmentUploadError(
+        "inspection_limit",
+        "Taxa de compressão do ZIP acima do limite permitido (1.000:1).",
+      );
+    case "file_zip_entry_too_large":
+      return new AttachmentUploadError(
+        "inspection_limit",
+        "Arquivo interno do ZIP acima do limite de 2 MiB para análise estrutural.",
       );
     case "file_inspection_limit":
       return new AttachmentUploadError(

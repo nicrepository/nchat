@@ -66,7 +66,7 @@ func (s *MalwareScanService) inspectScanContent(ctx context.Context, job ScanJob
 	if job.PolicyVersion > filepolicy.Version {
 		return filepolicy.Result{}, errFutureScanPolicy
 	}
-	inspectionCtx, cancel := context.WithTimeout(ctx, inspectionTimeout)
+	inspectionCtx, cancel := context.WithTimeout(ctx, filepolicy.InspectionTimeout(job.Size, job.Filename))
 	defer cancel()
 	r, err := s.openScanContent(inspectionCtx, job)
 	if err != nil {

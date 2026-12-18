@@ -29,6 +29,7 @@ const (
 	// the file. A query parameter on /content would have made both of those
 	// invisible to a router, a cache and a log.
 	RouteAttachmentPreview         = "/attachments/{attachmentID}/preview"
+	RoutePreviewManifest           = "/attachments/{attachmentID}/preview-manifest"
 	RouteDocumentPreview           = "/attachments/{attachmentID}/document-preview"
 	RouteDocumentPreviewPage       = "/attachments/{attachmentID}/document-preview/pages/{page}"
 	RouteDocumentPreviewRegenerate = "/attachments/{attachmentID}/document-preview/regenerate"

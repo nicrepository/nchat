@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const Version = 1
+const Version = 2
 
 type Decision string
 
@@ -45,6 +45,15 @@ const (
 	Active         Code = "active_content"
 	BudgetExceeded Code = "inspection_limit"
 	Opaque         Code = "opaque_content"
+)
+
+type LimitReason string
+
+const (
+	LimitZIPTooManyEntries   LimitReason = "zip_too_many_entries"
+	LimitZIPExpandedTooLarge LimitReason = "zip_expanded_too_large"
+	LimitZIPCompressionRatio LimitReason = "zip_compression_ratio"
+	LimitZIPEntryTooLarge    LimitReason = "zip_entry_too_large"
 )
 
 type Strategy string
@@ -124,6 +133,7 @@ type Result struct {
 	Format       Format
 	Decision     Decision
 	Code         Code
+	LimitReason  LimitReason
 	Version      int
 	MIMEMismatch bool
 	// Detail names the rule behind a non-Allow decision, for logs only: a rule
@@ -201,11 +211,11 @@ func outcome(f Format, d Decision, c Code, declared string) Result {
 	return Result{Format: f, Decision: d, Code: c, Version: Version, MIMEMismatch: mismatch}
 }
 
-// LookupClassified returns the catalog entry matching a persisted policy v1
-// classification. Unknown versions, unknown IDs, non-Allow decisions, or MIME
-// mismatches fail closed.
+// LookupClassified returns the catalog entry matching a persisted policy
+// classification from v1 through current Version. Unknown or future versions,
+// unknown IDs, non-Allow decisions, or MIME mismatches fail closed.
 func LookupClassified(detectedMIME string, id FormatID, version int) (Format, bool) {
-	if version != Version {
+	if version < 1 || version > Version {
 		return Format{}, false
 	}
 	for _, f := range catalog {
@@ -234,7 +244,7 @@ func PolicyPreviewMIME(m string, id FormatID, version int) string {
 	if version == 0 {
 		return PreviewMIME(m)
 	}
-	if version != Version {
+	if version < 1 || version > Version {
 		return ""
 	}
 	for _, f := range catalog {

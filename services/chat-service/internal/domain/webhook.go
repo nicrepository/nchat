@@ -90,6 +90,13 @@ const (
 	MaxWebhookMetadataValueRunes = 200
 	maxWebhookMetadataKeyRunes   = 40
 	maxWebhookExternalIDRunes    = 128
+	// MaxWebhookMentionsPerMessage bounds how many distinct validated mentions
+	// one incoming webhook message may carry (issue #1341). Excess mentions
+	// degrade to plain text instead of notifying.
+	MaxWebhookMentionsPerMessage = 10
+	// MaxWebhookAllMentionRecipients bounds how many recipients an @all
+	// broadcast from an authorized incoming webhook may notify.
+	MaxWebhookAllMentionRecipients = 200
 )
 
 // WebhookTarget names the one conversation a webhook belongs to.
@@ -127,6 +134,7 @@ type ConversationWebhook struct {
 	Events              []WebhookEventType
 	CredentialHint      string
 	Enabled             bool
+	AllowMassMentions   bool
 	ConsentStatus       WebhookConsentStatus
 	ConsentedBy         string
 	Health              WebhookHealth

@@ -741,6 +741,50 @@ func (h *AttachmentHandler) GetPreview(w http.ResponseWriter, r *http.Request) {
 	h.logAttachment(r, startedAt, "preview", result, http.StatusOK, r.PathValue("attachmentID"))
 }
 
+type previewManifestProvider interface {
+	PreviewManifest(ctx context.Context, input service.AttachmentAuthInput) (domain.PreviewManifest, error)
+}
+
+// GetPreviewManifest serves the unified v1 PreviewManifest after verifying an
+// active session, destination membership, malware scan approval, and preview
+// retention/expiration.
+func (h *AttachmentHandler) GetPreviewManifest(w http.ResponseWriter, r *http.Request) {
+	startedAt := time.Now()
+	principal, ok := AuthenticatedPrincipal(r)
+	if !ok {
+		writeAttachmentError(w, domain.ErrUnauthorized)
+		return
+	}
+	if !h.Ready() {
+		writeAttachmentError(w, domain.ErrDependenciesUnavailable)
+		return
+	}
+	provider, ok := h.useCases.(previewManifestProvider)
+	if !ok {
+		writeAttachmentError(w, domain.ErrDependenciesUnavailable)
+		return
+	}
+	manifest, err := provider.PreviewManifest(r.Context(), service.AttachmentAuthInput{
+		AttachmentID: r.PathValue("attachmentID"),
+		UserID:       principal.UserID,
+		SessionID:    principal.SessionID,
+	})
+	if err != nil {
+		status, code := attachmentErrorStatus(err)
+		h.metrics.ObservePreview(code)
+		h.logAttachment(r, startedAt, "preview_manifest", code, status, "")
+		writeAttachmentError(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	h.metrics.ObservePreview("manifest_served")
+	h.logAttachment(r, startedAt, "preview_manifest", "served", http.StatusOK, manifest.AttachmentID)
+	httputil.WriteJSON(w, http.StatusOK, manifest)
+}
+
 type documentPreviewManifest struct {
 	AttachmentID string   `json:"attachmentId"`
 	Kind         string   `json:"kind"`
@@ -992,7 +1036,13 @@ func attachmentErrorStatus(err error) (int, string) {
 		err  error
 		code string
 	}{
-		{domain.ErrFormatBlocked, "file_policy_blocked"}, {domain.ErrUnrecognizedContent, "file_content_unrecognized"}, {domain.ErrInspectionLimit, "file_inspection_limit"},
+		{domain.ErrFormatBlocked, "file_policy_blocked"},
+		{domain.ErrUnrecognizedContent, "file_content_unrecognized"},
+		{domain.ErrZIPTooManyEntries, "file_zip_too_many_entries"},
+		{domain.ErrZIPExpandedTooLarge, "file_zip_expanded_too_large"},
+		{domain.ErrZIPCompressionRatio, "file_zip_compression_ratio"},
+		{domain.ErrZIPEntryTooLarge, "file_zip_entry_too_large"},
+		{domain.ErrInspectionLimit, "file_inspection_limit"},
 	} {
 		if errors.Is(err, failure.err) {
 			return http.StatusUnsupportedMediaType, failure.code
@@ -1052,8 +1102,17 @@ func writeAttachmentError(w http.ResponseWriter, err error) {
 // pending and one that was rejected are answered identically, so the route
 // cannot be used to learn a verdict the caller was not shown.
 func attachmentErrorMessage(status int, code string) string {
-	if code == errCodePreviewUnavailable {
+	switch code {
+	case errCodePreviewUnavailable:
 		return "attachment preview is not available"
+	case "file_zip_too_many_entries":
+		return "zip archive exceeds maximum entry count"
+	case "file_zip_expanded_too_large":
+		return "zip archive exceeds maximum expanded size"
+	case "file_zip_compression_ratio":
+		return "zip archive exceeds maximum compression ratio"
+	case "file_zip_entry_too_large":
+		return "zip archive member exceeds inspection limit"
 	}
 	switch status {
 	case http.StatusRequestEntityTooLarge:
