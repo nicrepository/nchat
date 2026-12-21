@@ -94,6 +94,10 @@ const (
 	// one incoming webhook message may carry (issue #1341). Excess mentions
 	// degrade to plain text instead of notifying.
 	MaxWebhookMentionsPerMessage = 10
+	// MaxWebhookMentionCandidates bounds how many distinct user IDs and emails
+	// are extracted for database lookup per incoming delivery, preventing query
+	// amplification and bulk member probing.
+	MaxWebhookMentionCandidates = 20
 	// MaxWebhookAllMentionRecipients bounds how many recipients an @all
 	// broadcast from an authorized incoming webhook may notify.
 	MaxWebhookAllMentionRecipients = 200

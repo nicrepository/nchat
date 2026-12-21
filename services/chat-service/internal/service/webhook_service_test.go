@@ -22,6 +22,8 @@ type fakeWebhookStore struct {
 	envelopes   map[string]string
 	idemp       map[string]domain.Message
 	members     map[string]map[string]string
+	emails      map[string]map[string]domain.WebhookMentionMember
+	mentionErr  error
 	dmTypes     map[string]domain.DMConversationType
 	outbox      []storage.EnqueueWebhookEventInput
 	claimed     []storage.OutboxDeliveryTask
@@ -38,6 +40,7 @@ func newFakeWebhookStore() *fakeWebhookStore {
 		envelopes:  make(map[string]string),
 		idemp:      make(map[string]domain.Message),
 		members:    make(map[string]map[string]string),
+		emails:     make(map[string]map[string]domain.WebhookMentionMember),
 		dmTypes:    make(map[string]domain.DMConversationType),
 	}
 }
@@ -229,21 +232,33 @@ func (f *fakeWebhookStore) ListWebhookAttachments(_ context.Context, _ string, m
 	return out, nil
 }
 
-func (f *fakeWebhookStore) ResolveIncomingMentionMembers(_ context.Context, target domain.WebhookTarget, userIDs []string) (map[string]string, bool, error) {
+func (f *fakeWebhookStore) ResolveIncomingMentionMembers(_ context.Context, target domain.WebhookTarget, candidates domain.WebhookMentionCandidates) (domain.WebhookMentionDirectory, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.mentionErr != nil {
+		return domain.WebhookMentionDirectory{}, false, f.mentionErr
+	}
 	allowAll := true
 	if target.DMConversationID != "" {
 		allowAll = f.dmTypes[target.DMConversationID] == domain.DMConversationTypeGroup
 	}
 	convMembers := f.members[target.WorkspaceID+":"+target.ID()]
-	out := make(map[string]string, len(userIDs))
-	for _, id := range userIDs {
+	convEmails := f.emails[target.WorkspaceID+":"+target.ID()]
+	dir := domain.WebhookMentionDirectory{
+		ByUserID: make(map[string]string, len(candidates.UserIDs)),
+		ByEmail:  make(map[string]domain.WebhookMentionMember, len(candidates.Emails)),
+	}
+	for _, id := range candidates.UserIDs {
 		if name, ok := convMembers[id]; ok {
-			out[id] = name
+			dir.ByUserID[id] = name
 		}
 	}
-	return out, allowAll, nil
+	for _, email := range candidates.Emails {
+		if member, ok := convEmails[email]; ok {
+			dir.ByEmail[email] = member
+		}
+	}
+	return dir, allowAll, nil
 }
 
 func (f *fakeWebhookStore) ListWebhookMentions(_ context.Context, _ string, messageIDs []string) (map[string][]domain.WebhookMention, error) {
@@ -653,6 +668,9 @@ func TestWebhookIncomingService_MentionsAndMassMentionPermission(t *testing.T) {
 	aliceID := "11111111-1111-4111-8111-111111111111"
 	outsiderID := "22222222-2222-4222-8222-222222222222"
 	store.members["ws-1:ch-1"] = map[string]string{aliceID: "Alice Real"}
+	store.emails["ws-1:ch-1"] = map[string]domain.WebhookMentionMember{
+		"alice@empresa.com": {UserID: aliceID, DisplayName: "Alice Real"},
+	}
 
 	scope := WebhookConversationScope{WorkspaceID: "ws-1", ChannelID: "ch-1", ActorID: "admin-1"}
 
@@ -724,4 +742,33 @@ func TestWebhookIncomingService_MentionsAndMassMentionPermission(t *testing.T) {
 	if got := NotificationEventTypeFor(allRes.Message, "any-member", nil, true); got != notificationevent.EventTypeMention {
 		t.Fatalf("NotificationEventTypeFor integration @all = %q, want mention", got)
 	}
+
+	// Email mention resolves case-insensitively, deduplicates against UUID, and degrades outsiders without exposing email.
+	emailRes, err := incoming.Deliver(context.Background(), IncomingWebhookInput{
+		WebhookID: hook.Webhook.Webhook.ID, PresentedSecret: hook.Secret, ExternalID: "m-email",
+		Text: "Ei @[](mention:email:Alice@Empresa.COM), @[Spoof](mention:user:" + aliceID + ") e @[](mention:email:fora@empresa.com)",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEmailText := "Ei @[Alice Real](mention:user:" + aliceID + "), @[Alice Real](mention:user:" + aliceID + ") e @fora"
+	if emailRes.Message.BodyText != wantEmailText {
+		t.Fatalf("email BodyText = %q, want %q", emailRes.Message.BodyText, wantEmailText)
+	}
+	if len(emailRes.Message.WebhookMentions) != 1 || emailRes.Message.WebhookMentions[0].ID != aliceID {
+		t.Fatalf("expected 1 deduplicated mention, got %+v", emailRes.Message.WebhookMentions)
+	}
+	if strings.Contains(emailRes.Message.BodyText, "@empresa.com") || strings.Contains(emailRes.Message.BodyText, "mention:email:") {
+		t.Fatalf("email leaked into persisted message: %q", emailRes.Message.BodyText)
+	}
+
+	// Storage error during mention resolution is propagated explicitly.
+	store.mentionErr = errors.New("lookup failed")
+	if _, err := incoming.Deliver(context.Background(), IncomingWebhookInput{
+		WebhookID: hook.Webhook.Webhook.ID, PresentedSecret: hook.Secret, ExternalID: "m-err",
+		Text: "Ei @[](mention:email:alice@empresa.com)",
+	}); err == nil {
+		t.Fatal("expected mention lookup error to propagate")
+	}
+	store.mentionErr = nil
 }

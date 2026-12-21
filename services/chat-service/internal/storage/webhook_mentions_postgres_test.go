@@ -42,13 +42,18 @@ func TestPGXWebhookStore_IncomingMentionsPostgreSQL(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DROP SCHEMA IF EXISTS chat CASCADE`) })
 	if _, err := pool.Exec(ctx, `
+		CREATE EXTENSION IF NOT EXISTS citext WITH SCHEMA public;
 		CREATE SCHEMA IF NOT EXISTS auth;
-		CREATE TABLE IF NOT EXISTS auth.users (
+		DROP TABLE IF EXISTS auth.users CASCADE;
+		CREATE TABLE auth.users (
 			id UUID PRIMARY KEY,
-			email TEXT NOT NULL DEFAULT '',
+			email CITEXT NOT NULL UNIQUE,
 			display_name TEXT NOT NULL DEFAULT '',
+			full_name TEXT,
+			avatar_url TEXT,
 			status TEXT NOT NULL DEFAULT 'active',
-			deleted_at TIMESTAMPTZ
+			deleted_at TIMESTAMPTZ,
+			anonymized_at TIMESTAMPTZ
 		)`); err != nil {
 		t.Fatalf("prepare auth schema: %v", err)
 	}
@@ -57,10 +62,11 @@ func TestPGXWebhookStore_IncomingMentionsPostgreSQL(t *testing.T) {
 	}
 
 	const (
-		wsID     = "a1000000-0000-4000-8000-000000000001"
-		chID     = "a1000000-0000-4000-8000-0000000000b0"
-		adminID  = "a1000000-0000-4000-8000-00000000000a"
-		outsider = "a1000000-0000-4000-8000-0000000000ff"
+		wsID      = "a1000000-0000-4000-8000-000000000001"
+		generalID = "a1000000-0000-4000-8000-0000000000a0"
+		chID      = "a1000000-0000-4000-8000-0000000000b0"
+		adminID   = "a1000000-0000-4000-8000-00000000000a"
+		outsider  = "a1000000-0000-4000-8000-0000000000ff"
 	)
 
 	memberIDs := make([]string, 12)
@@ -74,24 +80,40 @@ func TestPGXWebhookStore_IncomingMentionsPostgreSQL(t *testing.T) {
 		($2::uuid, 'outsider@test.local', 'Outsider', 'active')`, adminID, outsider); err != nil {
 		t.Fatalf("insert base users: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO chat.workspaces (id, slug, name, status) VALUES ($1::uuid, 'wh-mentions', 'WH', 'active');
-		INSERT INTO chat.workspace_members (workspace_id, user_id, role, status) VALUES
-		($1::uuid, $2::uuid, 'owner', 'active'),
-		($1::uuid, $3::uuid, 'member', 'active');
-		INSERT INTO chat.channels (id, workspace_id, slug, display_name, type, is_general, created_by, status) VALUES
-		($4::uuid, $1::uuid, 'alerts', 'Alerts', 'public', false, $2::uuid, 'active');
-		INSERT INTO chat.channel_members (channel_id, user_id, role) VALUES ($4::uuid, $2::uuid, 'moderator')`,
-		wsID, adminID, outsider, chID); err != nil {
-		t.Fatalf("seed workspace/channel: %v", err)
+	seedTx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin seed workspace/channel: %v", err)
+	}
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO chat.workspaces (id, slug, name, status) VALUES ($1::uuid, 'wh-mentions', 'WH', 'active')`, []any{wsID}},
+		{`INSERT INTO chat.workspace_members (workspace_id, user_id, role, status) VALUES ($1::uuid, $2::uuid, 'owner', 'active'), ($1::uuid, $3::uuid, 'member', 'active')`, []any{wsID, adminID, outsider}},
+		{`INSERT INTO chat.channels (id, workspace_id, slug, display_name, type, is_general, created_by, status) VALUES ($1::uuid, $2::uuid, 'geral', 'Geral', 'public', true, $3::uuid, 'active')`, []any{generalID, wsID, adminID}},
+		{`INSERT INTO chat.channels (id, workspace_id, slug, display_name, type, is_general, created_by, status) VALUES ($1::uuid, $2::uuid, 'alerts', 'Alerts', 'private', false, $3::uuid, 'active')`, []any{chID, wsID, adminID}},
+		{`INSERT INTO chat.channel_members (channel_id, user_id, role) VALUES ($1::uuid, $2::uuid, 'moderator') ON CONFLICT (channel_id, user_id) DO UPDATE SET role = EXCLUDED.role`, []any{chID, adminID}},
+	} {
+		if _, err := seedTx.Exec(ctx, q.sql, q.args...); err != nil {
+			_ = seedTx.Rollback(ctx)
+			t.Fatalf("seed workspace/channel: %v", err)
+		}
+	}
+	if err := seedTx.Commit(ctx); err != nil {
+		t.Fatalf("commit seed workspace/channel: %v", err)
 	}
 	for i, id := range memberIDs {
-		if _, err := pool.Exec(ctx, `
-			INSERT INTO auth.users (id, email, display_name, status) VALUES ($1::uuid, $2, $3, 'active');
-			INSERT INTO chat.workspace_members (workspace_id, user_id, role, status) VALUES ($4::uuid, $1::uuid, 'member', 'active');
-			INSERT INTO chat.channel_members (channel_id, user_id, role) VALUES ($5::uuid, $1::uuid, 'member')`,
-			id, fmt.Sprintf("m%d@test.local", i), fmt.Sprintf("Member %02d", i), wsID, chID); err != nil {
-			t.Fatalf("seed member %d: %v", i, err)
+		if _, err := pool.Exec(ctx, `INSERT INTO auth.users (id, email, display_name, status) VALUES ($1::uuid, $2, $3, 'active')`,
+			id, fmt.Sprintf("m%d@test.local", i), fmt.Sprintf("Member %02d", i)); err != nil {
+			t.Fatalf("seed member user %d: %v", i, err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO chat.workspace_members (workspace_id, user_id, role, status) VALUES ($1::uuid, $2::uuid, 'member', 'active')`,
+			wsID, id); err != nil {
+			t.Fatalf("seed member workspace %d: %v", i, err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO chat.channel_members (channel_id, user_id, role) VALUES ($1::uuid, $2::uuid, 'member')`,
+			chID, id); err != nil {
+			t.Fatalf("seed member channel %d: %v", i, err)
 		}
 	}
 
@@ -191,5 +213,110 @@ func TestPGXWebhookStore_IncomingMentionsPostgreSQL(t *testing.T) {
 	}
 	if outboxCount != 13 {
 		t.Fatalf("@all outboxCount = %d, want 13", outboxCount)
+	}
+
+	// 4. Email mentions (#1346): case-insensitive CITEXT resolution, dedupe with UUID,
+	// inactive/deleted/outsider/unknown degradation without leaking emails, and replay idempotency.
+	const (
+		suspendedID = "a1000000-0000-4000-8000-0000000000e1"
+		deletedID   = "a1000000-0000-4000-8000-0000000000e2"
+		dmID        = "a1000000-0000-4000-8000-0000000000d1"
+	)
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO auth.users (id, email, display_name, status, deleted_at) VALUES ($1::uuid, 'suspended@test.local', 'Suspended', 'suspended', NULL), ($2::uuid, 'deleted@test.local', 'Deleted', 'active', now())`, []any{suspendedID, deletedID}},
+		{`INSERT INTO chat.workspace_members (workspace_id, user_id, role, status) VALUES ($1::uuid, $2::uuid, 'member', 'active'), ($1::uuid, $3::uuid, 'member', 'active')`, []any{wsID, suspendedID, deletedID}},
+		{`INSERT INTO chat.channel_members (channel_id, user_id, role) VALUES ($1::uuid, $2::uuid, 'member'), ($1::uuid, $3::uuid, 'member')`, []any{chID, suspendedID, deletedID}},
+	} {
+		if _, err := pool.Exec(ctx, q.sql, q.args...); err != nil {
+			t.Fatalf("seed inactive users: %v", err)
+		}
+	}
+	emailText := fmt.Sprintf(
+		"Oi @[](mention:email:M0@TEST.LOCAL), @[Fake](mention:user:%s), @[](mention:email:outsider@test.local), @[](mention:email:suspended@test.local), @[](mention:email:deleted@test.local), @[](mention:email:missing@test.local)",
+		memberIDs[0],
+	)
+	emailOut, err := incSvc.Deliver(ctx, service.IncomingWebhookInput{
+		WebhookID: hookNoAll.Webhook.Webhook.ID, PresentedSecret: hookNoAll.Secret,
+		Text: emailText, ExternalID: "k-email-1",
+	})
+	if err != nil {
+		t.Fatalf("email Deliver: %v", err)
+	}
+	if !strings.Contains(emailOut.Message.BodyText, "@[Member 00](mention:user:"+memberIDs[0]+")") {
+		t.Fatalf("email mention not rewritten: %q", emailOut.Message.BodyText)
+	}
+	for _, degraded := range []string{"@outsider", "@suspended", "@deleted", "@missing"} {
+		if !strings.Contains(emailOut.Message.BodyText, degraded) {
+			t.Fatalf("expected %q in degraded body: %q", degraded, emailOut.Message.BodyText)
+		}
+	}
+	if strings.Contains(emailOut.Message.BodyText, "mention:email:") || strings.Contains(strings.ToLower(emailOut.Message.BodyText), "@test.local") {
+		t.Fatalf("email marker or domain leaked into body: %q", emailOut.Message.BodyText)
+	}
+	if len(emailOut.Message.WebhookMentions) != 1 || emailOut.Message.WebhookMentions[0].ID != memberIDs[0] {
+		t.Fatalf("expected 1 deduplicated email mention, got %+v", emailOut.Message.WebhookMentions)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM chat.notification_outbox WHERE message_id = $1::uuid AND kind = 'mention'`, emailOut.Message.ID).Scan(&outboxCount); err != nil {
+		t.Fatal(err)
+	}
+	if outboxCount != 1 {
+		t.Fatalf("email outboxCount = %d, want 1", outboxCount)
+	}
+	emailReplay, err := incSvc.Deliver(ctx, service.IncomingWebhookInput{
+		WebhookID: hookNoAll.Webhook.Webhook.ID, PresentedSecret: hookNoAll.Secret,
+		Text: emailText, ExternalID: "k-email-1",
+	})
+	if err != nil || !emailReplay.Replayed {
+		t.Fatalf("email replay failed: %+v %v", emailReplay, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM chat.notification_outbox WHERE message_id = $1::uuid`, emailOut.Message.ID).Scan(&outboxCount); err != nil {
+		t.Fatal(err)
+	}
+	if outboxCount != 1 {
+		t.Fatalf("email replay duplicated outbox rows: %d", outboxCount)
+	}
+
+	// 5. Approved 1:1 DM resolves participant email mention and keeps @all disabled.
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO chat.dm_conversations (id, workspace_id, type, direct_pair_key, status, created_by) VALUES ($1::uuid, $2::uuid, 'direct', $4, 'active', $3::uuid)`, []any{dmID, wsID, adminID, adminID + ":" + memberIDs[0]}},
+		{`INSERT INTO chat.dm_members (conversation_id, user_id, status) VALUES ($1::uuid, $2::uuid, 'active'), ($1::uuid, $3::uuid, 'active')`, []any{dmID, adminID, memberIDs[0]}},
+	} {
+		if _, err := pool.Exec(ctx, q.sql, q.args...); err != nil {
+			t.Fatalf("seed dm conversation: %v", err)
+		}
+	}
+	dmScope := service.WebhookConversationScope{WorkspaceID: wsID, DMConversationID: dmID, ActorID: adminID}
+	dmHook, err := whSvc.CreateWebhook(ctx, service.CreateWebhookInput{
+		Scope: dmScope, Direction: domain.WebhookDirectionIncoming, Name: "DM Bot",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerScope := service.WebhookConversationScope{WorkspaceID: wsID, DMConversationID: dmID, ActorID: memberIDs[0]}
+	if _, err := whSvc.DecideConsent(ctx, peerScope, dmHook.Webhook.Webhook.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	dmOut, err := incSvc.Deliver(ctx, service.IncomingWebhookInput{
+		WebhookID: dmHook.Webhook.Webhook.ID, PresentedSecret: dmHook.Secret,
+		Text:       fmt.Sprintf("DM para @[](mention:email:m0@test.local) e @[all](mention:all:%s)", uuid.Nil.String()),
+		ExternalID: "k-dm-email",
+	})
+	if err != nil {
+		t.Fatalf("dm email Deliver: %v", err)
+	}
+	if !strings.Contains(dmOut.Message.BodyText, "@[Member 00](mention:user:"+memberIDs[0]+")") || !strings.Contains(dmOut.Message.BodyText, "@all") {
+		t.Fatalf("unexpected dm email body: %q", dmOut.Message.BodyText)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM chat.notification_outbox WHERE message_id = $1::uuid AND kind = 'mention'`, dmOut.Message.ID).Scan(&outboxCount); err != nil {
+		t.Fatal(err)
+	}
+	if outboxCount != 1 {
+		t.Fatalf("dm email outboxCount = %d, want 1", outboxCount)
 	}
 }

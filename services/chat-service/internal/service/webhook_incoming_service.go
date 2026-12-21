@@ -139,14 +139,14 @@ func (s *WebhookIncomingService) resolveMentions(
 	if !domain.HasWebhookMentionSyntax(text) {
 		return text, nil, false, nil
 	}
-	candidateIDs := domain.ExtractCandidateWebhookMentionUserIDs(text)
-	members, allowAllEligible, err := s.store.ResolveIncomingMentionMembers(ctx, webhook.Target, candidateIDs)
+	candidates := domain.ExtractWebhookMentionCandidates(text)
+	dir, allowAllEligible, err := s.store.ResolveIncomingMentionMembers(ctx, webhook.Target, candidates)
 	if err != nil {
 		return "", nil, false, err
 	}
 	allowAll := webhook.AllowMassMentions && allowAllEligible
 	rewritten, validated, hasAll := domain.ResolveWebhookMentions(
-		text, members, allowAll, domain.MaxWebhookMentionsPerMessage,
+		text, dir, allowAll, domain.MaxWebhookMentionsPerMessage,
 	)
 	return rewritten, validated, hasAll, nil
 }
