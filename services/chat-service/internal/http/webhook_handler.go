@@ -237,9 +237,20 @@ func (h *WebhookHandler) ReceiveIncoming(w http.ResponseWriter, r *http.Request)
 		w.Header().Set("Idempotency-Replayed", "true")
 	}
 	httputil.WriteJSON(w, status, map[string]any{
-		"message":  mapToMessageJSON(res.Message),
+		"message":  mapIncomingWebhookMessageJSON(res.Message),
 		"replayed": res.Replayed,
 	})
+}
+
+// mapIncomingWebhookMessageJSON omits resolved body_text and webhook_mentions
+// from the unauthenticated-by-JWT webhook response so external callers cannot
+// use it as an oracle to enumerate member emails, display names, or UUIDs.
+// Authenticated history and WebSocket paths continue to emit the full message.
+func mapIncomingWebhookMessageJSON(m domain.Message) messageJSON {
+	msg := mapToMessageJSON(m)
+	msg.BodyText = ""
+	msg.WebhookMentions = nil
+	return msg
 }
 
 func (h *WebhookHandler) parseIncomingInput(w http.ResponseWriter, r *http.Request) (service.IncomingWebhookInput, bool) {
