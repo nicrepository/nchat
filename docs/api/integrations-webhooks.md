@@ -128,23 +128,26 @@ Regras e limites:
 - Mensagens criadas são gravadas em `body_format: "v2"`, marcadas com `is_integration: true` e `sender_id` igual ao UUID do webhook (nunca um `auth.users.id`), sendo renderizadas com badge `Integração`.
 - Mensagens recebidas via incoming webhook atualizam o histórico, WebSocket e marcadores de leitura normalmente; menções validadas pelo servidor geram notificações `kind = 'mention'` em `chat.notification_outbox` (push, som e Central de Notificações). Mensagens sem menções validadas não geram notificações push em massa.
 
-### Menções em Incoming Webhooks (#1341)
+### Menções em Incoming Webhooks (#1341, #1346)
 
-Uma integração pode mencionar participantes no campo `text` usando o formato canônico do NChat:
+Uma integração pode mencionar participantes no campo `text` usando o formato canônico do NChat ou resolvendo diretamente pelo e-mail corporativo:
 
-- **Usuário específico**: `@[Rótulo](mention:user:<uuid-do-usuario>)`
+- **Usuário por UUID**: `@[Rótulo](mention:user:<uuid-do-usuario>)`
+- **Usuário por e-mail (#1346)**: `@[Rótulo](mention:email:<email-do-colaborador>)` ou sem rótulo `@[](mention:email:<email-do-colaborador>)`
 - **Todos da conversa (`@all`)**: `@[all](mention:all:00000000-0000-0000-0000-000000000000)`
 
 Regras de validação e segurança aplicadas pelo servidor antes de gravar:
 
-1. **Membro ativo obrigatório**: somente usuários com conta ativa e participação ativa na conversa de destino (`chat.channel_members` no canal ou `chat.dm_members` em DM/grupo) são aceitos.
-2. **Reescrita autoritativa do rótulo**: o servidor substitui o rótulo enviado pelo `display_name` atual do usuário (ou `all` no caso de `@all`), impedindo spoofing de nome.
-3. **Permissão explícita para `@all`**: menções `@all` só são ativadas quando o webhook possui `allow_mass_mentions: true` (desligado por padrão; indisponível em DMs 1:1) e respeitam o teto de **200** destinatários.
-4. **Limite por mensagem**: no máximo **10** menções distintas validadas por mensagem.
-5. **Fallback seguro e sem enumeração**: qualquer marcação inválida, malformada, de usuário fora da conversa, `@all` sem permissão ou excedente ao limite é convertida em texto simples `@rótulo` sem gerar notificação e sem alterar o status HTTP (`201 Created`), evitando vazamento de existência de UUIDs.
-6. **Renderização confiável e replay idempotente**: o servidor retorna a lista validada em `webhook_mentions` (exposta ao cliente web apenas para mensagens de integração) e grava as linhas em `chat.notification_outbox` na mesma transação. Replays idempotentes (`external_id` / `Idempotency-Key`) não duplicam notificações.
+1. **Membro ativo obrigatório**: somente usuários com conta ativa e participação ativa na conversa de destino (`chat.channel_members` no canal ou `chat.dm_members` em DM/grupo) e no workspace são aceitos.
+2. **Resolução case-insensitive por e-mail**: tokens `mention:email:` são resolvidos em lote contra `auth.users.email` (`CITEXT`) com no máximo **20** candidatos distintos por tipo por mensagem (`MaxWebhookMentionCandidates`) e reescritos para o token canônico `@[DisplayName](mention:user:<uuid>)`. Nenhum token `mention:email:` é persistido em `body_text`, `mentions_json`, `search_vector` ou WebSocket.
+3. **Reescrita autoritativa do rótulo**: o servidor substitui o rótulo enviado pelo `display_name` atual do usuário (ou `all` no caso de `@all`), impedindo spoofing de nome.
+4. **Permissão explícita para `@all`**: menções `@all` só são ativadas quando o webhook possui `allow_mass_mentions: true` (desligado por padrão; indisponível em DMs 1:1) e respeitam o teto de **200** destinatários.
+5. **Limite por mensagem e deduplicação**: no máximo **10** menções distintas validadas por mensagem, compartilhadas entre UUID, e-mail e `@all`. Menções ao mesmo usuário por e-mail (mesmo em caixas diferentes) e por UUID são deduplicadas para 1 menção e 1 notificação.
+6. **Fallback seguro e proteção de PII**: qualquer marcação inválida, malformada, de usuário fora da conversa, inativo, `@all` sem permissão ou excedente ao limite é convertida em texto simples sem gerar notificação e sem alterar o status HTTP (`201 Created`). Para tokens `mention:email:`, quando o rótulo é omitido ou é o próprio endereço de e-mail, o fallback exibe apenas `@parte-local` (nunca o e-mail completo nem o domínio).
+7. **Resposta HTTP anti-enumeração**: para impedir que um chamador externo use o endpoint como oráculo de associação (`email -> user_id/display_name/membership`), a resposta HTTP de `POST /api/chat/integrations/webhooks/incoming/{webhookID}` (`201 Created` e replay `200 OK`) omite `body_text` e `webhook_mentions`. Os clientes autenticados (histórico HTTP e WebSocket) continuam recebendo `body_text` reescrito e `webhook_mentions` normalmente.
+8. **Notificações e replay idempotente**: o servidor grava as linhas em `chat.notification_outbox` na mesma transação. Replays idempotentes (`external_id` / `Idempotency-Key`) não duplicam notificações.
 
-**Exemplo com menção a participante:**
+**Exemplo com menção por UUID:**
 
 ```bash
 curl -sS -X POST "https://chat.exemplo.interno/api/chat/integrations/webhooks/incoming/${WEBHOOK_ID}" \
@@ -154,6 +157,19 @@ curl -sS -X POST "https://chat.exemplo.interno/api/chat/integrations/webhooks/in
     "schema_version": "1",
     "external_id": "ticket-4821-assigned",
     "text": "Novo chamado atribuído para @[Ana](mention:user:11111111-1111-4111-8111-111111111111): verificar fila de suporte."
+  }'
+```
+
+**Exemplo com menção diretamente pelo e-mail:**
+
+```bash
+curl -sS -X POST "https://chat.exemplo.interno/api/chat/integrations/webhooks/incoming/${WEBHOOK_ID}" \
+  -H "Authorization: Bearer ${NCHAT_WEBHOOK_SECRET}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "schema_version": "1",
+    "external_id": "ticket-4822-assigned",
+    "text": "Novo chamado atribuído para @[](mention:email:ana.silva@exemplo.interno): verificar fila de suporte."
   }'
 ```
 
