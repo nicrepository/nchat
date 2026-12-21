@@ -266,7 +266,9 @@ func TestWebhookRoutes_IncomingSecurityIdempotencyAndRateLimits(t *testing.T) {
 		t.Fatalf("conflicting idempotency got %d, want 400", rec.Code)
 	}
 
-	// Valid delivery -> 201 with is_integration=true.
+	// Valid delivery -> 201 with is_integration=true and redacted body_text/webhook_mentions (anti-enumeration).
+	inc.out.Message.BodyText = "Oi @[Alice Real](mention:user:11111111-1111-4111-8111-111111111111)"
+	inc.out.Message.WebhookMentions = []domain.WebhookMention{{Type: "user", ID: "11111111-1111-4111-8111-111111111111", Label: "Alice Real"}}
 	req = httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"text":"deploy ok","external_id":"dep-1"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer nchat_whk_123")
@@ -275,6 +277,13 @@ func TestWebhookRoutes_IncomingSecurityIdempotencyAndRateLimits(t *testing.T) {
 	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"is_integration":true`) {
 		t.Fatalf("valid delivery got %d: %s", rec.Code, rec.Body.String())
 	}
+	if strings.Contains(rec.Body.String(), "webhook_mentions") ||
+		strings.Contains(rec.Body.String(), "body_text") ||
+		strings.Contains(rec.Body.String(), "Alice Real") {
+		t.Fatalf("incoming response must redact body_text and webhook_mentions to prevent enumeration: %s", rec.Body.String())
+	}
+	inc.out.Message.BodyText = "ok"
+	inc.out.Message.WebhookMentions = nil
 
 	// Rich card payload forwards schema_version and attachments and serializes webhook_attachments.
 	inc.out.Message.WebhookAttachments = []domain.WebhookAttachment{{Type: "card", Title: "Build", Severity: "success"}}
@@ -299,18 +308,21 @@ func TestWebhookRoutes_IncomingSecurityIdempotencyAndRateLimits(t *testing.T) {
 		t.Fatalf("deleted message must redact webhook_attachments and webhook_mentions: %+v %+v", deletedJSON.WebhookAttachments, deletedJSON.WebhookMentions)
 	}
 
-	// Active message serializes webhook_mentions.
+	// Active message serializes body_text and webhook_mentions for authenticated history.
 	activeJSON := httpapi.ExportMapToMessageJSON(domain.Message{
 		ID: "msg-act", SenderID: webhookTestHookID, IsIntegration: true,
 		Status:          domain.MessageStatusActive,
+		BodyText:        "Oi @[Alice](mention:user:11111111-1111-4111-8111-111111111111)",
 		WebhookMentions: []domain.WebhookMention{{Type: "user", ID: "11111111-1111-4111-8111-111111111111", Label: "Alice"}},
 	})
-	if len(activeJSON.WebhookMentions) != 1 || activeJSON.WebhookMentions[0].Label != "Alice" {
-		t.Fatalf("active message must carry webhook_mentions: %+v", activeJSON.WebhookMentions)
+	if len(activeJSON.WebhookMentions) != 1 || activeJSON.WebhookMentions[0].Label != "Alice" || activeJSON.BodyText == "" {
+		t.Fatalf("active message must carry body_text and webhook_mentions: %+v", activeJSON)
 	}
 
-	// Replayed delivery -> 200 with Idempotency-Replayed header.
+	// Replayed delivery -> 200 with Idempotency-Replayed header and redacted mentions/body_text.
 	inc.out.Replayed = true
+	inc.out.Message.BodyText = "Oi @[Alice Real](mention:user:11111111-1111-4111-8111-111111111111)"
+	inc.out.Message.WebhookMentions = []domain.WebhookMention{{Type: "user", ID: "11111111-1111-4111-8111-111111111111", Label: "Alice Real"}}
 	req = httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"text":"deploy ok","external_id":"dep-1"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-NChat-Webhook-Secret", "nchat_whk_123")
@@ -318,6 +330,11 @@ func TestWebhookRoutes_IncomingSecurityIdempotencyAndRateLimits(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Header().Get("Idempotency-Replayed") != "true" {
 		t.Fatalf("replay got %d header=%q", rec.Code, rec.Header().Get("Idempotency-Replayed"))
+	}
+	if strings.Contains(rec.Body.String(), "webhook_mentions") ||
+		strings.Contains(rec.Body.String(), "body_text") ||
+		strings.Contains(rec.Body.String(), "Alice Real") {
+		t.Fatalf("replayed incoming response must redact body_text and webhook_mentions: %s", rec.Body.String())
 	}
 
 	// Inactive webhook -> 403; wrong secret -> 401; workspace rate limit -> 429.
