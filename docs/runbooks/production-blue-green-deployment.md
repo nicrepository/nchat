@@ -833,6 +833,20 @@ A deliberate down of 000079 and 000078 removes the ordering values, the
 activation record and the fencing. Do not use down as an application rollback
 after a consumer depends on message sequences.
 
+From #1217 on, chat-service reads `message_seq` to keep a shadow read claim,
+`read_seq` and `read_seq_advanced_at` in `chat.conversation_read_state`
+(migration 000080). Unwinding down to 000078 therefore follows one order:
+move every slot to a release older than #1217, then run the down of 000080,
+then the downs of 000079 and 000078 as above. Rolling back the application
+alone needs no migration: an older release never names the new columns, and
+`read_seq` just stops advancing. The down of 000080 discards the shadow claim,
+which is acceptable only while nothing consumes it (#1218, #1221, #1224). A
+later up starts every claim at NULL again. A logical restore from one snapshot
+keeps `read_seq` consistent with `message_seq`, and an assignment recovery
+keeps the counters, so neither renumbers. A future procedure that renumbers a
+conversation must clear `read_seq` and `read_seq_advanced_at` for it in the
+same approved change, and never remap them.
+
 #### 3b.7.4 Verifying a restore
 
 A restore is not finished until these hold. Run them before letting traffic in:

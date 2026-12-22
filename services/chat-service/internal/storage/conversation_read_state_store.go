@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,6 +27,11 @@ const (
 // total order, so their union is the later of the two, and since neither ever
 // moves back, neither does the union. A writer that predates the cursor only
 // knows the boundary, so it can neither corrupt nor reinterpret the cursor.
+//
+// A third claim, read_seq (issue #1217, migration 000080), is a prefix of the
+// message_seq order instead, which can disagree with (created_at, id). It is
+// written in shadow and read by nothing here: unread and read_through stay
+// on the two claims above until #1221 decides how to move them (ADR-0006 D-8).
 type ConversationReadStateStore interface {
 	MarkRead(ctx context.Context, workspaceID, userID, targetType, targetID string, lastReadMessageID *string) (domain.ConversationReadState, error)
 	ReadStates(ctx context.Context, workspaceID, userID string) (map[string]domain.ConversationReadState, error)
@@ -87,7 +93,16 @@ var readTargets = map[string]readTarget{
 	},
 }
 
-// markReadQuery advances the caller's message cursor in one statement.
+// The two forward-only guards of markReadQuery's upsert, evaluated under
+// ON CONFLICT against the latest committed row. Each claim moves only past
+// itself, so a request may advance one, both or neither.
+const (
+	legacyCursorAdvances = `(rs.cursor_created_at IS NULL
+		OR (rs.cursor_created_at, rs.cursor_message_id) < (EXCLUDED.cursor_created_at, EXCLUDED.cursor_message_id))`
+	readSeqAdvances = `(EXCLUDED.read_seq IS NOT NULL AND (rs.read_seq IS NULL OR EXCLUDED.read_seq > rs.read_seq))`
+)
+
+// markReadQuery advances the caller's read claims in one statement.
 //
 // The cursor is a position in the timeline's canonical (created_at, id) order —
 // the order every message listing uses — taken from the message itself, never
@@ -96,38 +111,65 @@ var readTargets = map[string]readTarget{
 // caller can see, so a mark-all consumes exactly the snapshot that existed.
 //
 // The message must belong to the authorized conversation and be visible to the
-// caller, or nothing is written. The cursor only moves forward, compared
-// against the latest committed row under ON CONFLICT, so concurrent, duplicate
-// and out-of-order requests all leave the greatest position.
+// caller, or nothing is written. Authorization is decided by this statement's
+// snapshot. The cursor only moves forward, compared against the latest
+// committed row under ON CONFLICT, so concurrent, duplicate and out-of-order
+// requests all leave the greatest position.
 //
 // The legacy boundary is raised to one microsecond below the cursor's instant
 // — the newest instant every message of which the cursor already covers — and
 // never lowered. That keeps a release reading only the boundary to a subset of
 // what was read, and leaves the union of the two claims unchanged. The
 // informational message id is left alone.
+//
+// read_seq is a third, shadow claim in message_seq order (issue #1217, ADR-0006;
+// nothing reads it yet): the named message's own message_seq, or for a mark-all
+// the greatest message_seq among the messages the caller can see in this same
+// snapshot. A message with no message_seq yet (sequencing not activated, or
+// history not backfilled) leaves it where it was. The max() names the
+// conversation by the same $1 and $3 the authorized CTE checks, not through a
+// join with it, so the planner reads it off the end of the partial sequence
+// index (000079); the claim is only ever read FROM target, which exists only
+// for an authorized conversation. The claim is MATERIALIZED: inlined, its
+// max() would run once per use of read_seq in the INSERT.
+// read_seq_advanced_at is the database instant of its last strict advance,
+// taken by clock_timestamp() once the row is locked, never moved back. It is
+// not proof that any message was seen.
 func markReadQuery(target readTarget) string {
+	conversation := `JOIN authorized a ON a.workspace_id = m.workspace_id AND a.id = m.` + target.column
+	visible := messageVisibilityPredicate("m", "$2")
 	return `
 		WITH authorized AS (` + target.authorized + `
 		), target AS (
-			SELECT m.id, m.created_at
-			FROM chat.messages m
-			JOIN authorized a ON a.workspace_id = m.workspace_id AND a.id = m.` + target.column + `
+			SELECT m.id, m.created_at, m.message_seq
+			FROM chat.messages m ` + conversation + `
 			WHERE ($4::uuid IS NULL OR m.id = $4::uuid)
-			  AND ` + messageVisibilityPredicate("m", "$2") + `
+			  AND ` + visible + `
 			ORDER BY m.created_at DESC, m.id DESC
 			LIMIT 1
+		), claim AS MATERIALIZED (
+			SELECT CASE WHEN $4::uuid IS NULL THEN (
+				SELECT max(m.message_seq) FROM chat.messages m
+				WHERE m.workspace_id = $1 AND m.` + target.column + ` = $3
+				  AND m.message_seq IS NOT NULL AND ` + visible + `
+			) ELSE t.message_seq END AS read_seq
+			FROM target t
 		), advanced AS (
 			INSERT INTO chat.conversation_read_state AS rs
-				(user_id, workspace_id, ` + target.column + `, last_read_at, cursor_created_at, cursor_message_id)
-			SELECT $2, a.workspace_id, a.id, t.created_at - interval '1 microsecond', t.created_at, t.id
-			FROM authorized a CROSS JOIN target t
+				(user_id, workspace_id, ` + target.column + `, last_read_at, cursor_created_at, cursor_message_id,
+				 read_seq, read_seq_advanced_at)
+			SELECT $2, a.workspace_id, a.id, t.created_at - interval '1 microsecond', t.created_at, t.id,
+				s.read_seq, CASE WHEN s.read_seq IS NOT NULL THEN clock_timestamp() END
+			FROM authorized a CROSS JOIN target t CROSS JOIN claim s
 			ON CONFLICT (user_id, ` + target.column + `) WHERE ` + target.column + ` IS NOT NULL DO UPDATE
-			SET cursor_created_at = EXCLUDED.cursor_created_at,
-				cursor_message_id = EXCLUDED.cursor_message_id,
-				last_read_at = GREATEST(rs.last_read_at, EXCLUDED.last_read_at),
+			SET cursor_created_at = CASE WHEN ` + legacyCursorAdvances + ` THEN EXCLUDED.cursor_created_at ELSE rs.cursor_created_at END,
+				cursor_message_id = CASE WHEN ` + legacyCursorAdvances + ` THEN EXCLUDED.cursor_message_id ELSE rs.cursor_message_id END,
+				last_read_at = CASE WHEN ` + legacyCursorAdvances + ` THEN GREATEST(rs.last_read_at, EXCLUDED.last_read_at) ELSE rs.last_read_at END,
+				read_seq = GREATEST(rs.read_seq, EXCLUDED.read_seq),
+				read_seq_advanced_at = CASE WHEN ` + readSeqAdvances + `
+					THEN GREATEST(rs.read_seq_advanced_at, clock_timestamp()) ELSE rs.read_seq_advanced_at END,
 				updated_at = now()
-			WHERE rs.cursor_created_at IS NULL
-			   OR (rs.cursor_created_at, rs.cursor_message_id) < (EXCLUDED.cursor_created_at, EXCLUDED.cursor_message_id)
+			WHERE ` + legacyCursorAdvances + ` OR ` + readSeqAdvances + `
 		)
 		SELECT EXISTS (SELECT 1 FROM authorized), EXISTS (SELECT 1 FROM target)`
 }
@@ -151,7 +193,8 @@ func readStateSelect(target readTarget) string {
 // MarkRead moves the message cursor to lastReadMessageID, or to the newest
 // visible message when it is nil, and returns the conversation's read state
 // as it stands afterwards. A missing conversation, one the caller may not
-// read, and a message outside it all answer the same ErrNotFound.
+// read, and a message outside it all answer the same ErrNotFound — so does a
+// conversation the caller stopped being able to read after the write.
 func (s *PGXConversationReadStateStore) MarkRead(ctx context.Context, workspaceID, userID, targetType, targetID string, lastReadMessageID *string) (domain.ConversationReadState, error) {
 	target, ok := readTargets[targetType]
 	if !ok {
@@ -177,7 +220,16 @@ func (s *PGXConversationReadStateStore) MarkRead(ctx context.Context, workspaceI
 	if err != nil {
 		return domain.ConversationReadState{}, err
 	}
-	return states[targetType+"\x00"+targetID], nil
+	// Access lost between the two statements (issue #1217, H3): the caller may
+	// not read the conversation now, so it is not found. The write above was
+	// authorized by its own snapshot and stays; ErrNotFound does not undo it.
+	// The key is the id as PostgreSQL prints it: lower-case hex. The handler
+	// admits only the hyphenated form, so lower-casing is the whole difference.
+	state, ok := states[targetType+"\x00"+strings.ToLower(targetID)]
+	if !ok {
+		return domain.ConversationReadState{}, domain.ErrNotFound
+	}
+	return state, nil
 }
 
 // ReadStates returns the caller's read state for every conversation they may

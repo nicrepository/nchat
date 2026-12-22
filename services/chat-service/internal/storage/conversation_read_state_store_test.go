@@ -33,15 +33,23 @@ func TestPGXConversationReadStateStore_MarkReadResolvesTheMessageAndAdvancesMono
 	// The cursor is the message's own (created_at, id), resolved inside the
 	// authorized conversation, written to the cursor columns and only ever moved
 	// forward; the legacy boundary is raised to just below the cursor's instant
-	// and never lowered, and its informational id is left alone.
+	// and never lowered, and its informational id is left alone. The shadow
+	// read_seq claim (#1217) has its own guard; the row changes when either
+	// claim advances. The PostgreSQL family proves what the guards do.
 	mock.ExpectQuery(`(?s)WITH authorized AS.*FROM chat\.channels c.*channel_visible_to_user.*`+
-		`target AS.*FROM chat\.messages m.*JOIN authorized a ON a\.workspace_id = m\.workspace_id AND a\.id = m\.channel_id.*`+
+		`target AS.*SELECT m\.id, m\.created_at, m\.message_seq.*JOIN authorized a ON a\.workspace_id = m\.workspace_id AND a\.id = m\.channel_id.*`+
 		`\$4::uuid IS NULL OR m\.id = \$4::uuid.*pending_link_scan.*ORDER BY m\.created_at DESC, m\.id DESC.*`+
-		`INSERT INTO chat\.conversation_read_state AS rs.*last_read_at, cursor_created_at, cursor_message_id\).*`+
+		`claim AS MATERIALIZED.*max\(m\.message_seq\) FROM chat\.messages m\s*WHERE m\.workspace_id = \$1 AND m\.channel_id = \$3\s*`+
+		`AND m\.message_seq IS NOT NULL AND .*pending_link_scan.*ELSE t\.message_seq END AS read_seq\s*FROM target t.*`+
+		`INSERT INTO chat\.conversation_read_state AS rs.*last_read_at, cursor_created_at, cursor_message_id,\s*read_seq, read_seq_advanced_at\).*`+
 		`SELECT \$2, a\.workspace_id, a\.id, t\.created_at - interval '1 microsecond', t\.created_at, t\.id.*`+
+		`FROM authorized a CROSS JOIN target t CROSS JOIN claim s.*`+
 		`ON CONFLICT \(user_id, channel_id\).*DO UPDATE.*`+
-		`last_read_at = GREATEST\(rs\.last_read_at, EXCLUDED\.last_read_at\).*`+
-		`WHERE rs\.cursor_created_at IS NULL\s*OR \(rs\.cursor_created_at, rs\.cursor_message_id\) < \(EXCLUDED\.cursor_created_at, EXCLUDED\.cursor_message_id\).*`+
+		`THEN GREATEST\(rs\.last_read_at, EXCLUDED\.last_read_at\) ELSE rs\.last_read_at END.*`+
+		`read_seq = GREATEST\(rs\.read_seq, EXCLUDED\.read_seq\).*`+
+		`THEN GREATEST\(rs\.read_seq_advanced_at, clock_timestamp\(\)\) ELSE rs\.read_seq_advanced_at END.*`+
+		`WHERE \(rs\.cursor_created_at IS NULL\s*OR \(rs\.cursor_created_at, rs\.cursor_message_id\) < \(EXCLUDED\.cursor_created_at, EXCLUDED\.cursor_message_id\)\)`+
+		`\s*OR \(EXCLUDED\.read_seq IS NOT NULL AND \(rs\.read_seq IS NULL OR EXCLUDED\.read_seq > rs\.read_seq\)\).*`+
 		`SELECT EXISTS \(SELECT 1 FROM authorized\), EXISTS \(SELECT 1 FROM target\)`).
 		WithArgs("ws-1", "user-1", readStateChannelID, &messageID).
 		WillReturnRows(pgxmock.NewRows([]string{"allowed", "resolved"}).AddRow(true, true))
@@ -85,12 +93,25 @@ func TestPGXConversationReadStateStore_MarkReadDMIsIdempotentAndNonEnumerating(t
 	checkExpectations(t, mock)
 }
 
+// readBackRows is the second statement's answer: the never-read conversation,
+// or nothing when the caller can no longer read it.
+func readBackRows(listed bool) *pgxmock.Rows {
+	rows := pgxmock.NewRows(readStateColumns)
+	if listed {
+		rows.AddRow("channel", readStateChannelID, (*time.Time)(nil), (*time.Time)(nil), (*string)(nil), int64(0))
+	}
+	return rows
+}
+
 func TestPGXConversationReadStateStore_MarkReadOutcomes(t *testing.T) {
 	messageID := readStateMessageID
 	cases := []struct {
 		name              string
 		lastReadMessageID *string
 		allowed, resolved bool
+		// readsBack is whether the second statement runs, and listed whether it
+		// still finds the conversation.
+		readsBack, listed bool
 		wantNotFound      bool
 	}{
 		// A message outside the conversation, invisible to the caller, or absent
@@ -99,8 +120,10 @@ func TestPGXConversationReadStateStore_MarkReadOutcomes(t *testing.T) {
 		{name: "unauthorized conversation", lastReadMessageID: &messageID, allowed: false, resolved: false, wantNotFound: true},
 		// Marking an empty conversation read has nothing to advance to and is
 		// not an error.
-		{name: "mark all on an empty conversation", allowed: true, resolved: false},
-		{name: "mark all", allowed: true, resolved: true},
+		{name: "mark all on an empty conversation", allowed: true, resolved: false, readsBack: true, listed: true},
+		{name: "mark all", allowed: true, resolved: true, readsBack: true, listed: true},
+		// Access lost after the write (#1217, H3): not found, never a zero state.
+		{name: "access lost between the statements", lastReadMessageID: &messageID, allowed: true, resolved: true, readsBack: true, wantNotFound: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -108,8 +131,8 @@ func TestPGXConversationReadStateStore_MarkReadOutcomes(t *testing.T) {
 			mock.ExpectQuery(`(?s)WITH authorized AS.*SELECT EXISTS`).
 				WithArgs("ws-1", "user-1", readStateChannelID, tc.lastReadMessageID).
 				WillReturnRows(pgxmock.NewRows([]string{"allowed", "resolved"}).AddRow(tc.allowed, tc.resolved))
-			if !tc.wantNotFound {
-				expectReadStateOf(mock, "channel", readStateChannelID, pgxmock.NewRows(readStateColumns))
+			if tc.readsBack {
+				expectReadStateOf(mock, "channel", readStateChannelID, readBackRows(tc.listed))
 			}
 			_, err := storage.NewPGXConversationReadStateStore(mock).MarkRead(
 				context.Background(), "ws-1", "user-1", storage.ConversationReadTargetChannel, readStateChannelID, tc.lastReadMessageID,
