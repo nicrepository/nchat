@@ -95,6 +95,7 @@ export default function AttachmentLightbox({
         <ImageRenderer
           src={displayUrl}
           alt={attachment.filename || "Imagem"}
+          resetKey={attachment.id}
           overlay={playButton}
           onDecodeError={handleDecodeError}
         />

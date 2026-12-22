@@ -93,6 +93,21 @@ async function installRSVPServer(page: Page, server: RSVPServer) {
   );
 }
 
+const card = (page: Page) => page.getByTestId("meeting-card");
+const question = (page: Page) => card(page).getByRole("group", { name: "Você vai participar?" });
+
+async function waitForSubscription(page: Page) {
+  await page.waitForFunction(
+    (target) =>
+      (
+        window as unknown as {
+          __e2eHasSubscription?: (kind: string, targetId: string) => boolean;
+        }
+      ).__e2eHasSubscription?.("channel", target) === true,
+    conversationId,
+  );
+}
+
 async function openConversation(page: Page, server: RSVPServer) {
   const scenario = createScenario({
     kind: "channel",
@@ -115,18 +130,11 @@ async function openConversation(page: Page, server: RSVPServer) {
   await page.clock.install({ time: new Date("2026-11-01T12:00:00Z") });
   await page.goto(`/chat/channel/${conversationId}`);
   await expect(page.getByTestId("chat-composer-input")).toBeVisible();
+  await expect(question(page)).toBeVisible();
 }
 
 async function hintMeetingUpdated(page: Page) {
-  await page.waitForFunction(
-    (target) =>
-      (
-        window as unknown as {
-          __e2eHasSubscription?: (kind: string, targetId: string) => boolean;
-        }
-      ).__e2eHasSubscription?.("channel", target) === true,
-    conversationId,
-  );
+  await waitForSubscription(page);
   await page.evaluate(
     ({ target, id }) =>
       (
@@ -142,9 +150,6 @@ async function hintMeetingUpdated(page: Page) {
     { target: conversationId, id: meetingId },
   );
 }
-
-const card = (page: Page) => page.getByTestId("meeting-card");
-const question = (page: Page) => card(page).getByRole("group", { name: "Você vai participar?" });
 
 test.describe("meeting RSVP", () => {
   test.use({ timezoneId: "America/Sao_Paulo" });
@@ -229,5 +234,7 @@ async function openTwo(context: BrowserContext, server: RSVPServer): Promise<[Pa
   const second = await context.newPage();
   await openConversation(first, server);
   await openConversation(second, server);
+  await waitForSubscription(first);
+  await waitForSubscription(second);
   return [first, second];
 }

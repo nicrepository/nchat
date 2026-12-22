@@ -1,5 +1,6 @@
 /*
- * Fit-to-screen ImageRenderer styles inside AttachmentViewerShell (issue #1202).
+ * Fit-to-screen ImageRenderer styles with bounded zoom, conditional pan, and
+ * reset controls inside AttachmentViewerShell (issues #1202, #1203).
  *
  * The dark theater backdrop belongs strictly to AttachmentViewerShell so images
  * sit cleanly centered without an artificial inner black frame.
@@ -19,6 +20,15 @@
   padding: 16px;
   overflow: hidden;
   background: transparent;
+  touch-action: none;
+}
+
+.image-renderer[data-can-pan="true"] {
+  cursor: grab;
+}
+
+.image-renderer[data-dragging="true"] {
+  cursor: grabbing;
 }
 
 .image-renderer__img {
@@ -31,10 +41,123 @@
   border-radius: 0;
   user-select: none;
   -webkit-user-drag: none;
+  transform-origin: center center;
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.image-renderer[data-can-pan="false"][data-fit-mode="fit"] .image-renderer__img {
+  cursor: zoom-in;
+}
+
+.image-renderer[data-dragging="true"] .image-renderer__img {
+  transition: none;
+}
+
+.image-renderer__controls {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  z-index: 3;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 999px;
+  background: rgb(17 20 28 / 86%);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 38%);
+  color: #f3f4f6;
+}
+
+.image-renderer__control-button,
+.image-renderer__reset-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #f3f4f6;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.image-renderer__control-button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+.image-renderer__control-button .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.image-renderer__reset-button {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.image-renderer__control-button:hover:not(:disabled),
+.image-renderer__reset-button:hover {
+  background: rgb(255 255 255 / 14%);
+  color: #fff;
+}
+
+.image-renderer__control-button:disabled {
+  color: rgb(255 255 255 / 35%);
+  cursor: default;
+}
+
+.image-renderer__control-button:focus-visible,
+.image-renderer__reset-button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.image-renderer__zoom-level {
+  min-width: 44px;
+  padding: 0 4px;
+  color: #e5e7eb;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.image-renderer__controls-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: rgb(255 255 255 / 16%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .image-renderer__img,
+  .image-renderer__control-button,
+  .image-renderer__reset-button {
+    transition: none;
+  }
 }
 
 @media (max-width: 480px) {
   .image-renderer {
     padding: 10px;
+  }
+
+  .image-renderer__controls {
+    bottom: 14px;
+    max-width: calc(100vw - 24px);
+  }
+
+  .image-renderer__reset-button {
+    padding: 0 10px;
+    font-size: 12px;
   }
 }
