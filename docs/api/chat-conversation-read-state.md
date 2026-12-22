@@ -42,6 +42,16 @@ before `c`'s instant — a subset of what the cursor covers. A reader that only
 knows the boundary sees a conservative read point, never a message that was not
 read.
 
+Migration `000080` (#1217) adds a third claim in shadow: `read_seq`, the
+greatest `message_seq` a read has accepted, and `read_seq_advanced_at`, the
+database instant of its last strict advance (both or neither). The same write
+sets them from the resolved message, or for a mark-all from the greatest
+`message_seq` the caller can see, and leaves them alone when that message has
+no sequence yet. **Nothing reads them:** `unread_count`, `read_through`, the
+endpoints and the events below are defined by the two claims above alone.
+`read_seq` is a cumulative claim, not proof that any message was seen, and its
+instant is not a read receipt time (ADR-0006 §6.2.1).
+
 ## Sidebar response
 
 `GET /api/chat/sidebar` includes, on every channel and DM row:
@@ -124,6 +134,13 @@ A missing conversation, an unauthorized one, and a message outside it, not
 visible to the caller or nonexistent all return the same non-enumerating `404`.
 A malformed id or an unknown `read_cursor` is `400`.
 
+Access is decided by the write statement's snapshot. If the caller loses access
+after it — leaves the DM, is removed from the private channel or the workspace
+— the read-back finds nothing and the answer is the same `404`, with no
+`conversation.read` event. `404` therefore means "no access now". It does not
+undo a write that statement had already made while the caller could read the
+conversation, which covers only messages visible to them at that moment.
+
 `POST …/read` has a per-user budget of its own — 180 requests a minute, per
 replica — sized from the web client's write cadence (below) and separate from
 the ten-a-minute budget of pin, mute and ownership actions. Past it, the
@@ -150,10 +167,19 @@ releases run against it during blue/green:
   Were a position
   sent anyway, the marker makes the old backend refuse it.
 
+`000080` is expand-only as well. A release before #1217 never names its
+columns, so it keeps reading and writing the claims above and `read_seq` just
+stops advancing — the shadow claim can lag what the other two cover. Undoing
+it follows one order: every slot on a release before #1217, then the down of
+`000080`, then any down of `000079`/`000078` (production runbook, message
+sequence).
+
 ## Other sessions of the reader
 
-A committed read is announced to the reader's own sessions — other tabs and
-other devices — as the user-scoped WebSocket event `conversation.read`:
+A read answered `200` is announced to the reader's own sessions — other tabs
+and other devices — as the user-scoped WebSocket event `conversation.read`. A
+write that persisted but was answered `404` (access lost between the
+statements, above) is not announced:
 
 ```json
 { "type": "conversation.read", "target_type": "dm", "target_id": "…", "recipient_user_id": "…" }

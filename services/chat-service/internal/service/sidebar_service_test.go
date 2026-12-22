@@ -927,4 +927,14 @@ func TestSidebarService_MarkConversationReadAnnouncesCommittedReadsOnly(t *testi
 	if len(publisher.calls) != 1 {
 		t.Fatalf("a read that did not commit was announced: %#v", publisher.calls)
 	}
+
+	// Access lost after the store's write (#1217, H3): the write may stand, but
+	// the caller no longer reads the conversation, so nothing is announced.
+	readState.markErr = domain.ErrNotFound
+	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("revoked read: err = %v, want ErrNotFound", err)
+	}
+	if len(publisher.calls) != 1 {
+		t.Fatalf("a read by a caller who lost access was announced: %#v", publisher.calls)
+	}
 }

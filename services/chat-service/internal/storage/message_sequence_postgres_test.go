@@ -169,10 +169,9 @@ func sequenceSetup(t *testing.T) (string, *pgx.Conn) {
 		  id uuid PRIMARY KEY,email text NOT NULL DEFAULT '',display_name text NOT NULL DEFAULT '',
 		  full_name text,avatar_url text,status text NOT NULL DEFAULT 'active',deleted_at timestamptz,anonymized_at timestamptz);
 	`)
-	legacy, ok := strings.CutSuffix(readAllChatUpMigrations(t), readChatMigration(t, sequenceUp)+readChatMigration(t, sequenceIndexUp))
-	if !ok {
-		t.Fatal("sequence test expects the legacy baseline followed by migrations 000078 and 000079")
-	}
+	// The baseline is every chat migration before 000078; sequenceMigrateUp
+	// applies 000078, 000079 and everything after them, in deployment order.
+	legacy, _ := sequenceMigrations(t)
 	sequenceExec(t, owner, legacy)
 	sequenceExec(t, owner, readFilesMigrations(t))
 	sequenceExec(t, owner, sequenceScript(t, "grant-runtime.sql"))
@@ -218,10 +217,22 @@ func sequenceSeed(t *testing.T, owner *pgx.Conn) {
 	`, sequenceUser, sequenceW, sequenceC, sequenceD, sequenceDM, sequenceW2, sequenceC2, sequenceUser2))
 }
 
+// sequenceMigrations splits the chat up migrations at 000078+000079: what comes
+// before them, and them with everything after (such as 000080, #1217).
+func sequenceMigrations(t *testing.T) (before, from string) {
+	t.Helper()
+	all, sequence := readAllChatUpMigrations(t), readChatMigration(t, sequenceUp)+readChatMigration(t, sequenceIndexUp)
+	before, after, found := strings.Cut(all, sequence)
+	if !found || strings.Contains(after, sequence) {
+		t.Fatal("sequence test expects migrations 000078 and 000079 once, in a row")
+	}
+	return before, sequence + after
+}
+
 func sequenceMigrateUp(t *testing.T, owner *pgx.Conn) {
 	t.Helper()
-	sequenceExec(t, owner, readChatMigration(t, sequenceUp))
-	sequenceExec(t, owner, readChatMigration(t, sequenceIndexUp))
+	_, from := sequenceMigrations(t)
+	sequenceExec(t, owner, from)
 	sequenceExec(t, owner, sequenceScript(t, "grant-runtime.sql"))
 }
 
@@ -703,6 +714,8 @@ func TestMessageSequencePostgreSQL_GrantsAndDown(t *testing.T) {
 	sequenceExec(t, owner, sequenceScript(t, "grant-runtime.sql"))
 	sequenceExec(t, app, "UPDATE chat.messages SET status='deleted',body_text='edited'")
 	sequenceScalar(t, app, "SELECT message_seq FROM chat.messages", int64(1))
+	// The runbook's order: the read_seq columns (#1217) go down first.
+	sequenceExec(t, owner, readChatMigration(t, "000080_conversation_read_seq.down.sql"))
 	sequenceExec(t, owner, readChatMigration(t, sequenceIndexDn))
 	sequenceExec(t, owner, readChatMigration(t, sequenceDown))
 	sequenceScalar(t, owner, "SELECT to_regnamespace('message_sequence_private') IS NULL", true)

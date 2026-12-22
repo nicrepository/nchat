@@ -402,6 +402,26 @@ func TestSidebarHandler_MarkReadRejectsAMalformedLastReadMessageID(t *testing.T)
 	}
 }
 
+// SEC-01: a UUID in upper-case hex is a valid target. It reaches the service as
+// sent (the store matches it by value) and the write answers 200.
+func TestSidebarHandler_MarkReadAcceptsAnUpperCaseTargetID(t *testing.T) {
+	v := makeTestValidator(t)
+	for _, tc := range []struct{ path, targetType, id string }{
+		{"/api/chat/channels/", service.ReadTargetChannel, "ABCDEF01-2345-4ABC-8DEF-0123456789AB"},
+		{"/api/chat/dm/", service.ReadTargetDM, "FEDCBA98-7654-4321-8FED-CBA987654321"},
+	} {
+		svc := &readingSidebarProvider{}
+		rr := httptest.NewRecorder()
+		sidebarRouter(v, svc).ServeHTTP(rr, authSidebarPinRequest(t, http.MethodPost, tc.path+tc.id+"/read"))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d: %s", tc.id, rr.Code, rr.Body.String())
+		}
+		if got, want := strings.Join(svc.args, ","), strings.Join([]string{testUserID, tc.targetType, tc.id}, ","); got != want {
+			t.Fatalf("read args = %q, want %q", got, want)
+		}
+	}
+}
+
 func TestSidebarHandler_MarkReadRejectsAMalformedTargetID(t *testing.T) {
 	v := makeTestValidator(t)
 	svc := &readingSidebarProvider{}
