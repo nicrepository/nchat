@@ -278,4 +278,31 @@ describe("download", () => {
     );
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it("renders contextual header metadata and jumps to the source message", async () => {
+    mockManifest.mockResolvedValue(pagesManifest());
+    const onJumpToMessage = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <DocumentPreviewViewer
+        attachment={attachment()}
+        context={{
+          sender: { id: "u-1", displayName: "Caio Almeida" },
+          conversationLabel: "#infraestrutura",
+          messageExcerpt: "Segue o relatório final.",
+          onJumpToMessage,
+        }}
+        onClose={onClose}
+      />,
+    );
+    await waitFor(() => expect(mockPage).toHaveBeenCalled());
+
+    expect(screen.getByText("Caio Almeida")).toBeInTheDocument();
+    expect(screen.getByText("#infraestrutura")).toBeInTheDocument();
+    expect(screen.getByText("Segue o relatório final.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Ir para mensagem" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onJumpToMessage).toHaveBeenCalledTimes(1);
+  });
 });

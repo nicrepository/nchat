@@ -1,12 +1,8 @@
 /**
- * AttachmentLightbox tests (issue #491).
+ * AttachmentLightbox tests (issues #491 and #1200).
  *
- * The shell (portal, dialog semantics, focus trap, Escape) is copied from
- * AddMembersDialog, already covered for that dialog — these tests focus on
- * what is specific here: no Baixar/no controls beyond Fechar and the
- * reduced-motion play toggle, and the fetch-reuse-vs-fetch-original split.
- * Focus RETURN to the trigger is MessageAttachments' responsibility (it owns
- * the trigger element), so it is asserted there, not here.
+ * Focuses on image/GIF resolution, reduced-motion playback, safe download,
+ * contextual header rendering, and dismissal/focus semantics.
  */
 
 import { render, screen, waitFor } from "@testing-library/react";
@@ -101,17 +97,39 @@ describe("shell", () => {
     expect(screen.getByText("paisagem.png")).toBeInTheDocument();
   });
 
-  it("offers no download control — the enlarged view is media plus Fechar only", () => {
-    render(
+  it("offers safe download for clean images and hides it for non-clean images", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
       <AttachmentLightbox
-        attachment={attachment()}
+        attachment={attachment({ status: "pending_scan" })}
         inlineBlob={inlineBlobs["blob:preview-1"]}
-        inlineIsOriginal={false}
+        inlineIsOriginal
+        onClose={onClose}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /baixar/i })).not.toBeInTheDocument();
+
+    rerender(
+      <AttachmentLightbox
+        attachment={attachment({ status: "clean" })}
+        inlineBlob={inlineBlobs["blob:preview-1"]}
+        inlineIsOriginal
+        context={{
+          sender: { id: "u-1", displayName: "Ana" },
+          conversationLabel: "#design",
+          messageExcerpt: "Nova capa",
+        }}
         onClose={onClose}
       />,
     );
 
-    expect(screen.queryByRole("button", { name: /baixar/i })).not.toBeInTheDocument();
+    expect(screen.getByText("Ana")).toBeInTheDocument();
+    expect(screen.getByText("#design")).toBeInTheDocument();
+    expect(screen.getByText("Nova capa")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Baixar paisagem.png" }));
+    await waitFor(() => expect(mockContent).toHaveBeenCalledWith("img-1"));
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalled());
   });
 
   it("focuses Fechar on open", () => {

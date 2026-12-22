@@ -216,3 +216,46 @@ describe("without a host", () => {
     expect(() => render(<Card />)).toThrow(/AttachmentViewerHost/);
   });
 });
+
+describe("context merging", () => {
+  it("merges host defaults with caller context and closes before jumping to message", async () => {
+    const onJumpToMessage = vi.fn();
+    const user = userEvent.setup();
+    function ContextCard() {
+      const viewer = useAttachmentViewer();
+      return (
+        <button
+          type="button"
+          onClick={(event) =>
+            viewer.openImage(
+              attachment,
+              { trigger: event.currentTarget, blob: bytes, isOriginal: true },
+              {
+                sender: { id: "u-1", displayName: "Caio Almeida" },
+                messageExcerpt: "Proposta anexada",
+                onJumpToMessage,
+              },
+            )
+          }
+        >
+          Abrir com contexto
+        </button>
+      );
+    }
+
+    render(
+      <AttachmentViewerHost conversationLabel="#infraestrutura" workspaceId="ws-1">
+        <ContextCard />
+      </AttachmentViewerHost>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Abrir com contexto" }));
+    expect(screen.getByText("#infraestrutura")).toBeInTheDocument();
+    expect(screen.getByText("Caio Almeida")).toBeInTheDocument();
+    expect(screen.getByText("Proposta anexada")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Ir para mensagem" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onJumpToMessage).toHaveBeenCalledTimes(1);
+  });
+});
