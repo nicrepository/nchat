@@ -1,12 +1,14 @@
 /**
  * AttachmentLightbox — enlarged image/GIF viewer hosted inside the unified
- * AttachmentViewerShell (issues #491 and #1199).
+ * AttachmentViewerShell using ImageRenderer for fit-to-screen presentation
+ * (issues #491, #1199, #1202).
  */
 
 import { useEffect, useMemo, useState } from "react";
 
 import "./AttachmentLightbox.css";
 import AttachmentViewerShell from "./AttachmentViewerShell";
+import ImageRenderer from "./ImageRenderer";
 import { isGifAttachment } from "./attachmentImageRules";
 import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
 import { useAttachmentBlobUrl } from "./useAttachmentBlobUrl";
@@ -30,6 +32,7 @@ export default function AttachmentLightbox({
   onClose,
 }: AttachmentLightboxProps) {
   const [userPlayedGif, setUserPlayedGif] = useState(false);
+  const [failedInlineUrl, setFailedInlineUrl] = useState<string | null>(null);
 
   const inlineUrl = useMemo(
     () => (inlineBlob ? URL.createObjectURL(inlineBlob) : null),
@@ -46,10 +49,35 @@ export default function AttachmentLightbox({
   const needsOriginal = !inlineIsOriginal && !withheldForMotion;
 
   const original = useAttachmentBlobUrl(attachment.id, needsOriginal, fetchAttachmentContent);
-  const displayUrl = inlineIsOriginal ? inlineUrl : (original.url ?? inlineUrl);
-  const isLoading = displayUrl === null && !original.failed;
+  const usableInlineUrl = inlineUrl && failedInlineUrl !== inlineUrl ? inlineUrl : null;
+  const displayUrl = inlineIsOriginal ? usableInlineUrl : (original.url ?? usableInlineUrl);
+  const originalUnavailable = !needsOriginal || original.failed;
+  const inlineUnavailable = usableInlineUrl === null;
+  const isLoading = displayUrl === null && !(originalUnavailable && inlineUnavailable);
   const errorMessage =
-    displayUrl === null && original.failed ? "Não foi possível carregar a imagem." : null;
+    displayUrl === null && originalUnavailable && inlineUnavailable
+      ? "Não foi possível carregar a imagem."
+      : null;
+
+  function handleDecodeError() {
+    if (!inlineIsOriginal && original.url && displayUrl === original.url) {
+      original.onLoadError();
+      return;
+    }
+    if (inlineUrl && displayUrl === inlineUrl) {
+      setFailedInlineUrl(inlineUrl);
+    }
+  }
+
+  const playButton = withheldForMotion ? (
+    <button
+      type="button"
+      className="attachment-lightbox__play"
+      onClick={() => setUserPlayedGif(true)}
+    >
+      Reproduzir animação
+    </button>
+  ) : null;
 
   return (
     <AttachmentViewerShell
@@ -63,18 +91,14 @@ export default function AttachmentLightbox({
       error={errorMessage}
       onClose={onClose}
     >
-      <div className="attachment-lightbox__body">
-        {displayUrl && <img className="attachment-lightbox__img" src={displayUrl} alt="" />}
-        {withheldForMotion && (
-          <button
-            type="button"
-            className="attachment-lightbox__play"
-            onClick={() => setUserPlayedGif(true)}
-          >
-            Reproduzir animação
-          </button>
-        )}
-      </div>
+      {displayUrl && (
+        <ImageRenderer
+          src={displayUrl}
+          alt={attachment.filename || "Imagem"}
+          overlay={playButton}
+          onDecodeError={handleDecodeError}
+        />
+      )}
     </AttachmentViewerShell>
   );
 }

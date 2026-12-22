@@ -1,0 +1,40 @@
+/*
+ * Fit-to-screen ImageRenderer styles inside AttachmentViewerShell (issue #1202).
+ *
+ * The dark theater backdrop belongs strictly to AttachmentViewerShell so images
+ * sit cleanly centered without an artificial inner black frame.
+ */
+
+.image-renderer {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow: hidden;
+  background: transparent;
+}
+
+.image-renderer__img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 0;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+@media (max-width: 480px) {
+  .image-renderer {
+    padding: 10px;
+  }
+}
