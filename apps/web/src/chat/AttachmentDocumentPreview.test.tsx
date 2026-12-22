@@ -374,3 +374,32 @@ it.each(nativeDocumentCases.filter(({ kind }) => kind === "sheets"))(
     expect(container.querySelector("img")).toBeNull();
   },
 );
+
+it("does not render a tall image skeleton for pending or expired spreadsheets and still regenerates expired ones", async () => {
+  const { container, rerender } = renderAt(VISIBLE, {
+    filename: "custos.xlsx",
+    contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    previewStatus: "pending",
+  });
+  expect(
+    screen.queryByTestId("chat-message-attachment-document-loading-doc-1"),
+  ).not.toBeInTheDocument();
+  expect(container).toBeEmptyDOMElement();
+
+  rerender(
+    <AttachmentHydrationContext.Provider value={VISIBLE}>
+      <AttachmentDocumentPreview
+        attachment={attachment({
+          filename: "custos.xlsx",
+          contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          previewStatus: "expired",
+        })}
+        onOpen={onOpen}
+      />
+    </AttachmentHydrationContext.Provider>,
+  );
+  await waitFor(() => expect(mockRegenerate).toHaveBeenCalledWith("doc-1"));
+  expect(
+    screen.queryByTestId("chat-message-attachment-document-loading-doc-1"),
+  ).not.toBeInTheDocument();
+});

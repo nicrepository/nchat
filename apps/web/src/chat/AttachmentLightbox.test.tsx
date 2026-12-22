@@ -344,3 +344,56 @@ describe("GIF + reduced motion", () => {
     expect(mockContent).not.toHaveBeenCalled();
   });
 });
+
+describe("on-demand image loading (issue #1201)", () => {
+  it("shows loading state and then renders the fetched original when inlineBlob is null", async () => {
+    let resolveFetch!: (blob: Blob) => void;
+    mockContent.mockImplementationOnce(
+      () =>
+        new Promise<Blob>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    render(
+      <AttachmentLightbox
+        attachment={attachment({
+          id: "webp-1",
+          filename: "banner.webp",
+          contentType: "image/webp",
+        })}
+        inlineBlob={null}
+        inlineIsOriginal={false}
+        onClose={onClose}
+      />,
+    );
+
+    expect(screen.getByRole("progressbar", { name: "Carregando imagem…" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog").querySelector("img")).toBeNull();
+
+    resolveFetch(new Blob(["webp-bytes"]));
+
+    await waitFor(() =>
+      expect(screen.getByRole("dialog").querySelector("img")).toHaveAttribute("src", "blob:orig-1"),
+    );
+    expect(mockContent).toHaveBeenCalledWith("webp-1", expect.any(AbortSignal));
+  });
+
+  it("shows an error state when fetching an on-demand image fails", async () => {
+    mockContent.mockRejectedValueOnce(new Error("503"));
+    render(
+      <AttachmentLightbox
+        attachment={attachment({
+          id: "webp-2",
+          filename: "broken.webp",
+          contentType: "image/webp",
+        })}
+        inlineBlob={null}
+        inlineIsOriginal={false}
+        onClose={onClose}
+      />,
+    );
+
+    expect(await screen.findByText("Não foi possível carregar a imagem.")).toBeInTheDocument();
+    expect(screen.getByRole("dialog").querySelector("img")).toBeNull();
+  });
+});
