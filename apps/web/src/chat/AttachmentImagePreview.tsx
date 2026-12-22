@@ -73,14 +73,15 @@ export interface AttachmentImageOpenPayload {
   trigger: HTMLButtonElement;
   /**
    * The bytes the box was already showing, so the viewer opens on them instead
-   * of a blank box.
+   * of a blank box, or `null` when an attachment without an inline preview
+   * (such as a clean WebP) asks the viewer to fetch the original on demand.
    *
    * The blob rather than the object URL (issue #675): this card can be
    * unmounted by the timeline's virtualization while the viewer is still open,
    * and its URL is revoked on the way out. The blob outlives it, and the viewer
    * mints — and revokes — an address of its own.
    */
-  blob: Blob;
+  blob: Blob | null;
   /** True when `blob` is already the original (GIF playing, or WebP). */
   isOriginal: boolean;
 }
@@ -154,7 +155,7 @@ export default function AttachmentImagePreview({
   if (attachment.status === "pending_scan") {
     return (
       <p
-        className="chat-msg-area__attachment-note"
+        className="chat-msg-area__attachment-note chat-msg-area__attachment-note--info"
         data-testid={`chat-message-attachment-image-pending-${attachment.id}`}
       >
         Em análise. A pré-visualização fica disponível após a verificação.
@@ -173,7 +174,7 @@ export default function AttachmentImagePreview({
     const url = original.url;
     const blob = original.blob;
     return (
-      <div className="chat-msg-area__attachment-preview">
+      <div className="chat-msg-area__attachment-preview chat-msg-area__attachment-preview--image">
         <button
           type="button"
           className="chat-msg-area__attachment-preview-trigger"
@@ -207,7 +208,7 @@ export default function AttachmentImagePreview({
     const url = preview.url;
     const blob = preview.blob;
     return (
-      <div className="chat-msg-area__attachment-preview">
+      <div className="chat-msg-area__attachment-preview chat-msg-area__attachment-preview--image">
         <button
           type="button"
           className="chat-msg-area__attachment-preview-trigger"
@@ -241,7 +242,7 @@ export default function AttachmentImagePreview({
 
 function Skeleton({ attachmentId }: { attachmentId: string }) {
   return (
-    <div className="chat-msg-area__attachment-preview">
+    <div className="chat-msg-area__attachment-preview chat-msg-area__attachment-preview--skeleton">
       <div
         className="chat-msg-area__attachment-preview-skeleton"
         role="status"

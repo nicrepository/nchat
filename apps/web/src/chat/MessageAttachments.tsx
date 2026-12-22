@@ -42,12 +42,21 @@ import AttachmentImagePreview, { type AttachmentImageOpenPayload } from "./Attac
 import AttachmentThumbnail from "./AttachmentThumbnail";
 import AttachmentVideo from "./AttachmentVideo";
 import AttachmentViewerHost from "./AttachmentViewerHost";
+import {
+  canOpenFallbackInViewer,
+  canOpenImageInViewerWithoutInlinePreview,
+  resolveAttachmentCardFamily,
+  resolveAttachmentFormatBadge,
+  resolveAttachmentFormatTone,
+  resolveAttachmentPreviewNotice,
+  type AttachmentCardFamily,
+} from "./attachmentCardModel";
+import { fileIconFor } from "./attachmentKinds";
 import { useAttachmentViewer } from "./attachmentViewer";
 import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
 import { AttachmentHydrationContext, useLazyAttachment } from "./lazyAttachment";
 import { isImageAttachment } from "./attachmentImageRules";
-import { isVoiceMessage } from "./attachmentAudioRules";
-import { canOpenDocumentPreview, isDocumentAttachment } from "./attachmentDocumentRules";
+import { canOpenDocumentPreview } from "./attachmentDocumentRules";
 import {
   attachmentDownloadFilename,
   saveAttachmentToDisk,
@@ -55,16 +64,6 @@ import {
 } from "./attachmentDownload";
 import { formatFileSize } from "./conversationDetailsDisplay";
 import { type ChannelAttachment } from "./chatTypes";
-
-/** Same mapping the details panel uses, kept local so neither owns the other. */
-function fileIconFor(contentType: string): string {
-  if (contentType.startsWith("image/")) return "image";
-  if (contentType.startsWith("video/")) return "movie";
-  if (contentType.startsWith("audio/")) return "graphic_eq";
-  if (contentType === "application/pdf") return "picture_as_pdf";
-  if (contentType.startsWith("text/")) return "description";
-  return "draft";
-}
 
 /**
  * Downloads one approved attachment.
@@ -97,7 +96,10 @@ function AttachmentDownloadButton({ attachment }: { attachment: ChannelAttachmen
         {state === "loading" ? "Baixando…" : "Baixar"}
       </button>
       {state === "failed" && (
-        <span className="chat-msg-area__attachment-note" role="alert">
+        <span
+          className="chat-msg-area__attachment-note chat-msg-area__attachment-note--error"
+          role="alert"
+        >
           Não foi possível baixar o arquivo.
         </span>
       )}
@@ -109,6 +111,7 @@ interface MessageAttachmentProps {
   attachment: ChannelAttachment;
   onOpenImage: (attachment: ChannelAttachment, payload: AttachmentImageOpenPayload) => void;
   onOpenDocument: (attachment: ChannelAttachment, trigger: HTMLButtonElement) => void;
+  onOpenFallback: (attachment: ChannelAttachment, trigger: HTMLButtonElement) => void;
 }
 
 interface AttachmentBodyProps extends MessageAttachmentProps {
@@ -191,20 +194,33 @@ function MessageAttachment(props: MessageAttachmentProps) {
   );
 }
 
-function AttachmentBody({ attachment, onOpenImage, onOpenDocument, rowRef }: AttachmentBodyProps) {
-  if (isVoiceMessage(attachment)) {
-    return <VoiceMessageAttachment attachment={attachment} rowRef={rowRef} />;
-  }
-  const icon = (
-    <span className="chat-msg-area__attachment-icon" aria-hidden="true">
+function AttachmentFileIcon({ attachment }: { attachment: ChannelAttachment }) {
+  const tone = resolveAttachmentFormatTone(attachment);
+  return (
+    <span
+      className={`chat-msg-area__attachment-icon chat-msg-area__attachment-icon--${tone}`}
+      aria-hidden="true"
+    >
       <span className="material-symbols-outlined">{fileIconFor(attachment.contentType)}</span>
     </span>
   );
-  const meta = (
+}
+
+function AttachmentMeta({
+  attachment,
+  family,
+}: {
+  attachment: ChannelAttachment;
+  family: AttachmentCardFamily;
+}) {
+  const formatBadge = resolveAttachmentFormatBadge(attachment);
+  const notice = resolveAttachmentPreviewNotice(attachment, family);
+  return (
     <span className="chat-msg-area__attachment-text">
       {/* A filename is text. It is never a URL and never markup. */}
       <span className="chat-msg-area__attachment-name">{attachment.filename}</span>
       <span className="chat-msg-area__attachment-meta">
+        <span className="chat-msg-area__attachment-format">{formatBadge}</span>
         {formatFileSize(attachment.size)}
         <span
           className={`chat-msg-area__attachment-status chat-msg-area__attachment-status--${attachment.status}`}
@@ -215,98 +231,211 @@ function AttachmentBody({ attachment, onOpenImage, onOpenDocument, rowRef }: Att
           {attachment.status === "rejected" && "Bloqueado pela verificação de segurança"}
         </span>
       </span>
+      {notice && (
+        <span
+          className={`chat-msg-area__attachment-preview-note chat-msg-area__attachment-preview-note--${notice.kind}`}
+          role={notice.kind === "preparing" ? "status" : undefined}
+        >
+          {notice.text}
+        </span>
+      )}
     </span>
   );
-  const download = attachment.status === "clean" && (
-    <AttachmentDownloadButton attachment={attachment} />
+}
+
+function AttachmentDetailsButton({
+  attachment,
+  onOpen,
+}: {
+  attachment: ChannelAttachment;
+  onOpen: (attachment: ChannelAttachment, trigger: HTMLButtonElement) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="chat-msg-area__attachment-action"
+      aria-label={`Detalhes de ${attachment.filename}`}
+      onClick={(event) => onOpen(attachment, event.currentTarget)}
+    >
+      <span className="material-symbols-outlined" aria-hidden="true">
+        info
+      </span>
+      Detalhes
+    </button>
   );
+}
 
-  // Image and GIF attachments (RF-32/#491) get a large preview above the same
-  // name/size/status/Baixar footer every other type shows beside its
-  // thumbnail — everything else keeps the row layout untouched, PDF's own
-  // server preview included.
-  if (isImageAttachment(attachment)) {
-    return (
-      <li
-        ref={rowRef}
-        className="chat-msg-area__attachment"
-        data-testid={`chat-message-attachment-${attachment.id}`}
-      >
-        <AttachmentImagePreview
-          attachment={attachment}
-          fallback={icon}
-          onOpen={(payload) => onOpenImage(attachment, payload)}
-        />
-        <div className="chat-msg-area__attachment-row">
-          {meta}
-          {download}
-        </div>
-      </li>
-    );
-  }
-
-  // Documents use their compatible renderer and the existing card: a big first-page preview above
-  // the row, an explicit Visualizar action beside Baixar. A file still being
-  // scanned or rejected keeps the plain icon row below unchanged — the same
-  // split AttachmentImagePreview draws for raster types, applied to
-  // documents instead of replacing that branch.
-  if (isDocumentAttachment(attachment)) {
-    return (
-      <li
-        ref={rowRef}
-        className="chat-msg-area__attachment"
-        data-testid={`chat-message-attachment-${attachment.id}`}
-      >
-        {attachment.status === "clean" && (
-          <AttachmentDocumentPreview
-            attachment={attachment}
-            onOpen={(trigger) => onOpenDocument(attachment, trigger)}
-          />
-        )}
-        <div className="chat-msg-area__attachment-row">
-          {icon}
-          {meta}
-        </div>
-        {attachment.status === "clean" && (
-          <div className="chat-msg-area__attachment-actions">
-            {canOpenDocumentPreview(attachment) && (
-              <button
-                type="button"
-                className="chat-msg-area__attachment-action"
-                aria-label={`Visualizar ${attachment.filename}`}
-                onClick={(event) => onOpenDocument(attachment, event.currentTarget)}
-              >
-                <span className="material-symbols-outlined" aria-hidden="true">
-                  visibility
-                </span>
-                Visualizar
-              </button>
-            )}
-            <AttachmentDownloadButton attachment={attachment} />
-          </div>
-        )}
-      </li>
-    );
-  }
-
+function ImageAttachmentCard({
+  attachment,
+  rowRef,
+  onOpenImage,
+}: {
+  attachment: ChannelAttachment;
+  rowRef: Ref<HTMLLIElement>;
+  onOpenImage: (attachment: ChannelAttachment, payload: AttachmentImageOpenPayload) => void;
+}) {
+  const canOpenOnDemand = canOpenImageInViewerWithoutInlinePreview(attachment);
   return (
     <li
       ref={rowRef}
-      className="chat-msg-area__attachment"
+      className="chat-msg-area__attachment chat-msg-area__attachment--image"
+      data-testid={`chat-message-attachment-${attachment.id}`}
+    >
+      <AttachmentImagePreview
+        attachment={attachment}
+        fallback={<AttachmentFileIcon attachment={attachment} />}
+        onOpen={(payload) => onOpenImage(attachment, payload)}
+      />
+      <div className="chat-msg-area__attachment-row">
+        <AttachmentMeta attachment={attachment} family="image" />
+        {canOpenOnDemand && (
+          <button
+            type="button"
+            className="chat-msg-area__attachment-action"
+            aria-label={`Visualizar ${attachment.filename}`}
+            onClick={(event) =>
+              onOpenImage(attachment, {
+                trigger: event.currentTarget,
+                blob: null,
+                isOriginal: false,
+              })
+            }
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">
+              visibility
+            </span>
+            Visualizar
+          </button>
+        )}
+        {attachment.status === "clean" && <AttachmentDownloadButton attachment={attachment} />}
+      </div>
+    </li>
+  );
+}
+
+function DocumentAttachmentCard({
+  attachment,
+  family,
+  rowRef,
+  onOpenDocument,
+  onOpenFallback,
+}: {
+  attachment: ChannelAttachment;
+  family: "document" | "spreadsheet";
+  rowRef: Ref<HTMLLIElement>;
+  onOpenDocument: (attachment: ChannelAttachment, trigger: HTMLButtonElement) => void;
+  onOpenFallback: (attachment: ChannelAttachment, trigger: HTMLButtonElement) => void;
+}) {
+  const isClean = attachment.status === "clean";
+  return (
+    <li
+      ref={rowRef}
+      className={`chat-msg-area__attachment chat-msg-area__attachment--${family}`}
+      data-testid={`chat-message-attachment-${attachment.id}`}
+    >
+      {isClean && (
+        <AttachmentDocumentPreview
+          attachment={attachment}
+          onOpen={(trigger) => onOpenDocument(attachment, trigger)}
+        />
+      )}
+      <div className="chat-msg-area__attachment-row">
+        <AttachmentFileIcon attachment={attachment} />
+        <AttachmentMeta attachment={attachment} family={family} />
+      </div>
+      {isClean && (
+        <div className="chat-msg-area__attachment-actions">
+          {canOpenDocumentPreview(attachment) && (
+            <button
+              type="button"
+              className="chat-msg-area__attachment-action"
+              aria-label={`Visualizar ${attachment.filename}`}
+              onClick={(event) => onOpenDocument(attachment, event.currentTarget)}
+            >
+              <span className="material-symbols-outlined" aria-hidden="true">
+                visibility
+              </span>
+              Visualizar
+            </button>
+          )}
+          {canOpenFallbackInViewer(attachment, family) && (
+            <AttachmentDetailsButton attachment={attachment} onOpen={onOpenFallback} />
+          )}
+          <AttachmentDownloadButton attachment={attachment} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+function GenericAttachmentCard({
+  attachment,
+  family,
+  rowRef,
+  onOpenFallback,
+}: {
+  attachment: ChannelAttachment;
+  family: "video" | "audio" | "text" | "file";
+  rowRef: Ref<HTMLLIElement>;
+  onOpenFallback: (attachment: ChannelAttachment, trigger: HTMLButtonElement) => void;
+}) {
+  const showDetails = canOpenFallbackInViewer(attachment, family);
+  const showDownload = attachment.status === "clean";
+  return (
+    <li
+      ref={rowRef}
+      className={`chat-msg-area__attachment chat-msg-area__attachment--${family}`}
       data-testid={`chat-message-attachment-${attachment.id}`}
     >
       <div className="chat-msg-area__attachment-row">
-        <AttachmentThumbnail attachment={attachment} fallback={icon} />
-        {meta}
-        {download}
+        <AttachmentThumbnail
+          attachment={attachment}
+          fallback={<AttachmentFileIcon attachment={attachment} />}
+        />
+        <AttachmentMeta attachment={attachment} family={family} />
+        {showDetails && <AttachmentDetailsButton attachment={attachment} onOpen={onOpenFallback} />}
+        {showDownload && <AttachmentDownloadButton attachment={attachment} />}
       </div>
-      {/* Draws a player only for a clean, playable video, and nothing at all
-          otherwise — including for a file still being scanned. */}
       <AttachmentVideo attachment={attachment} />
-      {/* Same contract for an ordinary audio file (issue #670) — never for a
-          voice message, which VoiceMessageAttachment already handled above. */}
       <AttachmentAudio attachment={attachment} />
     </li>
+  );
+}
+
+function AttachmentBody({
+  attachment,
+  onOpenImage,
+  onOpenDocument,
+  onOpenFallback,
+  rowRef,
+}: AttachmentBodyProps) {
+  const family = resolveAttachmentCardFamily(attachment);
+  if (family === "voice") {
+    return <VoiceMessageAttachment attachment={attachment} rowRef={rowRef} />;
+  }
+  if (family === "image") {
+    return (
+      <ImageAttachmentCard attachment={attachment} rowRef={rowRef} onOpenImage={onOpenImage} />
+    );
+  }
+  if (family === "document" || family === "spreadsheet") {
+    return (
+      <DocumentAttachmentCard
+        attachment={attachment}
+        family={family}
+        rowRef={rowRef}
+        onOpenDocument={onOpenDocument}
+        onOpenFallback={onOpenFallback}
+      />
+    );
+  }
+  return (
+    <GenericAttachmentCard
+      attachment={attachment}
+      family={family}
+      rowRef={rowRef}
+      onOpenFallback={onOpenFallback}
+    />
   );
 }
 
@@ -354,6 +483,8 @@ function MessageAttachmentList({
     viewer.openImage(openedAttachment, payload, viewerContext);
   const openDocument = (openedAttachment: ChannelAttachment, trigger: HTMLButtonElement) =>
     viewer.openDocument(openedAttachment, trigger, viewerContext);
+  const openFallback = (openedAttachment: ChannelAttachment, trigger: HTMLButtonElement) =>
+    viewer.openFallback(openedAttachment, trigger, viewerContext);
 
   return (
     <>
@@ -366,6 +497,7 @@ function MessageAttachmentList({
                 attachment={segment.attachment}
                 onOpenImage={openImage}
                 onOpenDocument={openDocument}
+                onOpenFallback={openFallback}
               />
             );
           }
@@ -386,6 +518,7 @@ function MessageAttachmentList({
                     attachment={attachment}
                     onOpenImage={openImage}
                     onOpenDocument={openDocument}
+                    onOpenFallback={openFallback}
                   />
                 ))}
               </ul>

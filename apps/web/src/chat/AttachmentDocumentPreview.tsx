@@ -130,14 +130,6 @@ export default function AttachmentDocumentPreview({
     { priority: gate.priority, active: gate.active },
   );
 
-  if (
-    isPreviewPending(attachment.previewStatus) ||
-    attachment.previewStatus === "expired" ||
-    regenerating
-  ) {
-    return <Skeleton attachmentId={attachment.id} />;
-  }
-
   if (attachment.previewStatus === "failed") {
     return (
       <button
@@ -153,28 +145,24 @@ export default function AttachmentDocumentPreview({
     );
   }
 
+  // Spreadsheets and CSV previews are tabular JSON, never a first-page JPEG:
+  // omit the tall cover skeleton and let the card metadata show progress.
   if (!isImageDocument) {
     return null;
   }
 
-  if (!eligible) {
-    // failed or unsupported: a permanent, expected absence. Said plainly, not
-    // as an alert — the row's own Baixar button, drawn by the caller, is
-    // still there for whoever may reach it.
-    return (
-      <p
-        className="chat-msg-area__attachment-note"
-        data-testid={`chat-message-attachment-document-unavailable-${attachment.id}`}
-      >
-        Pré-visualização indisponível.
-      </p>
-    );
+  if (
+    isPreviewPending(attachment.previewStatus) ||
+    attachment.previewStatus === "expired" ||
+    regenerating
+  ) {
+    return <Skeleton attachmentId={attachment.id} />;
   }
 
-  if (failed) {
+  if (!eligible || failed) {
     return (
       <p
-        className="chat-msg-area__attachment-note"
+        className="chat-msg-area__attachment-note chat-msg-area__attachment-note--info"
         data-testid={`chat-message-attachment-document-unavailable-${attachment.id}`}
       >
         Pré-visualização indisponível.
@@ -187,7 +175,7 @@ export default function AttachmentDocumentPreview({
   }
 
   return (
-    <div className="chat-msg-area__attachment-preview">
+    <div className="chat-msg-area__attachment-preview chat-msg-area__attachment-preview--document">
       <button
         type="button"
         className="chat-msg-area__attachment-preview-trigger"
@@ -210,7 +198,7 @@ export default function AttachmentDocumentPreview({
 
 function Skeleton({ attachmentId }: { attachmentId: string }): ReactNode {
   return (
-    <div className="chat-msg-area__attachment-preview">
+    <div className="chat-msg-area__attachment-preview chat-msg-area__attachment-preview--document chat-msg-area__attachment-preview--skeleton">
       <div
         className="chat-msg-area__attachment-preview-skeleton"
         role="status"
