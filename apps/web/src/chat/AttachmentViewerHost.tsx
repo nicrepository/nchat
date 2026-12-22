@@ -14,6 +14,7 @@
 
 import { useContext, useMemo, useState, type ReactNode } from "react";
 
+import AttachmentFallbackViewer from "./AttachmentFallbackViewer";
 import AttachmentLightbox from "./AttachmentLightbox";
 import DocumentPreviewViewer from "./DocumentPreviewViewer";
 import { AttachmentViewerContext, type AttachmentViewerApi } from "./attachmentViewer";
@@ -25,12 +26,18 @@ type ActiveViewer =
       kind: "image";
       attachment: ChannelAttachment;
       trigger: HTMLButtonElement;
-      blob: Blob;
+      blob: Blob | null;
       isOriginal: boolean;
       context?: AttachmentViewerContextMeta;
     }
   | {
       kind: "document";
+      attachment: ChannelAttachment;
+      trigger: HTMLButtonElement;
+      context?: AttachmentViewerContextMeta;
+    }
+  | {
+      kind: "fallback";
       attachment: ChannelAttachment;
       trigger: HTMLButtonElement;
       context?: AttachmentViewerContextMeta;
@@ -96,6 +103,13 @@ export default function AttachmentViewerHost({
           trigger,
           context: mergeViewerContext(conversationLabel, workspaceId, context),
         }),
+      openFallback: (attachment, trigger, context) =>
+        setActive({
+          kind: "fallback",
+          attachment,
+          trigger,
+          context: mergeViewerContext(conversationLabel, workspaceId, context),
+        }),
     }),
     [conversationLabel, workspaceId],
   );
@@ -123,6 +137,13 @@ export default function AttachmentViewerHost({
       )}
       {active?.kind === "document" && (
         <DocumentPreviewViewer
+          attachment={active.attachment}
+          context={active.context}
+          onClose={closeActive}
+        />
+      )}
+      {active?.kind === "fallback" && (
+        <AttachmentFallbackViewer
           attachment={active.attachment}
           context={active.context}
           onClose={closeActive}

@@ -70,6 +70,23 @@ function Card() {
       >
         Visualizar manual.pdf
       </button>
+      <button
+        type="button"
+        onClick={(event) =>
+          viewer.openFallback(
+            {
+              ...docAttachment,
+              id: "fb-1",
+              filename: "dados.json",
+              contentType: "application/json",
+              previewStatus: "blocked",
+            },
+            event.currentTarget,
+          )
+        }
+      >
+        Detalhes de dados.json
+      </button>
     </>
   );
 }
@@ -206,6 +223,22 @@ describe("nesting", () => {
     await user.click(screen.getByRole("button", { name: "Visualizar manual.pdf" }));
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("dialog")).toHaveTextContent("manual.pdf");
+  });
+
+  it("keeps a fallback viewer open after row unmount and restores fallback focus on close", async () => {
+    const user = userEvent.setup();
+    const fallback = vi.fn();
+    render(<Timeline fallback={fallback} />);
+
+    await user.click(screen.getByRole("button", { name: "Detalhes de dados.json" }));
+    expect(screen.getByRole("dialog", { name: "dados.json" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Rolar para longe" }));
+    expect(screen.getByRole("dialog", { name: "dados.json" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Fechar visualização" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(fallback).toHaveBeenCalledTimes(1);
   });
 });
 

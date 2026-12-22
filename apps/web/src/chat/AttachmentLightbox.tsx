@@ -16,7 +16,7 @@ import type { ChannelAttachment } from "./chatTypes";
 
 interface AttachmentLightboxProps {
   attachment: ChannelAttachment;
-  inlineBlob: Blob;
+  inlineBlob: Blob | null;
   inlineIsOriginal: boolean;
   context?: AttachmentViewerContextMeta;
   onClose: () => void;
@@ -31,8 +31,14 @@ export default function AttachmentLightbox({
 }: AttachmentLightboxProps) {
   const [userPlayedGif, setUserPlayedGif] = useState(false);
 
-  const inlineUrl = useMemo(() => URL.createObjectURL(inlineBlob), [inlineBlob]);
-  useEffect(() => () => URL.revokeObjectURL(inlineUrl), [inlineUrl]);
+  const inlineUrl = useMemo(
+    () => (inlineBlob ? URL.createObjectURL(inlineBlob) : null),
+    [inlineBlob],
+  );
+  useEffect(() => {
+    if (!inlineUrl) return;
+    return () => URL.revokeObjectURL(inlineUrl);
+  }, [inlineUrl]);
 
   const gif = isGifAttachment(attachment);
   const reducedMotion = usePrefersReducedMotion();
@@ -41,6 +47,9 @@ export default function AttachmentLightbox({
 
   const original = useAttachmentBlobUrl(attachment.id, needsOriginal, fetchAttachmentContent);
   const displayUrl = inlineIsOriginal ? inlineUrl : (original.url ?? inlineUrl);
+  const isLoading = displayUrl === null && !original.failed;
+  const errorMessage =
+    displayUrl === null && original.failed ? "Não foi possível carregar a imagem." : null;
 
   return (
     <AttachmentViewerShell
@@ -49,10 +58,13 @@ export default function AttachmentLightbox({
       closeLabel="Fechar visualização ampliada"
       attachment={attachment}
       context={context}
+      loading={isLoading}
+      loadingLabel="Carregando imagem…"
+      error={errorMessage}
       onClose={onClose}
     >
       <div className="attachment-lightbox__body">
-        <img className="attachment-lightbox__img" src={displayUrl} alt="" />
+        {displayUrl && <img className="attachment-lightbox__img" src={displayUrl} alt="" />}
         {withheldForMotion && (
           <button
             type="button"

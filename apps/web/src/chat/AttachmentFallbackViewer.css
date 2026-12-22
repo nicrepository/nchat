@@ -1,0 +1,92 @@
+/*
+ * Safe metadata/download fallback stage inside AttachmentViewerShell (issue #1201).
+ */
+
+.attachment-fallback {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 32px 24px;
+  text-align: center;
+}
+
+.attachment-fallback__badge {
+  display: inline-grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 18px;
+  background: rgb(255 255 255 / 8%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%);
+  color: #e5e7eb;
+}
+
+.attachment-fallback__badge .material-symbols-outlined {
+  font-size: 34px;
+}
+
+.attachment-fallback__title {
+  margin: 0;
+  max-width: 440px;
+  color: #f9fafb;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.attachment-fallback__meta {
+  margin: 0;
+  max-width: 440px;
+  color: #9ca3af;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.attachment-fallback__download {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  margin-top: 4px;
+  padding: 0 18px;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 12%);
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.attachment-fallback__download:hover:not(:disabled) {
+  background: rgb(255 255 255 / 20%);
+  border-color: rgb(255 255 255 / 32%);
+}
+
+.attachment-fallback__download:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.attachment-fallback__download .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.attachment-fallback__error {
+  margin: 0;
+  color: #fecaca;
+  font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .attachment-fallback__download {
+    transition: none;
+  }
+}

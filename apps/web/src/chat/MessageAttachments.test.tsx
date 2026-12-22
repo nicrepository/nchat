@@ -815,3 +815,134 @@ describe("message attachments — voice message download", () => {
     );
   });
 });
+
+describe("message attachments — format-aware cards and unified viewer opening (issue #1201)", () => {
+  beforeEach(() => {
+    let objectIndex = 0;
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: vi.fn(() => `blob:att-1201-${++objectIndex}`),
+      revokeObjectURL: vi.fn(),
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("renders a format badge and opens a clean WebP on demand in AttachmentLightbox without inline fetch", async () => {
+    const user = userEvent.setup();
+    render(
+      <MessageAttachments
+        attachments={[
+          attachment({
+            id: "webp-1",
+            filename: "capa.webp",
+            contentType: "image/webp",
+            size: 4096,
+            status: "clean",
+            previewStatus: "blocked",
+          }),
+        ]}
+      />,
+    );
+
+    const card = screen.getByTestId("chat-message-attachment-webp-1");
+    expect(within(card).getByText("WEBP")).toBeInTheDocument();
+    expect(mockContent).not.toHaveBeenCalled();
+
+    await user.click(within(card).getByRole("button", { name: "Visualizar capa.webp" }));
+    const dialog = await screen.findByRole("dialog", { name: "capa.webp" });
+    await waitFor(() =>
+      expect(mockContent).toHaveBeenCalledWith("webp-1", expect.any(AbortSignal)),
+    );
+    expect(dialog.querySelector("img")).toBeInTheDocument();
+  });
+
+  it("shows a coherent preparing notice for pending spreadsheets without a cover skeleton", () => {
+    render(
+      <MessageAttachments
+        attachments={[
+          attachment({
+            id: "sheet-1",
+            filename: "metas.xlsx",
+            contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            status: "clean",
+            previewStatus: "pending",
+          }),
+        ]}
+      />,
+    );
+
+    const card = screen.getByTestId("chat-message-attachment-sheet-1");
+    expect(within(card).getByText("XLSX")).toBeInTheDocument();
+    expect(within(card).getByText("Preparando visualização…")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("chat-message-attachment-document-loading-sheet-1"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("opens unsupported clean attachments in the unified fallback viewer via Detalhes", async () => {
+    const user = userEvent.setup();
+    render(
+      <MessageAttachments
+        attachments={[
+          attachment({
+            id: "json-1",
+            filename: "config.json",
+            contentType: "application/json",
+            status: "clean",
+            previewStatus: "blocked",
+          }),
+        ]}
+      />,
+    );
+
+    const card = screen.getByTestId("chat-message-attachment-json-1");
+    expect(within(card).getByText("JSON")).toBeInTheDocument();
+    expect(within(card).getByText("Sem pré-visualização inline")).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: /Visualizar/ })).toBeNull();
+
+    await user.click(within(card).getByRole("button", { name: "Detalhes de config.json" }));
+    const dialog = await screen.findByRole("dialog", { name: "config.json" });
+    expect(
+      within(dialog).getByText("Não é possível visualizar este formato no NChat."),
+    ).toBeInTheDocument();
+    expect(mockContent).not.toHaveBeenCalled();
+  });
+
+  it("hides Detalhes and download actions when an unsupported file is pending scan or rejected", () => {
+    const { rerender } = render(
+      <MessageAttachments
+        attachments={[
+          attachment({
+            id: "json-2",
+            filename: "config.json",
+            contentType: "application/json",
+            status: "pending_scan",
+            previewStatus: "pending",
+          }),
+        ]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /Detalhes/ })).toBeNull();
+    expect(screen.queryByTestId("chat-message-attachment-download-json-2")).toBeNull();
+
+    rerender(
+      <MessageAttachments
+        attachments={[
+          attachment({
+            id: "json-2",
+            filename: "config.json",
+            contentType: "application/json",
+            status: "rejected",
+            previewStatus: "blocked",
+          }),
+        ]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /Detalhes/ })).toBeNull();
+    expect(screen.queryByTestId("chat-message-attachment-download-json-2")).toBeNull();
+    expect(mockContent).not.toHaveBeenCalled();
+  });
+});

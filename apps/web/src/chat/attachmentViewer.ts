@@ -24,6 +24,11 @@ export interface AttachmentViewerApi {
     trigger: HTMLButtonElement,
     context?: AttachmentViewerContextMeta,
   ) => void;
+  openFallback: (
+    attachment: ChannelAttachment,
+    trigger: HTMLButtonElement,
+    context?: AttachmentViewerContextMeta,
+  ) => void;
 }
 
 export const AttachmentViewerContext = createContext<AttachmentViewerApi | null>(null);

@@ -108,7 +108,7 @@ export default function AttachmentVideo({ attachment }: AttachmentVideoProps) {
   }
   if (!armed) {
     return (
-      <div className="chat-msg-area__attachment-preview">
+      <div className="chat-msg-area__attachment-preview chat-msg-area__attachment-preview--video">
         <button
           type="button"
           className="chat-msg-area__attachment-video-poster"
