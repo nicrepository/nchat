@@ -397,3 +397,54 @@ describe("on-demand image loading (issue #1201)", () => {
     expect(screen.getByRole("dialog").querySelector("img")).toBeNull();
   });
 });
+
+describe("ImageRenderer integration (issue #1202)", () => {
+  it("renders the image through ImageRenderer with fit mode and accessible alt text", () => {
+    render(
+      <AttachmentLightbox
+        attachment={attachment({ filename: "diagrama.png" })}
+        inlineBlob={inlineBlobs["blob:preview-1"]}
+        inlineIsOriginal
+        onClose={onClose}
+      />,
+    );
+
+    const stage = screen.getByTestId("attachment-image-renderer");
+    expect(stage).toHaveAttribute("data-fit-mode", "fit");
+    expect(screen.getByAltText("diagrama.png")).toBeInTheDocument();
+  });
+
+  it("shows an error state when the inline original fails to decode", async () => {
+    render(
+      <AttachmentLightbox
+        attachment={attachment({ filename: "corrompida.png" })}
+        inlineBlob={inlineBlobs["blob:preview-1"]}
+        inlineIsOriginal
+        onClose={onClose}
+      />,
+    );
+
+    const img = screen.getByAltText("corrompida.png");
+    img.dispatchEvent(new Event("error"));
+
+    expect(await screen.findByText("Não foi possível carregar a imagem.")).toBeInTheDocument();
+    expect(screen.getByRole("dialog").querySelector("img")).toBeNull();
+  });
+
+  it("falls back to the inline preview when the upgraded original fails to decode", async () => {
+    render(
+      <AttachmentLightbox
+        attachment={attachment({ filename: "upgrade.png" })}
+        inlineBlob={inlineBlobs["blob:preview-1"]}
+        inlineIsOriginal={false}
+        onClose={onClose}
+      />,
+    );
+
+    const img = screen.getByAltText("upgrade.png");
+    await waitFor(() => expect(img).toHaveAttribute("src", "blob:orig-1"));
+
+    img.dispatchEvent(new Event("error"));
+    await waitFor(() => expect(img).toHaveAttribute("src", "blob:preview-1"));
+  });
+});
