@@ -57,6 +57,7 @@ import AddMembersDialog from "./AddMembersDialog";
 import ConversationWebhooksSection from "./ConversationWebhooksSection";
 import { fetchChannelMembers } from "./chatApi";
 import AttachmentViewerHost from "./AttachmentViewerHost";
+import { formatConversationContextLabel } from "./attachmentViewerMeta";
 import ConversationNameField from "./ConversationNameField";
 import CopyableEmailRow from "./CopyableEmailRow";
 import ExpandableDetailsSection, {
@@ -884,7 +885,17 @@ function LoadMoreFilesButton({ next }: { next: NextFilesPage }) {
  * conversation switch and never on a refresh of the same one, so the viewer host
  * exists only while one conversation's list is loaded, and a switch unmounts it.
  */
-function RecentFilesSection({ files, emptyText }: { files: FilesSection; emptyText: string }) {
+function RecentFilesSection({
+  files,
+  emptyText,
+  conversationLabel,
+  workspaceId,
+}: {
+  files: FilesSection;
+  emptyText: string;
+  conversationLabel?: string;
+  workspaceId?: string;
+}) {
   const next = files.status === "ready" ? files.next : undefined;
   const section = (
     <ExpandableDetailsSection
@@ -897,7 +908,11 @@ function RecentFilesSection({ files, emptyText }: { files: FilesSection; emptyTe
   );
   // Rows — the only thing that opens a viewer — exist only in the ready state.
   if (files.status !== "ready") return section;
-  return <AttachmentViewerHost>{section}</AttachmentViewerHost>;
+  return (
+    <AttachmentViewerHost conversationLabel={conversationLabel} workspaceId={workspaceId}>
+      {section}
+    </AttachmentViewerHost>
+  );
 }
 
 /**
@@ -1558,7 +1573,11 @@ function ConversationBody({
       : rawDetails;
 
   const ownedRename = ownershipRenameAction(kind, details, reload, onRename);
-  const targetId = manageableTarget(details).id;
+  const { id: targetId, name: conversationName } = manageableTarget(details);
+  const viewerConversationLabel = formatConversationContextLabel(
+    kind === "channel" ? "channel" : "dm",
+    conversationName,
+  );
   return (
     <>
       <AboutSection kind={kind} details={details} onRename={ownedRename} />
@@ -1585,6 +1604,8 @@ function ConversationBody({
         key={`files-${kind}-${targetId}`}
         files={files}
         emptyText={copy.filesEmpty}
+        conversationLabel={viewerConversationLabel}
+        workspaceId={workspaceId}
       />
       {targetId !== "" && (
         <ConversationWebhooksSection

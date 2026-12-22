@@ -10,12 +10,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
+import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
 import type { LinkSafetyRecheck, MentionTarget, Message } from "./chatTypes";
 import InlineMessageEditor from "./InlineMessageEditor";
 import { hasLinkProjection } from "./messages/linkSafetyCorrections";
 import LinkInterstitialDialog from "./LinkInterstitialDialog";
 import LinkPreviewCard from "./LinkPreviewCard";
 import { messagePriorityBadges } from "./messagePriority";
+import { senderLabel } from "./messageDisplay";
 import MessageAttachments from "./MessageAttachments";
 import {
   findLinkOccurrence,
@@ -610,11 +612,25 @@ export interface MessageContentProps {
 }
 
 export default function MessageContent(props: MessageContentProps) {
-  const { message, onReconcileLinkSafety } = props;
+  const { message, onReconcileLinkSafety, onQuoteJump } = props;
   const unverified = useUnverifiedLink(message.links);
   const recheck = useMemo(
     () => (onReconcileLinkSafety ? () => onReconcileLinkSafety(message.id) : undefined),
     [message.id, onReconcileLinkSafety],
+  );
+  const viewerContext = useMemo<AttachmentViewerContextMeta>(
+    () => ({
+      sender: {
+        id: message.senderId,
+        displayName: senderLabel(message, "Usuário"),
+        avatarUrl: message.senderAvatarUrl,
+        isIntegration: message.isIntegration,
+      },
+      sentAt: message.createdAt,
+      messageExcerpt: message.bodyText,
+      onJumpToMessage: onQuoteJump ? () => onQuoteJump(message.id) : undefined,
+    }),
+    [message, onQuoteJump],
   );
   return (
     <>
@@ -641,7 +657,9 @@ export default function MessageContent(props: MessageContentProps) {
           else the placeholder replaces. Editing does not touch attachments, so
           they stay visible while the body is being edited. */}
       {!message.isRemoved && <WebhookAttachments attachments={message.webhookAttachments} />}
-      {!message.isRemoved && <MessageAttachments attachments={message.attachments} />}
+      {!message.isRemoved && (
+        <MessageAttachments attachments={message.attachments} viewerContext={viewerContext} />
+      )}
     </>
   );
 }

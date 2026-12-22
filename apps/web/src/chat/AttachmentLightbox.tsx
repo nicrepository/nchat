@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import "./AttachmentLightbox.css";
 import AttachmentViewerShell from "./AttachmentViewerShell";
 import { isGifAttachment } from "./attachmentImageRules";
+import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
 import { useAttachmentBlobUrl } from "./useAttachmentBlobUrl";
 import { usePrefersReducedMotion } from "./useReducedMotion";
 import { fetchAttachmentContent } from "./filesApi";
@@ -17,6 +18,7 @@ interface AttachmentLightboxProps {
   attachment: ChannelAttachment;
   inlineBlob: Blob;
   inlineIsOriginal: boolean;
+  context?: AttachmentViewerContextMeta;
   onClose: () => void;
 }
 
@@ -24,6 +26,7 @@ export default function AttachmentLightbox({
   attachment,
   inlineBlob,
   inlineIsOriginal,
+  context,
   onClose,
 }: AttachmentLightboxProps) {
   const [userPlayedGif, setUserPlayedGif] = useState(false);
@@ -44,6 +47,8 @@ export default function AttachmentLightbox({
       titleId={`attachment-lightbox-title-${attachment.id}`}
       title={attachment.filename}
       closeLabel="Fechar visualização ampliada"
+      attachment={attachment}
+      context={context}
       onClose={onClose}
     >
       <div className="attachment-lightbox__body">

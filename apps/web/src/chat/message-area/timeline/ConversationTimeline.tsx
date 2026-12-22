@@ -15,6 +15,7 @@ import {
   fetchChannelCallParticipantProfiles,
   fetchGroupCallParticipantProfiles,
 } from "../../chatApi";
+import { formatConversationContextLabel } from "../../attachmentViewerMeta";
 import type { MentionTarget, MessageAcknowledgement } from "../../chatTypes";
 import type { ViewportAnchor } from "../../chatViewportPersistence";
 import { systemScopeFor } from "../../conversationSystemMessage";
@@ -138,6 +139,7 @@ export default function ConversationTimeline(props: ConversationTimelineProps) {
       // "canal" / "grupo" / "conversa" for this timeline's system messages
       // (issue #527).
       systemScope={systemScopeFor(props.detailsKind, kind)}
+      conversationLabel={formatConversationContextLabel(kind, name)}
       hasMore={state.nextCursor !== ""}
       loadingMore={state.loadingMore}
       olderPagesSettled={state.olderPagesSettled}

@@ -1,13 +1,36 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 
+import { useAttachmentDownload } from "./attachmentDownload";
+import AttachmentViewerHeader from "./AttachmentViewerHeader";
+import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
+import type { ChannelAttachment } from "./chatTypes";
 import "./AttachmentViewerShell.css";
+
+const EMPTY_ATTACHMENT: ChannelAttachment = {
+  id: "",
+  filename: "",
+  contentType: "",
+  size: 0,
+  status: "pending_scan",
+  previewStatus: "pending",
+  createdAt: "",
+};
 
 interface AttachmentViewerShellProps {
   titleId: string;
   title: string;
   closeLabel: string;
   onClose: () => void;
+  attachment?: ChannelAttachment;
+  context?: AttachmentViewerContextMeta;
   actions?: ReactNode;
   alert?: ReactNode;
   toolbar?: ReactNode;
@@ -37,17 +60,21 @@ function cycleDialogFocus(dialog: HTMLElement | null, shiftKey: boolean): boolea
 }
 
 /**
- * Unified fullscreen modal shell for all attachment previews (issue #1199).
+ * Unified fullscreen modal shell for all attachment previews (issues #1199,
+ * #1200).
  *
  * Hosted via AttachmentViewerHost above the virtualized message timeline so
  * scrolling never unmounts an open viewer. Owns portal mounting, body scroll
- * lock, Escape/backdrop dismissal, and accessible Tab focus trapping.
+ * lock, contextual header with safe actions, Escape/backdrop dismissal, and
+ * accessible Tab focus trapping.
  */
 export default function AttachmentViewerShell({
   titleId,
   title,
   closeLabel,
   onClose,
+  attachment,
+  context,
   actions,
   alert,
   toolbar,
@@ -59,6 +86,18 @@ export default function AttachmentViewerShell({
 }: AttachmentViewerShellProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const detailsTriggerRef = useRef<HTMLButtonElement>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+
+  const { state: downloadState, download } = useAttachmentDownload(attachment ?? EMPTY_ATTACHMENT);
+  const canDownload = Boolean(attachment && attachment.status === "clean");
+
+  const closeDetails = useCallback((restoreFocus = false) => {
+    setDetailsOpen(false);
+    if (restoreFocus) {
+      detailsTriggerRef.current?.focus();
+    }
+  }, []);
 
   useEffect(() => {
     closeRef.current?.focus();
@@ -74,17 +113,29 @@ export default function AttachmentViewerShell({
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
+      if (detailsOpen) {
+        closeDetails(true);
+        return;
+      }
       onClose();
     };
     window.addEventListener("keydown", handleWindowKeyDown);
     return () => window.removeEventListener("keydown", handleWindowKeyDown);
-  }, [onClose]);
+  }, [closeDetails, detailsOpen, onClose]);
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Tab" && cycleDialogFocus(dialogRef.current, event.shiftKey)) {
       event.preventDefault();
     }
   }
+
+  const downloadAlert =
+    canDownload && downloadState === "failed" ? (
+      <p className="attachment-viewer__download-error" role="alert">
+        Não foi possível baixar o arquivo.
+      </p>
+    ) : null;
+  const hasAlert = Boolean(alert || downloadAlert);
 
   return createPortal(
     <div className="attachment-viewer__backdrop" onMouseDown={onClose}>
@@ -97,26 +148,28 @@ export default function AttachmentViewerShell({
         onKeyDown={handleKeyDown}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <header className="attachment-viewer__header">
-          <h2 id={titleId} className="attachment-viewer__title">
-            {title}
-          </h2>
-          <div className="attachment-viewer__actions">
-            {actions}
-            <button
-              ref={closeRef}
-              type="button"
-              className="attachment-viewer__icon-button attachment-viewer__close"
-              aria-label={closeLabel}
-              onClick={onClose}
-            >
-              <span className="material-symbols-outlined" aria-hidden="true">
-                close
-              </span>
-            </button>
+        <AttachmentViewerHeader
+          titleId={titleId}
+          title={title}
+          closeLabel={closeLabel}
+          closeRef={closeRef}
+          onClose={onClose}
+          attachment={attachment}
+          context={context}
+          actions={actions}
+          downloadState={downloadState}
+          onDownload={canDownload ? () => void download() : undefined}
+          detailsOpen={detailsOpen}
+          onToggleDetails={() => setDetailsOpen((open) => !open)}
+          onCloseDetails={closeDetails}
+          detailsTriggerRef={detailsTriggerRef}
+        />
+        {hasAlert && (
+          <div className="attachment-viewer__alert">
+            {downloadAlert}
+            {alert}
           </div>
-        </header>
-        {alert && <div className="attachment-viewer__alert">{alert}</div>}
+        )}
         {toolbar && <div className="attachment-viewer__toolbar">{toolbar}</div>}
         <div className="attachment-viewer__stage">
           {loading ? (

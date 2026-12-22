@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 
 import AttachmentViewerShell from "./AttachmentViewerShell";
+import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
 import type { ChannelAttachment } from "./chatTypes";
 import {
-  fetchAttachmentContent,
   fetchDocumentPreviewManifest,
   fetchDocumentPreviewPage,
   fetchDocumentPreviewSheet,
@@ -14,10 +14,11 @@ import "./DocumentPreviewViewer.css";
 
 interface Props {
   attachment: ChannelAttachment;
+  context?: AttachmentViewerContextMeta;
   onClose: () => void;
 }
 
-export default function DocumentPreviewViewer({ attachment, onClose }: Props) {
+export default function DocumentPreviewViewer({ attachment, context, onClose }: Props) {
   const [manifest, setManifest] = useState<DocumentPreviewManifest | null>(null);
   const [page, setPage] = useState(1);
   const [loadedPage, setLoadedPage] = useState<{ page: number; url: string } | null>(null);
@@ -28,7 +29,6 @@ export default function DocumentPreviewViewer({ attachment, onClose }: Props) {
   const [zoom, setZoom] = useState(1);
   const [failed, setFailed] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
-  const [downloadState, setDownloadState] = useState<"idle" | "loading" | "failed">("idle");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -85,42 +85,10 @@ export default function DocumentPreviewViewer({ attachment, onClose }: Props) {
   const sheet = isSheet && loadedSheet?.page === page ? loadedSheet.sheet : null;
   const isLoading = !failed && (manifest === null || (!isSheet && !pageUrl) || (isSheet && !sheet));
 
-  async function download() {
-    if (downloadState === "loading") return;
-    setDownloadState("loading");
-    try {
-      const blob = await fetchAttachmentContent(attachment.id);
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = attachment.filename || "arquivo";
-      anchor.click();
-      URL.revokeObjectURL(url);
-      setDownloadState("idle");
-    } catch {
-      setDownloadState("failed");
-    }
-  }
-
   function retryLoad() {
     setFailed(false);
     setReloadTick((value) => value + 1);
   }
-
-  const actions = (
-    <button
-      type="button"
-      className="document-preview__action-button"
-      aria-label={`Baixar ${attachment.filename}`}
-      disabled={downloadState === "loading"}
-      onClick={() => void download()}
-    >
-      <span className="material-symbols-outlined" aria-hidden="true">
-        download
-      </span>
-      {downloadState === "loading" ? "Baixando…" : "Baixar"}
-    </button>
-  );
 
   const toolbar = (
     <>
@@ -183,15 +151,9 @@ export default function DocumentPreviewViewer({ attachment, onClose }: Props) {
       titleId={`document-preview-title-${attachment.id}`}
       title={attachment.filename}
       closeLabel="Fechar visualização"
+      attachment={attachment}
+      context={context}
       onClose={onClose}
-      actions={actions}
-      alert={
-        downloadState === "failed" ? (
-          <p className="document-preview__download-error" role="alert">
-            Não foi possível baixar o arquivo.
-          </p>
-        ) : undefined
-      }
       toolbar={toolbar}
       loading={isLoading}
       loadingLabel="Carregando documento…"

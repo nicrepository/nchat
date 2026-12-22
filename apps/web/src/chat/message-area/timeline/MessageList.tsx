@@ -83,6 +83,8 @@ export interface MessageListProps {
   focusReturnRef: RefObject<FocusReturn | null>;
   /** #492: `${kind}:${targetId}` — keys the per-conversation viewport anchor. */
   conversationKey: string;
+  /** Human label for the active conversation shown in the Attachment Viewer header. */
+  conversationLabel?: string;
   /** #492: the sidebar's unread_count for this target as of opening it. */
   unreadCountAtOpen: number;
   /** #492: the anchor this conversation was left at, if any. */
@@ -276,7 +278,13 @@ export default function MessageList(props: MessageListProps) {
     // box, so "800px before the viewport" only means anything measured against
     // that box rather than against the window.
     <TimelineScrollRootContext.Provider value={scrollRoot}>
-      <AttachmentViewerHost onFocusFallback={focusList}>{timeline}</AttachmentViewerHost>
+      <AttachmentViewerHost
+        onFocusFallback={focusList}
+        conversationLabel={props.conversationLabel}
+        workspaceId={workspaceId}
+      >
+        {timeline}
+      </AttachmentViewerHost>
     </TimelineScrollRootContext.Provider>
   );
 }
