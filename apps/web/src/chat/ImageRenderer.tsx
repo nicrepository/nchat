@@ -1,21 +1,25 @@
 /**
- * Fit-to-screen image renderer for the unified AttachmentViewerShell
- * (issue #1202, epic #806).
+ * Fit-to-screen image renderer with bounded zoom, conditional pan, and fit
+ * reset for the unified AttachmentViewerShell (issues #1202, #1203, #806).
  *
  * Measures the available content box via ResizeObserver and applies the exact
  * scale returned by computeImageFitLayout so horizontal, vertical, square,
  * large, and small images always open completely visible with preserved aspect
- * ratio, no cropping, and no automatic upscaling above 100%.
+ * ratio, no cropping, and no automatic upscaling above 100%. Pan is enabled
+ * strictly when the zoomed image overflows the viewport.
  */
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
-import { computeImageFitLayout, type Dimensions } from "./imageFitLayout";
+import { computeImageFitLayout, formatFitPercentage, type Dimensions } from "./imageFitLayout";
+import { MAX_IMAGE_ZOOM, MIN_IMAGE_ZOOM } from "./imageZoomPan";
+import { useImageZoomPan } from "./useImageZoomPan";
 import "./ImageRenderer.css";
 
 interface ImageRendererProps {
   src: string;
   alt: string;
+  resetKey?: string;
   overlay?: ReactNode;
   onDecodeError?: () => void;
 }
@@ -43,7 +47,79 @@ function readNaturalDimensions(img: HTMLImageElement | null): Dimensions | null 
   return { width: img.naturalWidth, height: img.naturalHeight };
 }
 
-export default function ImageRenderer({ src, alt, overlay, onDecodeError }: ImageRendererProps) {
+function ImageZoomControls({
+  zoom,
+  effectiveScale,
+  isZoomed,
+  onZoomIn,
+  onZoomOut,
+  onReset,
+}: {
+  zoom: number;
+  effectiveScale: number;
+  isZoomed: boolean;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onReset: () => void;
+}) {
+  return (
+    <div
+      className="image-renderer__controls"
+      role="toolbar"
+      aria-label="Controles de zoom da imagem"
+    >
+      <button
+        type="button"
+        className="image-renderer__control-button"
+        aria-label="Reduzir zoom"
+        title="Reduzir zoom (-)"
+        disabled={zoom <= MIN_IMAGE_ZOOM}
+        onClick={onZoomOut}
+      >
+        <span className="material-symbols-outlined" aria-hidden="true">
+          remove
+        </span>
+      </button>
+      <span className="image-renderer__zoom-level" data-testid="image-renderer-zoom-level">
+        {formatFitPercentage(effectiveScale)}
+      </span>
+      <button
+        type="button"
+        className="image-renderer__control-button"
+        aria-label="Aumentar zoom"
+        title="Aumentar zoom (+)"
+        disabled={zoom >= MAX_IMAGE_ZOOM}
+        onClick={onZoomIn}
+      >
+        <span className="material-symbols-outlined" aria-hidden="true">
+          add
+        </span>
+      </button>
+      {isZoomed && (
+        <>
+          <span className="image-renderer__controls-divider" aria-hidden="true" />
+          <button
+            type="button"
+            className="image-renderer__reset-button"
+            aria-label="Ajustar à tela"
+            title="Ajustar à tela (0)"
+            onClick={onReset}
+          >
+            Ajustar à tela
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function ImageRenderer({
+  src,
+  alt,
+  resetKey,
+  overlay,
+  onDecodeError,
+}: ImageRendererProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const [viewportSize, setViewportSize] = useState<Dimensions | null>(null);
@@ -85,14 +161,30 @@ export default function ImageRenderer({ src, alt, overlay, onDecodeError }: Imag
 
   const layout =
     viewportSize && naturalSize ? computeImageFitLayout(viewportSize, naturalSize) : null;
+  const zoomPan = useImageZoomPan({ viewportSize, fitLayout: layout, resetKey });
+
+  const imgStyle = {
+    ...(layout ? { width: `${layout.width}px`, height: `${layout.height}px` } : {}),
+    ...(zoomPan.isZoomed
+      ? {
+          transform: `translate3d(${zoomPan.pan.x}px, ${zoomPan.pan.y}px, 0) scale(${zoomPan.zoom})`,
+        }
+      : {}),
+  };
 
   return (
     <div
       ref={viewportRef}
       className="image-renderer"
       data-testid="attachment-image-renderer"
-      data-fit-mode="fit"
+      data-fit-mode={zoomPan.isZoomed ? "zoomed" : "fit"}
       data-fit-scale={layout ? String(Number(layout.scale.toFixed(4))) : undefined}
+      data-zoom={String(Number(zoomPan.zoom.toFixed(4)))}
+      data-can-pan={String(zoomPan.canPan)}
+      data-dragging={String(zoomPan.isDragging)}
+      data-pan-x={String(Math.round(zoomPan.pan.x))}
+      data-pan-y={String(Math.round(zoomPan.pan.y))}
+      {...zoomPan.handlers}
     >
       <img
         ref={imgRef}
@@ -100,11 +192,19 @@ export default function ImageRenderer({ src, alt, overlay, onDecodeError }: Imag
         src={src}
         alt={alt}
         draggable={false}
-        style={layout ? { width: `${layout.width}px`, height: `${layout.height}px` } : undefined}
+        style={Object.keys(imgStyle).length > 0 ? imgStyle : undefined}
         onLoad={handleLoad}
         onError={onDecodeError}
       />
       {overlay}
+      <ImageZoomControls
+        zoom={zoomPan.zoom}
+        effectiveScale={zoomPan.effectiveScale}
+        isZoomed={zoomPan.isZoomed}
+        onZoomIn={zoomPan.zoomIn}
+        onZoomOut={zoomPan.zoomOut}
+        onReset={zoomPan.resetZoom}
+      />
     </div>
   );
 }
