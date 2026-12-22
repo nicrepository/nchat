@@ -1,8 +1,8 @@
 /*
- * Unified fullscreen Attachment Viewer shell (issue #1199).
+ * Unified fullscreen Attachment Viewer shell (issues #1199, #1200).
  *
- * Dark theater surface matching WhatsApp Web ergonomics while preserving NChat
- * typography (Inter, Material Symbols Outlined) and focus/brand tokens.
+ * Dark theater surface inspired by WhatsApp Web ergonomics while preserving
+ * NChat typography (Inter, Material Symbols Outlined) and focus/brand tokens.
  * Sits at z-index 1000 above all conversation/modal backdrops.
  */
 
@@ -11,8 +11,8 @@
   inset: 0;
   z-index: 1000;
   display: flex;
-  background: rgb(11 13 18 / 94%);
-  backdrop-filter: blur(8px);
+  background: rgb(10 12 17 / 95%);
+  backdrop-filter: blur(10px);
 }
 
 .attachment-viewer {
@@ -36,27 +36,118 @@
 }
 
 .attachment-viewer__header {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  min-height: 56px;
-  padding: 8px 12px 8px 20px;
-  background: rgb(17 20 28 / 88%);
-  border-bottom: 1px solid rgb(255 255 255 / 8%);
+  min-height: 60px;
+  padding: 10px 14px 10px 18px;
+  background: rgb(17 20 28 / 92%);
+  border-bottom: 1px solid rgb(255 255 255 / 10%);
+}
+
+.attachment-viewer__identity {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+}
+
+.attachment-viewer__avatar,
+.attachment-viewer__file-badge {
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  color: #e5e7eb;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.attachment-viewer__avatar {
+  border-radius: 999px;
+  background: var(--color-primary, #0e7490);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 16%);
+}
+
+.attachment-viewer__avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.attachment-viewer__file-badge {
+  border-radius: 10px;
+  background: rgb(255 255 255 / 9%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 10%);
+}
+
+.attachment-viewer__file-badge .material-symbols-outlined {
+  font-size: 20px;
+}
+
+.attachment-viewer__meta-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
 }
 
 .attachment-viewer__title {
   margin: 0;
   min-width: 0;
-  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #f9fafb;
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.005em;
+}
+
+.attachment-viewer__meta {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  color: #9ca3af;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.attachment-viewer__meta-item {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-viewer__meta-sep {
+  flex-shrink: 0;
+  margin: 0 6px;
+  color: rgb(255 255 255 / 32%);
+}
+
+.attachment-viewer__excerpt {
+  margin: 0;
+  min-width: 0;
+  max-width: 68ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #cbd5e1;
+  font-size: 12px;
   line-height: 1.35;
 }
 
@@ -64,7 +155,50 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+}
+
+.attachment-viewer__action-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 6%);
+  color: #f3f4f6;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.attachment-viewer__action-button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 14%);
+  border-color: rgb(255 255 255 / 26%);
+  color: #fff;
+}
+
+.attachment-viewer__action-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.attachment-viewer__action-button--primary {
+  background: rgb(255 255 255 / 12%);
+  border-color: rgb(255 255 255 / 22%);
+}
+
+.attachment-viewer__action-button .material-symbols-outlined {
+  font-size: 18px;
 }
 
 .attachment-viewer__icon-button {
@@ -84,8 +218,9 @@
     color 140ms ease;
 }
 
-.attachment-viewer__icon-button:hover:not(:disabled) {
-  background: rgb(255 255 255 / 12%);
+.attachment-viewer__icon-button:hover:not(:disabled),
+.attachment-viewer__icon-button--active {
+  background: rgb(255 255 255 / 14%);
   color: #fff;
 }
 
@@ -102,10 +237,82 @@
   font-size: 22px;
 }
 
+.attachment-viewer__divider {
+  width: 1px;
+  height: 22px;
+  margin: 0 2px;
+  background: rgb(255 255 255 / 14%);
+}
+
+.attachment-viewer__details-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.attachment-viewer__details-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 10;
+  width: min(340px, calc(100vw - 24px));
+  max-height: min(420px, calc(100dvh - 96px));
+  overflow: auto;
+  padding: 14px 16px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 12px;
+  background: #161a24;
+  box-shadow: 0 18px 42px rgb(0 0 0 / 58%);
+  color: #f3f4f6;
+  text-align: left;
+}
+
+.attachment-viewer__details-heading {
+  margin: 0 0 10px;
+  color: #f9fafb;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.attachment-viewer__details-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.attachment-viewer__details-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.attachment-viewer__details-term {
+  margin: 0;
+  color: #9ca3af;
+}
+
+.attachment-viewer__details-value {
+  margin: 0;
+  min-width: 0;
+  color: #f3f4f6;
+  overflow-wrap: anywhere;
+}
+
 .attachment-viewer__alert {
   flex-shrink: 0;
-  padding: 8px 20px 0;
-  background: rgb(17 20 28 / 72%);
+  padding: 8px 20px;
+  background: rgb(127 29 29 / 28%);
+  border-bottom: 1px solid rgb(248 113 113 / 28%);
+}
+
+.attachment-viewer__download-error {
+  margin: 0;
+  color: #fecaca;
+  font-size: 13px;
+  text-align: center;
 }
 
 .attachment-viewer__toolbar {
@@ -116,7 +323,7 @@
   justify-content: center;
   gap: 10px;
   padding: 8px 16px;
-  background: rgb(17 20 28 / 72%);
+  background: rgb(17 20 28 / 76%);
   border-bottom: 1px solid rgb(255 255 255 / 8%);
   color: #e5e7eb;
   font-size: 13px;
@@ -197,19 +404,67 @@
     border-top-color: #fff;
   }
 
-  .attachment-viewer__icon-button {
+  .attachment-viewer__icon-button,
+  .attachment-viewer__action-button {
     transition: none;
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 720px) {
   .attachment-viewer__header {
-    padding: 8px 8px 8px 14px;
+    padding: 8px 10px 8px 12px;
     gap: 10px;
   }
 
+  .attachment-viewer__action-button {
+    width: 36px;
+    padding: 0;
+  }
+
+  .attachment-viewer__action-label:not(.attachment-viewer__action-label--busy) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .attachment-viewer__action-button:has(.attachment-viewer__action-label--busy) {
+    width: auto;
+    padding: 0 10px;
+  }
+
+  .attachment-viewer__excerpt {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .attachment-viewer__header {
+    padding: 8px;
+    gap: 8px;
+  }
+
+  .attachment-viewer__identity {
+    gap: 8px;
+  }
+
+  .attachment-viewer__avatar,
+  .attachment-viewer__file-badge {
+    width: 32px;
+    height: 32px;
+  }
+
   .attachment-viewer__title {
-    font-size: 14px;
+    font-size: 13.5px;
+  }
+
+  .attachment-viewer__divider {
+    display: none;
   }
 
   .attachment-viewer__toolbar {

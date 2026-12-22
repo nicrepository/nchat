@@ -17,6 +17,7 @@ import { useContext, useMemo, useState, type ReactNode } from "react";
 import AttachmentLightbox from "./AttachmentLightbox";
 import DocumentPreviewViewer from "./DocumentPreviewViewer";
 import { AttachmentViewerContext, type AttachmentViewerApi } from "./attachmentViewer";
+import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
 import type { ChannelAttachment } from "./chatTypes";
 
 type ActiveViewer =
@@ -26,12 +27,27 @@ type ActiveViewer =
       trigger: HTMLButtonElement;
       blob: Blob;
       isOriginal: boolean;
+      context?: AttachmentViewerContextMeta;
     }
   | {
       kind: "document";
       attachment: ChannelAttachment;
       trigger: HTMLButtonElement;
+      context?: AttachmentViewerContextMeta;
     };
+
+function mergeViewerContext(
+  hostConversationLabel: string | undefined,
+  hostWorkspaceId: string | undefined,
+  caller: AttachmentViewerContextMeta | undefined,
+): AttachmentViewerContextMeta | undefined {
+  if (!hostConversationLabel && !hostWorkspaceId && !caller) return undefined;
+  return {
+    ...caller,
+    conversationLabel: caller?.conversationLabel ?? hostConversationLabel,
+    workspaceId: caller?.workspaceId ?? hostWorkspaceId,
+  };
+}
 
 /**
  * Returns focus where it came from, or to a predictable place when that control
@@ -48,27 +64,40 @@ function returnFocus(trigger: HTMLElement, fallback?: () => void): void {
 export default function AttachmentViewerHost({
   children,
   onFocusFallback,
+  conversationLabel,
+  workspaceId,
 }: {
   children: ReactNode;
   /** Where focus goes when the control that opened a viewer is gone. */
   onFocusFallback?: () => void;
+  /** Default conversation label applied when a caller omits its own. */
+  conversationLabel?: string;
+  /** Default workspace ID used to render deterministic sender avatars. */
+  workspaceId?: string;
 }) {
   const ambient = useContext(AttachmentViewerContext);
   const [active, setActive] = useState<ActiveViewer | null>(null);
 
   const api = useMemo<AttachmentViewerApi>(
     () => ({
-      openImage: (attachment, payload) =>
+      openImage: (attachment, payload, context) =>
         setActive({
           kind: "image",
           attachment,
           trigger: payload.trigger,
           blob: payload.blob,
           isOriginal: payload.isOriginal,
+          context: mergeViewerContext(conversationLabel, workspaceId, context),
         }),
-      openDocument: (attachment, trigger) => setActive({ kind: "document", attachment, trigger }),
+      openDocument: (attachment, trigger, context) =>
+        setActive({
+          kind: "document",
+          attachment,
+          trigger,
+          context: mergeViewerContext(conversationLabel, workspaceId, context),
+        }),
     }),
-    [],
+    [conversationLabel, workspaceId],
   );
 
   // An outer host already owns the viewer; this inner host steps aside.
@@ -88,11 +117,16 @@ export default function AttachmentViewerHost({
           attachment={active.attachment}
           inlineBlob={active.blob}
           inlineIsOriginal={active.isOriginal}
+          context={active.context}
           onClose={closeActive}
         />
       )}
       {active?.kind === "document" && (
-        <DocumentPreviewViewer attachment={active.attachment} onClose={closeActive} />
+        <DocumentPreviewViewer
+          attachment={active.attachment}
+          context={active.context}
+          onClose={closeActive}
+        />
       )}
     </AttachmentViewerContext.Provider>
   );

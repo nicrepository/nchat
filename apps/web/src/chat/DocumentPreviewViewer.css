@@ -1,40 +1,6 @@
 /*
- * DocumentPreviewViewer content styles inside AttachmentViewerShell (issues #494 and #1199).
+ * DocumentPreviewViewer content styles inside AttachmentViewerShell (issues #494, #1199, #1200).
  */
-
-.document-preview__action-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border: 1px solid rgb(255 255 255 / 18%);
-  border-radius: var(--radius-sm, 6px);
-  background: rgb(255 255 255 / 8%);
-  color: #f9fafb;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.document-preview__action-button:hover:not(:disabled) {
-  background: rgb(255 255 255 / 16%);
-}
-
-.document-preview__action-button:disabled {
-  cursor: default;
-  opacity: 0.55;
-}
-
-.document-preview__action-button .material-symbols-outlined {
-  font-size: 16px;
-}
-
-.document-preview__download-error {
-  margin: 0;
-  padding-bottom: 8px;
-  color: #fca5a5;
-  font-size: 13px;
-}
 
 .document-preview__canvas {
   flex: 1;

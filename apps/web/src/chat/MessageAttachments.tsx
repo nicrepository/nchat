@@ -43,6 +43,7 @@ import AttachmentThumbnail from "./AttachmentThumbnail";
 import AttachmentVideo from "./AttachmentVideo";
 import AttachmentViewerHost from "./AttachmentViewerHost";
 import { useAttachmentViewer } from "./attachmentViewer";
+import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
 import { AttachmentHydrationContext, useLazyAttachment } from "./lazyAttachment";
 import { isImageAttachment } from "./attachmentImageRules";
 import { isVoiceMessage } from "./attachmentAudioRules";
@@ -311,6 +312,7 @@ function AttachmentBody({ attachment, onOpenImage, onOpenDocument, rowRef }: Att
 
 export default function MessageAttachments(props: {
   attachments: ChannelAttachment[] | undefined;
+  viewerContext?: AttachmentViewerContextMeta;
 }) {
   // The host steps aside when the timeline already provides one above the list,
   // which is what keeps an open viewer alive after virtualization unmounts this
@@ -322,7 +324,13 @@ export default function MessageAttachments(props: {
   );
 }
 
-function MessageAttachmentList({ attachments }: { attachments: ChannelAttachment[] | undefined }) {
+function MessageAttachmentList({
+  attachments,
+  viewerContext,
+}: {
+  attachments: ChannelAttachment[] | undefined;
+  viewerContext?: AttachmentViewerContextMeta;
+}) {
   const viewer = useAttachmentViewer();
   const [expandedRuns, setExpandedRuns] = useState<Set<number>>(() => new Set());
 
@@ -343,9 +351,9 @@ function MessageAttachmentList({ attachments }: { attachments: ChannelAttachment
   }
 
   const openImage = (openedAttachment: ChannelAttachment, payload: AttachmentImageOpenPayload) =>
-    viewer.openImage(openedAttachment, payload);
+    viewer.openImage(openedAttachment, payload, viewerContext);
   const openDocument = (openedAttachment: ChannelAttachment, trigger: HTMLButtonElement) =>
-    viewer.openDocument(openedAttachment, trigger);
+    viewer.openDocument(openedAttachment, trigger, viewerContext);
 
   return (
     <>

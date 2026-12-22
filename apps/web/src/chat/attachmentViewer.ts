@@ -10,11 +10,20 @@
 import { createContext, useContext } from "react";
 
 import type { AttachmentImageOpenPayload } from "./AttachmentImagePreview";
+import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
 import type { ChannelAttachment } from "./chatTypes";
 
 export interface AttachmentViewerApi {
-  openImage: (attachment: ChannelAttachment, payload: AttachmentImageOpenPayload) => void;
-  openDocument: (attachment: ChannelAttachment, trigger: HTMLButtonElement) => void;
+  openImage: (
+    attachment: ChannelAttachment,
+    payload: AttachmentImageOpenPayload,
+    context?: AttachmentViewerContextMeta,
+  ) => void;
+  openDocument: (
+    attachment: ChannelAttachment,
+    trigger: HTMLButtonElement,
+    context?: AttachmentViewerContextMeta,
+  ) => void;
 }
 
 export const AttachmentViewerContext = createContext<AttachmentViewerApi | null>(null);

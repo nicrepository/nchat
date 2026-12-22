@@ -12,8 +12,26 @@ vi.mock("../chat/filesApi", () => ({
 // The host is the real one; only what it draws is stubbed, so the test proves
 // the search reaches the timeline's viewers rather than a copy of them.
 vi.mock("../chat/DocumentPreviewViewer", () => ({
-  default: ({ attachment, onClose }: { attachment: { filename: string }; onClose: () => void }) => (
-    <div role="dialog" aria-label={`Documento ${attachment.filename}`}>
+  default: ({
+    attachment,
+    context,
+    onClose,
+  }: {
+    attachment: { filename: string };
+    context?: { conversationLabel?: string; sentAt?: string; onJumpToMessage?: () => void };
+    onClose: () => void;
+  }) => (
+    <div
+      role="dialog"
+      aria-label={`Documento ${attachment.filename}`}
+      data-conversation={context?.conversationLabel ?? ""}
+      data-sent-at={context?.sentAt ?? ""}
+    >
+      {context?.onJumpToMessage && (
+        <button type="button" onClick={context.onJumpToMessage}>
+          Ir para origem
+        </button>
+      )}
       <button type="button" onClick={onClose}>
         Fechar documento
       </button>
@@ -91,9 +109,10 @@ describe("FileResultRow", () => {
   it("opens a previewable document in the existing viewer and returns focus on close", async () => {
     renderFile(fileResult());
     await userEvent.click(card());
-    expect(
-      screen.getByRole("dialog", { name: "Documento relatorio-backup.pdf" }),
-    ).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", { name: "Documento relatorio-backup.pdf" });
+    expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveAttribute("data-conversation", "#infraestrutura");
+    expect(dialog).toHaveAttribute("data-sent-at", fileResult().createdAt);
 
     await userEvent.click(screen.getByRole("button", { name: "Fechar documento" }));
     expect(screen.queryByRole("dialog")).toBeNull();

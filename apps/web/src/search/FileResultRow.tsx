@@ -65,11 +65,16 @@ export default function FileResultRow({ result, query }: FileResultRowProps) {
   const attachment = asAttachment(result);
   const kind = viewerFor(attachment);
   const goToMessage = () => openMessage(open, result.conversation, result.messageId);
+  const viewerContext = {
+    conversationLabel: conversationLabel(result.conversation),
+    sentAt: result.createdAt,
+    onJumpToMessage: goToMessage,
+  };
 
   async function openViewer(event: MouseEvent<HTMLButtonElement>) {
     const trigger = event.currentTarget;
     if (kind === "document") {
-      viewer.openDocument(attachment, trigger);
+      viewer.openDocument(attachment, trigger, viewerContext);
       return;
     }
     if (kind !== "image") {
@@ -83,7 +88,7 @@ export default function FileResultRow({ result, query }: FileResultRowProps) {
       // The lightbox opens on the preview and upgrades to the original itself,
       // exactly as it does from a message card.
       const blob = await fetchAttachmentPreview(attachment.id);
-      viewer.openImage(attachment, { trigger, blob, isOriginal: false });
+      viewer.openImage(attachment, { trigger, blob, isOriginal: false }, viewerContext);
     } catch {
       setError("Não foi possível abrir o arquivo.");
     } finally {
