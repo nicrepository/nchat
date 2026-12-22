@@ -159,7 +159,7 @@ type WebhookStore interface {
 	UpdateConsent(ctx context.Context, target domain.WebhookTarget, webhookID, actorID string, status domain.WebhookConsentStatus) (domain.ConversationWebhook, error)
 	DeleteWebhook(ctx context.Context, target domain.WebhookTarget, webhookID, actorID string) error
 	RecordAuditLog(ctx context.Context, input WebhookAuditInput) error
-	ResolveIncomingMentionMembers(ctx context.Context, target domain.WebhookTarget, userIDs []string) (map[string]string, bool, error)
+	ResolveIncomingMentionMembers(ctx context.Context, target domain.WebhookTarget, candidates domain.WebhookMentionCandidates) (domain.WebhookMentionDirectory, bool, error)
 	CreateIncomingMessage(ctx context.Context, input CreateIncomingMessageInput) (IncomingMessageResult, error)
 	ListWebhookAttachments(ctx context.Context, workspaceID string, messageIDs []string) (map[string][]domain.WebhookAttachment, error)
 	ListWebhookMentions(ctx context.Context, workspaceID string, messageIDs []string) (map[string][]domain.WebhookMention, error)
@@ -844,45 +844,63 @@ func insertWebhookOriginTx(ctx context.Context, tx pgx.Tx, messageID string, inp
 	return nil
 }
 
-// ResolveIncomingMentionMembers returns active conversation members (userID ->
-// display_name) for userIDs and reports whether the target conversation supports
-// @all mentions (channels and group DMs; never 1:1 DMs).
+// ResolveIncomingMentionMembers returns active conversation members resolved by
+// canonical user ID and lowercase email, and reports whether the target
+// conversation supports @all mentions (channels and group DMs; never 1:1 DMs).
 func (s *PGXWebhookStore) ResolveIncomingMentionMembers(
-	ctx context.Context, target domain.WebhookTarget, userIDs []string,
-) (map[string]string, bool, error) {
-	members := make(map[string]string, len(userIDs))
-	if target.ChannelID != "" {
-		return s.resolveChannelMentionMembers(ctx, target.WorkspaceID, target.ChannelID, userIDs, members)
+	ctx context.Context, target domain.WebhookTarget, candidates domain.WebhookMentionCandidates,
+) (domain.WebhookMentionDirectory, bool, error) {
+	dir := domain.WebhookMentionDirectory{
+		ByUserID: make(map[string]string, len(candidates.UserIDs)),
+		ByEmail:  make(map[string]domain.WebhookMentionMember, len(candidates.Emails)),
 	}
-	return s.resolveDMMentionMembers(ctx, target.WorkspaceID, target.DMConversationID, userIDs, members)
+	if target.ChannelID != "" {
+		return s.resolveChannelMentionMembers(ctx, target.WorkspaceID, target.ChannelID, candidates, dir)
+	}
+	return s.resolveDMMentionMembers(ctx, target.WorkspaceID, target.DMConversationID, candidates, dir)
 }
 
 func (s *PGXWebhookStore) resolveChannelMentionMembers(
-	ctx context.Context, workspaceID, channelID string, userIDs []string, members map[string]string,
-) (map[string]string, bool, error) {
-	if len(userIDs) == 0 {
-		return members, true, nil
+	ctx context.Context, workspaceID, channelID string, candidates domain.WebhookMentionCandidates, dir domain.WebhookMentionDirectory,
+) (domain.WebhookMentionDirectory, bool, error) {
+	if len(candidates.UserIDs) > 0 {
+		const idQuery = `
+			SELECT u.id::text, u.display_name
+			FROM unnest($3::text[]) AS ids(id)
+			JOIN chat.channel_members cm
+			  ON cm.channel_id = $2::uuid AND cm.user_id = ids.id::uuid
+			JOIN chat.channels c
+			  ON c.id = cm.channel_id AND c.workspace_id = $1::uuid AND c.status = 'active'
+			JOIN chat.workspace_members wm
+			  ON wm.workspace_id = c.workspace_id AND wm.user_id = cm.user_id AND wm.status = 'active'
+			JOIN auth.users u
+			  ON u.id = cm.user_id AND u.status = 'active' AND u.deleted_at IS NULL`
+		if err := s.scanMentionMembers(ctx, idQuery, dir.ByUserID, workspaceID, channelID, candidates.UserIDs); err != nil {
+			return domain.WebhookMentionDirectory{}, false, fmt.Errorf("resolve channel webhook mention members: %w", err)
+		}
 	}
-	const query = `
-		SELECT u.id::text, u.display_name
-		FROM unnest($3::text[]) AS ids(id)
-		JOIN chat.channel_members cm
-		  ON cm.channel_id = $2::uuid AND cm.user_id = ids.id::uuid
-		JOIN chat.channels c
-		  ON c.id = cm.channel_id AND c.workspace_id = $1::uuid AND c.status = 'active'
-		JOIN chat.workspace_members wm
-		  ON wm.workspace_id = c.workspace_id AND wm.user_id = cm.user_id AND wm.status = 'active'
-		JOIN auth.users u
-		  ON u.id = cm.user_id AND u.status = 'active' AND u.deleted_at IS NULL`
-	if err := s.scanMentionMembers(ctx, query, members, workspaceID, channelID, userIDs); err != nil {
-		return nil, false, fmt.Errorf("resolve channel webhook mention members: %w", err)
+	if len(candidates.Emails) > 0 {
+		const emailQuery = `
+			SELECT u.id::text, u.display_name, LOWER(u.email::text)
+			FROM unnest($3::text[]) AS emails(email)
+			JOIN auth.users u
+			  ON u.email = emails.email::citext AND u.status = 'active' AND u.deleted_at IS NULL
+			JOIN chat.channel_members cm
+			  ON cm.channel_id = $2::uuid AND cm.user_id = u.id
+			JOIN chat.channels c
+			  ON c.id = cm.channel_id AND c.workspace_id = $1::uuid AND c.status = 'active'
+			JOIN chat.workspace_members wm
+			  ON wm.workspace_id = c.workspace_id AND wm.user_id = cm.user_id AND wm.status = 'active'`
+		if err := s.scanMentionEmailMembers(ctx, emailQuery, dir.ByEmail, workspaceID, channelID, candidates.Emails); err != nil {
+			return domain.WebhookMentionDirectory{}, false, fmt.Errorf("resolve channel webhook mention emails: %w", err)
+		}
 	}
-	return members, true, nil
+	return dir, true, nil
 }
 
 func (s *PGXWebhookStore) resolveDMMentionMembers(
-	ctx context.Context, workspaceID, dmID string, userIDs []string, members map[string]string,
-) (map[string]string, bool, error) {
+	ctx context.Context, workspaceID, dmID string, candidates domain.WebhookMentionCandidates, dir domain.WebhookMentionDirectory,
+) (domain.WebhookMentionDirectory, bool, error) {
 	const typeQuery = `
 		SELECT dc.type
 		FROM chat.dm_conversations dc
@@ -891,30 +909,45 @@ func (s *PGXWebhookStore) resolveDMMentionMembers(
 	var dmType string
 	err := s.pool.QueryRow(ctx, typeQuery, workspaceID, dmID).Scan(&dmType)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return members, false, nil
+		return dir, false, nil
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("resolve dm type for webhook mentions: %w", err)
+		return domain.WebhookMentionDirectory{}, false, fmt.Errorf("resolve dm type for webhook mentions: %w", err)
 	}
 	allowAllEligible := dmType == string(domain.DMConversationTypeGroup)
-	if len(userIDs) == 0 {
-		return members, allowAllEligible, nil
+	if len(candidates.UserIDs) > 0 {
+		const idQuery = `
+			SELECT u.id::text, u.display_name
+			FROM unnest($3::text[]) AS ids(id)
+			JOIN chat.dm_members dm
+			  ON dm.conversation_id = $2::uuid AND dm.user_id = ids.id::uuid AND dm.status = 'active'
+			JOIN chat.dm_conversations dc
+			  ON dc.id = dm.conversation_id AND dc.workspace_id = $1::uuid AND dc.status = 'active'
+			JOIN chat.workspace_members wm
+			  ON wm.workspace_id = dc.workspace_id AND wm.user_id = dm.user_id AND wm.status = 'active'
+			JOIN auth.users u
+			  ON u.id = dm.user_id AND u.status = 'active' AND u.deleted_at IS NULL`
+		if err := s.scanMentionMembers(ctx, idQuery, dir.ByUserID, workspaceID, dmID, candidates.UserIDs); err != nil {
+			return domain.WebhookMentionDirectory{}, false, fmt.Errorf("resolve dm webhook mention members: %w", err)
+		}
 	}
-	const membersQuery = `
-		SELECT u.id::text, u.display_name
-		FROM unnest($3::text[]) AS ids(id)
-		JOIN chat.dm_members dm
-		  ON dm.conversation_id = $2::uuid AND dm.user_id = ids.id::uuid AND dm.status = 'active'
-		JOIN chat.dm_conversations dc
-		  ON dc.id = dm.conversation_id AND dc.workspace_id = $1::uuid AND dc.status = 'active'
-		JOIN chat.workspace_members wm
-		  ON wm.workspace_id = dc.workspace_id AND wm.user_id = dm.user_id AND wm.status = 'active'
-		JOIN auth.users u
-		  ON u.id = dm.user_id AND u.status = 'active' AND u.deleted_at IS NULL`
-	if err := s.scanMentionMembers(ctx, membersQuery, members, workspaceID, dmID, userIDs); err != nil {
-		return nil, false, fmt.Errorf("resolve dm webhook mention members: %w", err)
+	if len(candidates.Emails) > 0 {
+		const emailQuery = `
+			SELECT u.id::text, u.display_name, LOWER(u.email::text)
+			FROM unnest($3::text[]) AS emails(email)
+			JOIN auth.users u
+			  ON u.email = emails.email::citext AND u.status = 'active' AND u.deleted_at IS NULL
+			JOIN chat.dm_members dm
+			  ON dm.conversation_id = $2::uuid AND dm.user_id = u.id AND dm.status = 'active'
+			JOIN chat.dm_conversations dc
+			  ON dc.id = dm.conversation_id AND dc.workspace_id = $1::uuid AND dc.status = 'active'
+			JOIN chat.workspace_members wm
+			  ON wm.workspace_id = dc.workspace_id AND wm.user_id = dm.user_id AND wm.status = 'active'`
+		if err := s.scanMentionEmailMembers(ctx, emailQuery, dir.ByEmail, workspaceID, dmID, candidates.Emails); err != nil {
+			return domain.WebhookMentionDirectory{}, false, fmt.Errorf("resolve dm webhook mention emails: %w", err)
+		}
 	}
-	return members, allowAllEligible, nil
+	return dir, allowAllEligible, nil
 }
 
 func (s *PGXWebhookStore) scanMentionMembers(
@@ -931,6 +964,27 @@ func (s *PGXWebhookStore) scanMentionMembers(
 			return scanErr
 		}
 		members[userID] = displayName
+	}
+	return rows.Err()
+}
+
+func (s *PGXWebhookStore) scanMentionEmailMembers(
+	ctx context.Context, query string, byEmail map[string]domain.WebhookMentionMember, workspaceID, targetID string, emails []string,
+) error {
+	rows, err := s.pool.Query(ctx, query, workspaceID, targetID, emails)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var userID, displayName, email string
+		if scanErr := rows.Scan(&userID, &displayName, &email); scanErr != nil {
+			return scanErr
+		}
+		byEmail[email] = domain.WebhookMentionMember{
+			UserID:      userID,
+			DisplayName: displayName,
+		}
 	}
 	return rows.Err()
 }

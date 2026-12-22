@@ -290,11 +290,28 @@ func TestPGXWebhookStore_CreateIncomingMessageAndReplay(t *testing.T) {
 		mock.ExpectQuery(`FROM unnest\(\$3::text\[\]\)`).
 			WithArgs("ws-1", "ch-1", []string{"u-1"}).
 			WillReturnRows(pgxmock.NewRows([]string{"id", "display_name"}).AddRow("u-1", "Alice"))
-		members, allowAll, err := storage.NewPGXWebhookStore(mock).ResolveIncomingMentionMembers(
-			context.Background(), domain.WebhookTarget{WorkspaceID: "ws-1", ChannelID: "ch-1"}, []string{"u-1"},
+		mock.ExpectQuery(`emails\.email::citext`).
+			WithArgs("ws-1", "ch-1", []string{"alice@empresa.com"}).
+			WillReturnRows(pgxmock.NewRows([]string{"id", "display_name", "email"}).AddRow("u-1", "Alice", "alice@empresa.com"))
+		dir, allowAll, err := storage.NewPGXWebhookStore(mock).ResolveIncomingMentionMembers(
+			context.Background(),
+			domain.WebhookTarget{WorkspaceID: "ws-1", ChannelID: "ch-1"},
+			domain.WebhookMentionCandidates{UserIDs: []string{"u-1"}, Emails: []string{"alice@empresa.com"}},
 		)
-		if err != nil || !allowAll || members["u-1"] != "Alice" {
-			t.Fatalf("channel ResolveIncomingMentionMembers got %+v %v %v", members, allowAll, err)
+		if err != nil || !allowAll || dir.ByUserID["u-1"] != "Alice" || dir.ByEmail["alice@empresa.com"].UserID != "u-1" {
+			t.Fatalf("channel ResolveIncomingMentionMembers got %+v %v %v", dir, allowAll, err)
+		}
+		checkExpectations(t, mock)
+
+		// Empty candidates skip member queries.
+		mock = newMock(t)
+		emptyDir, emptyAllowAll, err := storage.NewPGXWebhookStore(mock).ResolveIncomingMentionMembers(
+			context.Background(),
+			domain.WebhookTarget{WorkspaceID: "ws-1", ChannelID: "ch-1"},
+			domain.WebhookMentionCandidates{},
+		)
+		if err != nil || !emptyAllowAll || len(emptyDir.ByUserID) != 0 || len(emptyDir.ByEmail) != 0 {
+			t.Fatalf("empty channel ResolveIncomingMentionMembers got %+v %v %v", emptyDir, emptyAllowAll, err)
 		}
 		checkExpectations(t, mock)
 
@@ -305,11 +322,30 @@ func TestPGXWebhookStore_CreateIncomingMessageAndReplay(t *testing.T) {
 		mock.ExpectQuery(`FROM unnest\(\$3::text\[\]\)`).
 			WithArgs("ws-1", "dm-1", []string{"u-1"}).
 			WillReturnRows(pgxmock.NewRows([]string{"id", "display_name"}).AddRow("u-1", "Alice"))
-		dmMembers, dmAllowAll, err := storage.NewPGXWebhookStore(mock).ResolveIncomingMentionMembers(
-			context.Background(), domain.WebhookTarget{WorkspaceID: "ws-1", DMConversationID: "dm-1"}, []string{"u-1"},
+		mock.ExpectQuery(`emails\.email::citext`).
+			WithArgs("ws-1", "dm-1", []string{"alice@empresa.com"}).
+			WillReturnRows(pgxmock.NewRows([]string{"id", "display_name", "email"}).AddRow("u-1", "Alice", "alice@empresa.com"))
+		dmDir, dmAllowAll, err := storage.NewPGXWebhookStore(mock).ResolveIncomingMentionMembers(
+			context.Background(),
+			domain.WebhookTarget{WorkspaceID: "ws-1", DMConversationID: "dm-1"},
+			domain.WebhookMentionCandidates{UserIDs: []string{"u-1"}, Emails: []string{"alice@empresa.com"}},
 		)
-		if err != nil || dmAllowAll || dmMembers["u-1"] != "Alice" {
-			t.Fatalf("dm ResolveIncomingMentionMembers got %+v %v %v", dmMembers, dmAllowAll, err)
+		if err != nil || dmAllowAll || dmDir.ByUserID["u-1"] != "Alice" || dmDir.ByEmail["alice@empresa.com"].DisplayName != "Alice" {
+			t.Fatalf("dm ResolveIncomingMentionMembers got %+v %v %v", dmDir, dmAllowAll, err)
+		}
+		checkExpectations(t, mock)
+
+		// Email query error is propagated without swallowing.
+		mock = newMock(t)
+		mock.ExpectQuery(`emails\.email::citext`).
+			WithArgs("ws-1", "ch-1", []string{"alice@empresa.com"}).
+			WillReturnError(errors.New("db down"))
+		if _, _, err := storage.NewPGXWebhookStore(mock).ResolveIncomingMentionMembers(
+			context.Background(),
+			domain.WebhookTarget{WorkspaceID: "ws-1", ChannelID: "ch-1"},
+			domain.WebhookMentionCandidates{Emails: []string{"alice@empresa.com"}},
+		); err == nil {
+			t.Fatal("expected email lookup error to propagate")
 		}
 		checkExpectations(t, mock)
 	})
