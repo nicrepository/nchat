@@ -46,8 +46,8 @@ export function useRowResizeAdjustment(core: ViewportCore) {
       item: { key: unknown; start: number; size: number },
       _delta: number,
       instance: Virtualizer<HTMLDivElement, Element>,
-    ): boolean =>
-      shouldShiftReadingPositionForResize({
+    ): boolean => {
+      const shift = shouldShiftReadingPositionForResize({
         rowStartPx: item.start,
         rowSizePx: item.size,
         // The element's own scrollTop, not the virtualizer's cached offset:
@@ -64,7 +64,17 @@ export function useRowResizeAdjustment(core: ViewportCore) {
         isFirstMeasurement: !instance.itemSizeCache.has(item.key as never),
         restoring: prependRestoreRef.current !== null,
         navigating: navigationRef.current !== null,
-      }),
+      });
+      // #1353: the virtualizer writes the correction from that same cached
+      // offset, so straight after a programmatic scroll it shifts the position
+      // from before the move and undoes it (a first-unread trip pulled back
+      // ~2000px by tall rows measured as it landed). Resync the cache to the
+      // element first; the write itself stays the virtualizer's, iOS deferral
+      // and clamped-retry included.
+      const el = instance.scrollElement;
+      if (shift && el) instance.scrollOffset = el.scrollTop - instance.scrollAdjustments;
+      return shift;
+    },
     [prependRestoreRef, navigationRef],
   );
 }
