@@ -576,3 +576,7 @@ func TestPatchMyProfile_DisabledReturns503(t *testing.T) {
 		t.Fatalf("expected 503, got %d", rr.Code)
 	}
 }
+
+func (routerUsersUnused) ClaimWhatsNew(context.Context, string, int) (bool, error) {
+	panic("not used by profile tests")
+}

@@ -44,6 +44,12 @@ type SelfProfileReader interface {
 	GetProfile(ctx context.Context, userID string) (domain.SelfProfile, error)
 }
 
+// WhatsNewClaimer decides whether the authenticated user is shown a What's New
+// edition (issue #1362): true exactly once per person and edition.
+type WhatsNewClaimer interface {
+	ClaimWhatsNew(ctx context.Context, userID string, seq int) (bool, error)
+}
+
 // SelfProfileWriter edits the authenticated user's own minimal profile.
 type SelfProfileWriter interface {
 	// UpdateDisplayName validates and persists a new display_name for userID,
@@ -86,6 +92,7 @@ type UserAdmin interface {
 	UserStatusManager
 	SelfProfileReader
 	SelfProfileWriter
+	WhatsNewClaimer
 	WorkspaceAdminResolver
 	WorkspaceUserLister
 }
@@ -104,6 +111,21 @@ func NewUserService(store storage.UserStore) *UserService {
 // comes from the session; there is no lookup by any client-supplied identifier.
 func (s *UserService) GetProfile(ctx context.Context, userID string) (domain.SelfProfile, error) {
 	return s.store.GetSelfProfile(ctx, userID)
+}
+
+// maxWhatsNewSeq bounds the edition a client may claim. Editions are numbered
+// one per release, so the bound only refuses nonsense; it keeps the value far
+// inside the integer column.
+const maxWhatsNewSeq = 1_000_000
+
+// ClaimWhatsNew reports whether userID should be shown What's New edition seq
+// now: true the first time any of the person's devices claims it, false after.
+// The userID comes from the session, never from the request.
+func (s *UserService) ClaimWhatsNew(ctx context.Context, userID string, seq int) (bool, error) {
+	if seq < 1 || seq > maxWhatsNewSeq {
+		return false, domain.ErrInvalidInput
+	}
+	return s.store.ClaimWhatsNew(ctx, userID, seq)
 }
 
 // selfDisplayNameMinLen and selfDisplayNameMaxLen bound a user's own

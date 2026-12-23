@@ -51,6 +51,14 @@ async function seedSession(page: Page) {
 async function mockProfileApi(page: Page, overrides: Partial<MockProfile> = {}) {
   const state: MockProfile = defaultProfile(overrides);
 
+  // Issue #1362: What's New already seen.
+  await page.route("**/api/auth/me/whats-new/*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ data: { show: false } }),
+    }),
+  );
   await page.route("**/api/auth/me", async (route) => {
     const request = route.request();
     if (request.method() === "GET") {

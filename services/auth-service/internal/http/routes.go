@@ -19,6 +19,7 @@ const (
 	RouteAuthMeDevices            = "/auth/me/devices"
 	RouteAuthMeDeviceByID         = "/auth/me/devices/{device_id}"
 	RouteAuthMeAvatar             = "/auth/me/avatar"
+	RouteAuthMeWhatsNew           = "/auth/me/whats-new/{seq}"
 	RouteAuthAvatarByName         = "/auth/avatars/{name}"
 	RouteAuthOIDCKeycloakLogin    = "/auth/oidc/keycloak/login"
 	RouteAuthOIDCKeycloakCallback = "/auth/oidc/keycloak/callback"

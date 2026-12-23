@@ -48,6 +48,7 @@ import SoundUnlockNotice from "../notifications/SoundUnlockNotice";
 import { createCommandRegistry } from "../commands/commandRegistry";
 import KeyboardShortcutsDialog from "../commands/KeyboardShortcutsDialog";
 import { useShortcutManager } from "../commands/useShortcutManager";
+import { WhatsNewHost } from "../whatsNew/WhatsNewHost";
 
 /**
  * Resolves a row menu's target to the details panel's own vocabulary.
@@ -696,6 +697,7 @@ export default function AppShell() {
               onClose={closeSidebarDetails}
             />
             <DirectMessageError coordinator={directMessage} />
+            <WhatsNewHost />
             {/* The in-app channel of the delivery plan (issue #744). Whether it is
           here at all was decided by chat-service for this recipient; this shell
           only renders what the decision allowed. Keyed by the message so a newer
