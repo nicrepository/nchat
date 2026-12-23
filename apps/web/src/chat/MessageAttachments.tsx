@@ -58,11 +58,7 @@ import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
 import { AttachmentHydrationContext, useLazyAttachment } from "./lazyAttachment";
 import { isImageAttachment } from "./attachmentImageRules";
 import { canOpenDocumentPreview } from "./attachmentDocumentRules";
-import {
-  attachmentDownloadFilename,
-  saveAttachmentToDisk,
-  useAttachmentDownload,
-} from "./attachmentDownload";
+import { saveAttachmentToDisk, useAttachmentDownload } from "./attachmentDownload";
 import { formatFileSize } from "./conversationDetailsDisplay";
 import { type ChannelAttachment } from "./chatTypes";
 
@@ -149,7 +145,7 @@ function VoiceMessageAttachment({
   const download = {
     label: "Baixar mensagem de voz",
     title: "Baixar áudio",
-    start: () => saveAttachmentToDisk(attachment.id, attachmentDownloadFilename(attachment)),
+    start: () => saveAttachmentToDisk(attachment),
   };
 
   return (

@@ -285,6 +285,8 @@ export interface MessagingScenario {
      * proves that merely rendering a timeline requested nothing.
      */
     attachmentContentFetches: string[];
+    /** Issue #1360: ids Baixar asked for as MP3. */
+    attachmentMP3Fetches: string[];
     /**
      * Issue #897: every attachment listing the browser made, in order — which
      * destination, what page size, and which cursor. It is how a spec proves
@@ -669,6 +671,7 @@ export function createScenario(options: MessagingScenarioOptions): MessagingScen
       channelCreates: [],
       attachmentUploads: [],
       attachmentContentFetches: [],
+      attachmentMP3Fetches: [],
       attachmentListings: [],
       reads: [],
     },
@@ -1759,6 +1762,27 @@ async function installChannelDetailsMocks(
         "X-Content-Type-Options": "nosniff",
       },
       body: silentWav(),
+    });
+  });
+
+  // Issue #1360: audio downloads as MP3. A spec that needs the conversion to
+  // fail registers its own route for this path after installMessagingMocks.
+  await page.route("**/api/files/attachments/*/audio.mp3", async (route) => {
+    const attachmentId = pathSegmentAfter(route.request().url(), "attachments");
+    if (!attachmentId) {
+      await route.fulfill({ status: 404 });
+      return;
+    }
+    scenario.requests.attachmentMP3Fetches.push(attachmentId);
+    await route.fulfill({
+      status: 200,
+      headers: {
+        "Content-Type": "audio/mpeg",
+        "Content-Disposition": 'attachment; filename="voice-message.mp3"',
+        "X-Content-Type-Options": "nosniff",
+      },
+      // One silent MPEG-1 Layer III frame header; the browser only saves it.
+      body: Buffer.from([0xff, 0xfb, 0x90, 0x64, ...new Array(413).fill(0)]),
     });
   });
 
