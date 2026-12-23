@@ -1,0 +1,308 @@
+/* What's New dialog (issue #1362). One bold element — the stage, where the
+ * feature rises from the bottom edge like a window of the app — and a quiet,
+ * left-aligned reading column under it. Tokens from tokens.css. */
+
+.whats-new__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 420;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(22, 18, 31, 0.58);
+  backdrop-filter: blur(3px);
+}
+
+.whats-new:focus {
+  outline: none;
+}
+
+.whats-new {
+  --whats-new-pad: 28px;
+  display: flex;
+  flex-direction: column;
+  width: min(640px, 100%);
+  max-height: calc(100dvh - 48px);
+  overflow: hidden auto;
+  border-radius: 16px;
+  background: var(--color-surface);
+  box-shadow: 0 24px 64px rgba(22, 18, 31, 0.24);
+  font-family: var(--font-sans);
+  color: var(--color-ink);
+  animation: whats-new-enter 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* ── Stage ─────────────────────────────────────────────────────────────── */
+
+.whats-new__stage {
+  position: relative;
+  flex: none;
+  aspect-ratio: 16 / 9;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  /* The media starts below the close button, so it never sits on top of a
+     control drawn inside the picture. */
+  padding: 56px 48px 0;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 90% at 50% 110%, rgba(103, 232, 249, 0.22) 0%, rgba(103, 232, 249, 0) 60%),
+    linear-gradient(180deg, #0f3d4a 0%, var(--color-ink) 100%);
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.whats-new__media {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  border-radius: 10px 10px 0 0;
+  background: var(--color-surface-2);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 18px 40px rgba(0, 0, 0, 0.38);
+  pointer-events: none;
+}
+
+.whats-new__close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.whats-new__close:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.whats-new__close .material-symbols-outlined {
+  font-size: 20px;
+}
+
+.whats-new__handle {
+  display: none;
+}
+
+/* ── Reading column ────────────────────────────────────────────────────── */
+
+.whats-new__content {
+  padding: 24px var(--whats-new-pad) 4px;
+  animation: whats-new-step 200ms ease-out;
+}
+
+.whats-new__edition {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--color-muted);
+}
+
+.whats-new__title {
+  margin: 4px 0 8px;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--color-ink);
+}
+
+.whats-new__body {
+  max-width: 60ch;
+  margin: 0;
+  font-size: 15px;
+  line-height: 24px;
+  color: var(--color-ink-2);
+}
+
+/* ── Footer ────────────────────────────────────────────────────────────── */
+
+.whats-new__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px var(--whats-new-pad) 24px;
+}
+
+.whats-new__progress {
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A 44×24 hit area around a 4 px bar. */
+.whats-new__segment {
+  display: grid;
+  align-items: center;
+  width: 32px;
+  height: 24px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  transition: width 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.whats-new__segment::before {
+  content: "";
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-border-strong);
+  transition: background-color 200ms ease;
+}
+
+.whats-new__segment[data-seen]::before {
+  background: var(--color-primary);
+}
+
+.whats-new__segment[aria-current="step"] {
+  width: 48px;
+}
+
+.whats-new__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.whats-new__primary,
+.whats-new__secondary {
+  min-height: 40px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font: 600 14px/20px var(--font-sans);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.whats-new__primary {
+  border: 0;
+  background: var(--color-primary);
+  color: #fff;
+}
+
+.whats-new__primary:hover {
+  background: var(--color-primary-strong);
+}
+
+.whats-new__secondary {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-ink-2);
+}
+
+.whats-new__secondary:hover {
+  background: var(--color-surface-2);
+}
+
+.whats-new__primary:focus-visible,
+.whats-new__secondary:focus-visible,
+.whats-new__segment:focus-visible,
+.whats-new__close:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.whats-new__close:focus-visible {
+  outline-color: var(--color-primary-soft);
+}
+
+/* ── Phone: a sheet rising from the bottom edge ────────────────────────── */
+
+@media (max-width: 600px) {
+  .whats-new__backdrop {
+    place-items: end stretch;
+    padding: 0;
+  }
+
+  .whats-new {
+    --whats-new-pad: 20px;
+    width: 100%;
+    max-height: 92dvh;
+    border-radius: 20px 20px 0 0;
+    animation-name: whats-new-sheet;
+  }
+
+  .whats-new__stage {
+    padding: 52px 20px 0;
+  }
+
+  .whats-new__handle {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin-left: -18px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.4);
+  }
+
+  .whats-new__title {
+    font-size: 20px;
+    line-height: 26px;
+  }
+
+  .whats-new__footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding-bottom: calc(20px + env(safe-area-inset-bottom));
+  }
+
+  .whats-new__progress {
+    justify-content: center;
+  }
+
+  .whats-new__actions > * {
+    flex: 1;
+    min-height: 48px;
+  }
+}
+
+@keyframes whats-new-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+}
+
+@keyframes whats-new-sheet {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes whats-new-step {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .whats-new,
+  .whats-new__content {
+    animation: none;
+  }
+
+  .whats-new__segment,
+  .whats-new__segment::before {
+    transition: none;
+  }
+}
