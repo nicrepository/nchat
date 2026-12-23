@@ -12,6 +12,7 @@ import (
 
 	"github.com/nicrepository/nchat/services/auth-service/internal/domain"
 	"github.com/nicrepository/nchat/services/auth-service/internal/service"
+	"github.com/nicrepository/nchat/services/auth-service/internal/storage"
 )
 
 type fakeStore struct {
@@ -1068,5 +1069,40 @@ func TestUserService_ListWorkspaceUsers_RejectsNonUUIDIdentifiers(t *testing.T) 
 				t.Fatal("a malformed identifier must not reach the store")
 			}
 		})
+	}
+}
+
+func (f *fakeStore) ClaimWhatsNew(context.Context, string, int) (bool, error) {
+	panic("not used by these tests")
+}
+
+func (p *profileStore) ClaimWhatsNew(context.Context, string, int) (bool, error) {
+	panic("not used by these tests")
+}
+
+type whatsNewStore struct {
+	storage.UserStore
+	calls int
+}
+
+func (w *whatsNewStore) ClaimWhatsNew(context.Context, string, int) (bool, error) {
+	w.calls++
+	return true, nil
+}
+
+func TestClaimWhatsNewRejectsEditionsOutOfRangeWithoutTouchingTheStore(t *testing.T) {
+	store := &whatsNewStore{}
+	svc := service.NewUserService(store)
+	for _, seq := range []int{-1, 0, 1_000_001} {
+		if _, err := svc.ClaimWhatsNew(context.Background(), "user-1", seq); !errors.Is(err, domain.ErrInvalidInput) {
+			t.Fatalf("seq %d: err %v, want ErrInvalidInput", seq, err)
+		}
+	}
+	if store.calls != 0 {
+		t.Fatalf("store called %d times for invalid editions", store.calls)
+	}
+	shown, err := svc.ClaimWhatsNew(context.Background(), "user-1", 1)
+	if err != nil || !shown || store.calls != 1 {
+		t.Fatalf("valid edition: shown=%v err=%v calls=%d", shown, err, store.calls)
 	}
 }

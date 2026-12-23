@@ -854,3 +854,7 @@ func TestBrowserInvite_UnwiredServiceReturns503(t *testing.T) {
 		t.Fatalf("expected 503, got %d", rec.Code)
 	}
 }
+
+func (*workspaceAdminStub) ClaimWhatsNew(context.Context, string, int) (bool, error) {
+	panic("not used by workspace admin tests")
+}
