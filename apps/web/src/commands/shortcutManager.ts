@@ -65,6 +65,20 @@ export function resolveShortcut(
   );
 }
 
+/** Plain arrows belong to the focused viewer, never to global conversation history. */
+export function resolveViewerStep(event: KeyboardEvent): -1 | 1 | null {
+  if (
+    event.defaultPrevented ||
+    event.repeat ||
+    event.isComposing ||
+    shouldIgnoreShortcutTarget(event.target)
+  )
+    return null;
+  if ([event.ctrlKey, event.metaKey, event.altKey, event.shiftKey].some(Boolean)) return null;
+  if (event.key === "ArrowLeft") return -1;
+  return event.key === "ArrowRight" ? 1 : null;
+}
+
 /** Commands without native editor semantics remain available while the composer has focus. */
 export function allowsShortcutInEditableTarget(command: CommandId): boolean {
   return (

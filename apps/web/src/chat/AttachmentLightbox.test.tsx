@@ -12,8 +12,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AttachmentLightbox from "./AttachmentLightbox";
 import type { ChannelAttachment } from "./chatTypes";
 
+const mockPreview = vi.hoisted(() => vi.fn());
 const mockContent = vi.hoisted(() => vi.fn());
 vi.mock("./filesApi", () => ({
+  fetchAttachmentPreview: mockPreview,
   fetchAttachmentContent: (...args: unknown[]) => mockContent(...args),
 }));
 
@@ -292,6 +294,30 @@ describe("GIF + reduced motion", () => {
   }
 
   beforeEach(() => stubMatchMedia(true));
+
+  it("fetches just the static frame for the next GIF until playback is requested", async () => {
+    mockPreview.mockResolvedValue(inlineBlobs["blob:static-preview"]);
+    const first = attachment();
+    const next = gifAttachment({ id: "next", filename: "next.gif" });
+    render(
+      <AttachmentLightbox
+        attachment={first}
+        messageImages={[first, next]}
+        inlineBlob={inlineBlobs["blob:preview-1"]}
+        inlineIsOriginal
+        onClose={onClose}
+      />,
+    );
+    await userEvent.keyboard("{ArrowRight}");
+    expect(await screen.findByAltText("next.gif")).toHaveAttribute("src", "blob:static-preview");
+    expect(mockPreview).toHaveBeenCalledWith("next", expect.any(AbortSignal));
+    expect(mockContent).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Reproduzir animação" }));
+    await waitFor(() =>
+      expect(screen.getByAltText("next.gif")).toHaveAttribute("src", "blob:orig-1"),
+    );
+    expect(mockContent).toHaveBeenCalledWith("next", expect.any(AbortSignal));
+  });
 
   it("shows the static preview and a play control instead of auto-fetching the original", () => {
     render(

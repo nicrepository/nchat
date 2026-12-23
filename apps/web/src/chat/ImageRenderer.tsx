@@ -22,6 +22,7 @@ interface ImageRendererProps {
   resetKey?: string;
   overlay?: ReactNode;
   onDecodeError?: () => void;
+  onSwipe?: (step: -1 | 1) => void;
 }
 
 function sameDimensions(a: Dimensions | null, b: Dimensions | null): boolean {
@@ -119,6 +120,7 @@ export default function ImageRenderer({
   resetKey,
   overlay,
   onDecodeError,
+  onSwipe,
 }: ImageRendererProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -161,7 +163,7 @@ export default function ImageRenderer({
 
   const layout =
     viewportSize && naturalSize ? computeImageFitLayout(viewportSize, naturalSize) : null;
-  const zoomPan = useImageZoomPan({ viewportSize, fitLayout: layout, resetKey });
+  const zoomPan = useImageZoomPan({ viewportSize, fitLayout: layout, resetKey, onSwipe });
 
   const imgStyle = {
     ...(layout ? { width: `${layout.width}px`, height: `${layout.height}px` } : {}),
