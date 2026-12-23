@@ -10,7 +10,12 @@
 
 import { isVoiceMessage } from "./attachmentAudioRules";
 import { canOpenDocumentPreview, documentPreviewKind } from "./attachmentDocumentRules";
-import { isImageAttachment, withinInlineOriginalCap } from "./attachmentImageRules";
+import {
+  canShowOriginalForFailedPreview,
+  canShowOriginalInline,
+  isImageAttachment,
+  withinInlineOriginalCap,
+} from "./attachmentImageRules";
 import { normalizeAttachmentMime } from "./attachmentKinds";
 import { resolvePreviewCapability } from "./attachmentPreviewCapability";
 import { isVideoAttachment } from "./attachmentVideoRules";
@@ -131,6 +136,16 @@ export function canOpenImageInViewerWithoutInlinePreview(attachment: ChannelAtta
     attachment.status === "clean" &&
     normalizeAttachmentMime(attachment.contentType) === "image/webp" &&
     withinInlineOriginalCap(attachment)
+  );
+}
+
+/** Only images the message itself can open, including cards hidden behind +N. */
+export function canNavigateImage(attachment: ChannelAttachment): boolean {
+  if (!isImageAttachment(attachment) || attachment.status !== "clean") return false;
+  return (
+    isPreviewAvailable(attachment.previewStatus) ||
+    canShowOriginalInline(attachment) ||
+    canShowOriginalForFailedPreview(attachment)
   );
 }
 

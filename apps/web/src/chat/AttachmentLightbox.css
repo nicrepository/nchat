@@ -26,3 +26,96 @@
   outline: 2px solid #fff;
   outline-offset: 2px;
 }
+
+.attachment-viewer__stage:has(.attachment-lightbox__navigation) {
+  flex-direction: column;
+}
+
+/* Keep the zoom bar below the photo, anchored to the stage during pan. */
+.attachment-lightbox__navigation + .image-renderer {
+  position: static;
+  margin-bottom: 64px;
+}
+
+.attachment-lightbox__navigation {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: #e5e7eb;
+}
+
+.attachment-lightbox__navigation button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 50%;
+  background: rgb(17 20 28 / 86%);
+  color: #fff;
+  cursor: pointer;
+}
+
+.attachment-lightbox__navigation button:disabled {
+  color: rgb(255 255 255 / 36%);
+  cursor: default;
+}
+
+.attachment-lightbox__navigation button:hover:enabled {
+  background: #343944;
+  border-color: rgb(255 255 255 / 36%);
+}
+
+@media (min-width: 721px) {
+  .attachment-lightbox__navigation button {
+    position: absolute;
+    top: calc(50% - 32px);
+    z-index: 1;
+  }
+
+  .attachment-lightbox__navigation button:first-child {
+    left: 16px;
+  }
+
+  .attachment-lightbox__navigation button:last-child {
+    right: 16px;
+  }
+
+  .attachment-lightbox__navigation + .image-renderer {
+    padding-inline: 72px;
+  }
+}
+
+@media (max-width: 720px) {
+  .attachment-lightbox__navigation {
+    margin-block: 6px;
+  }
+
+  .attachment-lightbox__navigation button {
+    background: transparent;
+    border-color: transparent;
+  }
+}
+
+/* Keep context legible when the actions leave little space for metadata. */
+@media (max-width: 900px) {
+  .attachment-viewer:has(.attachment-lightbox__navigation)
+    .attachment-viewer__meta
+    > :nth-child(n + 4) {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .attachment-viewer:has(.attachment-lightbox__navigation)
+    .attachment-viewer__meta
+    > :not(:first-child) {
+    display: none;
+  }
+}

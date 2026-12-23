@@ -1,4 +1,5 @@
 import {
+  type ComponentProps,
   type KeyboardEvent,
   type ReactNode,
   useCallback,
@@ -8,6 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { resolveViewerStep } from "../commands/shortcutManager";
 import { useAttachmentDownload } from "./attachmentDownload";
 import AttachmentViewerHeader from "./AttachmentViewerHeader";
 import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
@@ -38,6 +40,7 @@ interface AttachmentViewerShellProps {
   loadingLabel?: string;
   error?: string | null;
   onRetry?: () => void;
+  onNavigate?: (step: -1 | 1) => void;
   children?: ReactNode;
 }
 
@@ -82,15 +85,13 @@ export default function AttachmentViewerShell({
   loadingLabel = "Carregando visualização…",
   error = null,
   onRetry,
+  onNavigate,
   children,
 }: AttachmentViewerShellProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const detailsTriggerRef = useRef<HTMLButtonElement>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
-
-  const { state: downloadState, download } = useAttachmentDownload(attachment ?? EMPTY_ATTACHMENT);
-  const canDownload = Boolean(attachment && attachment.status === "clean");
 
   const closeDetails = useCallback((restoreFocus = false) => {
     setDetailsOpen(false);
@@ -100,7 +101,11 @@ export default function AttachmentViewerShell({
   }, []);
 
   useEffect(() => {
-    closeRef.current?.focus();
+    // Switching files can remove the focused zoom control or disable an arrow.
+    if (!dialogRef.current?.contains(document.activeElement)) closeRef.current?.focus();
+  }, [attachment?.id]);
+
+  useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
@@ -124,18 +129,19 @@ export default function AttachmentViewerShell({
   }, [closeDetails, detailsOpen, onClose]);
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (onNavigate && !detailsOpen) {
+      const step = resolveViewerStep(event.nativeEvent);
+      if (step !== null) {
+        event.preventDefault();
+        event.stopPropagation();
+        onNavigate(step);
+        return;
+      }
+    }
     if (event.key === "Tab" && cycleDialogFocus(dialogRef.current, event.shiftKey)) {
       event.preventDefault();
     }
   }
-
-  const downloadAlert =
-    canDownload && downloadState === "failed" ? (
-      <p className="attachment-viewer__download-error" role="alert">
-        Não foi possível baixar o arquivo.
-      </p>
-    ) : null;
-  const hasAlert = Boolean(alert || downloadAlert);
 
   return createPortal(
     <div className="attachment-viewer__backdrop" onMouseDown={onClose}>
@@ -148,7 +154,9 @@ export default function AttachmentViewerShell({
         onKeyDown={handleKeyDown}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <AttachmentViewerHeader
+        <ViewerFileHeader
+          key={attachment?.id}
+          alert={alert}
           titleId={titleId}
           title={title}
           closeLabel={closeLabel}
@@ -157,51 +165,90 @@ export default function AttachmentViewerShell({
           attachment={attachment}
           context={context}
           actions={actions}
-          downloadState={downloadState}
-          onDownload={canDownload ? () => void download() : undefined}
           detailsOpen={detailsOpen}
           onToggleDetails={() => setDetailsOpen((open) => !open)}
           onCloseDetails={closeDetails}
           detailsTriggerRef={detailsTriggerRef}
         />
-        {hasAlert && (
-          <div className="attachment-viewer__alert">
-            {downloadAlert}
-            {alert}
-          </div>
-        )}
         {toolbar && <div className="attachment-viewer__toolbar">{toolbar}</div>}
         <div className="attachment-viewer__stage">
-          {loading ? (
-            <div className="attachment-viewer__state" aria-live="polite" aria-busy="true">
-              <span
-                className="attachment-viewer__spinner"
-                role="progressbar"
-                aria-label={loadingLabel}
-              />
-              <p className="attachment-viewer__state-text">{loadingLabel}</p>
-            </div>
-          ) : error ? (
-            <div className="attachment-viewer__state" role="alert">
-              <span
-                className="material-symbols-outlined attachment-viewer__state-icon"
-                aria-hidden="true"
-              >
-                error_outline
-              </span>
-              <p className="attachment-viewer__state-text">{error}</p>
-              {onRetry && (
-                <button type="button" className="attachment-viewer__retry-button" onClick={onRetry}>
-                  Tentar novamente
-                </button>
-              )}
-            </div>
-          ) : (
-            children
-          )}
+          <AttachmentViewerContent
+            loading={loading}
+            loadingLabel={loadingLabel}
+            error={error}
+            onRetry={onRetry}
+          >
+            {children}
+          </AttachmentViewerContent>
         </div>
       </div>
     </div>,
     document.body,
+  );
+}
+
+export function AttachmentViewerContent({
+  loading,
+  loadingLabel,
+  error,
+  onRetry,
+  children,
+}: Pick<
+  AttachmentViewerShellProps,
+  "loading" | "loadingLabel" | "error" | "onRetry" | "children"
+>) {
+  return loading ? (
+    <div className="attachment-viewer__state" aria-live="polite" aria-busy="true">
+      <span className="attachment-viewer__spinner" role="progressbar" aria-label={loadingLabel} />
+      <p className="attachment-viewer__state-text">{loadingLabel}</p>
+    </div>
+  ) : error ? (
+    <div className="attachment-viewer__state" role="alert">
+      <span className="material-symbols-outlined attachment-viewer__state-icon" aria-hidden="true">
+        error_outline
+      </span>
+      <p className="attachment-viewer__state-text">{error}</p>
+      {onRetry && (
+        <button type="button" className="attachment-viewer__retry-button" onClick={onRetry}>
+          Tentar novamente
+        </button>
+      )}
+    </div>
+  ) : (
+    children
+  );
+}
+
+// Keyed by file so a previous download cannot disable or report errors on the next one.
+function ViewerFileHeader({
+  alert,
+  ...header
+}: ComponentProps<typeof AttachmentViewerHeader> & { alert?: ReactNode }) {
+  const { attachment } = header;
+  const { state: downloadState, download } = useAttachmentDownload(attachment ?? EMPTY_ATTACHMENT);
+  const canDownload = Boolean(attachment && attachment.status === "clean");
+
+  const downloadAlert =
+    canDownload && downloadState === "failed" ? (
+      <p className="attachment-viewer__download-error" role="alert">
+        Não foi possível baixar o arquivo.
+      </p>
+    ) : null;
+  const hasAlert = Boolean(alert || downloadAlert);
+
+  return (
+    <>
+      <AttachmentViewerHeader
+        {...header}
+        downloadState={downloadState}
+        onDownload={canDownload ? () => void download() : undefined}
+      />
+      {hasAlert && (
+        <div className="attachment-viewer__alert">
+          {downloadAlert}
+          {alert}
+        </div>
+      )}
+    </>
   );
 }

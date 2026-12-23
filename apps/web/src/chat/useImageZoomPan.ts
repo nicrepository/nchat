@@ -34,6 +34,7 @@ const DOUBLE_TAP_MAX_MS = 300;
 const DOUBLE_TAP_MAX_DISTANCE_PX = 28;
 const TOUCH_DBLCLICK_SUPPRESS_MS = 400;
 const TAP_MOVE_THRESHOLD_PX = 10;
+const SWIPE_THRESHOLD_PX = 56;
 
 interface ZoomState {
   key: string | undefined;
@@ -62,6 +63,7 @@ interface UseImageZoomPanOptions {
   viewportSize: Dimensions | null;
   fitLayout: ImageFitLayout | null;
   resetKey?: string;
+  onSwipe?: (step: -1 | 1) => void;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -101,7 +103,12 @@ function isDoubleTap(previous: LastTap | null, now: number, point: Point): boole
   return computePinchDistance(previous.point, point) <= DOUBLE_TAP_MAX_DISTANCE_PX;
 }
 
-export function useImageZoomPan({ viewportSize, fitLayout, resetKey }: UseImageZoomPanOptions) {
+export function useImageZoomPan({
+  viewportSize,
+  fitLayout,
+  resetKey,
+  onSwipe,
+}: UseImageZoomPanOptions) {
   const [state, setState] = useState<ZoomState>({
     key: resetKey,
     zoom: MIN_IMAGE_ZOOM,
@@ -114,7 +121,6 @@ export function useImageZoomPan({ viewportSize, fitLayout, resetKey }: UseImageZ
   const pinchRef = useRef<PinchState | null>(null);
   const lastTapRef = useRef<LastTap | null>(null);
   const lastTouchToggleAtRef = useRef(0);
-  const didPinchRef = useRef(false);
 
   const active = state.key === resetKey;
   const zoom = active ? state.zoom : MIN_IMAGE_ZOOM;
@@ -173,7 +179,7 @@ export function useImageZoomPan({ viewportSize, fitLayout, resetKey }: UseImageZ
     const pair = readPinchPair(pointersRef.current);
     if (pair) {
       dragRef.current = null;
-      didPinchRef.current = true;
+      lastTapRef.current = null;
       pinchRef.current = {
         startDistance: computePinchDistance(pair[0], pair[1]),
         startZoom: zoom,
@@ -183,10 +189,9 @@ export function useImageZoomPan({ viewportSize, fitLayout, resetKey }: UseImageZ
       return;
     }
 
-    didPinchRef.current = false;
-    if (!canPan) return;
+    if (!canPan && event.pointerType !== "touch") return;
     dragRef.current = { pointerId: event.pointerId, start: point, panStart: pan, moved: false };
-    setIsDragging(true);
+    setIsDragging(canPan);
     event.currentTarget.setPointerCapture?.(event.pointerId);
   }
 
@@ -209,10 +214,11 @@ export function useImageZoomPan({ viewportSize, fitLayout, resetKey }: UseImageZ
     }
 
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId || !canPan) return;
+    if (!drag || drag.pointerId !== event.pointerId) return;
     const dx = point.x - drag.start.x;
     const dy = point.y - drag.start.y;
     if (Math.hypot(dx, dy) > TAP_MOVE_THRESHOLD_PX) drag.moved = true;
+    if (!canPan) return;
     const clamped = clampPanOffset({ x: drag.panStart.x + dx, y: drag.panStart.y + dy }, panBounds);
     setState({ key: resetKey, zoom, pan: clamped });
   }
@@ -227,7 +233,21 @@ export function useImageZoomPan({ viewportSize, fitLayout, resetKey }: UseImageZ
     if (hadDrag) dragRef.current = null;
     if (pointersRef.current.size === 0) setIsDragging(false);
 
-    if (!allowTapToggle || event.pointerType !== "touch" || didPinchRef.current || hadDrag?.moved) {
+    if (!allowTapToggle || event.pointerType !== "touch" || !hadDrag) {
+      lastTapRef.current = null;
+      return;
+    }
+    finishTouch(hadDrag, point);
+  }
+
+  function finishTouch(drag: DragState, point: Point) {
+    const dx = point.x - drag.start.x;
+    const dy = point.y - drag.start.y;
+    if (drag.moved || Math.hypot(dx, dy) > TAP_MOVE_THRESHOLD_PX) {
+      lastTapRef.current = null;
+      if (!isZoomed && Math.abs(dx) >= SWIPE_THRESHOLD_PX && Math.abs(dx) > 2 * Math.abs(dy)) {
+        onSwipe?.(dx < 0 ? 1 : -1);
+      }
       return;
     }
     const now = Date.now();

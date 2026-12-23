@@ -28,6 +28,7 @@ type ActiveViewer =
       trigger: HTMLButtonElement;
       blob: Blob | null;
       isOriginal: boolean;
+      messageImages?: readonly ChannelAttachment[];
       context?: AttachmentViewerContextMeta;
     }
   | {
@@ -87,13 +88,14 @@ export default function AttachmentViewerHost({
 
   const api = useMemo<AttachmentViewerApi>(
     () => ({
-      openImage: (attachment, payload, context) =>
+      openImage: (attachment, payload, context, messageImages) =>
         setActive({
           kind: "image",
           attachment,
           trigger: payload.trigger,
           blob: payload.blob,
           isOriginal: payload.isOriginal,
+          messageImages,
           context: mergeViewerContext(conversationLabel, workspaceId, context),
         }),
       openDocument: (attachment, trigger, context) =>
@@ -129,6 +131,8 @@ export default function AttachmentViewerHost({
       {active?.kind === "image" && (
         <AttachmentLightbox
           attachment={active.attachment}
+          key={active.attachment.id}
+          messageImages={active.messageImages}
           inlineBlob={active.blob}
           inlineIsOriginal={active.isOriginal}
           context={active.context}

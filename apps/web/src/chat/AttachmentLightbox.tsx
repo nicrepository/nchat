@@ -7,17 +7,18 @@
 import { useEffect, useMemo, useState } from "react";
 
 import "./AttachmentLightbox.css";
-import AttachmentViewerShell from "./AttachmentViewerShell";
+import AttachmentViewerShell, { AttachmentViewerContent } from "./AttachmentViewerShell";
 import ImageRenderer from "./ImageRenderer";
 import { isGifAttachment } from "./attachmentImageRules";
 import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
 import { useAttachmentBlobUrl } from "./useAttachmentBlobUrl";
 import { usePrefersReducedMotion } from "./useReducedMotion";
-import { fetchAttachmentContent } from "./filesApi";
+import { fetchAttachmentContent, fetchAttachmentPreview } from "./filesApi";
 import type { ChannelAttachment } from "./chatTypes";
 
 interface AttachmentLightboxProps {
   attachment: ChannelAttachment;
+  messageImages?: readonly ChannelAttachment[];
   inlineBlob: Blob | null;
   inlineIsOriginal: boolean;
   context?: AttachmentViewerContextMeta;
@@ -25,49 +26,97 @@ interface AttachmentLightboxProps {
 }
 
 export default function AttachmentLightbox({
-  attachment,
+  attachment: initial,
+  messageImages = [],
   inlineBlob,
   inlineIsOriginal,
   context,
   onClose,
 }: AttachmentLightboxProps) {
-  const [userPlayedGif, setUserPlayedGif] = useState(false);
-  const [failedInlineUrl, setFailedInlineUrl] = useState<string | null>(null);
+  const [selected, setSelected] = useState<ChannelAttachment | null>(null);
+  const attachment = selected ?? initial;
+  const index = messageImages.findIndex((image) => image.id === attachment.id);
+  const navigable = index >= 0 && messageImages.length > 1;
 
-  const inlineUrl = useMemo(
-    () => (inlineBlob ? URL.createObjectURL(inlineBlob) : null),
-    [inlineBlob],
+  function navigate(step: -1 | 1) {
+    const next = messageImages[index + step];
+    if (next) setSelected(next);
+  }
+
+  return (
+    <AttachmentViewerShell
+      titleId={`attachment-lightbox-title-${attachment.id}`}
+      title={attachment.filename}
+      closeLabel="Fechar visualização ampliada"
+      attachment={attachment}
+      context={context}
+      onClose={onClose}
+      onNavigate={navigable ? navigate : undefined}
+    >
+      {navigable && (
+        <div
+          className="attachment-lightbox__navigation"
+          role="group"
+          aria-label="Imagens da mensagem"
+        >
+          <button
+            type="button"
+            aria-label="Imagem anterior"
+            title="Imagem anterior (←)"
+            aria-keyshortcuts="ArrowLeft"
+            disabled={index === 0}
+            onClick={() => navigate(-1)}
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">
+              chevron_left
+            </span>
+          </button>
+          <span role="status" aria-atomic="true">
+            {index + 1} de {messageImages.length}
+          </span>
+          <button
+            type="button"
+            aria-label="Próxima imagem"
+            title="Próxima imagem (→)"
+            aria-keyshortcuts="ArrowRight"
+            disabled={index === messageImages.length - 1}
+            onClick={() => navigate(1)}
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">
+              chevron_right
+            </span>
+          </button>
+        </div>
+      )}
+      <LightboxImage
+        key={attachment.id}
+        attachment={attachment}
+        inlineBlob={selected ? null : inlineBlob}
+        inlineIsOriginal={!selected && inlineIsOriginal}
+        onSwipe={navigable ? navigate : undefined}
+      />
+    </AttachmentViewerShell>
   );
-  useEffect(() => {
-    if (!inlineUrl) return;
-    return () => URL.revokeObjectURL(inlineUrl);
-  }, [inlineUrl]);
+}
 
+function LightboxImage({
+  attachment,
+  inlineBlob,
+  inlineIsOriginal,
+  onSwipe,
+}: Pick<AttachmentLightboxProps, "attachment" | "inlineBlob" | "inlineIsOriginal"> & {
+  onSwipe?: (step: -1 | 1) => void;
+}) {
+  const [userPlayedGif, setUserPlayedGif] = useState(false);
   const gif = isGifAttachment(attachment);
   const reducedMotion = usePrefersReducedMotion();
   const withheldForMotion = gif && reducedMotion && !inlineIsOriginal && !userPlayedGif;
-  const needsOriginal = !inlineIsOriginal && !withheldForMotion;
-
-  const original = useAttachmentBlobUrl(attachment.id, needsOriginal, fetchAttachmentContent);
-  const usableInlineUrl = inlineUrl && failedInlineUrl !== inlineUrl ? inlineUrl : null;
-  const displayUrl = inlineIsOriginal ? usableInlineUrl : (original.url ?? usableInlineUrl);
-  const originalUnavailable = !needsOriginal || original.failed;
-  const inlineUnavailable = usableInlineUrl === null;
-  const isLoading = displayUrl === null && !(originalUnavailable && inlineUnavailable);
-  const errorMessage =
-    displayUrl === null && originalUnavailable && inlineUnavailable
-      ? "Não foi possível carregar a imagem."
-      : null;
-
-  function handleDecodeError() {
-    if (!inlineIsOriginal && original.url && displayUrl === original.url) {
-      original.onLoadError();
-      return;
-    }
-    if (inlineUrl && displayUrl === inlineUrl) {
-      setFailedInlineUrl(inlineUrl);
-    }
-  }
+  const { url, loading, onDecodeError } = useLightboxSource(
+    attachment.id,
+    inlineBlob,
+    inlineIsOriginal,
+    withheldForMotion,
+  );
 
   const playButton = withheldForMotion ? (
     <button
@@ -80,26 +129,54 @@ export default function AttachmentLightbox({
   ) : null;
 
   return (
-    <AttachmentViewerShell
-      titleId={`attachment-lightbox-title-${attachment.id}`}
-      title={attachment.filename}
-      closeLabel="Fechar visualização ampliada"
-      attachment={attachment}
-      context={context}
-      loading={isLoading}
+    <AttachmentViewerContent
+      loading={loading}
       loadingLabel="Carregando imagem…"
-      error={errorMessage}
-      onClose={onClose}
+      error={url ? null : "Não foi possível carregar a imagem."}
     >
-      {displayUrl && (
+      {url && (
         <ImageRenderer
-          src={displayUrl}
+          src={url}
           alt={attachment.filename || "Imagem"}
           resetKey={attachment.id}
           overlay={playButton}
-          onDecodeError={handleDecodeError}
+          onDecodeError={onDecodeError}
+          onSwipe={onSwipe}
         />
       )}
-    </AttachmentViewerShell>
+    </AttachmentViewerContent>
   );
+}
+
+function useLightboxSource(
+  id: string,
+  inlineBlob: Blob | null,
+  inlineIsOriginal: boolean,
+  staticFrame: boolean,
+) {
+  const [failedInlineUrl, setFailedInlineUrl] = useState<string | null>(null);
+
+  const inlineUrl = useMemo(
+    () => (inlineBlob ? URL.createObjectURL(inlineBlob) : null),
+    [inlineBlob],
+  );
+  useEffect(() => {
+    if (!inlineUrl) return;
+    return () => URL.revokeObjectURL(inlineUrl);
+  }, [inlineUrl]);
+
+  // Navigation starts without inline bytes. For reduced motion fetch only the static frame.
+  const fetchEnabled = !inlineIsOriginal && !(staticFrame && inlineBlob);
+  const fetched = useAttachmentBlobUrl(
+    id,
+    fetchEnabled,
+    staticFrame ? fetchAttachmentPreview : fetchAttachmentContent,
+  );
+  const fallback = failedInlineUrl === inlineUrl ? null : inlineUrl;
+  const url = fetched.url ?? fallback;
+  return {
+    url,
+    loading: !url && fetchEnabled && !fetched.failed,
+    onDecodeError: fetched.url ? fetched.onLoadError : () => setFailedInlineUrl(inlineUrl),
+  };
 }
