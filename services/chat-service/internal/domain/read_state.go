@@ -18,4 +18,8 @@ type ReadThrough struct {
 type ConversationReadState struct {
 	UnreadCount int
 	ReadThrough *ReadThrough
+	// ReadSeq is the cumulative shadow cursor, with the database time of its
+	// last strict advance. Neither is evidence of individual exposure.
+	ReadSeq           *int64
+	ReadSeqAdvancedAt *time.Time
 }

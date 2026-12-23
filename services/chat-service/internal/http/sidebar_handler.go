@@ -1,8 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -73,8 +76,10 @@ func mapReadThrough(point *domain.ReadThrough) *readThroughJSON {
 // conversationReadStateJSON answers POST …/read: the read state as it stands
 // after the write, which is what the client reconciles its projection with.
 type conversationReadStateJSON struct {
-	UnreadCount int              `json:"unread_count"`
-	ReadThrough *readThroughJSON `json:"read_through"`
+	UnreadCount       int              `json:"unread_count"`
+	ReadThrough       *readThroughJSON `json:"read_through"`
+	ReadSeq           *int64           `json:"read_seq,string"`
+	ReadSeqAdvancedAt *string          `json:"read_seq_advanced_at"`
 }
 
 // sidebarWorkspaceJSON is the JSON shape for workspace info in the sidebar response.
@@ -500,19 +505,11 @@ func (h *SidebarHandler) setNotificationPreference(
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// markConversationReadRequest is the optional body of POST …/read.
-//
-// ReadCursor ("message") declares that last_read_message_id is a precise read
+// readCursorMessage declares that last_read_message_id is a precise read
 // cursor (issue #1082). Its job is to be refused: a server that predates the
 // cursor decodes this body strictly, so it answers 400 and writes nothing,
 // instead of reading the request as "everything is read until now" — which
 // would consume messages the reader never saw.
-type markConversationReadRequest struct {
-	LastReadMessageID *string `json:"last_read_message_id"`
-	ReadCursor        *string `json:"read_cursor"`
-}
-
-// readCursorMessage is the one read_cursor value this server implements.
 const readCursorMessage = "message"
 
 func (h *SidebarHandler) MarkChannelRead(w http.ResponseWriter, r *http.Request) {
@@ -547,8 +544,10 @@ func (h *SidebarHandler) markConversationRead(w http.ResponseWriter, r *http.Req
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, conversationReadStateJSON{
-		UnreadCount: state.UnreadCount,
-		ReadThrough: mapReadThrough(state.ReadThrough),
+		UnreadCount:       state.UnreadCount,
+		ReadThrough:       mapReadThrough(state.ReadThrough),
+		ReadSeq:           state.ReadSeq,
+		ReadSeqAdvancedAt: formatSidebarTimePtr(state.ReadSeqAdvancedAt),
 	})
 }
 
@@ -556,18 +555,75 @@ func (h *SidebarHandler) markConversationRead(w http.ResponseWriter, r *http.Req
 // read through, or nil for "the whole conversation". It writes the 400 itself
 // and reports false for a body the endpoint refuses.
 func decodeMarkReadRequest(w http.ResponseWriter, r *http.Request) (*string, bool) {
-	var body markConversationReadRequest
-	if r.ContentLength > 0 && !decodeStrictJSON(w, r, &body) {
+	if r.Body == nil {
+		return nil, true
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, httputil.ErrCodeBadRequest, "invalid request body")
 		return nil, false
 	}
-	if body.LastReadMessageID != nil && !validateTargetID(w, *body.LastReadMessageID, "last_read_message_id") {
+	if len(raw) == 0 {
+		return nil, true
+	}
+	fields, ok := decodeMarkReadFields(raw)
+	if !ok {
+		httputil.WriteError(w, http.StatusBadRequest, httputil.ErrCodeBadRequest, "invalid request body")
 		return nil, false
 	}
-	if body.ReadCursor != nil && *body.ReadCursor != readCursorMessage {
+	messageID, cursor := fields["last_read_message_id"], fields["read_cursor"]
+	if messageID != nil && !validateTargetID(w, *messageID, "last_read_message_id") {
+		return nil, false
+	}
+	if !validateReadCursor(w, cursor, messageID) {
+		return nil, false
+	}
+	return messageID, true
+}
+
+// validateReadCursor accepts an absent marker, or the one value this server
+// implements together with the position it describes.
+func validateReadCursor(w http.ResponseWriter, cursor, messageID *string) bool {
+	switch {
+	case cursor == nil:
+		return true
+	case *cursor != readCursorMessage:
 		httputil.WriteError(w, http.StatusBadRequest, httputil.ErrCodeBadRequest, "read_cursor must be \"message\"")
+	case messageID == nil:
+		httputil.WriteError(w, http.StatusBadRequest, httputil.ErrCodeBadRequest, "read_cursor requires last_read_message_id")
+	default:
+		return true
+	}
+	return false
+}
+
+// A struct decoder accepts duplicate keys, case variants and null strings.
+// Refuse them here so an ambiguous position cannot become a mark-all.
+func decodeMarkReadFields(raw []byte) (map[string]*string, bool) {
+	if !json.Valid(raw) {
 		return nil, false
 	}
-	return body.LastReadMessageID, true
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	opening, err := dec.Token()
+	if err != nil || opening != json.Delim('{') {
+		return nil, false
+	}
+	fields := map[string]*string{"last_read_message_id": nil, "read_cursor": nil}
+	for dec.More() {
+		token, err := dec.Token()
+		key, _ := token.(string)
+		previous, known := fields[key]
+		if err != nil || !known || previous != nil {
+			return nil, false
+		}
+		var value *string
+		if err := dec.Decode(&value); err != nil || value == nil {
+			return nil, false
+		}
+		fields[key] = value
+	}
+	return fields, true
 }
 
 func (h *SidebarHandler) pinConversation(w http.ResponseWriter, r *http.Request, targetType, targetID, targetParam string, pinned bool) {

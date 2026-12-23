@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -304,7 +305,7 @@ func TestSidebarHandler_MarkReadUsesAuthenticatedUserAndOptionalMessageID(t *tes
 	}
 	// #1082: the answer is the read state after the write, the point the client
 	// reconciles with — the full fraction kept, the id alongside.
-	want := `{"data":{"unread_count":2,"read_through":{"created_at":"2026-07-15T10:00:00.123456Z","message_id":"` + messageID + `"}}}`
+	want := `{"data":{"unread_count":2,"read_through":{"created_at":"2026-07-15T10:00:00.123456Z","message_id":"` + messageID + `"},"read_seq":null,"read_seq_advanced_at":null}}`
 	if got := strings.TrimSpace(rr.Body.String()); got != want {
 		t.Fatalf("body = %s, want %s", got, want)
 	}
@@ -328,18 +329,28 @@ func TestSidebarHandler_MarkReadUsesAuthenticatedUserAndOptionalMessageID(t *tes
 	}
 }
 
-func TestSidebarHandler_MarkReadRejectsUnauthorizedInvalidAndInaccessibleRequests(t *testing.T) {
+func TestSidebarHandler_MarkReadRejectsUnauthorizedRequests(t *testing.T) {
+	const path = "/api/chat/channels/11111111-1111-4111-8111-111111111111/read"
+	for _, auth := range []string{"", "Bearer invalid-token"} {
+		t.Run(auth, func(t *testing.T) {
+			svc := &readingSidebarProvider{}
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
+			if auth != "" {
+				req.Header.Set("Authorization", auth)
+			}
+			rr := httptest.NewRecorder()
+			sidebarRouter(makeTestValidator(t), svc).ServeHTTP(rr, req)
+			if rr.Code != http.StatusUnauthorized || svc.args != nil {
+				t.Fatalf("expected 401 before any write, got %d (args %v)", rr.Code, svc.args)
+			}
+		})
+	}
+}
+
+func TestSidebarHandler_MarkReadRejectsInvalidAndInaccessibleRequests(t *testing.T) {
 	v := makeTestValidator(t)
 	channelID := "11111111-1111-4111-8111-111111111111"
 	path := "/api/chat/channels/" + channelID + "/read"
-
-	t.Run("unauthenticated", func(t *testing.T) {
-		rr := httptest.NewRecorder()
-		sidebarRouter(v, &readingSidebarProvider{}).ServeHTTP(rr, httptest.NewRequest(http.MethodPost, path, nil))
-		if rr.Code != http.StatusUnauthorized {
-			t.Fatalf("expected 401, got %d: %s", rr.Code, rr.Body.String())
-		}
-	})
 
 	t.Run("strict body", func(t *testing.T) {
 		req := authSidebarPinRequest(t, http.MethodPost, path)
@@ -373,6 +384,176 @@ func TestSidebarHandler_MarkReadRejectsUnauthorizedInvalidAndInaccessibleRequest
 			t.Fatalf("expected non-enumerating 404, got %d: %s", rr.Code, rr.Body.String())
 		}
 	})
+}
+
+func TestSidebarHandler_MarkReadWithUnknownContentLength(t *testing.T) {
+	const messageID = "22222222-2222-4222-8222-222222222222"
+	for _, path := range []string{
+		"/api/chat/channels/11111111-1111-4111-8111-111111111111/read",
+		"/api/chat/dm/11111111-1111-4111-8111-111111111111/read",
+	} {
+		t.Run(path, func(t *testing.T) {
+			svc := &readingSidebarProvider{}
+			req := authSidebarPinRequest(t, http.MethodPost, path)
+			req.Body = io.NopCloser(strings.NewReader(`{"last_read_message_id":"` + messageID + `","read_cursor":"message"}`))
+			req.ContentLength = -1
+			req.TransferEncoding = []string{"chunked"}
+			rr := httptest.NewRecorder()
+			sidebarRouter(makeTestValidator(t), svc).ServeHTTP(rr, req)
+			if rr.Code != http.StatusOK || svc.message == nil || *svc.message != messageID {
+				t.Fatalf("chunked read changed to mark-all or failed: status=%d message=%v", rr.Code, svc.message)
+			}
+		})
+	}
+}
+
+func TestSidebarHandler_MarkReadAcceptsChunkedHTTP(t *testing.T) {
+	const id = "22222222-2222-4222-8222-222222222222"
+	svc := &readingSidebarProvider{}
+	router := sidebarRouter(makeTestValidator(t), svc)
+	type receivedRead struct {
+		message  *string
+		length   int64
+		encoding string
+	}
+	observed := make(chan receivedRead, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		router.ServeHTTP(w, r)
+		observed <- receivedRead{svc.message, r.ContentLength, strings.Join(r.TransferEncoding, ",")}
+	}))
+	defer server.Close()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/api/chat/dm/11111111-1111-4111-8111-111111111111/read", io.NopCloser(strings.NewReader(`{"last_read_message_id":"`+id+`"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ContentLength = -1
+	setBearerToken(req, makeTestToken(t, testUserID, testHMACSecret, testIssuer, testAudience, time.Hour))
+	res, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := res.Body.Close(); err != nil {
+			t.Errorf("close response: %v", err)
+		}
+	}()
+	got := <-observed
+	if got.length != -1 || got.encoding != "chunked" {
+		t.Fatalf("expected chunked HTTP request, got %+v", got)
+	}
+	if res.StatusCode != http.StatusOK || got.message == nil || *got.message != id {
+		t.Fatalf("status=%d message=%v", res.StatusCode, got.message)
+	}
+}
+
+func TestSidebarHandler_MarkReadReturnsCumulativeSequenceWithoutPrecisionLoss(t *testing.T) {
+	for _, tc := range []struct {
+		seq     int64
+		encoded string
+	}{
+		{-1, `"-1"`}, {9223372036854775807, `"9223372036854775807"`},
+	} {
+		t.Run(tc.encoded, func(t *testing.T) {
+			advancedAt := time.Date(2026, 7, 15, 10, 0, 0, 123456000, time.UTC)
+			svc := &readingSidebarProvider{state: domain.ConversationReadState{
+				ReadSeq: &tc.seq, ReadSeqAdvancedAt: &advancedAt,
+			}}
+			rr := httptest.NewRecorder()
+			req := authSidebarPinRequest(t, http.MethodPost, "/api/chat/dm/11111111-1111-4111-8111-111111111111/read")
+			sidebarRouter(makeTestValidator(t), svc).ServeHTTP(rr, req)
+			want := `{"data":{"unread_count":0,"read_through":null,"read_seq":` + tc.encoded + `,"read_seq_advanced_at":"2026-07-15T10:00:00.123456Z"}}`
+			if rr.Code != http.StatusOK || strings.TrimSpace(rr.Body.String()) != want {
+				t.Fatalf("status=%d body=%s want=%s", rr.Code, rr.Body.String(), want)
+			}
+		})
+	}
+}
+
+func TestSidebarHandler_MarkReadRejectsInvalidBodiesBeforeWrite(t *testing.T) {
+	const path = "/api/chat/channels/11111111-1111-4111-8111-111111111111/read"
+	const id = "22222222-2222-4222-8222-222222222222"
+	const otherID = "33333333-3333-4333-8333-333333333333"
+	for _, tc := range []struct{ name, body string }{
+		{"malformed", `{"last_read_message_id":`},
+		{"unknown field", `{"user_id":"` + id + `"}`},
+		{"arbitrary sequence", `{"last_read_message_seq":-1}`},
+		{"additional JSON", `{} {}`},
+		// Every value here is valid on its own: only the repetition is refused.
+		{"duplicate id", `{"last_read_message_id":"` + id + `","last_read_message_id":"` + otherID + `"}`},
+		{"duplicate marker", `{"last_read_message_id":"` + id + `","read_cursor":"message","read_cursor":"message"}`},
+		{"id then null", `{"last_read_message_id":"` + id + `","last_read_message_id":null}`},
+		{"case variant", `{"LAST_READ_MESSAGE_ID":"` + id + `"}`},
+		{"null object", `null`},
+		{"null id", `{"last_read_message_id":null}`},
+		{"null marker", `{"read_cursor":null}`},
+		{"marker without position", `{"read_cursor":"message"}`},
+		{"wrong type", `{"last_read_message_id":1}`},
+		{"whitespace", ` `},
+		{"oversized", `{}` + strings.Repeat(" ", 1<<16)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, length := range []int64{int64(len(tc.body)), -1, 0} {
+				svc := &readingSidebarProvider{}
+				req := authSidebarPinRequest(t, http.MethodPost, path)
+				req.Body = io.NopCloser(strings.NewReader(tc.body))
+				req.ContentLength = length
+				rr := httptest.NewRecorder()
+				sidebarRouter(makeTestValidator(t), svc).ServeHTTP(rr, req)
+				if rr.Code != http.StatusBadRequest || svc.args != nil {
+					t.Fatalf("length=%d status=%d write=%v", length, rr.Code, svc.args)
+				}
+			}
+		})
+	}
+}
+
+func TestSidebarHandler_MarkReadTellsReadCursorErrorsApart(t *testing.T) {
+	const path = "/api/chat/dm/11111111-1111-4111-8111-111111111111/read"
+	const id = "22222222-2222-4222-8222-222222222222"
+	const unknown, noPosition = `read_cursor must be \"message\"`, `read_cursor requires last_read_message_id`
+	for _, tc := range []struct{ name, body, message string }{
+		{"unknown value", `{"last_read_message_id":"` + id + `","read_cursor":"time"}`, unknown},
+		{"unknown value without position", `{"read_cursor":"time"}`, unknown},
+		{"known value without position", `{"read_cursor":"message"}`, noPosition},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &readingSidebarProvider{}
+			req := authSidebarPinRequest(t, http.MethodPost, path)
+			req.Body = io.NopCloser(strings.NewReader(tc.body))
+			rr := httptest.NewRecorder()
+			sidebarRouter(makeTestValidator(t), svc).ServeHTTP(rr, req)
+			if rr.Code != http.StatusBadRequest || svc.args != nil || !strings.Contains(rr.Body.String(), tc.message) {
+				t.Fatalf("status=%d write=%v body=%s, want 400 with %s", rr.Code, svc.args, rr.Body.String(), tc.message)
+			}
+		})
+	}
+}
+
+func TestSidebarHandler_MarkReadPreservesLegacyBodies(t *testing.T) {
+	const path = "/api/chat/dm/11111111-1111-4111-8111-111111111111/read"
+	id := "22222222-2222-4222-8222-222222222222"
+	for _, tc := range []struct {
+		body      string
+		messageID *string
+	}{
+		{"", nil}, {`{}`, nil}, {`{"last_read_message_id":"` + id + `"}`, &id},
+		{`{"last_read_message_id":"` + id + `","read_cursor":"message"}`, &id},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			svc := &readingSidebarProvider{}
+			req := authSidebarPinRequest(t, http.MethodPost, path)
+			req.Body = io.NopCloser(strings.NewReader(tc.body))
+			req.ContentLength = -1
+			rr := httptest.NewRecorder()
+			sidebarRouter(makeTestValidator(t), svc).ServeHTTP(rr, req)
+			if rr.Code != http.StatusOK || svc.args == nil {
+				t.Fatalf("status=%d write=%v", rr.Code, svc.args)
+			}
+			if !reflect.DeepEqual(svc.message, tc.messageID) {
+				t.Fatalf("message=%v want=%v", svc.message, tc.messageID)
+			}
+		})
+	}
 }
 
 // ISSUE #414 — the sidebar publishes two ordering keys per item, and nothing

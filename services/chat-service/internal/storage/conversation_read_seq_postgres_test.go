@@ -2,18 +2,26 @@ package storage_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/nicrepository/nchat/services/chat-service/internal/config"
 	"github.com/nicrepository/nchat/services/chat-service/internal/domain"
+	httpapi "github.com/nicrepository/nchat/services/chat-service/internal/http"
+	"github.com/nicrepository/nchat/services/chat-service/internal/service"
 	"github.com/nicrepository/nchat/services/chat-service/internal/storage"
 )
 
@@ -164,18 +172,24 @@ const (
 	rsPrivateMsg = "c6000000-0000-4000-8000-000000000001"
 )
 
-// revocations are the ways the reader loses a conversation — a private
-// channel, a group DM, the whole workspace — each with a message of it.
-var revocations = []struct {
+// A revocation is one way the reader loses a conversation — a private
+// channel, a group DM, the whole workspace (seen from a channel and from a
+// DM) — with a message of it.
+type revocation struct {
 	name, targetType, targetID, column, messageID string
 	sql                                           string
 	args                                          []any
-}{
+}
+
+var revocations = []revocation{
 	{"private channel membership removed", storage.ConversationReadTargetChannel, rsPrivate, "channel_id", rsPrivateMsg,
 		`DELETE FROM chat.channel_members WHERE channel_id = $1 AND user_id = $2`, []any{rsPrivate, rsReader}},
 	{"group DM left", storage.ConversationReadTargetDM, rsGroup, "dm_conversation_id", rsG1,
 		`UPDATE chat.dm_members SET status = 'left', left_at = now() WHERE conversation_id = $1 AND user_id = $2`, []any{rsGroup, rsReader}},
 	{"workspace membership suspended", storage.ConversationReadTargetChannel, rsChannel, "channel_id", rsC2,
+		`UPDATE chat.workspace_members SET status = 'suspended' WHERE workspace_id = $1 AND user_id = $2`, []any{rsWorkspace, rsReader}},
+	// The DM membership itself stays active: only the workspace filter refuses.
+	{"workspace membership suspended, DM", storage.ConversationReadTargetDM, rsDM, "dm_conversation_id", rsD1,
 		`UPDATE chat.workspace_members SET status = 'suspended' WHERE workspace_id = $1 AND user_id = $2`, []any{rsWorkspace, rsReader}},
 }
 
@@ -210,13 +224,33 @@ func TestConversationReadStatePostgreSQL_AccessRevokedBeforeTheWriteWritesNothin
 			if _, err := pool.Exec(t.Context(), tc.sql, tc.args...); err != nil {
 				t.Fatalf("revoke: %v", err)
 			}
-			_, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, tc.targetType, tc.targetID, ptr(tc.messageID))
-			if !errors.Is(err, domain.ErrNotFound) {
-				t.Fatalf("MarkRead after revocation: err = %v, want ErrNotFound", err)
-			}
+			tc.requireRefused(t, store)
 			requireNoReadState(t, pool)
+
+			// Nor does it move a row from before the revocation.
+			before := tc.seedEarlierRow(t, pool)
+			tc.requireRefused(t, store)
+			requireSameClaim(t, "a refused write", readSeqClaim(t, pool, rsReader, tc.column, tc.targetID), before)
 		})
 	}
+}
+
+func (r revocation) requireRefused(t *testing.T, store *storage.PGXConversationReadStateStore) {
+	t.Helper()
+	_, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, r.targetType, r.targetID, ptr(r.messageID))
+	if !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("MarkRead after revocation: err = %v, want ErrNotFound", err)
+	}
+}
+
+// seedEarlierRow stores a read state that reading r's message would advance.
+func (r revocation) seedEarlierRow(t *testing.T, pool *pgxpool.Pool) seqClaim {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO chat.conversation_read_state (user_id, workspace_id, `+r.column+`, last_read_at)
+		VALUES ($1, $2, $3, '2026-01-01T00:00:00Z')`, rsReader, rsWorkspace, r.targetID); err != nil {
+		t.Fatalf("seed the earlier row: %v", err)
+	}
+	return readSeqClaim(t, pool, rsReader, r.column, r.targetID)
 }
 
 func requireNoReadState(t *testing.T, pool *pgxpool.Pool) {
@@ -386,6 +420,152 @@ func TestMessageSequencePostgreSQL_ReadSeqMovesOnlyOnAStrictAdvance(t *testing.T
 	requireSeq(t, advanced, 3)
 	if !advanced.Advanced.After(*first.Advanced) {
 		t.Fatalf("instant of the advance %v is not after the previous one %v", *advanced.Advanced, *first.Advanced)
+	}
+}
+
+func TestMessageSequencePostgreSQL_ReadSeqResponseMatchesPersistedClaim(t *testing.T) {
+	dsn, owner := sequenceSetup(t)
+	app := sequenceConnection(t, dsn, "nchat_app")
+	sequenceExec(t, app, `INSERT INTO chat.messages(id,workspace_id,channel_id,sender_id,created_at)
+		VALUES($1,$2,$3,$4,$5)`, sequenceID(40), sequenceW, sequenceC, sequenceUser, "2025-01-01")
+	sequenceMigrateUp(t, owner)
+	store := readSeqStore(t, dsn)
+	mark := func(id *string) domain.ConversationReadState {
+		t.Helper()
+		state, err := store.MarkRead(t.Context(), sequenceW, sequenceUser2, storage.ConversationReadTargetChannel, sequenceC, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	state := mark(ptr(sequenceID(40)))
+	requireNoSeq(t, seqClaim{Seq: state.ReadSeq, Advanced: state.ReadSeqAdvancedAt})
+	sequenceExec(t, owner, sequenceActivation(t))
+	sequenceScalar(t, owner, "SELECT message_sequence_private.backfill_batch($1,$2,NULL,1)", 1, sequenceW, sequenceC)
+	state = mark(ptr(sequenceID(40)))
+	requireSeq(t, seqClaim{Seq: state.ReadSeq, Advanced: state.ReadSeqAdvancedAt}, -1)
+	requireSeqEqual(t, seqSend(t, app, 41, "2025-01-02"), 1)
+	state = mark(nil)
+	claim := channelClaim(t, app)
+	requireSeqKept(t, "mark-all response", seqClaim{Seq: state.ReadSeq, Advanced: state.ReadSeqAdvancedAt}, claim)
+	state = mark(ptr(sequenceID(40)))
+	requireSeqKept(t, "stale response", seqClaim{Seq: state.ReadSeq, Advanced: state.ReadSeqAdvancedAt}, claim)
+}
+
+// seqWorkspaces serves the fixture's workspace as the deployment's default one.
+type seqWorkspaces struct{ *storage.PGXWorkspaceStore }
+
+func (s seqWorkspaces) GetDefaultWorkspace(ctx context.Context) (domain.Workspace, error) {
+	return s.GetWorkspaceByID(ctx, sequenceW)
+}
+
+// readSeqHTTP posts bodies to a conversation's read endpoint, conversation
+// being its path below /api/chat, as sequenceUser2, through the real router,
+// service and store. Only the session check is a fake.
+func readSeqHTTP(t *testing.T, dsn, conversation string) func(body string) *httptest.ResponseRecorder {
+	t.Helper()
+	const issuer = "read-seq-test"
+	key := strings.Repeat("q", 32)
+	validator, err := httpapi.NewTokenValidator(key, issuer, issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": sequenceUser2, "sid": sequenceUser2, "jti": sequenceUser2, "iss": issuer, "aud": issuer,
+		"iat": now.Unix(), "nbf": now.Add(-time.Minute).Unix(), "exp": now.Add(time.Hour).Unix(),
+	}).SignedString([]byte(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := sequencePool(t, dsn)
+	svc := service.NewSidebarService(seqWorkspaces{storage.NewPGXWorkspaceStore(pool)}, storage.NewPGXChannelStore(pool),
+		storage.NewPGXMemberStore(pool), storage.NewPGXDMStore(pool)).WithReadState(storage.NewPGXConversationReadStateStore(pool))
+	router := httpapi.NewRouter(config.Config{ServiceName: "chat-service", Env: "test"}, nil,
+		httpapi.ReadinessState{}, validator, mpTransport{}, httpapi.NewSidebarHandler(svc),
+		httpapi.NewMessageHandler(nil, nil, nil), nil, nil, nil, nil, nil, nil)
+	return func(body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/chat/"+conversation+"/read", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+}
+
+// requireSeqBody requires a 200 whose shadow cursor is exactly the stored claim.
+func requireSeqBody(t *testing.T, w *httptest.ResponseRecorder, claim seqClaim, wantSeq int64) {
+	t.Helper()
+	requireSeq(t, claim, wantSeq)
+	var body struct {
+		Data struct {
+			ReadSeq           *string    `json:"read_seq"`
+			ReadSeqAdvancedAt *time.Time `json:"read_seq_advanced_at"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("status %d, body %s: %v", w.Code, w.Body, err)
+	}
+	seq, at := body.Data.ReadSeq, body.Data.ReadSeqAdvancedAt
+	if seq == nil || *seq != strconv.FormatInt(*claim.Seq, 10) || at == nil || !at.Equal(*claim.Advanced) {
+		t.Fatalf("response %s, stored claim %v", w.Body, claim)
+	}
+}
+
+func TestMessageSequencePostgreSQL_ReadSeqHTTPResponseMatchesTheRow(t *testing.T) {
+	for _, tc := range []struct {
+		conversation, column, targetID string
+		send                           func(t *testing.T, app *pgx.Conn, n int, created string)
+	}{
+		{"channels/" + sequenceC, "channel_id", sequenceC, func(t *testing.T, app *pgx.Conn, n int, created string) {
+			t.Helper()
+			seqSend(t, app, n, created)
+		}},
+		{"dm/" + sequenceDM, "dm_conversation_id", sequenceDM, sequenceInsertDM},
+	} {
+		t.Run(tc.column, func(t *testing.T) {
+			dsn, _, app := sequenceActivated(t)
+			post := readSeqHTTP(t, dsn, tc.conversation)
+			for n := 1; n <= 3; n++ {
+				tc.send(t, app, n, fmt.Sprintf("2025-01-%02d", n))
+			}
+			requireHTTPReadsMatchTheRow(t, post, func() seqClaim {
+				return readSeqClaim(t, app, sequenceUser2, tc.column, tc.targetID)
+			})
+		})
+	}
+}
+
+// requireHTTPReadsMatchTheRow reads a conversation holding messages 1 to 3 over
+// HTTP and requires every answer to be the stored row's claim.
+func requireHTTPReadsMatchTheRow(t *testing.T, post func(body string) *httptest.ResponseRecorder, row func() seqClaim) {
+	t.Helper()
+	named := func(n int) string {
+		return `{"last_read_message_id":"` + sequenceID(n) + `","read_cursor":"message"}`
+	}
+	w := post(named(2))
+	first := row()
+	requireSeqBody(t, w, first, 2)
+
+	// A retry and a stale request answer the stored claim and leave it alone.
+	for _, n := range []int{2, 1} {
+		w = post(named(n))
+		requireSameClaim(t, fmt.Sprintf("naming message %d again", n), row(), first)
+		requireSeqBody(t, w, first, 2)
+	}
+
+	// A repeated key names two valid messages, the last one ahead: nothing moves.
+	w = post(`{"last_read_message_id":"` + sequenceID(1) + `","last_read_message_id":"` + sequenceID(3) + `"}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("duplicate field: status %d, body %s", w.Code, w.Body)
+	}
+	requireSameClaim(t, "a refused body", row(), first)
+
+	w = post("")
+	all := row()
+	requireSeqBody(t, w, all, 3)
+	if !all.Advanced.After(*first.Advanced) {
+		t.Fatalf("instant %v did not follow the advance from %v", *all.Advanced, *first.Advanced)
 	}
 }
 

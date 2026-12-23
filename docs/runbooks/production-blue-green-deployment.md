@@ -839,9 +839,13 @@ From #1217 on, chat-service reads `message_seq` to keep a shadow read claim,
 move every slot to a release older than #1217, then run the down of 000080,
 then the downs of 000079 and 000078 as above. Rolling back the application
 alone needs no migration: an older release never names the new columns, and
-`read_seq` just stops advancing. The down of 000080 discards the shadow claim,
-which is acceptable only while nothing consumes it (#1218, #1221, #1224). A
-later up starts every claim at NULL again. A logical restore from one snapshot
+`read_seq` just stops advancing. From #1218 on, `POST …/read` also returns both
+values, so an application rollback makes them disappear from the response, and a
+target before #1218 also reintroduces SEC-02 (section 16g). The down of 000080 discards the shadow claim for good. Do not run it while any slot
+runs #1217 or later (its read endpoint would fail) or while any client, #1221 or
+#1224 depends on the values: from then on it is a contract operation with its
+own review. The comment inside the down file predates #1218. A later up starts
+every claim at NULL again. A logical restore from one snapshot
 keeps `read_seq` consistent with `message_seq`, and an assignment recovery
 keeps the counters, so neither renumbers. A future procedure that renumbers a
 conversation must clear `read_seq` and `read_seq_advanced_at` for it in the
@@ -2356,6 +2360,9 @@ If the named target is not Ready the command **stops**. It never picks a
 different slot: moving traffic onto a slot that cannot serve it turns one
 incident into two.
 
+A target before #1218 can turn a read position into a mark-all when the request
+arrives without a known length. Read section 16g first.
+
 The failed slot is left running for investigation, and no new reservation is
 created on it — offering the slot that just caused an incident as a one-click
 rollback target would offer a path straight back into it.
@@ -3007,6 +3014,54 @@ meeting read stops telling readers their join window, so the web stops offering
 Entrar, and new admissions are refused; calls in progress end as their
 participants leave or their leases lapse. Rolling back to a release from before
 #1060 requires the gate closed first and no active meeting call left.
+
+## 16g. Read cursor request framing (issue #1218)
+
+`POST /api/chat/{channels|dm}/{id}/read` takes an optional JSON body, and no body
+means "mark the whole conversation read". A chat-service pod **before #1218**
+reads that body only when `Content-Length` is positive. If the length is unknown
+when the request reaches the pod — chunked HTTP/1.1, or HTTP/2 without
+`content-length` — it ignores the body, can mark everything read, and answers
+`200` (SEC-02). Pods from #1218 on read the body whatever its framing.
+
+What this means while the two kinds of pod coexist, and after a rollback:
+
+- The `read_cursor` marker does not help: it is inside the ignored body.
+- **A flat `400` rate is not evidence of safety.** The failure is a `200`, and
+  neither the status nor the response tells it from an intended mark-all. `400`
+  only reveals clients that send a shape #1218 refuses.
+- The read point never moves back, so an unintended mark-all is not undone by
+  rolling forward or by a retry.
+
+**Before traffic can reach both kinds of pod:**
+
+1. List the clients that send `last_read_message_id`. The web client in this
+   repository sends a complete string, whose length the browser computes; page
+   code cannot set `Content-Length` itself. Any other client must send a body of
+   known size, not a stream.
+2. Consider the whole path: ingress, any proxy or load balancer in front of it,
+   and any service mesh. Each may change protocol or framing, so a length sent by
+   the client is not proof of a length received by the pod.
+3. Treat the behaviour of Traefik here as **unknown**. It has not been tested for
+   this route: neither that it preserves a known `Content-Length`, nor what it
+   sends when the client gives none. Test it in `nchat-dev`, through the same
+   path, with a test account: name an older message, with and without a known
+   length, over each protocol the edge accepts, against a pod before #1218, and
+   check that newer messages are still unread.
+4. If the length is not preserved, stop. Refusing or buffering unknown-length
+   bodies at the edge for this route is a possible mitigation, but it is an
+   infrastructure change with its own test, review and approval. #1218 changes no
+   production infrastructure.
+
+**Capabilities.** Keep every capability for individual exposure off while any slot
+that can receive traffic runs a release before #1218, the retained rollback target
+included. #1218 ships none.
+
+**Rollback.** A target before #1218 reintroduces SEC-02. The schema gate does not
+report it, because the schema is compatible. Record it in the rollback reason and
+apply the steps above again. If an exposure capability was ever on, turning it off
+does not reach tabs that already loaded it, so the rollback floor is #1218 until
+those clients are gone; a target below it needs explicit human approval.
 
 ## 17. Troubleshooting
 

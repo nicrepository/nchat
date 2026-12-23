@@ -47,8 +47,9 @@ greatest `message_seq` a read has accepted, and `read_seq_advanced_at`, the
 database instant of its last strict advance (both or neither). The same write
 sets them from the resolved message, or for a mark-all from the greatest
 `message_seq` the caller can see, and leaves them alone when that message has
-no sequence yet. **Nothing reads them:** `unread_count`, `read_through`, the
-endpoints and the events below are defined by the two claims above alone.
+no sequence yet. The read write response exposes this cumulative shadow claim
+to the authenticated reader (#1218). `unread_count`, `read_through` and the
+events below are defined by the two legacy claims alone.
 `read_seq` is a cumulative claim, not proof that any message was seen, and its
 instant is not a read receipt time (ADR-0006 §6.2.1).
 
@@ -97,8 +98,10 @@ The body is optional. When supplied, its strict JSON shape is:
 `read_cursor: "message"` is the protocol marker: the client means "a message
 position". Any other value is `400`, and a previous release — whose decoder
 refuses unknown fields — answers `400` to the marker itself instead of
-recording `now()` for a request it does not understand. The marker is optional
-for this release.
+recording `now()` for a request it does not understand. That refusal needs a
+body the old decoder reads, which it does only when the length is known
+([below](#unknown-body-length-and-pods-before-1218)). The marker is optional for
+this release.
 
 `last_read_message_id` means "I have read through this message". In one
 statement the server authorizes the caller for the conversation, resolves the
@@ -106,9 +109,13 @@ message inside that conversation and workspace and visible to the caller, and
 moves the cursor to that message's own `(created_at, id)` — never the request
 time or anything else the client sends.
 
-Without `last_read_message_id` the request means "mark the whole conversation
-read": the server resolves the newest message visible to the caller at that
-moment and advances to it under the same rule. Messages that arrive afterwards
+An absent body or `{}` means "mark the whole conversation read". The server
+reads at most 64 KiB regardless of Content-Length, including chunked bodies.
+Only a single JSON object with unique, exact field names and non-null string
+values is accepted when a body is present. `read_cursor: "message"` requires
+`last_read_message_id`. For mark-all, the server resolves the newest message
+visible to the caller at that moment and advances to it under the same rule.
+Messages that arrive afterwards
 — including one at the same microsecond with a later id — stay unread. Marking
 an empty conversation read succeeds and writes nothing.
 
@@ -125,14 +132,34 @@ write — including a call that moved nothing:
 {
   "data": {
     "unread_count": 2,
-    "read_through": { "created_at": "2026-07-15T10:03:00.123456Z", "message_id": "…" }
+    "read_through": { "created_at": "2026-07-15T10:03:00.123456Z", "message_id": "…" },
+    "read_seq": "1547",
+    "read_seq_advanced_at": "2026-07-15T10:04:00.123456Z"
   }
 }
 ```
 
+`read_seq` is a signed, base-10 string to preserve the full PostgreSQL BIGINT
+range in JavaScript, including negative historical sequences. It and
+`read_seq_advanced_at` are both `null` until a sequenced message has been
+accepted. The latter is an RFC 3339 UTC instant of the database's last strict
+advance; retries and stale writes preserve it. The pair can lag the legacy
+read point during rollout or partial backfill. It describes the reader's
+cumulative claim. The client never sends a sequence: since #1217 the server
+resolves it from the authorized `last_read_message_id`. Declaring individual
+exposure depends on D-1 (ADR-0006 §14.3).
+
 A missing conversation, an unauthorized one, and a message outside it, not
 visible to the caller or nonexistent all return the same non-enumerating `404`.
-A malformed id or an unknown `read_cursor` is `400`.
+
+A refused body is `400` and writes nothing. The message tells the cases apart:
+
+| Case                                                                               | Message                                     |
+| ---------------------------------------------------------------------------------- | ------------------------------------------- |
+| Malformed or oversized JSON, unknown or repeated field, `null` or non-string value | `invalid request body`                      |
+| `last_read_message_id` is not a UUID                                               | `last_read_message_id must be a valid UUID` |
+| `read_cursor` is not `"message"`                                                   | `read_cursor must be "message"`             |
+| `read_cursor: "message"` without `last_read_message_id`                            | `read_cursor requires last_read_message_id` |
 
 Access is decided by the write statement's snapshot. If the caller loses access
 after it — leaves the DM, is removed from the private channel or the workspace
@@ -165,14 +192,68 @@ releases run against it during blue/green:
   Explicit manual "mark the whole conversation read" remains available. A
   loaded timeline may contain gaps, so seeing all loaded rows is insufficient.
   Were a position
-  sent anyway, the marker makes the old backend refuse it.
+  sent anyway, the marker makes the old backend refuse it, provided the request
+  reaches it with a known length.
 
 `000080` is expand-only as well. A release before #1217 never names its
 columns, so it keeps reading and writing the claims above and `read_seq` just
 stops advancing — the shadow claim can lag what the other two cover. Undoing
-it follows one order: every slot on a release before #1217, then the down of
-`000080`, then any down of `000079`/`000078` (production runbook, message
-sequence).
+it follows one order: every slot on a release before #1217, no client depending
+on the two fields, then the down of `000080`, then any down of
+`000079`/`000078` (production runbook, message sequence). That down is not safe
+while a binary or a client depends on them: the read endpoint of a #1217+ pod
+fails without the columns, and the values are lost for good.
+
+#### Response fields and body validation (#1218)
+
+- **Old pods omit the fields.** During the rollout, or after an application
+  rollback, a pod before #1218 answers without `read_seq` and
+  `read_seq_advanced_at`. A client must treat absent as `null`, and must expect
+  consecutive answers to differ.
+- **New pods can answer `null`.** Sequencing may not be activated, the message
+  may not be backfilled yet, or only older releases may have written the row.
+- **Exposed is not activated.** The fields announce no capability. Unread and
+  `read_through` keep the legacy order whatever they hold, and no client may
+  derive unread or a receipt from them before D-1 and D-8 are resolved.
+- **Validation is stricter.** These bodies were accepted before and are now
+  `400`: `last_read_message_id: null`, `read_cursor` without an id,
+  `read_cursor: null`, a bare `null`, a repeated field and a field name in
+  another letter case. Without an id, the first four used to mark the whole
+  conversation read; of a repeated field, the last value won.
+  Until every pod is new, the same request can get either answer, so a client
+  must already send only the accepted shapes.
+- **Shapes the web client has sent stay valid:** no body, `last_read_message_id`
+  alone (#623), and the id with `read_cursor: "message"` (#1082). `{}` is still
+  a mark-all. A client outside this repository that sends a refused shape must
+  be fixed before the rollout; watch the `400` rate of the endpoint during it.
+  That rate says nothing about the case below.
+
+#### Unknown body length and pods before #1218
+
+A pod before #1218 reads the body only when `Content-Length` is positive. A
+request whose length it does not know — `Transfer-Encoding: chunked` on HTTP/1.1,
+or HTTP/2 without `content-length` — has its body **ignored**: the pod can mark
+the whole conversation read and answer `200`. This is SEC-02; #1218 fixes it only
+in the pods that run it.
+
+- **`read_cursor` does not protect.** The marker is in the body the old pod never
+  reads. The same holds for any field added later, an exposure origin included.
+- **`400` monitoring does not detect it.** The failure is a `200` with a
+  well-formed read state, the same answer as a mark-all the reader asked for.
+- **While such pods can receive traffic**, a client that sends a position must use
+  a body of known size, and the `Content-Length` must survive every hop to the
+  backend. What counts is the request the pod receives, not the one the client
+  sent: an ingress or proxy can re-frame it.
+- **Browser code cannot set `Content-Length`.** It is a forbidden request header;
+  the browser derives it from the body. Send a complete value, such as the string
+  from `JSON.stringify` that the web client uses, and never a `ReadableStream`.
+  That fixes only the browser's side of the path.
+- **Rolling back to a release before #1218 brings SEC-02 back.**
+- **No capability for individual exposure may be announced** while a slot that can
+  receive traffic, the rollback target included, runs a release before #1218.
+
+How the production ingress (Traefik) forwards these requests has not been tested.
+The operational side is in the production runbook, section 16g.
 
 ## Other sessions of the reader
 
