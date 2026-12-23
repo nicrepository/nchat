@@ -470,7 +470,11 @@ var activeElements = map[string]bool{
 }
 
 func passiveElement(t xml.StartElement) error {
-	if activeElements[strings.ToLower(t.Name.Local)] || t.Name.Space == "http://www.w3.org/2001/XInclude" {
+	// SpreadsheetML's externalLink is a workbook's cache of another workbook;
+	// workbookLink decides whether a package may carry one, and only after
+	// validateExternalLinkPart admitted its content.
+	spreadsheetLink := t.Name.Local == "externalLink" && (t.Name.Space == spreadsheetNS || t.Name.Space == strictSpreadsheetNS)
+	if (activeElements[strings.ToLower(t.Name.Local)] && !spreadsheetLink) || t.Name.Space == "http://www.w3.org/2001/XInclude" {
 		return fmt.Errorf("%w: element %s", errActive, logToken(t.Name.Local))
 	}
 	seen := map[xml.Name]bool{}

@@ -253,7 +253,7 @@ func TestArchiveGuards(t *testing.T) {
 		{"device", []zipEntry{{"notes.txt", "target", fs.ModeDevice | 0666}}},
 		{"executable", []zipEntry{{"invoice.pdf", "MZpayload", 0}}},
 		{"nested", []zipEntry{{"data.zip", "PK\x03\x04container", 0}}},
-		{"unknown", []zipEntry{{"data.bin", "arbitrary content", 0}}},
+		{"unknown binary", []zipEntry{{"data.bin", "\x00\x01\x02arbitrary content", 0}}},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {

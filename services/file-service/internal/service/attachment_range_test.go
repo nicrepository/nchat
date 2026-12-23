@@ -567,3 +567,46 @@ func TestASmallOriginalBorrowsOnlyRoomNobodyIsWaitingFor(t *testing.T) {
 	}
 	held = append(held, release)
 }
+
+// Format inspection walks a ZIP member by member, each a short seek forward
+// (#1358). A reader marked for it keeps the open stream across those seeks
+// instead of paying a storage range per member; a download does not (above).
+func TestInspectionReaderSkipsShortForwardSeeksOnTheOpenStream(t *testing.T) {
+	const size = 8 * crypto.ChunkSize
+	f, payload := rangeFixture(t, size)
+
+	download, err := f.service.Download(context.Background(), downloadInput(f.store.authorized.ID))
+	if err != nil {
+		t.Fatalf("download: %v", err)
+	}
+	content := service.SequentialInspectionForTest(download.Content)
+	defer func() { _ = content.Close() }()
+
+	for _, offset := range []int64{100, crypto.ChunkSize + 7, 3 * crypto.ChunkSize, 6*crypto.ChunkSize + 1} {
+		if _, err := content.Seek(offset, io.SeekStart); err != nil {
+			t.Fatalf("seek: %v", err)
+		}
+		window := make([]byte, 32)
+		if _, err := io.ReadFull(content, window); err != nil {
+			t.Fatalf("read at %d: %v", offset, err)
+		}
+		if !bytes.Equal(window, payload[offset:offset+32]) {
+			t.Fatalf("offset %d returned the wrong plaintext", offset)
+		}
+	}
+	if got := f.objects.rangeReads(); len(got) != 0 {
+		t.Fatalf("forward seeks opened storage ranges: %v", got)
+	}
+
+	// Backwards still reopens at the cursor.
+	if _, err := content.Seek(crypto.ChunkSize, io.SeekStart); err != nil {
+		t.Fatalf("seek back: %v", err)
+	}
+	window := make([]byte, 32)
+	if _, err := io.ReadFull(content, window); err != nil || !bytes.Equal(window, payload[crypto.ChunkSize:crypto.ChunkSize+32]) {
+		t.Fatalf("read after seeking back: %v", err)
+	}
+	if got := f.objects.rangeReads(); len(got) == 0 {
+		t.Fatal("seeking back did not open a range")
+	}
+}

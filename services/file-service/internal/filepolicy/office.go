@@ -337,6 +337,11 @@ func (r *relationshipIndex) visit(e xml.StartElement, depth int) error {
 		return errStructure
 	}
 	r.seen[id] = true
+	if r.main.root == "workbook" {
+		if handled, err := r.workbookLink(e); handled {
+			return err
+		}
+	}
 	target, err := r.archive.relationshipTarget(r.name, e)
 	if err != nil {
 		return err

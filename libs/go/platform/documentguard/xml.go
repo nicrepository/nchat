@@ -28,10 +28,19 @@ func RelationshipPart(name string) bool { return strings.HasSuffix(strings.ToLow
 // Inspect validates decoded XML names/attributes, never their serialized spelling.
 // Input, depth and attributes are bounded; encoding/xml has no external resolver.
 func Inspect(ctx context.Context, body []byte, part string, exists func(string) bool) error {
+	return InspectAllowing(ctx, body, part, exists, nil)
+}
+
+// InspectAllowing is Inspect for a caller that has already admitted some
+// relationships on its own, stricter terms (the file policy's workbook external
+// links): allow is asked about each Relationship before the active and external
+// rules, and a true answer skips both. Every other rule still applies. A nil
+// allow is Inspect; converters and previews keep calling Inspect.
+func InspectAllowing(ctx context.Context, body []byte, part string, exists func(string) bool, allow func(xml.StartElement) bool) error {
 	if len(body) > MaxXMLBytes || !utf8.Valid(body) {
 		return ErrUnsafe
 	}
-	state := xmlState{part: part, exists: exists}
+	state := xmlState{part: part, exists: exists, allowRelationship: allow}
 	if err := state.decode(ctx, xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))))); err != nil {
 		return err
 	}
@@ -60,10 +69,11 @@ func (s *xmlState) decode(ctx context.Context, d *xml.Decoder) error {
 }
 
 type xmlState struct {
-	part         string
-	exists       func(string) bool
-	depth, roots int
-	scripts      bool
+	part              string
+	exists            func(string) bool
+	allowRelationship func(xml.StartElement) bool
+	depth, roots      int
+	scripts           bool
 	// Word field instructions being collected, innermost last (fieldChars).
 	fields      []*fieldInstruction
 	instrText   bool
@@ -207,6 +217,9 @@ func (s *xmlState) relationship(e xml.StartElement) error {
 	}
 	if Attribute(e, "Type") == packageType || Attribute(e, "Type") == strictPackageType {
 		return s.embeddedPackage(e)
+	}
+	if s.allowRelationship != nil && s.allowRelationship(e) {
+		return nil
 	}
 	if ActiveRelationship(Attribute(e, "Type")) {
 		return unsafe("relationship " + relationshipLabel(Attribute(e, "Type")))

@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const Version = 2
+const Version = 3
 
 type Decision string
 

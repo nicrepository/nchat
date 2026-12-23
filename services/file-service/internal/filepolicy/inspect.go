@@ -66,6 +66,15 @@ func InspectionTimeout(size int64, filename string) time.Duration {
 	return inspectionTimeoutForBytes(uint64(size))
 }
 
+// ZIPEntryTimeoutStep is the deadline allowance per ZIP member: an archive of
+// hundreds of small texts is hundreds of short inspections, each paying its own
+// setup, which a byte-based deadline alone does not see.
+const ZIPEntryTimeoutStep = 50 * time.Millisecond
+
+func zipInspectionTimeout(expanded uint64, entries int) time.Duration {
+	return min(inspectionTimeoutForBytes(expanded)+time.Duration(entries)*ZIPEntryTimeoutStep, MaxInspectionTimeout)
+}
+
 func inspectionTimeoutForBytes(bytes uint64) time.Duration {
 	timeout := BaseInspectionTimeout
 	for rem := bytes; rem >= TimeoutStepBytes && timeout < MaxInspectionTimeout; rem -= TimeoutStepBytes {

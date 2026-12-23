@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"github.com/nicrepository/nchat/services/file-service/internal/crypto"
@@ -142,4 +143,10 @@ func LargeSpoolLaneHasWaitersForTest() bool {
 		return false
 	}
 	return true
+}
+
+// SequentialInspectionForTest marks a stored-object reader the way format
+// inspection does (#1358).
+func SequentialInspectionForTest(r io.ReadSeekCloser) io.ReadSeekCloser {
+	return sequentialInspection(r)
 }

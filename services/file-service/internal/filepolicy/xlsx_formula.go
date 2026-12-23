@@ -15,8 +15,13 @@ const (
 	a1Column        = "\\$?[A-Z]{1,3}"
 	a1Row           = "\\$?[1-9][0-9]{0,6}"
 	a1Cell          = a1Column + a1Row
-	localSheet      = "(?:'(?:[\\p{L}\\p{N}_. -]|''){1,31}'|[\\p{L}_][\\p{L}\\p{N}_.]{0,30})!"
-	localArea       = "(?:" + localSheet + ")?(?:" + a1Cell + "(?::" + a1Cell + ")?|" +
+	// externalBook is the index form Excel stores for a sheet of another workbook
+	// ([1]Plan1!A1, '[1]Plan 1'!A1): the number names an externalReference of this
+	// workbook, whose path the External externalLinkPath relationship carries and
+	// externalLinkTarget judges. A path written inside a formula is never admitted.
+	externalBook = "\\[[1-9][0-9]{0,3}\\]"
+	localSheet   = "(?:'(?:" + externalBook + ")?(?:[\\p{L}\\p{N}_. -]|''){1,31}'|(?:" + externalBook + ")?[\\p{L}_][\\p{L}\\p{N}_.]{0,30})!"
+	localArea    = "(?:" + localSheet + ")?(?:" + a1Cell + "(?::" + a1Cell + ")?|" +
 		a1Column + ":" + a1Column + "|" + a1Row + ":" + a1Row + ")"
 )
 
