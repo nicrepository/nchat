@@ -37,6 +37,10 @@ async function signedInProfilePage(page: Page) {
   await page.route("**/api/auth/me", (route) =>
     route.fulfill(json({ data: { id: "e2e-user", display_name: "E2E User" } })),
   );
+  // Issue #1362: What's New already seen, so the page asks nothing else of auth.
+  await page.route("**/api/auth/me/whats-new/*", (route) =>
+    route.fulfill(json({ data: { show: false } })),
+  );
   await page.route("**/api/chat/sidebar", (route) =>
     route.fulfill(
       json({
