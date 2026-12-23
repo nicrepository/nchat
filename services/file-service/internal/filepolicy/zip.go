@@ -40,6 +40,9 @@ func (r seekReaderAt) ReadAt(p []byte, off int64) (int, error) {
 }
 
 type containerLimits struct {
+	// unicodePath admits the Info-ZIP Unicode Path field (plain ZIP only:
+	// Office and OpenDocument part names are ASCII by specification).
+	unicodePath       bool
 	maxContainerBytes uint64
 	maxExpandedBytes  uint64
 	maxEntries        uint32
@@ -49,6 +52,7 @@ type containerLimits struct {
 func limitsForStrategy(s Strategy) containerLimits {
 	if s == ZIP {
 		return containerLimits{
+			unicodePath:       true,
 			maxContainerBytes: uint64(MaxContainerBytes),
 			maxExpandedBytes:  MaxExpandedBytes,
 			maxEntries:        uint32(MaxEntries),
@@ -73,6 +77,17 @@ type zipInspection struct {
 	// External hyperlink relationship Ids per source part. They may only be
 	// referenced by click-only elements (see clickOnlyLinks).
 	externalLinks map[string]map[string]bool
+	// Workbook external-link parts (and their relationships) admitted by
+	// workbookLink, which inspectEntry does not judge a second time.
+	externalLinkParts map[string]bool
+	// Lower-cased Unicode Path alternates, by lower-cased header name: they
+	// share the uniqueness index with header names, and the local header must
+	// carry the same one as the central directory.
+	alternates map[string]string
+	// externalBookIDs is the externalBook r:id of each admitted link part, and
+	// externalLinkPathIDs the admitted externalLinkPath Ids per link rels part.
+	externalBookIDs     map[string]string
+	externalLinkPathIDs map[string]map[string]bool
 }
 
 func inspectZIP(ctx context.Context, r io.ReadSeeker, size int64, f Format, p Profiles) error {
@@ -86,7 +101,7 @@ func inspectZIP(ctx context.Context, r io.ReadSeeker, size int64, f Format, p Pr
 	}
 	if f.Strategy == ZIP {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, inspectionTimeoutForBytes(z.expanded))
+		ctx, cancel = context.WithTimeout(ctx, zipInspectionTimeout(z.expanded, len(z.order)))
 		defer cancel()
 	}
 	if err = z.checkLayout(); err != nil {
@@ -130,7 +145,7 @@ func openZIP(r io.ReadSeeker, size int64, limits containerLimits) (*zipInspectio
 	if len(zr.File) != int(count) || count == 0 {
 		return nil, errStructure
 	}
-	z := &zipInspection{reader: ra, files: make(map[string]*zip.File), order: zr.File, directory: int64(binary.LittleEndian.Uint32(end[16:20])), limits: limits}
+	z := &zipInspection{reader: ra, files: make(map[string]*zip.File), externalLinkParts: map[string]bool{}, alternates: map[string]string{}, externalBookIDs: map[string]string{}, externalLinkPathIDs: map[string]map[string]bool{}, order: zr.File, directory: int64(binary.LittleEndian.Uint32(end[16:20])), limits: limits}
 	if err = z.index(); err != nil {
 		return nil, err
 	}
@@ -154,11 +169,19 @@ func (z *zipInspection) index() error {
 			return errStructure
 		}
 		name := strings.ToLower(f.Name)
-		if z.files[name] != nil {
+		if z.files[name] != nil || z.alternateTaken(name) {
 			return errStructure
 		}
-		if err := entryMetadata(f, z.limits); err != nil {
+		alternate, err := entryMetadata(f, z.limits)
+		if err != nil {
 			return err
+		}
+		if alternate != "" {
+			lower := strings.ToLower(alternate)
+			if lower != name && (z.files[lower] != nil || z.alternateTaken(lower)) {
+				return errStructure
+			}
+			z.alternates[name] = lower
 		}
 		if f.UncompressedSize64 > z.limits.maxExpandedBytes || expanded > z.limits.maxExpandedBytes-f.UncompressedSize64 {
 			return errZIPExpandedTooLarge
@@ -168,6 +191,15 @@ func (z *zipInspection) index() error {
 	}
 	z.expanded = expanded
 	return nil
+}
+
+func (z *zipInspection) alternateTaken(lower string) bool {
+	for _, a := range z.alternates {
+		if a == lower {
+			return true
+		}
+	}
+	return false
 }
 
 func safeEntryName(name string) bool {
@@ -181,6 +213,13 @@ func safeEntryName(name string) bool {
 	if !fs.ValidPath(trim) || path.Clean(trim) != trim {
 		return false
 	}
+	// Windows drops trailing dots and spaces when it creates a name, so
+	// "run.bat." would be classified by one extension and land as another.
+	for component := range strings.SplitSeq(trim, "/") {
+		if strings.HasSuffix(component, ".") || strings.HasSuffix(component, " ") {
+			return false
+		}
+	}
 	for _, r := range name {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Mn, r) {
 			return false
@@ -189,49 +228,56 @@ func safeEntryName(name string) bool {
 	return true
 }
 
-func entryMetadata(f *zip.File, limits containerLimits) error {
+func entryMetadata(f *zip.File, limits containerLimits) (string, error) {
 	if unsupportedZIPEncoding(f) {
-		return fmt.Errorf("%w: zip entry encoding flags 0x%04x method %d", errOpaque, f.Flags, f.Method)
+		return "", fmt.Errorf("%w: zip entry encoding flags 0x%04x method %d", errOpaque, f.Flags, f.Method)
 	}
 	if f.Mode().Type() != 0 && !f.Mode().IsDir() {
-		return errActive
+		return "", errActive
 	}
 	if err := zipEntryBudgetWithLimits(f, limits); err != nil {
-		return err
+		return "", err
 	}
-	if f.FileInfo().IsDir() {
-		return emptyZIPDirectory(f)
+	if f.FileInfo().IsDir() && (f.CompressedSize64 != 0 || f.UncompressedSize64 != 0 || f.CRC32 != 0) {
+		return "", errStructure
 	}
-	return validateZIPExtra(f.Extra)
+	return validateZIPExtra(f.Extra, f.Name, limits.unicodePath)
 }
 
-func emptyZIPDirectory(f *zip.File) error {
-	if f.CompressedSize64 != 0 || f.UncompressedSize64 != 0 || f.CRC32 != 0 {
-		return errStructure
-	}
-	return validateZIPExtra(f.Extra)
-}
-
-func validateZIPExtra(extra []byte) error {
+// validateZIPExtra admits the extra fields that carry no alternate meaning and
+// returns the Unicode Path alternate name, if the container honours one.
+func validateZIPExtra(extra []byte, name string, unicodePath bool) (string, error) {
+	alternate := ""
 	for len(extra) > 0 {
 		if len(extra) < 4 {
-			return errStructure
+			return "", errStructure
 		}
 		kind := binary.LittleEndian.Uint16(extra[:2])
 		size := int(binary.LittleEndian.Uint16(extra[2:4]))
 		if size > len(extra)-4 {
-			return errStructure
+			return "", errStructure
 		}
 		// Timestamp, Unix UID/GID, NTFS timestamps and the Microsoft Open
 		// Packaging growth hint (0xa220, padding Office reserves to rewrite a
 		// part in place) carry no alternate name, encryption or ZIP64
 		// interpretation. Every other extension is opaque.
-		if kind != 0x5455 && kind != 0x7875 && kind != 0x000a && kind != 0xa220 {
-			return fmt.Errorf("%w: zip extra field 0x%04x", errOpaque, kind)
+		switch kind {
+		case 0x5455, 0x7875, 0x000a, 0xa220:
+		case 0x7075:
+			// Info-ZIP Unicode Path: what Windows tools and 7-Zip write for
+			// accented names. Extractors that honour it show and create this
+			// name instead of the header's, so it has to pass every rule the
+			// header name passed and still classify the same way.
+			if !unicodePath || alternate != "" || !validUnicodePath(extra[4:4+size], name) {
+				return "", fmt.Errorf("%w: zip extra field 0x%04x", errOpaque, kind)
+			}
+			alternate = string(extra[9 : 4+size])
+		default:
+			return "", fmt.Errorf("%w: zip extra field 0x%04x", errOpaque, kind)
 		}
 		extra = extra[4+size:]
 	}
-	return nil
+	return alternate, nil
 }
 
 func (z *zipInspection) checkLayout() error {
@@ -274,7 +320,7 @@ func (z *zipInspection) localEntry(f *zip.File, start, offset int64) (int64, err
 	if !matchingLocalHeader(f, h[:], name) {
 		return 0, errStructure
 	}
-	if err := z.localExtra(start+30+nameLen, extraLen); err != nil {
+	if err := z.localExtra(start+30+nameLen, extraLen, f.Name); err != nil {
 		return 0, err
 	}
 	end, err := compressedEnd(offset, f.CompressedSize64, z.directory, z.limits.maxContainerBytes)
@@ -290,12 +336,19 @@ func (z *zipInspection) localEntry(f *zip.File, start, offset int64) (int64, err
 	return end, nil
 }
 
-func (z *zipInspection) localExtra(offset, size int64) error {
+func (z *zipInspection) localExtra(offset, size int64, name string) error {
 	extra := make([]byte, size)
 	if _, err := z.reader.ReadAt(extra, offset); err != nil {
 		return err
 	}
-	return validateZIPExtra(extra)
+	alternate, err := validateZIPExtra(extra, name, z.limits.unicodePath)
+	if err != nil {
+		return err
+	}
+	if strings.ToLower(alternate) != z.alternates[strings.ToLower(name)] {
+		return errStructure
+	}
+	return nil
 }
 
 func (z *zipInspection) descriptor(f *zip.File, start int64) (int64, error) {
@@ -325,7 +378,14 @@ func (z *zipInspection) inspectEntries(ctx context.Context, format Format, p Pro
 }
 
 func (z *zipInspection) readEntry(ctx context.Context, f *zip.File) ([]byte, error) {
-	if f.UncompressedSize64 > uint64(MaxTextBytes) {
+	return z.readEntryLimit(ctx, f, MaxTextBytes)
+}
+
+func (z *zipInspection) readEntryLimit(ctx context.Context, f *zip.File, limit int64) ([]byte, error) {
+	if limit <= 0 {
+		return nil, errBudget
+	}
+	if f.UncompressedSize64 > uint64(limit) {
 		return nil, errZIPEntryTooLarge
 	}
 	raw, err := f.OpenRaw()
@@ -335,11 +395,11 @@ func (z *zipInspection) readEntry(ctx context.Context, f *zip.File) ([]byte, err
 	compressed := &zipCompressedReader{source: contextReader{ctx, raw}}
 	reader, closeReader := zipDecoder(f.Method, compressed)
 	defer closeReader()
-	b, err := io.ReadAll(io.LimitReader(reader, MaxTextBytes+1))
+	b, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	if err != nil {
 		return nil, errStructure
 	}
-	if int64(len(b)) > MaxTextBytes {
+	if int64(len(b)) > limit {
 		return nil, errZIPEntryTooLarge
 	}
 	if uint64(len(b)) != f.UncompressedSize64 || compressed.count != f.CompressedSize64 || crc32.ChecksumIEEE(b) != f.CRC32 {
@@ -382,6 +442,9 @@ func (z *zipInspection) inspectEntry(ctx context.Context, f *zip.File, format Fo
 	if format.Strategy == ZIP {
 		return z.inspectZIPArchiveEntry(ctx, f, p)
 	}
+	if format.Strategy == OOXML && z.validatedExternalLink(f.Name) {
+		return nil
+	}
 	b, err := z.readEntry(ctx, f)
 	if err != nil {
 		return err
@@ -392,7 +455,7 @@ func (z *zipInspection) inspectEntry(ctx context.Context, f *zip.File, format Fo
 	if bytes.HasPrefix(b, []byte("PK")) || dangerousHead(b) {
 		return fmt.Errorf("%w: nested archive or executable in %s", errActive, partLabel(f.Name))
 	}
-	if err := inspectOfficePart(ctx, f.Name, b, format.ID, z.hasPart); err != nil {
+	if err := inspectOfficePart(ctx, f.Name, b, format.ID, z.hasPart, z.admittedLinkRelationship(f.Name)); err != nil {
 		return err
 	}
 	return clickOnlyLinks(ctx, b, z.externalLinks[strings.ToLower(f.Name)])
@@ -401,13 +464,24 @@ func (z *zipInspection) inspectEntry(ctx context.Context, f *zip.File, format Fo
 func (z *zipInspection) inspectZIPArchiveEntry(ctx context.Context, f *zip.File, p Profiles) error {
 	entryFormat, ok := byName(f.Name)
 	if !ok {
-		if slices.Contains(blocked, strings.ToLower(path.Ext(f.Name))) {
+		ext := strings.ToLower(path.Ext(f.Name))
+		if slices.Contains(blocked, ext) {
 			return fmt.Errorf("%w: blocked archive member %s", errActive, partLabel(f.Name))
 		}
+		// Passive source and configuration formats the catalog has no entry
+		// for (.abap, .prop, .iflw, .gitignore, a Makefile) are judged by
+		// their content; every other unknown or restricted extension stays
+		// opaque.
+		if _, isRestricted := restricted[ext]; isRestricted || !archivePassiveText[ext] {
+			return fmt.Errorf("%w: archive member %s", errOpaque, partLabel(f.Name))
+		}
+		return z.inspectUnknownMember(ctx, f, p)
+	}
+	if entryFormat.Strategy == ZIP {
 		return fmt.Errorf("%w: archive member %s", errOpaque, partLabel(f.Name))
 	}
 	if containerStrategy(entryFormat.Strategy) {
-		return fmt.Errorf("%w: archive member %s", errOpaque, partLabel(f.Name))
+		return z.inspectNestedDocument(ctx, f, entryFormat, p)
 	}
 	if !enabled(entryFormat, p) {
 		return fmt.Errorf("%w: archive member %s %s (profile disabled)", errOpaque, partLabel(f.Name), Disabled)
@@ -469,6 +543,96 @@ func (z *zipInspection) inspectZIPStreamEntry(ctx context.Context, f *zip.File, 
 	return nil
 }
 
+// inspectNestedDocument admits an Office or OpenDocument file inside a ZIP: one
+// level of nesting, read within the Office container ceiling and inspected by
+// the same rules a top-level upload of it meets, under the parent's deadline.
+// An archive inside the archive stays refused.
+func (z *zipInspection) inspectNestedDocument(ctx context.Context, f *zip.File, entryFormat Format, p Profiles) error {
+	if !enabled(entryFormat, p) {
+		return fmt.Errorf("%w: archive member %s %s (profile disabled)", errOpaque, partLabel(f.Name), Disabled)
+	}
+	b, err := z.readEntryLimit(ctx, f, MaxOfficeContainerBytes)
+	if err != nil {
+		return err
+	}
+	result, err := Inspect(ctx, bytes.NewReader(b), int64(len(b)), f.Name, "", p)
+	if err != nil {
+		return err
+	}
+	if result.Decision != Allow {
+		return fmt.Errorf("%w: archive member %s %s (%s)", errOpaque, partLabel(f.Name), result.Code, result.Detail)
+	}
+	return nil
+}
+
+// archivePassiveText are extensions the catalog has no format for whose files
+// are source, configuration or integration artefacts no desktop runs on a
+// double click: inside a ZIP they are admitted when their content passes the
+// XML or plain-text inspection. "" is a name without an extension (Makefile,
+// LICENSE); dotfiles carry their whole name as the extension.
+var archivePassiveText = map[string]bool{
+	"": true,
+	// SAP ABAP, CPI and integration artefacts.
+	".abap": true, ".prop": true, ".properties": true, ".iflw": true, ".xsd": true, ".wsdl": true,
+	".mf": true, ".mmap": true, ".opmap": true, ".edmx": true, ".xsl": true, ".xslt": true,
+	".groovy": true, ".gsh": true, ".cds": true, ".hdbcds": true, ".hdbview": true, ".hdbprocedure": true,
+	// Source code that needs a compiler or an explicit runtime.
+	".java": true, ".kt": true, ".scala": true, ".c": true, ".h": true, ".cpp": true, ".hpp": true,
+	".cs": true, ".go": true, ".rs": true, ".swift": true, ".ts": true, ".tsx": true, ".jsx": true,
+	".vue": true, ".css": true, ".scss": true, ".less": true, ".sql": true, ".graphql": true, ".proto": true,
+	// Configuration, logs and project metadata.
+	// No .ini: Explorer reads a folder's desktop.ini (icon, CLSID) when it
+	// opens the extracted folder.
+	".log": true, ".cfg": true, ".conf": true, ".toml": true, ".env": true,
+	".gradle": true, ".sbt": true, ".lock": true, ".mod": true, ".sum": true,
+	".gitignore": true, ".gitattributes": true, ".gitmodules": true, ".editorconfig": true,
+	".dockerignore": true, ".npmignore": true, ".npmrc": true, ".nvmrc": true,
+}
+
+// inspectUnknownMember judges a passive-text member the catalog has no format
+// for. Markup (an SAP .iflw, an .xsd, a .wsdl) goes through the XML inspector a
+// standalone .xml upload meets — entities, XInclude and active elements refused
+// — within its retained-parser ceiling; everything else through the streaming
+// text one, which refuses binaries, executable heads and script tokens.
+func (z *zipInspection) inspectUnknownMember(ctx context.Context, f *zip.File, p Profiles) error {
+	if f.UncompressedSize64 <= uint64(MaxTextBytes) {
+		b, err := z.readEntry(ctx, f)
+		if err != nil {
+			return err
+		}
+		if markup := bytes.TrimLeft(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), " \t\r\n"); bytes.HasPrefix(markup, []byte("<")) {
+			result, err := Inspect(ctx, bytes.NewReader(b), int64(len(b)), "member.xml", "", p)
+			if err != nil {
+				return err
+			}
+			if result.Decision != Allow {
+				return fmt.Errorf("%w: archive member %s %s (%s)", errOpaque, partLabel(f.Name), result.Code, result.Detail)
+			}
+			return nil
+		}
+	}
+	return z.inspectZIPStreamEntry(ctx, f, plainTextFormat())
+}
+
+func plainTextFormat() Format {
+	f, _ := byName("member.txt")
+	return f
+}
+
+// validUnicodePath accepts an Info-ZIP Unicode Path field (version 1, CRC-32 of
+// the header name, UTF-8 name) only when it describes the header name: its CRC
+// matches, the alternate name is itself a safe member name, and it keeps the
+// header name's extension, so the name an extractor writes is classified as
+// the inspected one was.
+func validUnicodePath(b []byte, headerName string) bool {
+	if len(b) < 6 || b[0] != 1 || binary.LittleEndian.Uint32(b[1:5]) != crc32.ChecksumIEEE([]byte(headerName)) {
+		return false
+	}
+	alternate := string(b[5:])
+	return safeEntryName(alternate) && strings.EqualFold(path.Ext(alternate), path.Ext(headerName)) &&
+		strings.HasSuffix(alternate, "/") == strings.HasSuffix(headerName, "/")
+}
+
 func inspectArchiveLeaf(ctx context.Context, name string, b []byte, p Profiles) error {
 	entryFormat, ok := byName(name)
 	if !ok || containerStrategy(entryFormat.Strategy) {
@@ -484,7 +648,7 @@ func inspectArchiveLeaf(ctx context.Context, name string, b []byte, p Profiles) 
 	return nil
 }
 
-func inspectOfficePart(ctx context.Context, name string, b []byte, formatID FormatID, exists func(string) bool) error {
+func inspectOfficePart(ctx context.Context, name string, b []byte, formatID FormatID, exists func(string) bool, allow func(xml.StartElement) bool) error {
 	lower := strings.ToLower(name)
 	if activeOfficePath(lower) {
 		return fmt.Errorf("%w: office part %s", errActive, partLabel(name))
@@ -494,7 +658,7 @@ func inspectOfficePart(ctx context.Context, name string, b []byte, formatID Form
 		return inspectCommentVML(ctx, name, b, formatID, exists)
 	}
 	if strings.HasSuffix(lower, ".xml") || strings.HasSuffix(lower, ".rels") || strings.HasSuffix(lower, ".rdf") {
-		return inspectOfficeXML(ctx, name, b, formatID, exists)
+		return inspectOfficeXML(ctx, name, b, formatID, exists, allow)
 	}
 	if lower == "mimetype" {
 		return nil
@@ -646,7 +810,7 @@ func compressedEnd(offset int64, size uint64, directory int64, maxContainerBytes
 	return end, nil
 }
 
-func inspectOfficeXML(ctx context.Context, name string, b []byte, formatID FormatID, exists func(string) bool) error {
+func inspectOfficeXML(ctx context.Context, name string, b []byte, formatID FormatID, exists func(string) bool, allow func(xml.StartElement) bool) error {
 	b = blankOfficeProcessingInstructions(b)
 	if !passiveText(b) {
 		return fmt.Errorf("%w: office xml text in %s", errActive, partLabel(name))
@@ -654,7 +818,7 @@ func inspectOfficeXML(ctx context.Context, name string, b []byte, formatID Forma
 	if err := officeXMLGrammar(ctx, name, b, formatID); err != nil {
 		return err
 	}
-	if err := documentguard.Inspect(ctx, b, name, exists); err != nil {
+	if err := documentguard.InspectAllowing(ctx, b, name, exists, allow); err != nil {
 		return fmt.Errorf("%w: %s: %v", errActive, partLabel(name), err)
 	}
 	return nil
@@ -684,7 +848,7 @@ func inspectEmbeddedPackage(ctx context.Context, name string, b []byte, p Profil
 // image data, CSS url/behavior/expression) or carry control formulas
 // (FmlaMacro, FmlaLink ...), which could run macros or pull other files.
 func inspectCommentVML(ctx context.Context, name string, b []byte, formatID FormatID, exists func(string) bool) error {
-	if err := inspectOfficeXML(ctx, name, b, formatID, exists); err != nil {
+	if err := inspectOfficeXML(ctx, name, b, formatID, exists, nil); err != nil {
 		return err
 	}
 	d := xml.NewDecoder(contextReader{ctx, bytes.NewReader(b)})

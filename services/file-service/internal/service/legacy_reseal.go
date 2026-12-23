@@ -113,7 +113,7 @@ func (r *LegacyResealer) Prepare(ctx context.Context, c LegacyCandidate) (Legacy
 	}
 	inspectCtx, cancel := context.WithTimeout(ctx, filepolicy.InspectionTimeout(c.Size, c.Filename))
 	defer cancel()
-	result, err := filepolicy.Inspect(inspectCtx, content, c.Size, c.Filename, c.DeclaredMIME, r.profiles)
+	result, err := filepolicy.Inspect(inspectCtx, sequentialInspection(content), c.Size, c.Filename, c.DeclaredMIME, r.profiles)
 	if err != nil {
 		return LegacyReseal{}, fmt.Errorf("inspect legacy object: %w", err)
 	}

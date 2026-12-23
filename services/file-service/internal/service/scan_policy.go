@@ -72,6 +72,7 @@ func (s *MalwareScanService) inspectScanContent(ctx context.Context, job ScanJob
 	if err != nil {
 		return filepolicy.Result{}, scanStructuralError(ctx, inspectionCtx, err)
 	}
+	r = sequentialInspection(r)
 	defer func() { _ = r.Close() }()
 	started := time.Now()
 	defer s.observeScanPhase("format_validation", started)

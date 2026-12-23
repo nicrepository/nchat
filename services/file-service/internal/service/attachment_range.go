@@ -68,11 +68,15 @@ type rangeReader struct {
 	streamPos int64
 	stream    io.Reader
 	body      io.ReadCloser
+	// skipAhead is set only for format inspection (sequentialInspection):
+	// downloads keep opening a ranged read at every seek.
+	skipAhead bool
 }
 
 // Read yields plaintext from the current position, opening the object at that
 // position first if a seek moved away from the open stream.
 func (r *rangeReader) Read(p []byte) (int, error) {
+	r.skipForward()
 	if r.stream == nil || r.streamPos != r.pos {
 		if err := r.openAt(r.pos); err != nil {
 			return 0, err
@@ -82,6 +86,37 @@ func (r *rangeReader) Read(p []byte) (int, error) {
 	r.pos += int64(n)
 	r.streamPos = r.pos
 	return n, err
+}
+
+// forwardSkipBytes is how far ahead of the open stream a read may land and still
+// reuse it. Format inspection walks a ZIP member by member in offset order, and
+// every member is a small seek forward: decrypting and dropping the gap costs
+// far less than opening a new storage range per member, which is what made an
+// archive of a few hundred texts outlast its inspection deadline (#1358).
+const forwardSkipBytes = 1 << 20
+
+// skipForward moves the open stream up to a cursor a short way ahead of it. A
+// failure only closes the stream: the read that follows reopens at the cursor
+// and reports whatever is really wrong there.
+func (r *rangeReader) skipForward() {
+	gap := r.pos - r.streamPos
+	if !r.skipAhead || r.stream == nil || gap <= 0 || gap > forwardSkipBytes {
+		return
+	}
+	skipped, err := io.CopyN(io.Discard, r.stream, gap)
+	r.streamPos += skipped
+	if err != nil {
+		_ = r.closeStream()
+	}
+}
+
+// sequentialInspection marks a stored object a format inspection is about to
+// walk: short forward seeks reuse the open stream instead of opening a range.
+func sequentialInspection(r io.ReadSeekCloser) io.ReadSeekCloser {
+	if ranged, ok := r.(*rangeReader); ok {
+		ranged.skipAhead = true
+	}
+	return r
 }
 
 // Seek moves the plaintext cursor. It performs no I/O: the storage read is
