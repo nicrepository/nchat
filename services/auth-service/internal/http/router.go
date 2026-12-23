@@ -129,6 +129,12 @@ func NewRouter(cfg config.Config, logger *slog.Logger, users service.UserAdmin, 
 		http.MethodPatch: patchProfileHandler,
 	}))
 
+	claimWhatsNewHandler := ClaimMyWhatsNew(users)
+	if tokens != nil && users != nil {
+		claimWhatsNewHandler = BearerAuth(tokens)(RequireActiveSession(sessions)(claimWhatsNewHandler))
+	}
+	mux.Handle(RouteAuthMeWhatsNew, httputil.MethodNotAllowed(http.MethodPost, claimWhatsNewHandler))
+
 	loginAttemptsHandler := GetMyLoginAttempts(loginAttempts)
 	if tokens != nil && loginAttempts != nil {
 		requireActive := RequireActiveSession(sessions)

@@ -23,6 +23,9 @@ type UserStore interface {
 	// (id, display_name, avatar_url). ErrNotFound when the user is missing,
 	// deleted, or not active.
 	GetSelfProfile(ctx context.Context, id string) (domain.SelfProfile, error)
+	// ClaimWhatsNew records that an active user has been shown What's New
+	// edition seq and reports whether this call is the one that did.
+	ClaimWhatsNew(ctx context.Context, userID string, seq int) (bool, error)
 	// UpdateDisplayName sets display_name for an active, non-deleted user and
 	// returns the resulting self-profile. ErrNotFound when the user is
 	// missing, deleted, or not active — the same scope GetSelfProfile reads.
@@ -152,6 +155,27 @@ func (s *PGXUserStore) GetSelfProfile(ctx context.Context, id string) (domain.Se
 	}
 	applySelfProfileOptionalFields(&p, avatar, jobTitle, bio, timezone, customStatus)
 	return p, nil
+}
+
+// ClaimWhatsNew moves an active user's What's New marker to edition seq and
+// reports whether this call moved it (issue #1362). The UPDATE only matches
+// while the stored edition is older, so the marker never goes back and, of two
+// devices claiming the same edition at once, the row lock lets exactly one see
+// true: the edition is shown once per person, not once per device.
+func (s *PGXUserStore) ClaimWhatsNew(ctx context.Context, userID string, seq int) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE auth.users
+		SET whats_new_seq = $2
+		WHERE id = $1
+		  AND status = 'active'
+		  AND deleted_at IS NULL
+		  AND whats_new_seq < $2`,
+		userID, seq,
+	)
+	if err != nil {
+		return false, fmt.Errorf("claim whats new: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // applySelfProfileOptionalFields copies the nullable columns every query site
