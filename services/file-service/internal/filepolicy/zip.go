@@ -581,7 +581,9 @@ var archivePassiveText = map[string]bool{
 	".cs": true, ".go": true, ".rs": true, ".swift": true, ".ts": true, ".tsx": true, ".jsx": true,
 	".vue": true, ".css": true, ".scss": true, ".less": true, ".sql": true, ".graphql": true, ".proto": true,
 	// Configuration, logs and project metadata.
-	".log": true, ".ini": true, ".cfg": true, ".conf": true, ".toml": true, ".env": true,
+	// No .ini: Explorer reads a folder's desktop.ini (icon, CLSID) when it
+	// opens the extracted folder.
+	".log": true, ".cfg": true, ".conf": true, ".toml": true, ".env": true,
 	".gradle": true, ".sbt": true, ".lock": true, ".mod": true, ".sum": true,
 	".gitignore": true, ".gitattributes": true, ".gitmodules": true, ".editorconfig": true,
 	".dockerignore": true, ".npmignore": true, ".npmrc": true, ".nvmrc": true,

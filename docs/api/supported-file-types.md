@@ -85,7 +85,7 @@ O Excel só relê o destino quando a pessoa aceita atualizar os vínculos.
 **Membros de ZIP fora do catálogo (v3, #1358):** artefatos de código, configuração e
 integração que nenhum desktop executa com duplo clique (lista fechada em
 `archivePassiveText`: `.abap`, `.prop`, `.properties`, `.iflw`, `.xsd`, `.wsdl`, `.xsl`,
-`.groovy`, `.java`, `.sql`, `.ini`, `.toml`, `.gitignore`, nome sem extensão e afins)
+`.groovy`, `.java`, `.sql`, `.toml`, `.gitignore`, nome sem extensão e afins)
 são julgados pelo conteúdo: XML pelo inspetor de XML (sem entidades, XInclude ou
 elementos ativos, até 2 MiB) e texto pelo inspetor de texto em streaming. Qualquer
 outra extensão desconhecida ou restrita (`.rtf`, `.doc`, `.yaml`…) continua opaca, e

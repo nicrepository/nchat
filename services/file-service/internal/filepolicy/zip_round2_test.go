@@ -87,10 +87,12 @@ func TestZIPRound2UnknownMembersJudgedByContent(t *testing.T) {
 		"notes.xyz":    "plain words",
 		"launcher.hta": "<html></html>",
 		// Windows drops trailing dots and spaces: these land as .bat and .js.
-		"run.bat.":      "echo hi",
-		"run.bat ":      "echo hi",
-		"x.js. .":       "alert(1)",
-		"dir./note.txt": "plain words",
+		"run.bat.":          "echo hi",
+		"run.bat ":          "echo hi",
+		"x.js. .":           "alert(1)",
+		"dir./note.txt":     "plain words",
+		"pasta/desktop.ini": "[.ShellClassInfo]\nIconResource=icon.ico,0\n",
+		"Desktop.INI":       "[.ShellClassInfo]\n",
 	}
 	for name, body := range refused {
 		t.Run(name, func(t *testing.T) {
