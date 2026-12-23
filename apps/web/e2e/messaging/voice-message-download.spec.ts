@@ -3,8 +3,9 @@
  *
  * O que só um navegador real pode provar está aqui, e nada mais: que renderizar
  * a timeline não pede byte nenhum, que o clique pede exatamente a mídia daquela
- * mensagem pela rota autenticada de conteúdo, e que o arquivo chega ao disco com
- * um nome legível. As decisões de autorização — workspace, participação em DM,
+ * mensagem em MP3 pela rota autenticada `/audio.mp3` (issue #1360), que o
+ * arquivo chega ao disco como `.mp3`, e que um conversor ocupado não impede o
+ * download: o original é salvo no lugar. As decisões de autorização — workspace, participação em DM,
  * membership de canal privado, convidado fora do canal, gate de malware — são do
  * file-service e estão cobertas de forma determinística nos testes Go da rota
  * `/attachments/{id}/content`; repeti-las contra um mock que sempre autoriza não
@@ -96,11 +97,11 @@ test.describe("mensagem de voz — download", () => {
     await download.click();
     const file = await saved;
 
-    // Original downloads preserve the native recording and its safe filename.
-    expect(file.suggestedFilename()).toBe("voice-message.wav");
-    expect(scenario.requests.attachmentContentFetches.length).toBe(beforeDownload + 1);
-    // Só a mídia daquela mensagem foi pedida, sempre pela rota autenticada.
-    expect(new Set(scenario.requests.attachmentContentFetches)).toEqual(new Set([attachmentId]));
+    // Issue #1360: o áudio chega ao disco em MP3, com o nome trocado para .mp3,
+    // e o original não é pedido de novo.
+    expect(file.suggestedFilename()).toBe("voice-message.mp3");
+    expect(scenario.requests.attachmentMP3Fetches).toEqual([attachmentId]);
+    expect(scenario.requests.attachmentContentFetches.length).toBe(beforeDownload);
 
     // Ainda tocando, do mesmo ponto, e o foco continua onde o usuário o deixou.
     expect(await audio.evaluate((element: HTMLAudioElement) => element.paused)).toBe(false);
@@ -114,6 +115,47 @@ test.describe("mensagem de voz — download", () => {
     // E a velocidade continua ciclando depois do download.
     await page.getByTestId(`chat-audio-${attachmentId}-rate`).click();
     await expect(page.getByTestId(`chat-audio-${attachmentId}-rate`)).toHaveText("1.5x");
+  });
+
+  test("salva o original quando o conversor está ocupado", async ({ page }, testInfo) => {
+    const targetId = uniqueId(testInfo, "dm-ocupado");
+    const attachmentId = `${targetId}-voice`;
+    const message = makeMessage({
+      id: `${targetId}-msg`,
+      sender_id: OTHER_USER_ID,
+      sender_display_name: OTHER_USER_NAME,
+      body_text: "",
+      body_format: "v2",
+      created_at: SENT_AT,
+      updated_at: SENT_AT,
+      attachments: [voiceAttachment(attachmentId)],
+    });
+    const scenario = createScenario({
+      kind: "dm",
+      targetId,
+      targetName: OTHER_USER_NAME,
+      messages: [message],
+    });
+
+    await installMessagingMocks(page, scenario);
+    let conversions = 0;
+    await page.route(`**/api/files/attachments/${attachmentId}/audio.mp3`, async (route) => {
+      conversions += 1;
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: { code: "unavailable", message: "busy" } }),
+      });
+    });
+    await page.goto(`/chat/dm/${targetId}`);
+
+    const saved = page.waitForEvent("download");
+    await downloadButton(page, attachmentId).click();
+    const file = await saved;
+
+    expect(conversions).toBe(1);
+    expect(file.suggestedFilename()).toBe("voice-message.wav");
+    expect(scenario.requests.attachmentContentFetches).toEqual([attachmentId]);
   });
 
   test.describe("em um telefone com toque", () => {
@@ -149,8 +191,8 @@ test.describe("mensagem de voz — download", () => {
 
       const saved = page.waitForEvent("download");
       await download.tap();
-      await saved;
-      expect(scenario.requests.attachmentContentFetches).toEqual([attachmentId]);
+      expect((await saved).suggestedFilename()).toBe("voice-message.mp3");
+      expect(scenario.requests.attachmentMP3Fetches).toEqual([attachmentId]);
     });
   });
 
@@ -177,15 +219,18 @@ test.describe("mensagem de voz — download", () => {
     });
 
     await installMessagingMocks(page, scenario);
-    // Registrada depois, então tem precedência: a conversa deixou de ser
-    // acessível entre o render e o clique.
-    await page.route("**/api/files/attachments/*/content", (route) =>
-      route.fulfill({
-        status: 403,
-        contentType: "application/json",
-        body: JSON.stringify({ error: { code: "forbidden", message: "forbidden" } }),
-      }),
-    );
+    // Registradas depois, então têm precedência: a conversa deixou de ser
+    // acessível entre o render e o clique, para o MP3 e para o original — e a
+    // recusa do MP3 não pode cair para o original.
+    for (const path of ["content", "audio.mp3"]) {
+      await page.route(`**/api/files/attachments/*/${path}`, (route) =>
+        route.fulfill({
+          status: 403,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { code: "forbidden", message: "forbidden" } }),
+        }),
+      );
+    }
     await page.goto(`/chat/dm/${targetId}`);
 
     await downloadButton(page, attachmentId).click();

@@ -283,6 +283,23 @@ export async function fetchAttachmentContent(
   );
 }
 
+/**
+ * Fetches an approved audio attachment re-encoded as MP3 (issue #1360). Same
+ * authorization and malware-scan gate as the content route; file-service
+ * converts on the fly through the document converter, and refuses anything
+ * that is not audio.
+ */
+export async function fetchAttachmentMP3(
+  attachmentId: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return authenticatedFetch<Blob>(
+    `${FILES_BASE}/attachments/${encodeURIComponent(attachmentId)}/audio.mp3`,
+    { method: "GET", signal },
+    (response) => response.blob(),
+  );
+}
+
 // ── Upload (RF-32, issue #458) ───────────────────────────────────────────────
 
 export type AttachmentUploadErrorReason =
