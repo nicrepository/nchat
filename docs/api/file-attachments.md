@@ -671,6 +671,19 @@ e autorizado. O worker também aplica a política persistida antes de abrir o ob
 Thumbnail de imagem e **primeira pagina** de PDF, gerados de forma assincrona e
 armazenados como objeto proprio, cifrado do mesmo jeito que o anexo original.
 
+### Navegação entre imagens da mensagem (#1204)
+
+O visualizador web abre a imagem selecionada e conta apenas as imagens que a
+mensagem permite abrir, na ordem dos anexos, inclusive as agrupadas em `+N`.
+Com duas ou mais imagens, exibe a posição e aceita botões, setas do teclado e
+deslize horizontal com um dedo no ajuste à tela. Com zoom, o gesto move a imagem.
+A sequência termina nas extremidades e não inclui outras mensagens, a busca ou
+a lista de arquivos recentes.
+
+Cada troca usa as rotas autenticadas existentes, sem pré-carregar originais
+vizinhos. Se o serviço negar a leitura, o visualizador não exibe os pixels da
+imagem anterior. Fechar devolve o foco à origem ou à lista se a linha saiu da tela.
+
 ### O upload nao espera pela renderizacao
 
 O `POST` de upload responde assim que o objeto esta duravel. A mesma `UPDATE`

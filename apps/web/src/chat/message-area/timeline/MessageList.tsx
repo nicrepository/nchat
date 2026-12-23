@@ -279,6 +279,7 @@ export default function MessageList(props: MessageListProps) {
     // that box rather than against the window.
     <TimelineScrollRootContext.Provider value={scrollRoot}>
       <AttachmentViewerHost
+        key={JSON.stringify([workspaceId, conversationKey])}
         onFocusFallback={focusList}
         conversationLabel={props.conversationLabel}
         workspaceId={workspaceId}

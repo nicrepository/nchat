@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -37,6 +37,7 @@ vi.mock("./filesApi", () => ({
 }));
 
 import { legacyContainerCase, nativeDocumentCases } from "./attachmentDocumentFixtures";
+import AttachmentViewerHost from "./AttachmentViewerHost";
 import MessageAttachments from "./MessageAttachments";
 import type { ChannelAttachment } from "./chatTypes";
 
@@ -593,6 +594,119 @@ describe("message attachments — image preview and lightbox", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(trigger).toHaveFocus();
+  });
+
+  it("navigates only openable images in message order across mixed runs and virtualized rows", async () => {
+    const user = userEvent.setup();
+    const images = [
+      imageAttachment({
+        id: "webp",
+        filename: "first.webp",
+        contentType: "image/webp",
+        previewStatus: "blocked",
+      }),
+      attachment({ id: "doc", status: "clean" }),
+      imageAttachment({ id: "pending", status: "pending_scan" }),
+      imageAttachment({ id: "blocked", status: "rejected" }),
+      imageAttachment({ id: "svg", contentType: "image/svg+xml" }),
+      imageAttachment({ id: "waiting", previewStatus: "pending" }),
+      imageAttachment(),
+      imageAttachment({ id: "last", filename: "last.png" }),
+    ];
+    const { rerender } = render(
+      <AttachmentViewerHost>
+        <MessageAttachments attachments={images} />
+        <MessageAttachments
+          attachments={[imageAttachment({ id: "other", filename: "other.png" })]}
+        />
+      </AttachmentViewerHost>,
+    );
+    await user.click(await screen.findByRole("button", { name: "Ampliar foto.png" }));
+    rerender(<AttachmentViewerHost>{null}</AttachmentViewerHost>);
+    const dialog = screen.getByRole("dialog");
+    const viewer = within(dialog);
+    expect(viewer.getByRole("status")).toHaveTextContent("2 de 3");
+    await user.keyboard("{Control>}{ArrowRight}{/Control}");
+    fireEvent.keyDown(dialog, { key: "ArrowLeft", repeat: true });
+    expect(dialog).toHaveAccessibleName("foto.png");
+    await user.click(viewer.getByRole("button", { name: "Detalhes do arquivo" }));
+    await user.keyboard("{ArrowLeft}{Escape}");
+    expect(dialog).toHaveAccessibleName("foto.png");
+    await user.keyboard("{ArrowLeft}{ArrowLeft}");
+    expect(viewer.getByRole("status")).toHaveTextContent("1 de 3");
+    expect(viewer.getByRole("button", { name: "Imagem anterior" })).toBeDisabled();
+    expect(await viewer.findByRole("img", { name: "first.webp" })).toBeVisible();
+    await user.click(viewer.getByRole("button", { name: "Próxima imagem" }));
+    await user.keyboard("{ArrowRight}{ArrowRight}");
+    expect(viewer.getByRole("status")).toHaveTextContent("3 de 3");
+    expect(viewer.getByRole("button", { name: "Próxima imagem" })).toBeDisabled();
+    expect(viewer.getByRole("button", { name: "Baixar last.png" })).toBeEnabled();
+    expect(await viewer.findByRole("img", { name: "last.png" })).toBeVisible();
+    expect(mockContent.mock.calls.map(([id]) => id)).toEqual(["img-1", "webp", "img-1", "last"]);
+  });
+
+  it("discards a pending image when navigating and never reuses pixels after a denial", async () => {
+    const user = userEvent.setup();
+    mockContent
+      .mockResolvedValueOnce(new Blob())
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockRejectedValueOnce(new Error("denied"));
+    render(
+      <MessageAttachments
+        attachments={[
+          imageAttachment(),
+          imageAttachment({ id: "slow", filename: "slow.png" }),
+          imageAttachment({ id: "denied", filename: "denied.png" }),
+        ]}
+      />,
+    );
+    const trigger = await screen.findByRole("button", { name: "Ampliar foto.png" });
+    await user.click(trigger);
+    const viewer = within(screen.getByRole("dialog"));
+    await user.keyboard("{ArrowRight}");
+    expect(viewer.getByRole("progressbar")).toBeVisible();
+    expect(viewer.queryByRole("img")).toBeNull();
+    const signal = mockContent.mock.calls[1][1];
+    await user.keyboard("{ArrowRight}");
+    expect(signal.aborted).toBe(true);
+    expect(await viewer.findByRole("alert")).toHaveTextContent(
+      "Não foi possível carregar a imagem.",
+    );
+    expect(viewer.queryByRole("img")).toBeNull();
+    await user.click(viewer.getByRole("button", { name: "Imagem anterior" }));
+    expect(await viewer.findByRole("img", { name: "slow.png" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(trigger).toHaveFocus();
+  });
+
+  it("reaches collapsed images without transferring a download failure to the next file", async () => {
+    const attachments = Array.from({ length: 5 }, (_, i) =>
+      imageAttachment({ id: String(i), filename: `photo-${i}.png` }),
+    );
+    render(<MessageAttachments attachments={attachments} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Ampliar photo-3.png" }));
+    const viewer = within(screen.getByRole("dialog"));
+    expect(viewer.getByRole("status")).toHaveTextContent("4 de 5");
+    mockContent.mockRejectedValueOnce(new Error("denied"));
+    await userEvent.click(viewer.getByRole("button", { name: "Baixar photo-3.png" }));
+    expect(await viewer.findByRole("alert")).toHaveTextContent("Não foi possível baixar");
+    await userEvent.click(viewer.getByRole("button", { name: "Próxima imagem" }));
+    expect(await viewer.findByRole("img", { name: "photo-4.png" })).toBeVisible();
+    expect(viewer.queryByRole("alert")).toBeNull();
+    expect(viewer.getByRole("button", { name: "Baixar photo-4.png" })).toBeEnabled();
+  });
+
+  it("keeps a single eligible image free from gallery controls", async () => {
+    render(
+      <MessageAttachments
+        attachments={[
+          imageAttachment(),
+          imageAttachment({ id: "expired", previewStatus: "expired" }),
+        ]}
+      />,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Ampliar foto.png" }));
+    expect(screen.queryByRole("group", { name: "Imagens da mensagem" })).toBeNull();
   });
 
   it("wires a GIF attachment through to the animated inline preview", async () => {

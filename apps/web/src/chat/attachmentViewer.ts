@@ -18,6 +18,7 @@ export interface AttachmentViewerApi {
     attachment: ChannelAttachment,
     payload: AttachmentImageOpenPayload,
     context?: AttachmentViewerContextMeta,
+    messageImages?: readonly ChannelAttachment[],
   ) => void;
   openDocument: (
     attachment: ChannelAttachment,

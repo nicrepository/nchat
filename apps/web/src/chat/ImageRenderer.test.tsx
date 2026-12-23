@@ -353,6 +353,34 @@ describe("ImageRenderer zoom, pan, and reset (issue #1203)", () => {
     input.remove();
   });
 
+  it("only navigates on deliberate single-finger horizontal swipes at fit", () => {
+    const onSwipe = vi.fn();
+    render(<ImageRenderer src="blob:photo" alt="photo" onSwipe={onSwipe} />);
+    const stage = screen.getByTestId("attachment-image-renderer");
+    const start = { pointerType: "touch", clientX: 200, clientY: 200 };
+    const end = { ...start, clientX: 100 };
+    for (const point of [{ clientX: 145 }, { clientY: 100 }, { clientX: 110, clientY: 140 }]) {
+      dispatchPointer(stage, "pointerDown", start);
+      dispatchPointer(stage, "pointerUp", { ...start, ...point });
+    }
+    dispatchPointer(stage, "pointerDown", start);
+    dispatchPointer(stage, "pointerCancel", end);
+    dispatchPointer(stage, "pointerDown", start);
+    dispatchPointer(stage, "pointerDown", { ...end, pointerId: 2 });
+    dispatchPointer(stage, "pointerUp", { ...start, pointerId: 2 });
+    dispatchPointer(stage, "pointerUp", end);
+    expect(onSwipe).not.toHaveBeenCalled();
+    dispatchPointer(stage, "pointerDown", start);
+    dispatchPointer(stage, "pointerUp", { ...end, clientX: 144 });
+    dispatchPointer(stage, "pointerDown", end);
+    dispatchPointer(stage, "pointerUp", start);
+    expect(onSwipe.mock.calls).toEqual([[1], [-1]]);
+    fireEvent.click(screen.getByRole("button", { name: "Aumentar zoom" }));
+    dispatchPointer(stage, "pointerDown", start);
+    dispatchPointer(stage, "pointerUp", end);
+    expect(onSwipe).toHaveBeenCalledTimes(2);
+  });
+
   it("supports touch pinch-to-zoom and touch double-tap toggle", () => {
     vi.useFakeTimers();
     const { stage } = setupFittedImage({ width: 2000, height: 1000 });

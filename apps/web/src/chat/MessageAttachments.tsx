@@ -43,6 +43,7 @@ import AttachmentThumbnail from "./AttachmentThumbnail";
 import AttachmentVideo from "./AttachmentVideo";
 import AttachmentViewerHost from "./AttachmentViewerHost";
 import {
+  canNavigateImage,
   canOpenFallbackInViewer,
   canOpenImageInViewerWithoutInlinePreview,
   resolveAttachmentCardFamily,
@@ -480,7 +481,12 @@ function MessageAttachmentList({
   }
 
   const openImage = (openedAttachment: ChannelAttachment, payload: AttachmentImageOpenPayload) =>
-    viewer.openImage(openedAttachment, payload, viewerContext);
+    viewer.openImage(
+      openedAttachment,
+      payload,
+      viewerContext,
+      attachments.filter(canNavigateImage),
+    );
   const openDocument = (openedAttachment: ChannelAttachment, trigger: HTMLButtonElement) =>
     viewer.openDocument(openedAttachment, trigger, viewerContext);
   const openFallback = (openedAttachment: ChannelAttachment, trigger: HTMLButtonElement) =>
