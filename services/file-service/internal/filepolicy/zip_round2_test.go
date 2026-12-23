@@ -79,6 +79,18 @@ func TestZIPRound2UnknownMembersJudgedByContent(t *testing.T) {
 		"icon.svg":          "<svg/>",
 		"script.unknown":    "#!/bin/sh\nrm -rf /\n",
 		"inner/archive.zip": "PK\x03\x04container",
+		// Restricted or unknown extensions stay opaque even with text content.
+		"legacy.rtf":   "{\\rtf1 plain}",
+		"legacy.doc":   "plain words",
+		"sheet.xls":    "a,b\n1,2\n",
+		"config.yaml":  "key: value\n",
+		"notes.xyz":    "plain words",
+		"launcher.hta": "<html></html>",
+		// Windows drops trailing dots and spaces: these land as .bat and .js.
+		"run.bat.":      "echo hi",
+		"run.bat ":      "echo hi",
+		"x.js. .":       "alert(1)",
+		"dir./note.txt": "plain words",
 	}
 	for name, body := range refused {
 		t.Run(name, func(t *testing.T) {
@@ -201,4 +213,74 @@ func TestZIPRound2DeadlineGrowsWithMembers(t *testing.T) {
 	if got := zipInspectionTimeout(MaxExpandedBytes, MaxEntries); got != MaxInspectionTimeout {
 		t.Fatalf("deadline not capped: %s", got)
 	}
+}
+
+func TestZIPRound2UnicodePathOnlyForPlainArchives(t *testing.T) {
+	field := unicodePathExtra(1, "notes.txt", "anotações.txt")
+	twice := append(append([]byte{}, field...), field...)
+	if r := inspectFixture(t, "bundle.zip", "application/zip", zipWithExtra(t, twice), allProfiles); r.Decision == Allow {
+		t.Fatal("two Unicode Path fields admitted")
+	}
+
+	// An alternate name may not collide with another member.
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	for _, m := range []struct {
+		name  string
+		extra []byte
+	}{{"notes.txt", unicodePathExtra(1, "notes.txt", "other.txt")}, {"other.txt", nil}} {
+		e, err := w.CreateHeader(&zip.FileHeader{Name: m.name, Method: zip.Store, Extra: m.extra})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = e.Write([]byte("plain words")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if r := inspectFixture(t, "bundle.zip", "application/zip", b.Bytes(), allProfiles); r.Decision == Allow {
+		t.Fatal("alternate name colliding with another member admitted")
+	}
+
+	// Office packages keep refusing it.
+	doc := rewriteFixtureExtra(t, mustReadCorpus(t, "document.docx"), "word/document.xml")
+	if r := inspectFixture(t, "report.docx", "", doc, allProfiles); r.Decision == Allow {
+		t.Fatal("Unicode Path admitted inside an Office package")
+	}
+}
+
+// rewriteFixtureExtra copies an Office package, giving one part a Unicode Path
+// extra field naming itself.
+func rewriteFixtureExtra(t testing.TB, original []byte, part string) []byte {
+	t.Helper()
+	r, err := zip.NewReader(bytes.NewReader(original), int64(len(original)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	w := zip.NewWriter(&out)
+	for _, f := range r.File {
+		rd, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := &zip.FileHeader{Name: f.Name, Method: zip.Deflate}
+		if f.Name == part {
+			h.Extra = unicodePathExtra(1, f.Name, f.Name)
+		}
+		e, err := w.CreateHeader(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = io.Copy(e, io.LimitReader(rd, 64<<20)); err != nil {
+			t.Fatal(err)
+		}
+		_ = rd.Close()
+	}
+	if err = w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
 }

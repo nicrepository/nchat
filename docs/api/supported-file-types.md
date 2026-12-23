@@ -82,13 +82,15 @@ definidos com fórmula passiva e valores em cache) e o destino em `externalLinkP
 Windows ao atualizar o vínculo —, além de `ddeLink`/`oleLink` e conexões de dados.
 O Excel só relê o destino quando a pessoa aceita atualizar os vínculos.
 
-**Membros de ZIP com extensão desconhecida (v3, #1358):** arquivos que o catálogo não
-conhece (`.abap`, `.prop`, `.iflw`, `.xsd`, `.gitignore`, sem extensão) são julgados
-pelo conteúdo: XML passa pelo inspetor de XML (sem entidades, XInclude ou elementos
-ativos, até 2 MiB) e texto pelo inspetor de texto em streaming; binários continuam
-opacos. Extensões que o Windows ou um interpretador executam com duplo clique
-(`.hta`, `.vbe`, `.wsf`, `.reg`, `.url`, `.inf`, `.lnk`, `.ps*`, `.py`, `.rb`, `.php`,
-scripts de shell e afins), além de HTML, JS e SVG, são recusadas dentro do ZIP.
+**Membros de ZIP fora do catálogo (v3, #1358):** artefatos de código, configuração e
+integração que nenhum desktop executa com duplo clique (lista fechada em
+`archivePassiveText`: `.abap`, `.prop`, `.properties`, `.iflw`, `.xsd`, `.wsdl`, `.xsl`,
+`.groovy`, `.java`, `.sql`, `.ini`, `.toml`, `.gitignore`, nome sem extensão e afins)
+são julgados pelo conteúdo: XML pelo inspetor de XML (sem entidades, XInclude ou
+elementos ativos, até 2 MiB) e texto pelo inspetor de texto em streaming. Qualquer
+outra extensão desconhecida ou restrita (`.rtf`, `.doc`, `.yaml`…) continua opaca, e
+HTML, JS, SVG e os bloqueados continuam recusados. Nomes com componente terminado em
+ponto ou espaço são recusados (o Windows os remove ao extrair).
 
 ## Budgets de inspeção
 
@@ -99,19 +101,19 @@ limita quatro classificações simultâneas a aproximadamente 8 MiB de entradas,
 além dos buffers/estruturas, sem competir com o pico do renderer WASM em um pod
 de 512 MiB. Não é um limite independente de upload a ser aumentado por usuário.
 
-| Budget ZIP/Office                        | Limite ZIP v3 (#1342, #1358)                                                                                                                                                   | Limite Office v3 (OOXML/ODF)                                                                     |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| Contêiner comprimido                     | 512 MiB (limitado também pelo teto configurado do workspace, default 250 MiB)                                                                                                  | 20 MiB, alinhado ao teto de fonte do preview existente                                           |
-| Soma expandida                           | 256 MiB, acumulada sem overflow antes de descomprimir                                                                                                                          | 20 MiB, acumulada sem overflow antes de descomprimir                                             |
-| Entrada individual                       | Streaming sem teto de 2 MiB para `.txt`/`.md`/`.markdown`/`.csv`/`.tsv`; até 2 MiB para JSON, XML, EML e demais folhas                                                         | 2 MiB retido por parte                                                                           |
-| Entradas                                 | 5.000; diretório também limitado antes de archive/zip                                                                                                                          | 256; diretório também limitado antes de archive/zip                                              |
-| Razão expandido/comprimido               | 1.000:1 por entrada (guarda contra bombas de descompressão)                                                                                                                    | 100:1 por entrada                                                                                |
-| Nesting                                  | Um nível só para documentos Office/ODF (`.docx`, `.xlsx`, `.pptx`, `.odt`…), inspecionados por inteiro como upload próprio dentro do teto Office; ZIP dentro de ZIP é recusado | Zero no ZIP principal; um pacote incorporado permitido                                           |
-| Nome de entrada / comentário por entrada | 255 bytes                                                                                                                                                                      | 255 bytes                                                                                        |
-| Extra field                              | 1 KiB; timestamps, UID/GID, 0xa220 e Unicode Path 0x7075 (CRC do nome confere, nome alternativo seguro e com a mesma extensão); sem ZIP64/AES                                  | 1 KiB; timestamps, UID/GID, 0xa220 e Unicode Path 0x7075 validado; sem ZIP64/AES                 |
-| XML                                      | Profundidade 64; até 64 atributos por elemento; sem atributos duplicados                                                                                                       | Profundidade 64; até 64 atributos por elemento; sem atributos duplicados                         |
-| Tempo                                    | 10 s + 1 s a cada 25 MiB descompactados + 50 ms por entrada, teto de 60 s; leitura sequencial do armazenamento                                                                 | 10 s base (+ 1 s por 25 MiB, efetivo 10 s dentro de 20 MiB), limitado pelo deadline total do job |
-| Memória/CPU                              | Buffers de streaming limitados (64 KiB + lookahead); sem extração em disco; teto do Deployment (512 MiB)                                                                       | Buffers/entradas limitados; sem extração em disco; teto do Deployment (512 MiB)                  |
+| Budget ZIP/Office                        | Limite ZIP v3 (#1342, #1358)                                                                                                                                                                                                       | Limite Office v3 (OOXML/ODF)                                                                     |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Contêiner comprimido                     | 512 MiB (limitado também pelo teto configurado do workspace, default 250 MiB)                                                                                                                                                      | 20 MiB, alinhado ao teto de fonte do preview existente                                           |
+| Soma expandida                           | 256 MiB, acumulada sem overflow antes de descomprimir                                                                                                                                                                              | 20 MiB, acumulada sem overflow antes de descomprimir                                             |
+| Entrada individual                       | Streaming sem teto de 2 MiB para `.txt`/`.md`/`.markdown`/`.csv`/`.tsv`; até 2 MiB para JSON, XML, EML e demais folhas                                                                                                             | 2 MiB retido por parte                                                                           |
+| Entradas                                 | 5.000; diretório também limitado antes de archive/zip                                                                                                                                                                              | 256; diretório também limitado antes de archive/zip                                              |
+| Razão expandido/comprimido               | 1.000:1 por entrada (guarda contra bombas de descompressão)                                                                                                                                                                        | 100:1 por entrada                                                                                |
+| Nesting                                  | Um nível só para documentos Office/ODF (`.docx`, `.xlsx`, `.pptx`, `.odt`…), inspecionados por inteiro como upload próprio dentro do teto Office; ZIP dentro de ZIP é recusado                                                     | Zero no ZIP principal; um pacote incorporado permitido                                           |
+| Nome de entrada / comentário por entrada | 255 bytes                                                                                                                                                                                                                          | 255 bytes                                                                                        |
+| Extra field                              | 1 KiB; timestamps, UID/GID, 0xa220 e Unicode Path 0x7075 (um por entrada, igual no header local e no diretório, CRC do nome confere, nome alternativo seguro, com a mesma extensão e sem colidir com outra entrada); sem ZIP64/AES | 1 KiB; timestamps, UID/GID, 0xa220 e Unicode Path 0x7075 validado; sem ZIP64/AES                 |
+| XML                                      | Profundidade 64; até 64 atributos por elemento; sem atributos duplicados                                                                                                                                                           | Profundidade 64; até 64 atributos por elemento; sem atributos duplicados                         |
+| Tempo                                    | 10 s + 1 s a cada 25 MiB descompactados + 50 ms por entrada, teto de 60 s; leitura sequencial do armazenamento                                                                                                                     | 10 s base (+ 1 s por 25 MiB, efetivo 10 s dentro de 20 MiB), limitado pelo deadline total do job |
+| Memória/CPU                              | Buffers de streaming limitados (64 KiB + lookahead); sem extração em disco; teto do Deployment (512 MiB)                                                                                                                           | Buffers/entradas limitados; sem extração em disco; teto do Deployment (512 MiB)                  |
 
 Offsets locais são contíguos, sem prefixo/payload escondido, sobreposição ou gaps;
 nomes/flags/método concordam entre headers locais e diretório. Descritores, CRC,
