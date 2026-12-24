@@ -152,7 +152,7 @@ func markReadThrough(t *testing.T, store *storage.PGXConversationReadStateStore,
 	if messageID != "" {
 		id = &messageID
 	}
-	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, targetType, targetID, id)
+	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, targetType, targetID, id, nil)
 	if err != nil {
 		return err
 	}
@@ -262,7 +262,7 @@ func TestConversationReadStatePostgreSQL_ConcurrentWritersConvergeOnTheGreatestC
 			go func() {
 				defer wg.Done()
 				id := through
-				_, err := store.MarkRead(context.Background(), rsWorkspace, rsReader, channel, rsChannel, &id)
+				_, err := store.MarkRead(context.Background(), rsWorkspace, rsReader, channel, rsChannel, &id, nil)
 				errs <- err
 			}()
 		}
@@ -587,7 +587,7 @@ func writeFromBothReleasesConcurrently(t *testing.T, pool *pgxpool.Pool, store *
 	for range 2 {
 		for _, through := range []string{rsC1, rsC2, rsC3, rsC4} {
 			wg.Go(func() {
-				_, err := store.MarkRead(context.Background(), rsWorkspace, rsReader, storage.ConversationReadTargetChannel, rsChannel, &through)
+				_, err := store.MarkRead(context.Background(), rsWorkspace, rsReader, storage.ConversationReadTargetChannel, rsChannel, &through, nil)
 				errs <- err
 			})
 		}
@@ -648,7 +648,7 @@ func TestConversationReadStatePostgreSQL_ADeletedMessageLeavesTheCountItWasNever
 	requireUnread(t, store, channel, rsChannel, 4)
 
 	// The client read c1, c2 and c3; its write names c3.
-	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC3))
+	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC3), nil)
 	if err != nil {
 		t.Fatalf("MarkRead: %v", err)
 	}
@@ -670,7 +670,7 @@ func TestConversationReadStatePostgreSQL_NeverReadReportsNoPoint(t *testing.T) {
 
 func TestConversationReadStatePostgreSQL_AMessageCursorReportsItsMessage(t *testing.T) {
 	_, store := readStatePostgres(t)
-	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, storage.ConversationReadTargetChannel, rsChannel, ptr(rsC3))
+	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, storage.ConversationReadTargetChannel, rsChannel, ptr(rsC3), nil)
 	if err != nil {
 		t.Fatalf("MarkRead: %v", err)
 	}
@@ -688,6 +688,124 @@ func TestConversationReadStatePostgreSQL_AnOldClaimPastTheCursorReportsItsInstan
 	point := channelReadState(t, store).ReadThrough
 	if point == nil || point.MessageID != nil || point.CreatedAt.UTC().Format("15:04:05") != "10:04:30" {
 		t.Fatalf("legacy-led point = %+v", point)
+	}
+}
+
+func TestConversationReadStatePostgreSQL_MarkUnreadRewindsCursorAndGuardsEpoch(t *testing.T) {
+	pool, store := readStatePostgres(t)
+	const channel = storage.ConversationReadTargetChannel
+	const dm = storage.ConversationReadTargetDM
+
+	// Start with everything read (epoch 0).
+	full, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC5), nil)
+	if err != nil || full.UnreadCount != 0 || full.UnreadEpoch != 0 {
+		t.Fatalf("initial MarkRead = %+v, err=%v", full, err)
+	}
+	staleEpoch := full.UnreadEpoch
+
+	// Rewind to rsC4 (shares timestamp with rsC3, so previous must be rsC3).
+	rewound, err := store.MarkUnread(t.Context(), rsWorkspace, rsReader, channel, rsChannel, rsC4)
+	if err != nil {
+		t.Fatalf("MarkUnread rsC4: %v", err)
+	}
+	if rewound.UnreadEpoch != 1 || rewound.UnreadCount != 2 {
+		t.Fatalf("after MarkUnread rsC4 = %+v, want epoch=1 unread=2 (c4, c5)", rewound)
+	}
+	if rewound.ReadThrough == nil || rewound.ReadThrough.MessageID == nil || *rewound.ReadThrough.MessageID != rsC3 {
+		t.Fatalf("cursor after rsC4 rewind = %+v, want rsC3", rewound.ReadThrough)
+	}
+	// Old reader (pre-#1082, reads only last_read_at) sees at least c4 and c5 unread.
+	if old := oldUnread(t, pool); old < 2 {
+		t.Fatalf("old reader after rewind saw %d unread, want >= 2", old)
+	}
+
+	// An in-flight MarkRead carrying staleEpoch=0 must NOT undo the rewind.
+	blocked, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC5), &staleEpoch)
+	if err != nil {
+		t.Fatalf("stale MarkRead: %v", err)
+	}
+	if blocked.UnreadEpoch != 1 || blocked.UnreadCount != 2 {
+		t.Fatalf("stale MarkRead undid rewind: %+v", blocked)
+	}
+
+	// Rewind to the very first message: cursor becomes NULL, all 5 unread.
+	first, err := store.MarkUnread(t.Context(), rsWorkspace, rsReader, channel, rsChannel, rsC1)
+	if err != nil {
+		t.Fatalf("MarkUnread rsC1: %v", err)
+	}
+	if first.UnreadEpoch != 2 || first.UnreadCount != 5 || first.ReadThrough == nil || first.ReadThrough.MessageID != nil {
+		t.Fatalf("after MarkUnread rsC1 = %+v, want epoch=2 unread=5 instant-only", first)
+	}
+
+	// Reading with the current epoch advances normally.
+	newEpoch := first.UnreadEpoch
+	advanced, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC5), &newEpoch)
+	if err != nil || advanced.UnreadCount != 0 || advanced.UnreadEpoch != 2 {
+		t.Fatalf("MarkRead with current epoch = %+v, err=%v", advanced, err)
+	}
+
+	// Non-enumerating 404s: foreign conversation, hidden DM, wrong conversation message.
+	for _, tc := range []struct {
+		targetType, targetID, msgID string
+	}{
+		{channel, rsOtherCh, rsForeign1},
+		{dm, rsHiddenDM, rsHidden1},
+		{channel, rsChannel, rsD1},
+		{dm, rsDM, rsC1},
+	} {
+		if _, err := store.MarkUnread(t.Context(), rsWorkspace, rsReader, tc.targetType, tc.targetID, tc.msgID); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("unauthorized MarkUnread %+v: err=%v, want ErrNotFound", tc, err)
+		}
+	}
+
+	// DM works too.
+	dmUnread, err := store.MarkUnread(t.Context(), rsWorkspace, rsReader, dm, rsDM, rsD2)
+	if err != nil || dmUnread.UnreadEpoch != 1 || dmUnread.UnreadCount != 1 {
+		t.Fatalf("DM MarkUnread = %+v, err=%v", dmUnread, err)
+	}
+}
+
+func TestConversationReadStatePostgreSQL_MarkUnreadCapsCountAt100(t *testing.T) {
+	pool, store := readStatePostgres(t)
+	ctx := t.Context()
+	for i := range 105 {
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO chat.messages (workspace_id, channel_id, sender_id, body_text, status, created_at)
+			VALUES ($1, $2, $3, 'msg', 'active', '2026-07-16T10:00:00Z'::timestamptz + ($4 || ' seconds')::interval)`,
+			rsWorkspace, rsChannel, rsSender, i); err != nil {
+			t.Fatalf("seed message %d: %v", i, err)
+		}
+	}
+	state, err := store.MarkUnread(ctx, rsWorkspace, rsReader, storage.ConversationReadTargetChannel, rsChannel, rsC1)
+	if err != nil {
+		t.Fatalf("MarkUnread: %v", err)
+	}
+	if state.UnreadCount != domain.MaxUnreadCountCap {
+		t.Fatalf("UnreadCount = %d, want cap %d", state.UnreadCount, domain.MaxUnreadCountCap)
+	}
+}
+
+func TestConversationReadStatePostgreSQL_RollbackMigration000081KeepsLegacyCompatible(t *testing.T) {
+	pool, store := readStatePostgres(t)
+	ctx := t.Context()
+	if _, err := store.MarkUnread(ctx, rsWorkspace, rsReader, storage.ConversationReadTargetChannel, rsChannel, rsC3); err != nil {
+		t.Fatalf("MarkUnread: %v", err)
+	}
+	downSQL, err := os.ReadFile("../../../../migrations/chat/000081_conversation_read_unread_epoch.down.sql")
+	if err != nil {
+		t.Fatalf("read 000081 down migration: %v", err)
+	}
+	if _, err := pool.Exec(ctx, string(downSQL)); err != nil {
+		t.Fatalf("apply 000081 down migration: %v", err)
+	}
+	// Pre-#1082 reader still sees at least c3, c4, c5 as unread (safe direction).
+	if old := oldUnread(t, pool); old < 3 {
+		t.Fatalf("old reader after 000081 down saw %d unread, want >= 3", old)
+	}
+	// Pre-#1082 writer still works without unread_epoch.
+	oldMarkRead(t, pool, rsAfterAll, nil)
+	if old := oldUnread(t, pool); old != 0 {
+		t.Fatalf("old reader after old write = %d, want 0", old)
 	}
 }
 

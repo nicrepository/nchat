@@ -30,6 +30,7 @@ export default function ConversationNotices({
   actionError,
   pinError,
   acknowledgeError,
+  unreadError,
   typingLabel,
 }: {
   sendError: string | null;
@@ -40,9 +41,11 @@ export default function ConversationNotices({
   pinError: string | null;
   /** Issue #824: a confirmation that could not be recorded. */
   acknowledgeError?: string | null;
+  /** Issue #1316: a manual mark-as-unread request that failed. */
+  unreadError?: string | null;
   typingLabel: string | null;
 }) {
-  const refusal = actionError ?? pinError ?? acknowledgeError ?? null;
+  const refusal = actionError ?? pinError ?? acknowledgeError ?? unreadError ?? null;
   const unstable = realtimeError ?? syncError;
   return (
     <>

@@ -13,6 +13,7 @@ import {
   fetchSidebarData,
   leaveConversation as leaveConversationRequest,
   markConversationRead,
+  markConversationUnread,
   renameChannel as renameChannelRequest,
   renameGroup as renameGroupRequest,
   setGroupAvatarEmoji,
@@ -104,6 +105,8 @@ export type SidebarState =
        * progressively only when it does.
        */
       preciseReadCursor?: boolean;
+      /** Issue #1316: whether this server implements POST .../unread and unread_epoch. */
+      markUnreadEnabled?: boolean;
       channels: Channel[];
       dms: DMConversation[];
       categories: ChannelCategory[];
@@ -129,6 +132,7 @@ type Action =
        */
       persistedUnread: PersistedUnreadEntry[];
       preciseReadCursor: boolean;
+      markUnreadEnabled: boolean;
       /** #1082: when, on the session's request clock, this fetch started and landed. */
       provenance: AnswerProvenance;
     }
@@ -153,6 +157,12 @@ type Action =
       target: WSSubscriptionTarget;
       outcome: ReadWriteOutcome<TimedReadState>;
       receivedAt: number;
+    }
+  | {
+      type: "unread_confirmed";
+      target: WSSubscriptionTarget;
+      state: ConversationReadState;
+      provenance: AnswerProvenance;
     }
   | { type: "pin_changed"; target: WSSubscriptionTarget; pinnedAt: string | null }
   | {
@@ -338,6 +348,7 @@ function applyLoaded(
     attachmentLimits: action.attachmentLimits,
     notificationLevelsEnabled: action.notificationLevelsEnabled,
     preciseReadCursor: action.preciseReadCursor,
+    markUnreadEnabled: action.markUnreadEnabled,
     channels: mergeUnread(channels, previous?.channels, "channel", action),
     dms: mergeUnread(dms, previous?.dms, "dm", action),
     categories: action.categories || [],
@@ -377,12 +388,18 @@ function applyMessageCreated(
  */
 function applyReadTransition(
   state: SidebarState,
-  action: Extract<Action, { type: "read_progress" | "marked_all_read" | "read_confirmed" }>,
+  action: Extract<
+    Action,
+    { type: "read_progress" | "marked_all_read" | "read_confirmed" | "unread_confirmed" }
+  >,
 ): SidebarState {
   if (state.status !== "ready") return state;
   return updateReadRow(state, action.target, (row) => {
     if (action.type === "read_progress") return applyReadProgress(row, action.progress);
     if (action.type === "marked_all_read") return applyMarkAllRequested(row, action.at);
+    if (action.type === "unread_confirmed") {
+      return acceptServerRead(row, action.state, action.provenance, { endsMarkAll: true });
+    }
     // A precise answer means nothing to a row whose server no longer has the
     // cursor (a rollback that reached this tab after the write left).
     const { outcome, receivedAt } = action;
@@ -408,6 +425,7 @@ function reducer(state: SidebarState, action: Action): SidebarState {
     case "read_progress":
     case "marked_all_read":
     case "read_confirmed":
+    case "unread_confirmed":
       return applyReadTransition(state, action);
     case "preference_changed":
       return applyPreference(state, action.target, action.change);
@@ -547,6 +565,7 @@ function loadedAction(
     categories: data.categories,
     persistedUnread,
     preciseReadCursor: data.preciseReadCursor ?? false,
+    markUnreadEnabled: data.markUnread ?? false,
     provenance,
   };
 }
@@ -596,6 +615,29 @@ function fetchSidebarForCurrentToken<T>(
   );
 }
 
+/** Synchronizes read-writer epochs from a fresh sidebar payload (#1316). */
+function syncWriterEpochs(writer: ReadCursorWriter | null, data: SidebarData) {
+  if (!writer) return;
+  for (const ch of data.channels) {
+    if (ch.readState?.unreadEpoch) {
+      writer.syncEpoch(
+        { kind: "channel", targetId: ch.id },
+        ch.readState.unreadEpoch,
+        ch.readState.readThrough,
+      );
+    }
+  }
+  for (const dm of data.dms) {
+    if (dm.readState?.unreadEpoch) {
+      writer.syncEpoch(
+        { kind: "dm", targetId: dm.id },
+        dm.readState.unreadEpoch,
+        dm.readState.readThrough,
+      );
+    }
+  }
+}
+
 export function useChatSidebar() {
   const [state, dispatch] = useReducer(reducer, { status: "loading" });
   // The in-app surface of the delivery plan (issue #744). One alert, the newest,
@@ -627,6 +669,7 @@ export function useChatSidebar() {
   // accepted payload said — synchronous, so a write about to be sent asks the
   // server that is there now, not the one the last render saw.
   const capabilityRef = useRef(false);
+  const markUnreadCapabilityRef = useRef(false);
   // #1082 (security review SR-001): the user (and workspace, #1124 CQ-13 —
   // identityOf) this session's read state was loaded for, and — after a
   // refresh rotation, until the server has said
@@ -663,6 +706,8 @@ export function useChatSidebar() {
         const persistedUnread =
           currentUserId && workspaceId ? loadPersistedUnread(currentUserId, workspaceId) : [];
         capabilityRef.current = data.preciseReadCursor ?? false;
+        markUnreadCapabilityRef.current = data.markUnread ?? false;
+        syncWriterEpochs(readWriterRef.current, data);
         sessionUserRef.current = identityOf(data);
         dispatch(loadedAction(data, persistedUnread, { startedAt, receivedAt: tick() }));
       },
@@ -748,6 +793,8 @@ export function useChatSidebar() {
         (data) => {
           if (!current()) return;
           capabilityRef.current = data.preciseReadCursor ?? false;
+          markUnreadCapabilityRef.current = data.markUnread ?? false;
+          syncWriterEpochs(readWriterRef.current, data);
           // previous is always defined at this call site (refreshSidebar only
           // ever runs once the sidebar is already "ready"), so mergeUnread
           // never consults the persisted cache — never worth a localStorage
@@ -803,19 +850,24 @@ export function useChatSidebar() {
     (
       target: ReadTarget,
       lastReadMessageId: string | undefined,
-      options: { keepalive: boolean },
+      options: { keepalive: boolean; unreadEpoch?: number },
       live: () => boolean,
     ): ReturnType<ReadWriteSender<TimedReadState>> => {
       const session = sessionRef.current;
       const send = () => {
         const startedAt = tick();
-        return markConversationRead(target.kind, target.targetId, lastReadMessageId, options).then(
+        const sendEpoch = markUnreadCapabilityRef.current ? options.unreadEpoch : undefined;
+        return markConversationRead(target.kind, target.targetId, lastReadMessageId, {
+          keepalive: options.keepalive,
+          unreadEpoch: sendEpoch,
+        }).then(
           (state) => state && { ...state, startedAt },
           (error: unknown) => {
             const refused = error instanceof ApiRequestError && error.status === 400;
-            if (lastReadMessageId && refused && session === sessionRef.current) {
-              capabilityRef.current = false;
-              refreshSidebar();
+            if (refused && session === sessionRef.current) {
+              if (lastReadMessageId) capabilityRef.current = false;
+              if (sendEpoch !== undefined) markUnreadCapabilityRef.current = false;
+              if (lastReadMessageId || sendEpoch !== undefined) refreshSidebar();
             }
             throw error;
           },
@@ -882,6 +934,7 @@ export function useChatSidebar() {
     const changeSession = () => {
       sessionRef.current += 1;
       capabilityRef.current = false;
+      markUnreadCapabilityRef.current = false;
       sessionUserRef.current = null;
       identityCheckRef.current = null;
       setConfirmingIdentity(false);
@@ -951,6 +1004,11 @@ export function useChatSidebar() {
     onConversationRead: (event) => {
       refreshSidebar();
       void withdrawConversationNotifications(event.target_type, event.target_id);
+    },
+    // Marked unread on another tab or device (#1316): refetch the sidebar
+    // without withdrawing notifications or triggering push/sound alerts.
+    onConversationUnread: () => {
+      refreshSidebar();
     },
     // #947 fires this only after subscriptions are ready, including reconnect
     // and recovery on the existing shared socket. Missed hints need a fresh read.
@@ -1100,6 +1158,28 @@ export function useChatSidebar() {
     (target: WSSubscriptionTarget) => {
       dispatch({ type: "marked_all_read", target, at: tick() });
       readWriterRef.current?.markAll(target);
+    },
+    [tick],
+  );
+
+  /**
+   * Rewinds the read cursor to just before `messageId` (issue #1316). Cancels
+   * pending debounced reads before sending so an auto-read cannot race ahead.
+   */
+  const markUnreadFromMessage = useCallback(
+    async (target: ReadTarget, messageId: string): Promise<void> => {
+      const session = sessionRef.current;
+      readWriterRef.current?.cancelPending(target);
+      const startedAt = tick();
+      const updated = await markConversationUnread(target.kind, target.targetId, messageId);
+      if (!mountedRef.current || session !== sessionRef.current || !updated) return;
+      readWriterRef.current?.syncEpoch(target, updated.unreadEpoch ?? 0, updated.readThrough);
+      dispatch({
+        type: "unread_confirmed",
+        target,
+        state: updated,
+        provenance: { startedAt, receivedAt: tick() },
+      });
     },
     [tick],
   );
@@ -1309,6 +1389,7 @@ export function useChatSidebar() {
     retry: load,
     setPinned,
     markRead,
+    markUnreadFromMessage,
     reportReadProgress,
     renameChannel,
     renameGroup,

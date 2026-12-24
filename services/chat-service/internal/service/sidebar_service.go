@@ -45,6 +45,8 @@ type SidebarChannel struct {
 	// ReadThrough is the point UnreadCount is counted from (issue #1082). Nil
 	// when the viewer has never read here.
 	ReadThrough *domain.ReadThrough
+	// UnreadEpoch increments on every manual mark-as-unread (issue #1316).
+	UnreadEpoch int64
 	// CanRename is the server's own answer to "may this caller rename this
 	// channel" (issue #527), derived from the membership GetSidebar already
 	// loaded. It exists so the row's action menu can omit an item the server
@@ -103,6 +105,12 @@ type SidebarService struct {
 // other sessions (tabs and devices), so their badges and notifications follow.
 type ConversationReadPublisher interface {
 	PublishConversationRead(ctx context.Context, workspaceID, targetType, targetID, userID string)
+}
+
+// ConversationUnreadPublisher announces a manual mark-as-unread to the
+// reader's own other sessions (issue #1316).
+type ConversationUnreadPublisher interface {
+	PublishConversationUnread(ctx context.Context, workspaceID, targetType, targetID, userID string)
 }
 
 // WithConversationReadPublisher adds the optional announcement of reads to the
@@ -283,8 +291,10 @@ func (s *SidebarService) SetConversationNotificationPreference(
 
 // MarkConversationRead advances the caller's read cursor and returns the
 // conversation's read state as it stands afterwards (issue #1082), so the
-// write itself is a point the client converges on.
-func (s *SidebarService) MarkConversationRead(ctx context.Context, userID, targetType, targetID string, lastReadMessageID *string) (domain.ConversationReadState, error) {
+// write itself is a point the client converges on. When expectedUnreadEpoch is
+// non-nil and the server's epoch moved past it, no conversation.read event is
+// emitted because the stale write did not win (#1316).
+func (s *SidebarService) MarkConversationRead(ctx context.Context, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64) (domain.ConversationReadState, error) {
 	workspace, _, err := s.authorizeWorkspaceMember(ctx, userID)
 	if err != nil {
 		return domain.ConversationReadState{}, err
@@ -292,9 +302,32 @@ func (s *SidebarService) MarkConversationRead(ctx context.Context, userID, targe
 	if s.readState == nil {
 		return domain.ConversationReadState{}, fmt.Errorf("conversation read state unavailable")
 	}
-	state, err := s.readState.MarkRead(ctx, workspace.ID, userID, targetType, targetID, lastReadMessageID)
-	if err == nil && s.readPublisher != nil {
+	state, err := s.readState.MarkRead(ctx, workspace.ID, userID, targetType, targetID, lastReadMessageID, expectedUnreadEpoch)
+	epochStale := expectedUnreadEpoch != nil && state.UnreadEpoch != *expectedUnreadEpoch
+	if err == nil && s.readPublisher != nil && !epochStale {
 		s.readPublisher.PublishConversationRead(ctx, workspace.ID, targetType, targetID, userID)
+	}
+	return state, err
+}
+
+// MarkConversationUnread rewinds the caller's read cursor to just before
+// messageID and announces conversation.unread to their other sessions (#1316).
+func (s *SidebarService) MarkConversationUnread(ctx context.Context, userID, targetType, targetID, messageID string) (domain.ConversationReadState, error) {
+	if messageID == "" {
+		return domain.ConversationReadState{}, fmt.Errorf("%w: message_id is required", domain.ErrInvalidInput)
+	}
+	workspace, _, err := s.authorizeWorkspaceMember(ctx, userID)
+	if err != nil {
+		return domain.ConversationReadState{}, err
+	}
+	if s.readState == nil {
+		return domain.ConversationReadState{}, fmt.Errorf("conversation read state unavailable")
+	}
+	state, err := s.readState.MarkUnread(ctx, workspace.ID, userID, targetType, targetID, messageID)
+	if err == nil {
+		if pub, ok := s.readPublisher.(ConversationUnreadPublisher); ok {
+			pub.PublishConversationUnread(ctx, workspace.ID, targetType, targetID, userID)
+		}
 	}
 	return state, err
 }
@@ -532,6 +565,7 @@ func projectSidebarChannel(access storage.VisibleChannelAccess, member domain.Wo
 		PinnedAt:          pinnedPtr,
 		UnreadCount:       readState.UnreadCount,
 		ReadThrough:       readState.ReadThrough,
+		UnreadEpoch:       readState.UnreadEpoch,
 	}
 }
 
@@ -546,6 +580,7 @@ func decorateSidebarDMs(dms []domain.DMConversationWithParticipantIDs, decoratio
 		readState := decorations.readStates[storage.ConversationReadTargetDM+"\x00"+dms[i].ID]
 		dms[i].UnreadCount = readState.UnreadCount
 		dms[i].ReadThrough = readState.ReadThrough
+		dms[i].UnreadEpoch = readState.UnreadEpoch
 		notifPref := decorations.notifPrefs[storage.NotificationPrefTargetDM+"\x00"+dms[i].ID]
 		dms[i].Muted = notifPref.Muted
 		dms[i].NotificationLevel = notificationLevelOr(notifPref.Level)
