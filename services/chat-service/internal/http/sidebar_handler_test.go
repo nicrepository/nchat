@@ -52,15 +52,23 @@ type pinningSidebarProvider struct {
 
 type readingSidebarProvider struct {
 	stubSidebarProvider
-	args    []string
-	message *string
-	state   domain.ConversationReadState
-	err     error
+	args        []string
+	message     *string
+	unreadEpoch *int64
+	unreadArgs  []string
+	state       domain.ConversationReadState
+	err         error
 }
 
-func (s *readingSidebarProvider) MarkConversationRead(_ context.Context, userID, targetType, targetID string, lastReadMessageID *string) (domain.ConversationReadState, error) {
+func (s *readingSidebarProvider) MarkConversationRead(_ context.Context, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64) (domain.ConversationReadState, error) {
 	s.args = []string{userID, targetType, targetID}
 	s.message = lastReadMessageID
+	s.unreadEpoch = expectedUnreadEpoch
+	return s.state, s.err
+}
+
+func (s *readingSidebarProvider) MarkConversationUnread(_ context.Context, userID, targetType, targetID, messageID string) (domain.ConversationReadState, error) {
+	s.unreadArgs = []string{userID, targetType, targetID, messageID}
 	return s.state, s.err
 }
 
@@ -304,7 +312,7 @@ func TestSidebarHandler_MarkReadUsesAuthenticatedUserAndOptionalMessageID(t *tes
 	}
 	// #1082: the answer is the read state after the write, the point the client
 	// reconciles with — the full fraction kept, the id alongside.
-	want := `{"data":{"unread_count":2,"read_through":{"created_at":"2026-07-15T10:00:00.123456Z","message_id":"` + messageID + `"}}}`
+	want := `{"data":{"unread_count":2,"read_through":{"created_at":"2026-07-15T10:00:00.123456Z","message_id":"` + messageID + `"},"unread_epoch":0}}`
 	if got := strings.TrimSpace(rr.Body.String()); got != want {
 		t.Fatalf("body = %s, want %s", got, want)
 	}
@@ -366,11 +374,118 @@ func TestSidebarHandler_MarkReadRejectsUnauthorizedInvalidAndInaccessibleRequest
 		}
 	})
 
+	t.Run("negative unread_epoch", func(t *testing.T) {
+		req := authSidebarPinRequest(t, http.MethodPost, path)
+		body := `{"unread_epoch":-1}`
+		req.Body = io.NopCloser(strings.NewReader(body))
+		req.ContentLength = int64(len(body))
+		rr := httptest.NewRecorder()
+		svc := &readingSidebarProvider{}
+		sidebarRouter(v, svc).ServeHTTP(rr, req)
+		if rr.Code != http.StatusBadRequest || svc.args != nil {
+			t.Fatalf("expected 400 before any write, got %d (args %v)", rr.Code, svc.args)
+		}
+	})
+
 	t.Run("inaccessible target", func(t *testing.T) {
 		rr := httptest.NewRecorder()
 		sidebarRouter(v, &readingSidebarProvider{err: domain.ErrNotFound}).ServeHTTP(rr, authSidebarPinRequest(t, http.MethodPost, path))
 		if rr.Code != http.StatusNotFound || strings.Contains(strings.ToLower(rr.Body.String()), "access") {
 			t.Fatalf("expected non-enumerating 404, got %d: %s", rr.Code, rr.Body.String())
+		}
+	})
+}
+
+func TestSidebarHandler_MarkUnreadContractAndValidation(t *testing.T) {
+	v := makeTestValidator(t)
+	channelID := "11111111-1111-4111-8111-111111111111"
+	dmID := "33333333-3333-4333-8333-333333333333"
+	messageID := "22222222-2222-4222-8222-222222222222"
+
+	svc := &readingSidebarProvider{state: domain.ConversationReadState{
+		UnreadCount: 4,
+		UnreadEpoch: 2,
+		ReadThrough: &domain.ReadThrough{CreatedAt: time.Date(2026, 7, 15, 10, 0, 0, 0, time.UTC), MessageID: &messageID},
+	}}
+	router := sidebarRouter(v, svc)
+
+	body := `{"message_id":"` + messageID + `"}`
+	req := authSidebarPinRequest(t, http.MethodPost, "/api/chat/channels/"+channelID+"/unread")
+	req.Body = io.NopCloser(strings.NewReader(body))
+	req.ContentLength = int64(len(body))
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("channel unread expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	want := `{"data":{"unread_count":4,"read_through":{"created_at":"2026-07-15T10:00:00Z","message_id":"` + messageID + `"},"unread_epoch":2}}`
+	if got := strings.TrimSpace(rr.Body.String()); got != want {
+		t.Fatalf("body = %s, want %s", got, want)
+	}
+	if got, wantArgs := strings.Join(svc.unreadArgs, ","), strings.Join([]string{testUserID, service.ReadTargetChannel, channelID, messageID}, ","); got != wantArgs {
+		t.Fatalf("unread args = %q, want %q", got, wantArgs)
+	}
+
+	req = authSidebarPinRequest(t, http.MethodPost, "/api/chat/dm/"+dmID+"/unread")
+	req.Body = io.NopCloser(strings.NewReader(body))
+	req.ContentLength = int64(len(body))
+	rr = httptest.NewRecorder()
+	router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("dm unread expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	t.Run("unauthenticated", func(t *testing.T) {
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/chat/channels/"+channelID+"/unread", strings.NewReader(body)))
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401, got %d", rr.Code)
+		}
+	})
+
+	t.Run("strict body rejects extra field", func(t *testing.T) {
+		req := authSidebarPinRequest(t, http.MethodPost, "/api/chat/channels/"+channelID+"/unread")
+		raw := `{"message_id":"` + messageID + `","extra":true}`
+		req.Body = io.NopCloser(strings.NewReader(raw))
+		req.ContentLength = int64(len(raw))
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d: %s", rr.Code, rr.Body.String())
+		}
+	})
+
+	t.Run("invalid message_id", func(t *testing.T) {
+		req := authSidebarPinRequest(t, http.MethodPost, "/api/chat/channels/"+channelID+"/unread")
+		raw := `{"message_id":"not-a-uuid"}`
+		req.Body = io.NopCloser(strings.NewReader(raw))
+		req.ContentLength = int64(len(raw))
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d: %s", rr.Code, rr.Body.String())
+		}
+	})
+
+	t.Run("inaccessible target returns non-enumerating 404", func(t *testing.T) {
+		req := authSidebarPinRequest(t, http.MethodPost, "/api/chat/channels/"+channelID+"/unread")
+		req.Body = io.NopCloser(strings.NewReader(body))
+		req.ContentLength = int64(len(body))
+		rr := httptest.NewRecorder()
+		sidebarRouter(v, &readingSidebarProvider{err: domain.ErrNotFound}).ServeHTTP(rr, req)
+		if rr.Code != http.StatusNotFound || strings.Contains(strings.ToLower(rr.Body.String()), "access") {
+			t.Fatalf("expected non-enumerating 404, got %d: %s", rr.Code, rr.Body.String())
+		}
+	})
+
+	t.Run("unwired service returns 503", func(t *testing.T) {
+		req := authSidebarPinRequest(t, http.MethodPost, "/api/chat/channels/"+channelID+"/unread")
+		req.Body = io.NopCloser(strings.NewReader(body))
+		req.ContentLength = int64(len(body))
+		rr := httptest.NewRecorder()
+		sidebarRouter(v, &stubSidebarProvider{}).ServeHTTP(rr, req)
+		if rr.Code != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503, got %d: %s", rr.Code, rr.Body.String())
 		}
 	})
 }
@@ -1075,16 +1190,16 @@ func TestSidebarHandler_ResponseContract_NoSensitiveFields(t *testing.T) {
 		// the id as well as the instant.
 		for _, key := range []string{
 			"id", "type", "name", "created_at", "last_message_at", "pinned_at", "unread_count",
-			"read_through", "muted", "notification_level",
+			"read_through", "unread_epoch", "muted", "notification_level",
 		} {
 			if _, ok := dm[key]; !ok {
 				t.Fatalf("missing expected DM field %q in %v", key, dm)
 			}
 		}
 		counterpart, hasCounterpart := dm["counterpart"]
-		wantFields := 10
+		wantFields := 11
 		if hasCounterpart {
-			wantFields = 11
+			wantFields = 12
 		}
 		if len(dm) != wantFields {
 			t.Fatalf("expected exactly %d DM fields, got %d: %v", wantFields, len(dm), dm)

@@ -38,6 +38,7 @@ type ReadPositionFixture = { created_at: string; message_id: string | null } | n
 interface ReadStateFixture {
   unread_count: number;
   read_through: ReadPositionFixture;
+  unread_epoch?: number;
 }
 
 interface SidebarChannelFixture extends SidebarActivityFixture {
@@ -298,6 +299,8 @@ export interface MessagingScenario {
      * through (null for "mark the whole conversation read").
      */
     reads: Array<{ targetId: string; lastReadMessageId: string | null }>;
+    /** Issue #1316: every POST .../unread, in order. */
+    unreads: Array<{ targetId: string; messageId: string }>;
   };
   /**
    * Issue #1082: the server-side read cursor per "kind:targetId" — the index of
@@ -307,6 +310,10 @@ export interface MessagingScenario {
    * fixture's static unread_count.
    */
   readCursors: Map<string, number>;
+  /** Issue #1316: manual mark-as-unread epoch per "kind:targetId". */
+  unreadEpochs: Map<string, number>;
+  /** Issue #1316: optional status override for POST .../unread. */
+  markUnreadStatus?: number;
   forwardedByIdempotencyKey: Map<
     string,
     { destinationChannelId: string; sourceMessageId: string; message: RawMessage }
@@ -674,8 +681,10 @@ export function createScenario(options: MessagingScenarioOptions): MessagingScen
       attachmentMP3Fetches: [],
       attachmentListings: [],
       reads: [],
+      unreads: [],
     },
     readCursors: new Map(),
+    unreadEpochs: new Map(),
     forwardedByIdempotencyKey: new Map(),
     sidebarChannels,
     sidebarDMs,
@@ -1276,6 +1285,34 @@ export async function emitConversationAvailable(
         target_type: kind,
         target_id: targetId,
         event_id: `available-${kind}-${targetId}`,
+      });
+    },
+    { kind: target.kind, targetId: target.targetId },
+  );
+}
+
+export async function emitConversationUnread(
+  page: Page,
+  target: { kind: TargetKind; targetId: string },
+) {
+  await page.waitForFunction(
+    () =>
+      typeof (window as unknown as { __e2eEmitWebSocketEvent?: unknown })
+        .__e2eEmitWebSocketEvent === "function",
+  );
+  await page.evaluate(
+    ({ kind, targetId }) => {
+      (
+        window as unknown as {
+          __e2eEmitWebSocketEvent: (event: Record<string, unknown>) => void;
+        }
+      ).__e2eEmitWebSocketEvent({
+        schema_version: 1,
+        type: "conversation.unread",
+        workspace_id: "e2e-workspace",
+        target_type: kind,
+        target_id: targetId,
+        event_id: `unread-${kind}-${targetId}-${Date.now()}`,
       });
     },
     { kind: target.kind, targetId: target.targetId },
@@ -2450,6 +2487,39 @@ async function installSidebarMocks(page: Page, scenario: MessagingScenario) {
   await page.route("**/api/chat/channels/*/read", markConversationRead);
   await page.route("**/api/chat/dm/*/read", markConversationRead);
 
+  const markConversationUnread = async (route: Route) => {
+    const { targetType, id } = sidebarTargetFromURL(route.request().url());
+    if (scenario.markUnreadStatus && scenario.markUnreadStatus >= 400) {
+      await route.fulfill({
+        status: scenario.markUnreadStatus,
+        contentType: "application/json",
+        body: JSON.stringify({ error: { code: "internal_error", message: "failed" } }),
+      });
+      return;
+    }
+    const body = route.request().postDataJSON() as { message_id?: string } | null;
+    const messageId = body?.message_id;
+    const key = targetKey(targetType, id);
+    const messages = scenario.messagesByTarget.get(key) ?? [];
+    const index = messageId ? messages.findIndex((m) => m.id === messageId) : -1;
+    if (!messageId || index < 0) {
+      await route.fulfill({ status: 404 });
+      return;
+    }
+    const nextEpoch = (scenario.unreadEpochs.get(key) ?? 0) + 1;
+    const prevCursor = index - 1;
+    scenario.unreadEpochs.set(key, nextEpoch);
+    scenario.readCursors.set(key, prevCursor);
+    scenario.requests.unreads.push({ targetId: id, messageId });
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ data: readStateAt(messages, prevCursor, nextEpoch) }),
+    });
+  };
+  await page.route("**/api/chat/channels/*/unread", markConversationUnread);
+  await page.route("**/api/chat/dm/*/unread", markConversationUnread);
+
   // Mute / unmute (issue #527). A per-user preference, so the mock stores it on
   // the fixture the sidebar payload is built from — that is what makes the state
   // survive a reload inside a scenario. The general channel is refused here for
@@ -2715,13 +2785,14 @@ function positionOf(message: RawMessage | undefined): ReadPositionFixture {
 }
 
 /** The read state a cursor at `cursor` (an index into `messages`) leaves. */
-function readStateAt(messages: RawMessage[], cursor: number): ReadStateFixture {
+function readStateAt(messages: RawMessage[], cursor: number, epoch = 0): ReadStateFixture {
   return {
     unread_count: messages
       .slice(cursor + 1)
       .filter((message) => message.status === "active" && message.sender_id !== CURRENT_USER_ID)
       .length,
-    read_through: positionOf(messages[cursor]),
+    read_through: cursor >= 0 ? positionOf(messages[cursor]) : null,
+    unread_epoch: epoch,
   };
 }
 
@@ -2745,6 +2816,7 @@ export function sidebarResponseBody(
       channels: scenario.sidebarChannels.map((row) => withReadState(scenario, "channel", row)),
       dm_conversations: scenario.sidebarDMs.map((row) => withReadState(scenario, "dm", row)),
       precise_read_cursor: true,
+      mark_unread: true,
     },
   });
 }
@@ -2758,7 +2830,8 @@ function withReadState<T extends SidebarChannelFixture | SidebarDMFixture>(
   const key = targetKey(targetType, row.id);
   const cursor = scenario.readCursors.get(key);
   if (cursor === undefined) return row;
-  return { ...row, ...readStateAt(scenario.messagesByTarget.get(key) ?? [], cursor) };
+  const epoch = scenario.unreadEpochs.get(key) ?? 0;
+  return { ...row, ...readStateAt(scenario.messagesByTarget.get(key) ?? [], cursor, epoch) };
 }
 
 /**
@@ -2781,7 +2854,7 @@ function advanceReadCursor(
   if (lastReadMessageId && index < 0) return undefined;
   const cursor = Math.max(scenario.readCursors.get(key) ?? -1, index);
   scenario.readCursors.set(key, cursor);
-  return readStateAt(messages, cursor);
+  return readStateAt(messages, cursor, scenario.unreadEpochs.get(key) ?? 0);
 }
 
 /** The general channel is structural; the mocks refuse it exactly as SQL does. */

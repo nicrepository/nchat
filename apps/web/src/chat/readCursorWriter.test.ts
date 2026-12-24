@@ -688,3 +688,47 @@ describe("createReadCursorWriter — throughput", () => {
     expect(sent.length).toBeLessThanOrEqual(41);
   });
 });
+
+describe("createReadCursorWriter — unreadEpoch (#1316)", () => {
+  it("cancels pending writes and syncs epoch on mark-as-unread", async () => {
+    const { send, calls } = controlledSend();
+    const { writer } = writerWith(send);
+
+    writer.advance(A, at(5));
+    writer.cancelPending(A);
+    await elapse();
+    expect(send).not.toHaveBeenCalled();
+
+    writer.advance(A, at(6));
+    writer.syncEpoch(A, 2, at(2));
+    await elapse();
+    expect(send).not.toHaveBeenCalled();
+
+    writer.advance(A, at(3));
+    await elapse();
+    expect(calls).toHaveLength(1);
+    expect(send).toHaveBeenCalledWith(A, "m3", { keepalive: false, unreadEpoch: 2 });
+  });
+
+  it("ignores stale ack from an older epoch and adopts a newer epoch from the server", async () => {
+    const { send, calls } = controlledSend();
+    const { writer, onSettled } = writerWith(send);
+
+    writer.advance(A, at(5));
+    await elapse();
+    writer.syncEpoch(A, 1, at(2));
+    calls[0].resolve({ ...answer(5, 0), unreadEpoch: 0 });
+    await elapse(0);
+    expect(onSettled).toHaveBeenCalledWith(A, { request: at(5), ok: true, state: undefined });
+
+    writer.advance(A, at(4));
+    await elapse();
+    calls[1].resolve({ ...answer(1, 3), unreadEpoch: 2 });
+    await elapse(0);
+    expect(onSettled).toHaveBeenLastCalledWith(A, {
+      request: at(4),
+      ok: true,
+      state: { ...answer(1, 3), unreadEpoch: 2 },
+    });
+  });
+});

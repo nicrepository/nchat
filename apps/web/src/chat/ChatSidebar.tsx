@@ -41,6 +41,7 @@ import PresenceStatusMenu from "./PresenceStatusMenu";
 import SidebarUserMenu from "./SidebarUserMenu";
 import SidebarNotificationsItem from "../notifications/SidebarNotificationsItem";
 import { sortByActivity } from "./sidebarOrder";
+import { formatPendingCount } from "./chatViewportState";
 import {
   adjacentSidebarConversation,
   type SidebarConversationTarget,
@@ -317,6 +318,9 @@ function Section({
  * same information for sighted users who don't rely on the badge's color.
  */
 function unreadBadgeLabel(count: number, hasMentionUnread?: boolean): string {
+  if (count > 99) {
+    return hasMentionUnread ? "Mais de 99 não lidas, incluindo menção" : "Mais de 99 não lidas";
+  }
   return hasMentionUnread ? `${count} não lidas, incluindo menção` : `${count} não lidas`;
 }
 
@@ -477,7 +481,7 @@ function ChannelList({ channels, activeChannelId, onSelect, labelId, actions }: 
                 channelAccessibleName(ch.name, isPrivate),
                 target.pinned,
               )}
-              className={`chat-sidebar__nav-item${isActive ? " chat-sidebar__nav-item--active" : ""}`}
+              className={`chat-sidebar__nav-item${isActive ? " chat-sidebar__nav-item--active" : ""}${target.hasUnread ? " chat-sidebar__nav-item--unread" : ""}`}
               onClick={() => onSelect(ch.id)}
             >
               <ChannelIcon isPrivate={isPrivate} className="chat-sidebar__icon" />
@@ -497,7 +501,7 @@ function ChannelList({ channels, activeChannelId, onSelect, labelId, actions }: 
                           @
                         </span>
                       )}
-                      {ch.unreadCount}
+                      {formatPendingCount(ch.unreadCount)}
                     </span>
                   )}
                 </span>
@@ -587,7 +591,7 @@ function DMRow({
         role="option"
         aria-selected={isActive}
         aria-label={withPinnedSuffix(label, target.pinned)}
-        className={`chat-sidebar__dm-item${isActive ? " chat-sidebar__dm-item--active" : ""}`}
+        className={`chat-sidebar__dm-item${isActive ? " chat-sidebar__dm-item--active" : ""}${target.hasUnread ? " chat-sidebar__dm-item--unread" : ""}`}
         onClick={() => onSelect(dm.id)}
       >
         {/* The 1:1 avatar always renders — with a picture when there is
@@ -623,7 +627,7 @@ function DMRow({
                     @
                   </span>
                 )}
-                {dm.unreadCount}
+                {formatPendingCount(dm.unreadCount)}
               </span>
             )}
           </span>

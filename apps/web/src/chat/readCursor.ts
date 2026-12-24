@@ -72,6 +72,33 @@ export function isBehind(
   return point === null || compareTimelinePositions(point, frontier) < 0;
 }
 
+/** Normalized manual mark-as-unread epoch (issue #1316). */
+export function readEpochOf(state?: { unreadEpoch?: number } | null): number {
+  return state?.unreadEpoch ?? 0;
+}
+
+/**
+ * Whether `candidate` is strictly older than `frontier` in (unreadEpoch,
+ * readThrough) order (issue #1316). A higher epoch always wins even when its
+ * read cursor is earlier.
+ */
+export function isReadStateBehind(
+  candidate: { readThrough: TimelinePosition | null; unreadEpoch?: number },
+  frontier: { readThrough: TimelinePosition | null; unreadEpoch?: number },
+): boolean {
+  const candidateEpoch = readEpochOf(candidate);
+  const frontierEpoch = readEpochOf(frontier);
+  if (candidateEpoch !== frontierEpoch) return candidateEpoch < frontierEpoch;
+  return isBehind(candidate.readThrough, frontier.readThrough);
+}
+
+export function isReadStateAhead(
+  candidate: { readThrough: TimelinePosition | null; unreadEpoch?: number },
+  frontier: { readThrough: TimelinePosition | null; unreadEpoch?: number },
+): boolean {
+  return isReadStateBehind(frontier, candidate);
+}
+
 /**
  * How many eligible messages sit after `cursor`.
  *

@@ -29,9 +29,11 @@
 import type { ConversationReadState, RealtimeArrival, ServerReadSnapshot } from "./chatTypes";
 import type { TimelinePosition } from "./messages/messageOrder";
 import {
-  isBehind,
+  isReadStateAhead,
+  isReadStateBehind,
   isReadThrough,
   laterReadPosition,
+  readEpochOf,
   type ReadPosition,
   type ReadProgress,
 } from "./readCursor";
@@ -86,16 +88,15 @@ function judge(
 ): { taken: boolean; ambiguous: boolean } {
   const base = row.serverRead;
   if (!base) return { taken: true, ambiguous: false };
-  if (isBehind(state.readThrough, base.readThrough)) {
-    // Asked before that point was confirmed: a refetch asked now will see it.
-    // Asked after, and still behind: no refetch would do better.
+  if (isReadStateBehind(state, base)) {
+    // Asked before that point/epoch was confirmed: a refetch asked now will see it.
     const askedBefore = provenance.startedAt < (row.confirmedAt ?? Number.POSITIVE_INFINITY);
     return { taken: false, ambiguous: askedBefore };
   }
-  if (isBehind(base.readThrough, state.readThrough) || provenance.startedAt > base.receivedAt) {
+  if (isReadStateAhead(state, base) || provenance.startedAt > base.receivedAt) {
     return { taken: true, ambiguous: false };
   }
-  // Concurrent with the base, at its point: the higher count is the safe one.
+  // Concurrent with the base, at its epoch & point: the higher count is the safe one.
   return { taken: state.unreadCount >= base.unreadCount, ambiguous: true };
 }
 
@@ -123,13 +124,15 @@ function rebase<T extends ReadRow>(
   // An arrival seen while the request was out may already be in its count.
   const ambiguous =
     ambiguousAnswer || arrivals.some((arrival) => arrival.at < provenance.receivedAt);
-  const advanced = !row.serverRead || isBehind(row.serverRead.readThrough, point);
+  const epochAdvanced = readEpochOf(state) > readEpochOf(row.serverRead);
+  const advanced = !row.serverRead || isReadStateAhead(state, row.serverRead);
   return {
     ...row,
     serverRead: { ...state, ...provenance },
     confirmedAt: advanced ? provenance.receivedAt : row.confirmedAt,
     arrivals,
     reconcileAfter: reconcileAfter(row.reconcileAfter, provenance, ambiguous),
+    ...(epochAdvanced ? { readThrough: point ?? undefined, markAllSince: undefined } : {}),
   };
 }
 

@@ -17,6 +17,8 @@ const (
 	RouteDMSidebarPin           = "/api/chat/dm/{conversationID}/sidebar-pin"
 	RouteChannelRead            = "/api/chat/channels/{channelID}/read"
 	RouteDMRead                 = "/api/chat/dm/{conversationID}/read"
+	RouteChannelUnread          = "/api/chat/channels/{channelID}/unread"
+	RouteDMUnread               = "/api/chat/dm/{conversationID}/unread"
 	// Issue #527 mute. A per-user preference like the sidebar pin above, so it
 	// has the same shape: POST to silence, DELETE to restore, no body at all, and
 	// the workspace resolved from the session. The general channel is refused in
