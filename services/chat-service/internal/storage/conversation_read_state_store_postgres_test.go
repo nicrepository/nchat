@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -768,11 +769,12 @@ func TestConversationReadStatePostgreSQL_MarkUnreadRewindsCursorAndGuardsEpoch(t
 func TestConversationReadStatePostgreSQL_MarkUnreadCapsCountAt100(t *testing.T) {
 	pool, store := readStatePostgres(t)
 	ctx := t.Context()
+	baseTime := time.Date(2026, 7, 16, 10, 0, 0, 0, time.UTC)
 	for i := range 105 {
 		if _, err := pool.Exec(ctx, `
 			INSERT INTO chat.messages (workspace_id, channel_id, sender_id, body_text, status, created_at)
-			VALUES ($1, $2, $3, 'msg', 'active', '2026-07-16T10:00:00Z'::timestamptz + ($4 || ' seconds')::interval)`,
-			rsWorkspace, rsChannel, rsSender, i); err != nil {
+			VALUES ($1, $2, $3, 'msg', 'active', $4)`,
+			rsWorkspace, rsChannel, rsSender, baseTime.Add(time.Duration(i)*time.Second)); err != nil {
 			t.Fatalf("seed message %d: %v", i, err)
 		}
 	}
