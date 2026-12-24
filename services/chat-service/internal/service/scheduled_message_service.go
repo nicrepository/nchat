@@ -217,21 +217,21 @@ func (s *ScheduledMessageService) DispatchDue(ctx context.Context) {
 func (s *ScheduledMessageService) deliver(ctx context.Context, row domain.ScheduledMessage, spendBudget bool) (domain.Message, error) {
 	// Renewed right before the send, not only at claim: in a batch, a later
 	// row's claim may be minutes old by the time its turn comes.
-	if live, err := s.store.RenewScheduled(ctx, row.ID, row.ClaimToken, scheduledLease); err != nil || !live {
+	if live, err := s.store.RenewScheduled(ctx, row.ID, row.ClaimID, scheduledLease); err != nil || !live {
 		return domain.Message{}, errors.Join(errScheduledClaimLost, err)
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, scheduledSendTimeout)
 	defer cancel()
 	msg, err := s.send(sendCtx, row, spendBudget)
 	if err == nil {
-		return msg, s.store.CompleteScheduled(ctx, row.ID, row.ClaimToken)
+		return msg, s.store.CompleteScheduled(ctx, row.ID, row.ClaimID)
 	}
 	reason := scheduledFailureReason(err)
 	if reason == "" && row.Attempts >= scheduledMaxAttempts {
 		reason = domain.ScheduledFailureUnavailable
 	}
 	if reason != "" {
-		if failErr := s.store.FailScheduled(ctx, row.ID, row.ClaimToken, reason); failErr != nil {
+		if failErr := s.store.FailScheduled(ctx, row.ID, row.ClaimID, reason); failErr != nil {
 			return domain.Message{}, errors.Join(err, failErr)
 		}
 	}

@@ -29,10 +29,10 @@ CREATE TABLE chat.scheduled_messages (
                                CHECK (status IN ('scheduled', 'sending', 'failed')),
     failure_reason TEXT        CHECK (failure_reason IN ('no_access', 'invalid', 'blocked_link', 'unavailable')),
     lease_until    TIMESTAMPTZ,
-    -- A fresh token per claim: only the holder of the current claim may
+    -- A fresh id per claim: only the holder of the current claim may
     -- complete or fail the row, so a send that outlived its lease cannot
     -- settle a row its author has since edited or a later claim now holds.
-    claim_token    UUID,
+    claim_id    UUID,
     attempts       INTEGER     NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),

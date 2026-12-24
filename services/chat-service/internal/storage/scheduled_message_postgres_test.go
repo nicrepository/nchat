@@ -223,7 +223,7 @@ func TestScheduledStorePostgreSQL_FailedRowIsRetriedByEditing(t *testing.T) {
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claim %v %v", claimed, err)
 	}
-	if err := store.FailScheduled(ctx, m.ID, claimed[0].ClaimToken, domain.ScheduledFailureNoAccess); err != nil {
+	if err := store.FailScheduled(ctx, m.ID, claimed[0].ClaimID, domain.ScheduledFailureNoAccess); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := store.GetScheduled(ctx, m.ID, smAuthor)
@@ -250,7 +250,7 @@ func TestScheduledStorePostgreSQL_FailedRowIsRetriedByEditing(t *testing.T) {
 	if len(again) != 1 {
 		t.Fatal("rescheduled row not claimed")
 	}
-	if err := store.CompleteScheduled(ctx, m.ID, again[0].ClaimToken); err != nil {
+	if err := store.CompleteScheduled(ctx, m.ID, again[0].ClaimID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.GetScheduled(ctx, m.ID, smAuthor); !errors.Is(err, domain.ErrNotFound) {
@@ -272,30 +272,30 @@ func TestScheduledStorePostgreSQL_OnlyTheCurrentClaimSettlesARow(t *testing.T) {
 	store := storage.NewPGXScheduledMessageStore(pool)
 	m := scheduleOne(t, ctx, store, smAuthor, time.Now().Add(-time.Second))
 	first, _ := store.ClaimDueScheduled(ctx, 1, time.Minute)
-	if len(first) != 1 || first[0].ClaimToken == "" {
+	if len(first) != 1 || first[0].ClaimID == "" {
 		t.Fatalf("claim %+v", first)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE chat.scheduled_messages SET lease_until = now() - interval '1 second'`); err != nil {
 		t.Fatal(err)
 	}
-	if live, err := store.RenewScheduled(ctx, m.ID, first[0].ClaimToken, time.Minute); err != nil || live {
+	if live, err := store.RenewScheduled(ctx, m.ID, first[0].ClaimID, time.Minute); err != nil || live {
 		t.Fatalf("expired claim renewed: %v %v", live, err)
 	}
 	second, _ := store.ClaimDueScheduled(ctx, 1, time.Minute)
-	if len(second) != 1 || second[0].ClaimToken == first[0].ClaimToken {
+	if len(second) != 1 || second[0].ClaimID == first[0].ClaimID {
 		t.Fatalf("reclaim %+v", second)
 	}
-	if err := store.CompleteScheduled(ctx, m.ID, first[0].ClaimToken); err != nil {
+	if err := store.CompleteScheduled(ctx, m.ID, first[0].ClaimID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.FailScheduled(ctx, m.ID, first[0].ClaimToken, domain.ScheduledFailureInvalid); err != nil {
+	if err := store.FailScheduled(ctx, m.ID, first[0].ClaimID, domain.ScheduledFailureInvalid); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.GetScheduled(ctx, m.ID, smAuthor)
 	if err != nil || got.Status != domain.ScheduledStatusSending {
 		t.Fatalf("the stale claim settled the row: %+v (%v)", got, err)
 	}
-	if live, _ := store.RenewScheduled(ctx, m.ID, second[0].ClaimToken, time.Minute); !live {
+	if live, _ := store.RenewScheduled(ctx, m.ID, second[0].ClaimID, time.Minute); !live {
 		t.Fatal("the current claim could not renew")
 	}
 	if ok, _ := store.SenderActive(ctx, smAuthor); !ok {

@@ -98,8 +98,16 @@ func TestScheduleValidatesTimeAndTarget(t *testing.T) {
 	}{
 		{"past", validSchedule(scheduledNow.Add(-2 * time.Minute)), nil, domain.ErrInvalidInput},
 		{"too far", validSchedule(scheduledNow.Add(MaxScheduleAhead + time.Minute)), nil, domain.ErrInvalidInput},
-		{"empty body", func() ScheduleMessageInput { in := validSchedule(scheduledNow.Add(time.Hour)); in.BodyText = " "; return in }(), nil, domain.ErrInvalidInput},
-		{"bad target type", func() ScheduleMessageInput { in := validSchedule(scheduledNow.Add(time.Hour)); in.TargetType = "x"; return in }(), nil, domain.ErrInvalidInput},
+		{"empty body", func() ScheduleMessageInput {
+			in := validSchedule(scheduledNow.Add(time.Hour))
+			in.BodyText = " "
+			return in
+		}(), nil, domain.ErrInvalidInput},
+		{"bad target type", func() ScheduleMessageInput {
+			in := validSchedule(scheduledNow.Add(time.Hour))
+			in.TargetType = "x"
+			return in
+		}(), nil, domain.ErrInvalidInput},
 		{"no access", validSchedule(scheduledNow.Add(time.Hour)), domain.ErrNotFound, domain.ErrNotFound},
 	}
 	for _, tc := range cases {
