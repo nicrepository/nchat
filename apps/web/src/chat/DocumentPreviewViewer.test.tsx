@@ -7,7 +7,7 @@
  * zoom, and the download action's idle/loading/failed states.
  */
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -76,7 +76,7 @@ function sheet(overrides: Partial<DocumentPreviewSheet> = {}): DocumentPreviewSh
 
 beforeEach(() => {
   mockManifest.mockReset();
-  mockPage.mockReset().mockResolvedValue(new Blob(["page-bytes"]));
+  mockPage.mockReset().mockResolvedValue(new Blob(["page-bytes"], { type: "image/jpeg" }));
   mockSheet.mockReset().mockResolvedValue(sheet());
   mockContent.mockReset().mockResolvedValue(new Blob(["file-bytes"]));
   onClose.mockReset();
@@ -137,7 +137,7 @@ describe("shell", () => {
 
     const buttons = screen.getAllByRole("button");
     const first = buttons[0];
-    const last = buttons[buttons.length - 1];
+    const last = screen.getByRole("region", { name: "Páginas do PDF" });
     last.focus();
     await user.tab();
     expect(first).toHaveFocus();
@@ -179,10 +179,21 @@ describe("pages", () => {
     expect(screen.getByRole("button", { name: "Próxima página" })).toBeDisabled();
   });
 
-  it("shows an alert when the page fetch fails", async () => {
+  it("keeps single-page navigation and errors for Office documents", async () => {
     mockManifest.mockResolvedValue(pagesManifest());
+    const user = userEvent.setup();
+    render(
+      <DocumentPreviewViewer
+        attachment={attachment({
+          contentType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        })}
+        onClose={onClose}
+      />,
+    );
+    expect(await screen.findByRole("img", { name: "1" })).toBeVisible();
+    expect(mockPage).toHaveBeenCalledTimes(1);
     mockPage.mockRejectedValue(new Error("boom"));
-    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    await user.click(screen.getByRole("button", { name: "Próxima página" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Não foi possível carregar a pré-visualização.",
@@ -210,10 +221,124 @@ describe("pages", () => {
   });
 });
 
+describe("continuous PDF", () => {
+  it("reserves every page but does not fetch or announce pages outside the reading area", async () => {
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
+    mockManifest.mockResolvedValue(pagesManifest({ pageCount: 20 }));
+    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    const canvas = await screen.findByRole("region", { name: "Páginas do PDF" });
+    expect(canvas.childElementCount).toBe(20);
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(mockPage).not.toHaveBeenCalled();
+  });
+
+  it("shows the pages in order without a click and follows scrolling in both directions", async () => {
+    mockManifest.mockResolvedValue(pagesManifest());
+    render(
+      <DocumentPreviewViewer
+        attachment={attachment({ contentType: "Application/PDF; version=1.7" })}
+        onClose={onClose}
+      />,
+    );
+    await screen.findByRole("img", { name: "Página 3" });
+    const canvas = screen.getByRole("region", { name: "Páginas do PDF" });
+    expect(screen.getAllByRole("img").map((image) => image.getAttribute("alt"))).toEqual([
+      "Página 1",
+      "Página 2",
+      "Página 3",
+    ]);
+    expect(mockContent).not.toHaveBeenCalled();
+    Object.defineProperties(canvas, {
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 1800 },
+    });
+    for (const [index, page] of Array.from(canvas.children).entries()) {
+      vi.spyOn(page, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, index * 600 - canvas.scrollTop, 400, 600),
+      );
+    }
+    for (const [scrollTop, current] of [
+      [610, 2],
+      [1400, 3],
+      [0, 1],
+    ]) {
+      fireEvent.scroll(canvas, { target: { scrollTop } });
+      expect(screen.getByText(`Página ${current} de 3`)).toBeVisible();
+    }
+    const scrollTo = vi.fn();
+    Object.defineProperty(canvas, "scrollTo", { value: scrollTo });
+    fireEvent.scroll(canvas, { target: { scrollTop: 900 } });
+    await userEvent.click(screen.getByRole("button", { name: "Aumentar zoom" }));
+    expect(scrollTo).toHaveBeenCalledWith({ top: 900 });
+    expect(mockPage).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    { pageCount: 0 },
+    { pageCount: 1.5 },
+    { pageCount: 21 },
+    { kind: "sheets" as const },
+    { attachmentId: "another" },
+  ])("rejects an invalid preview %o before requesting bytes", async (overrides) => {
+    mockManifest.mockResolvedValue(pagesManifest(overrides));
+    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(mockPage).not.toHaveBeenCalled();
+    expect(mockSheet).not.toHaveBeenCalled();
+    expect(mockContent).not.toHaveBeenCalled();
+  });
+
+  it("rejects active content, retries only that page and handles decode failure", async () => {
+    const user = userEvent.setup();
+    mockManifest.mockResolvedValue(pagesManifest({ pageCount: 2 }));
+    mockPage.mockResolvedValueOnce(new Blob(["invalid"], { type: "image/svg+xml" }));
+    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    const sibling = await screen.findByRole("img", { name: "Página 2" });
+    expect(await screen.findByRole("alert")).toHaveTextContent("página 1");
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(screen.getByRole("region", { name: "Páginas do PDF" })).toHaveFocus();
+    const image = await screen.findByRole("img", { name: "Página 1" });
+    expect(mockPage).toHaveBeenCalledTimes(3);
+    expect(mockPage).toHaveBeenLastCalledWith("att-1", 1, expect.any(AbortSignal));
+    fireEvent.error(image);
+    expect(screen.getByRole("alert")).toHaveTextContent("página 1");
+    expect(sibling).toBeVisible();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:doc-2");
+  });
+
+  it("revokes loaded pages and cancels pending requests when closed", async () => {
+    mockManifest.mockResolvedValue(pagesManifest({ pageCount: 2 }));
+    mockPage.mockReturnValueOnce(new Promise(() => {}));
+    const { unmount } = render(
+      <DocumentPreviewViewer attachment={attachment()} onClose={onClose} />,
+    );
+    expect(await screen.findByRole("img", { name: "Página 2" })).toBeVisible();
+    expect(screen.getByRole("progressbar", { name: "Carregando página 1…" })).toBeVisible();
+    const signal = mockPage.mock.calls[0][2];
+    expect(signal.aborted).toBe(false);
+    unmount();
+    expect(signal.aborted).toBe(true);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:doc-1");
+  });
+});
+
 describe("sheets", () => {
   it("fetches and renders the table instead of pagination controls", async () => {
     mockManifest.mockResolvedValue(sheetsManifest());
-    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    render(
+      <DocumentPreviewViewer
+        attachment={attachment({ contentType: "text/csv", filename: "report.csv" })}
+        onClose={onClose}
+      />,
+    );
 
     await waitFor(() =>
       expect(mockSheet).toHaveBeenCalledWith("att-1", 1, expect.any(AbortSignal)),
@@ -227,7 +352,12 @@ describe("sheets", () => {
   it("shows a truncation note when the sheet was cut", async () => {
     mockManifest.mockResolvedValue(sheetsManifest());
     mockSheet.mockResolvedValue(sheet({ truncatedRows: true, truncatedColumns: true }));
-    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    render(
+      <DocumentPreviewViewer
+        attachment={attachment({ contentType: "text/csv", filename: "report.csv" })}
+        onClose={onClose}
+      />,
+    );
 
     expect(await screen.findByRole("status")).toHaveTextContent(/linhas/);
   });
@@ -235,7 +365,12 @@ describe("sheets", () => {
   it("shows an alert when the sheet fetch fails", async () => {
     mockManifest.mockResolvedValue(sheetsManifest());
     mockSheet.mockRejectedValue(new Error("boom"));
-    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    render(
+      <DocumentPreviewViewer
+        attachment={attachment({ contentType: "text/csv", filename: "report.csv" })}
+        onClose={onClose}
+      />,
+    );
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
   });

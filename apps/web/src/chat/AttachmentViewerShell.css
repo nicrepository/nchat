@@ -416,6 +416,11 @@
     gap: 10px;
   }
 
+  .attachment-viewer__meta {
+    display: block;
+    text-overflow: ellipsis;
+  }
+
   .attachment-viewer__action-button {
     width: 36px;
     padding: 0;
