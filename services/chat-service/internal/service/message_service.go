@@ -649,6 +649,23 @@ func (s *MessageService) CreateChannelMessage(ctx context.Context, input CreateC
 // one gets applied.
 
 // createRequestInput is the raw, untrusted shape of a send.
+// CheckSendTarget reports whether senderID may currently post to the channel or
+// DM/group conversation, with the same visibility rules (and the same
+// non-enumerating not found) as a send. Scheduling (issue #1367) uses it to
+// refuse up front what the send would refuse later.
+func (s *MessageService) CheckSendTarget(ctx context.Context, workspaceID, targetType, targetID, senderID string) error {
+	var err error
+	switch targetType {
+	case domain.ScheduledTargetChannel:
+		_, err = s.channels.GetVisibleChannelByID(ctx, workspaceID, targetID, senderID)
+	case domain.ScheduledTargetDM:
+		_, err = s.dms.GetVisibleConversationByID(ctx, workspaceID, targetID, senderID)
+	default:
+		err = fmt.Errorf("%w: unknown target type", domain.ErrInvalidInput)
+	}
+	return err
+}
+
 type createRequestInput struct {
 	WorkspaceID string
 	TargetID    string

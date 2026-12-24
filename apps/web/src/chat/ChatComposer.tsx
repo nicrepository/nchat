@@ -51,7 +51,9 @@ import {
   type SendSnapshot,
 } from "./useConversationDrafts";
 import type { CodecFormat, TTNode } from "./tiptapSerializer";
-import type { MentionTarget, Message, MessageBodyFormat } from "./chatTypes";
+import type { MentionTarget, Message, MessageBodyFormat, MessagePriority } from "./chatTypes";
+import { ComposerScheduleButton } from "../scheduled/ComposerScheduleButton";
+import { scheduleDisabledReason } from "../scheduled/scheduleDisabledReason";
 import { formatFileSize } from "./conversationDetailsDisplay";
 import { senderLabel } from "./messageDisplay";
 import RichTextRenderer from "./RichTextRenderer";
@@ -90,6 +92,10 @@ function uploadPercent({ loaded, total }: UploadProgress): number {
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
+export interface ComposerScheduleOptions {
+  onSchedule: (body: string, priority: MessagePriority, sendAt: Date) => Promise<SendResult>;
+}
+
 export interface ChatComposerProps {
   placeholder: string;
   mentionTarget?: MentionTarget;
@@ -122,6 +128,11 @@ export interface ChatComposerProps {
    * unchanged.
    */
   uploadTarget?: AttachmentUploadTarget | null;
+  /**
+   * Issue #1367: schedules the composed message instead of sending it. Absent,
+   * the composer offers no clock.
+   */
+  schedule?: ComposerScheduleOptions;
   attachmentLimits?: WorkspaceAttachmentLimits;
   /** Called after a successful upload so the caller can refresh its file list. */
   onAttachmentUploaded?: () => void;
@@ -719,6 +730,9 @@ function ComposerBar({
   onSend,
   priority,
   onPriorityChange,
+  canSchedule,
+  scheduleDisabledReason,
+  onSchedulePick,
 }: {
   editor: Editor | null;
   disabled: boolean;
@@ -735,6 +749,10 @@ function ComposerBar({
   canSend: boolean;
   sendDisabledReason?: string;
   onSend: () => Promise<unknown>;
+  /** Issue #1367: whether this composer can schedule, and why the message on screen cannot. */
+  canSchedule: boolean;
+  scheduleDisabledReason?: string;
+  onSchedulePick: (at: Date) => void;
 }) {
   const enterSends = useEditorState({
     editor,
@@ -766,6 +784,13 @@ function ComposerBar({
             mic
           </span>
         </ComposerButton>
+      )}
+      {canSchedule && (
+        <ComposerScheduleButton
+          disabled={disabled}
+          disabledReason={scheduleDisabledReason}
+          onPick={onSchedulePick}
+        />
       )}
       <ComposerButton
         type="button"
@@ -951,6 +976,7 @@ export default function ChatComposer({
   onCancelReference,
   onSend,
   uploadTarget = null,
+  schedule,
   attachmentLimits,
   onAttachmentUploaded,
   onActivity,
@@ -992,6 +1018,8 @@ export default function ChatComposer({
    * the *applied* value — the popover's own draft never reaches here.
    */
   const [priority, setPriority] = useState<MessagePriorityIntent>(standardPriorityIntent);
+  // Issue #1367: set only for the one send that a picked time turns into a schedule.
+  const scheduleAtRef = useRef<Date | null>(null);
 
   /**
    * The one place a send states the composer's priority, and the one place
@@ -1020,6 +1048,9 @@ export default function ChatComposer({
     // reader has since navigated away from still reconciles the right draft
     // and never the one now on screen.
     snapshot: SendSnapshot,
+    // Issue #1367: scheduling goes through this same path, so the draft and the
+    // priority are consumed exactly as a send consumes them.
+    deliver: typeof onSend = onSend,
   ): Promise<SendResult> => {
     // The invariant, not the button: one send of a draft at a time, and
     // never one issued from mirrors that have not caught up with the
@@ -1030,7 +1061,7 @@ export default function ChatComposer({
     if (!mirrors.canIssueSend()) return { status: "stale" };
     const attempt = drafts.beginSend(snapshot);
     try {
-      const result = await onSend(body, attachmentIds, priority);
+      const result = await deliver(body, attachmentIds, priority);
       if (result.status === "sent") {
         // Consumes the snapshot and releases the attempt in one lifecycle
         // step, so whoever is showing this draft — this instance, or the
@@ -1092,6 +1123,18 @@ export default function ChatComposer({
   // revision the snapshot captured (issue #929). Both count the same TipTap
   // onUpdate, so they cannot disagree.
   const handleComposerSend = async (body: string): Promise<SendResult> => {
+    const at = scheduleAtRef.current;
+    if (at && schedule) {
+      scheduleAtRef.current = null;
+      const snapshot = drafts.createSendSnapshot(draftKey ?? "", {
+        text: true,
+        attachmentLocalIds: [],
+        voice: false,
+      });
+      return sendStatingPriority(body, undefined, snapshot, (text, _ids, intent) =>
+        schedule.onSchedule(text, intent?.priority ?? "standard", at),
+      );
+    }
     const readyAttachments = resolvePublishableAttachments(upload.getItems());
     if (readyAttachments === null) return { status: "stale" };
     const publishedLocalIds = readyAttachments.map((item) => item.localId);
@@ -1230,6 +1273,15 @@ export default function ChatComposer({
     hadContextRef.current = hasContext;
   }, [disabled, editor, referencePreview.status, replyPreview]);
 
+  const sendable = canSend && locks.sendable;
+  // Issue #1367: a picked time turns the next send into a schedule, and only that one.
+  const pickScheduleTime = (at: Date) => {
+    scheduleAtRef.current = at;
+    void handleSend().finally(() => {
+      scheduleAtRef.current = null;
+    });
+  };
+
   const handleKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape") return;
     if (referencePreview.status !== "idle") onCancelReference?.();
@@ -1279,11 +1331,20 @@ export default function ChatComposer({
                 hasComposerAttachments,
                 startRecording,
               )}
-              canSend={canSend && locks.sendable}
+              canSend={sendable}
               sendDisabledReason={locks.reason}
               onSend={handleSend}
               priority={priority}
               onPriorityChange={setPriority}
+              canSchedule={Boolean(schedule)}
+              scheduleDisabledReason={scheduleDisabledReason({
+                canSend: sendable,
+                attachments: hasComposerAttachments,
+                reply: replyPreview,
+                reference: referencePreview.status,
+                priority,
+              })}
+              onSchedulePick={pickScheduleTime}
             />
           </>
         )}

@@ -2382,6 +2382,15 @@ async function installSidebarMocks(page: Page, scenario: MessagingScenario) {
   // The sidebar footer identifies the signed-in user from the session, via
   // GET /api/auth/me. A spec that needs a different self profile (an avatar, no
   // name) registers its own route after this one, which then takes precedence.
+  // Issue #1367: no conversation has scheduled messages unless a spec routes
+  // these paths itself, after installMessagingMocks.
+  await page.route(/\/api\/chat\/(channels|dm)\/[^/]+\/scheduled-messages$/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ data: { scheduled_messages: [] } }),
+    }),
+  );
   // Issue #1362: every spec starts with What's New already seen; the spec that
   // exercises the dialog routes this path itself, after installMessagingMocks.
   await page.route("**/api/auth/me/whats-new/*", (route) =>
