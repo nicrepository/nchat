@@ -73,6 +73,16 @@ func scheduledPostgres(t *testing.T) (*pgxpool.Pool, context.Context) {
 		VALUES ($1, $2, 'geral', 'Geral', 'public', true, 'active')`, smChannel, smWS); err != nil {
 		t.Fatalf("seed channel: %v", err)
 	}
+	if _, err := tx.Exec(ctx, `ALTER TABLE auth.users
+		ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active',
+		ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ`); err != nil {
+		t.Fatalf("align auth.users: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO auth.users (id, email, display_name, status) VALUES
+		($1, 'sched-author@e.test', 'Autor', 'active'), ($2, 'sched-other@e.test', 'Outra', 'suspended')
+		ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, deleted_at = NULL`, smAuthor, smOther); err != nil {
+		t.Fatalf("seed users: %v", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("seed workspace: %v", err)
 	}
@@ -209,7 +219,11 @@ func TestScheduledStorePostgreSQL_FailedRowIsRetriedByEditing(t *testing.T) {
 	pool, ctx := scheduledPostgres(t)
 	store := storage.NewPGXScheduledMessageStore(pool)
 	m := scheduleOne(t, ctx, store, smAuthor, time.Now().Add(-time.Second))
-	if err := store.FailScheduled(ctx, m.ID, domain.ScheduledFailureNoAccess); err != nil {
+	claimed, err := store.ClaimDueScheduled(ctx, 1, time.Minute)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim %v %v", claimed, err)
+	}
+	if err := store.FailScheduled(ctx, m.ID, claimed[0].ClaimToken, domain.ScheduledFailureNoAccess); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := store.GetScheduled(ctx, m.ID, smAuthor)
@@ -220,7 +234,7 @@ func TestScheduledStorePostgreSQL_FailedRowIsRetriedByEditing(t *testing.T) {
 		t.Fatal("a failed row was claimed")
 	}
 	at := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
-	got, err := store.UpdateScheduled(ctx, storage.UpdateScheduledInput{ID: m.ID, SenderID: smAuthor,
+	got, err = store.UpdateScheduled(ctx, storage.UpdateScheduledInput{ID: m.ID, SenderID: smAuthor,
 		BodyText: "de novo", BodyFormat: "v3", Priority: domain.MessagePriorityImportant, SendAt: at})
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +243,14 @@ func TestScheduledStorePostgreSQL_FailedRowIsRetriedByEditing(t *testing.T) {
 	if !sameScheduledState(got, want) {
 		t.Fatalf("rescheduled %+v, want %+v", got, want)
 	}
-	if err := store.CompleteScheduled(ctx, m.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE chat.scheduled_messages SET send_at = now() - interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := store.ClaimDueScheduled(ctx, 1, time.Minute)
+	if len(again) != 1 {
+		t.Fatal("rescheduled row not claimed")
+	}
+	if err := store.CompleteScheduled(ctx, m.ID, again[0].ClaimToken); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.GetScheduled(ctx, m.ID, smAuthor); !errors.Is(err, domain.ErrNotFound) {
@@ -242,4 +263,45 @@ func TestScheduledStorePostgreSQL_FailedRowIsRetriedByEditing(t *testing.T) {
 func sameScheduledState(got, want domain.ScheduledMessage) bool {
 	return got.Status == want.Status && got.FailureReason == want.FailureReason &&
 		got.BodyText == want.BodyText && got.SendAt.Equal(want.SendAt) && got.Attempts == want.Attempts
+}
+
+// A send that outlived its lease must not settle a row its author edited, nor
+// one a later claim holds; and a suspended author's account reads inactive.
+func TestScheduledStorePostgreSQL_OnlyTheCurrentClaimSettlesARow(t *testing.T) {
+	pool, ctx := scheduledPostgres(t)
+	store := storage.NewPGXScheduledMessageStore(pool)
+	m := scheduleOne(t, ctx, store, smAuthor, time.Now().Add(-time.Second))
+	first, _ := store.ClaimDueScheduled(ctx, 1, time.Minute)
+	if len(first) != 1 || first[0].ClaimToken == "" {
+		t.Fatalf("claim %+v", first)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE chat.scheduled_messages SET lease_until = now() - interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := store.RenewScheduled(ctx, m.ID, first[0].ClaimToken, time.Minute); err != nil || live {
+		t.Fatalf("expired claim renewed: %v %v", live, err)
+	}
+	second, _ := store.ClaimDueScheduled(ctx, 1, time.Minute)
+	if len(second) != 1 || second[0].ClaimToken == first[0].ClaimToken {
+		t.Fatalf("reclaim %+v", second)
+	}
+	if err := store.CompleteScheduled(ctx, m.ID, first[0].ClaimToken); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FailScheduled(ctx, m.ID, first[0].ClaimToken, domain.ScheduledFailureInvalid); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetScheduled(ctx, m.ID, smAuthor)
+	if err != nil || got.Status != domain.ScheduledStatusSending {
+		t.Fatalf("the stale claim settled the row: %+v (%v)", got, err)
+	}
+	if live, _ := store.RenewScheduled(ctx, m.ID, second[0].ClaimToken, time.Minute); !live {
+		t.Fatal("the current claim could not renew")
+	}
+	if ok, _ := store.SenderActive(ctx, smAuthor); !ok {
+		t.Fatal("active author reads inactive")
+	}
+	if ok, _ := store.SenderActive(ctx, smOther); ok {
+		t.Fatal("suspended author reads active")
+	}
 }

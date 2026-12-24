@@ -19,6 +19,16 @@ type fakeScheduledStore struct {
 	due       []domain.ScheduledMessage
 	completed []string
 	failed    map[string]string
+	inactive  bool
+	lost      bool
+}
+
+func (f *fakeScheduledStore) RenewScheduled(context.Context, string, string, time.Duration) (bool, error) {
+	return !f.lost, nil
+}
+
+func (f *fakeScheduledStore) SenderActive(context.Context, string) (bool, error) {
+	return !f.inactive, nil
 }
 
 func (f *fakeScheduledStore) CreateScheduled(_ context.Context, in storage.CreateScheduledInput) (domain.ScheduledMessage, error) {
@@ -30,12 +40,12 @@ func (f *fakeScheduledStore) ClaimDueScheduled(context.Context, int, time.Durati
 	return f.due, nil
 }
 
-func (f *fakeScheduledStore) CompleteScheduled(_ context.Context, id string) error {
+func (f *fakeScheduledStore) CompleteScheduled(_ context.Context, id, _ string) error {
 	f.completed = append(f.completed, id)
 	return nil
 }
 
-func (f *fakeScheduledStore) FailScheduled(_ context.Context, id, reason string) error {
+func (f *fakeScheduledStore) FailScheduled(_ context.Context, id, _, reason string) error {
 	if f.failed == nil {
 		f.failed = map[string]string{}
 	}
@@ -171,5 +181,23 @@ func TestDispatchWaitsForTheSendBudget(t *testing.T) {
 	newTestScheduled(store, sender, deny).DispatchDue(t.Context())
 	if len(sender.channel) != 0 || len(store.completed) != 0 || len(store.failed) != 0 {
 		t.Fatal("a throttled row was sent or settled; it must wait for its lease")
+	}
+}
+
+func TestDispatchNeverSendsForASuspendedAuthor(t *testing.T) {
+	store := &fakeScheduledStore{inactive: true, due: []domain.ScheduledMessage{{ID: "a", TargetType: domain.ScheduledTargetChannel, Attempts: 1}}}
+	sender := &fakeScheduledSender{}
+	newTestScheduled(store, sender, nil).DispatchDue(t.Context())
+	if len(sender.channel) != 0 || store.failed["a"] != domain.ScheduledFailureNoAccess {
+		t.Fatalf("sent %d, failed %v; want nothing sent and no_access", len(sender.channel), store.failed)
+	}
+}
+
+func TestDispatchSkipsARowWhoseClaimIsGone(t *testing.T) {
+	store := &fakeScheduledStore{lost: true, due: []domain.ScheduledMessage{{ID: "a", TargetType: domain.ScheduledTargetChannel, Attempts: 1}}}
+	sender := &fakeScheduledSender{}
+	newTestScheduled(store, sender, nil).DispatchDue(t.Context())
+	if len(sender.channel) != 0 || len(store.completed) != 0 || len(store.failed) != 0 {
+		t.Fatal("a row whose claim ended was sent or settled")
 	}
 }

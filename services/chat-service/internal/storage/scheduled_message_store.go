@@ -21,8 +21,10 @@ type ScheduledMessageStore interface {
 	DeleteScheduled(ctx context.Context, id, senderID string) error
 	ClaimDueScheduled(ctx context.Context, limit int, lease time.Duration) ([]domain.ScheduledMessage, error)
 	ClaimScheduledNow(ctx context.Context, id, senderID string, lease time.Duration) (domain.ScheduledMessage, error)
-	CompleteScheduled(ctx context.Context, id string) error
-	FailScheduled(ctx context.Context, id, reason string) error
+	RenewScheduled(ctx context.Context, id, claimToken string, lease time.Duration) (bool, error)
+	CompleteScheduled(ctx context.Context, id, claimToken string) error
+	FailScheduled(ctx context.Context, id, claimToken, reason string) error
+	SenderActive(ctx context.Context, senderID string) (bool, error)
 }
 
 type CreateScheduledInput struct {
@@ -59,14 +61,14 @@ func NewPGXScheduledMessageStore(pool Pool) *PGXScheduledMessageStore {
 const scheduledColumns = `id::text, workspace_id::text, sender_id::text, target_type, target_id::text,
 	body_text, body_format, priority, send_at,
 	CASE WHEN status = 'sending' AND lease_until <= now() THEN 'scheduled' ELSE status END,
-	COALESCE(failure_reason, ''), attempts,
+	COALESCE(failure_reason, ''), attempts, COALESCE(claim_token::text, ''),
 	created_at, updated_at`
 
 func scanScheduled(row pgx.Row) (domain.ScheduledMessage, error) {
 	var m domain.ScheduledMessage
 	var format, priority string
 	err := row.Scan(&m.ID, &m.WorkspaceID, &m.SenderID, &m.TargetType, &m.TargetID,
-		&m.BodyText, &format, &priority, &m.SendAt, &m.Status, &m.FailureReason, &m.Attempts,
+		&m.BodyText, &format, &priority, &m.SendAt, &m.Status, &m.FailureReason, &m.Attempts, &m.ClaimToken,
 		&m.CreatedAt, &m.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ScheduledMessage{}, domain.ErrNotFound
@@ -131,7 +133,8 @@ func (s *PGXScheduledMessageStore) UpdateScheduled(ctx context.Context, in Updat
 	m, err := scanScheduled(s.pool.QueryRow(ctx, `
 		UPDATE chat.scheduled_messages
 		SET body_text = $3, body_format = $4, priority = $5, send_at = $6,
-		    status = 'scheduled', failure_reason = NULL, attempts = 0, lease_until = NULL, updated_at = now()
+		    status = 'scheduled', failure_reason = NULL, attempts = 0, lease_until = NULL, claim_token = NULL,
+		    updated_at = now()
 		WHERE id = $1 AND sender_id = $2 AND NOT (status = 'sending' AND lease_until > now())
 		RETURNING `+scheduledColumns,
 		in.ID, in.SenderID, in.BodyText, string(in.BodyFormat), string(in.Priority), in.SendAt))
@@ -172,7 +175,8 @@ func (s *PGXScheduledMessageStore) ClaimDueScheduled(
 ) ([]domain.ScheduledMessage, error) {
 	rows, err := s.pool.Query(ctx, `
 		UPDATE chat.scheduled_messages
-		SET status = 'sending', lease_until = now() + make_interval(secs => $2), attempts = attempts + 1, updated_at = now()
+		SET status = 'sending', lease_until = now() + make_interval(secs => $2), attempts = attempts + 1,
+		    claim_token = gen_random_uuid(), updated_at = now()
 		WHERE id IN (
 			SELECT id FROM chat.scheduled_messages
 			WHERE send_at <= now()
@@ -192,7 +196,7 @@ func (s *PGXScheduledMessageStore) ClaimScheduledNow(
 	m, err := scanScheduled(s.pool.QueryRow(ctx, `
 		UPDATE chat.scheduled_messages
 		SET status = 'sending', failure_reason = NULL, lease_until = now() + make_interval(secs => $3),
-		    attempts = attempts + 1, updated_at = now()
+		    attempts = attempts + 1, claim_token = gen_random_uuid(), updated_at = now()
 		WHERE id = $1 AND sender_id = $2 AND NOT (status = 'sending' AND lease_until > now())
 		RETURNING `+scheduledColumns, id, senderID, lease.Seconds()))
 	if errors.Is(err, domain.ErrNotFound) {
@@ -201,15 +205,36 @@ func (s *PGXScheduledMessageStore) ClaimScheduledNow(
 	return m, err
 }
 
+// RenewScheduled extends a claim that is still this caller's and still live.
+// False means the claim is gone (its lease ran out, the author edited or
+// cancelled the row, or another claim took it): the caller must not send.
+func (s *PGXScheduledMessageStore) RenewScheduled(ctx context.Context, id, claimToken string, lease time.Duration) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE chat.scheduled_messages
+		SET lease_until = now() + make_interval(secs => $3)
+		WHERE id = $1 AND claim_token = $2 AND status = 'sending' AND lease_until > now()`,
+		id, claimToken, lease.Seconds())
+	return err == nil && tag.RowsAffected() == 1, err
+}
+
 // CompleteScheduled forgets a delivered row: the message itself is the record.
-func (s *PGXScheduledMessageStore) CompleteScheduled(ctx context.Context, id string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM chat.scheduled_messages WHERE id = $1`, id)
+// Only the current claim settles it.
+func (s *PGXScheduledMessageStore) CompleteScheduled(ctx context.Context, id, claimToken string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM chat.scheduled_messages WHERE id = $1 AND claim_token = $2`, id, claimToken)
 	return err
 }
 
-func (s *PGXScheduledMessageStore) FailScheduled(ctx context.Context, id, reason string) error {
+func (s *PGXScheduledMessageStore) FailScheduled(ctx context.Context, id, claimToken, reason string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE chat.scheduled_messages
-		SET status = 'failed', failure_reason = $2, lease_until = NULL, updated_at = now()
-		WHERE id = $1`, id, reason)
+		SET status = 'failed', failure_reason = $3, lease_until = NULL, claim_token = NULL, updated_at = now()
+		WHERE id = $1 AND claim_token = $2`, id, claimToken, reason)
 	return err
+}
+
+// SenderActive is the author's account as the auth service last wrote it: a
+// suspended or deleted person sends nothing, scheduled or not.
+func (s *PGXScheduledMessageStore) SenderActive(ctx context.Context, senderID string) (bool, error) {
+	var active bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth.users
+		WHERE id = $1 AND status = 'active' AND deleted_at IS NULL)`, senderID).Scan(&active)
+	return active, err
 }

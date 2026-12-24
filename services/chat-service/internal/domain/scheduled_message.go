@@ -21,6 +21,7 @@ type ScheduledMessage struct {
 	Status        string // "scheduled", "sending" or "failed"
 	FailureReason string // set only when Status is "failed"
 	Attempts      int
+	ClaimToken    string // set on a claimed row; settles only that claim
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }

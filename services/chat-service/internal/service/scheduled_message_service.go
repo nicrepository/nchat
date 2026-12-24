@@ -21,7 +21,11 @@ const (
 	// picked a time a moment ago, and its clock is not ours. It is sent at once.
 	scheduleClockSkew = time.Minute
 
-	scheduledLease        = 2 * time.Minute
+	scheduledLease = 2 * time.Minute
+	// scheduledSendTimeout bounds one send well inside its lease, so a send
+	// still running when the lease ends (and the row is the author's again) is
+	// one that has been abandoned.
+	scheduledSendTimeout  = time.Minute
 	scheduledPollInterval = 5 * time.Second
 	scheduledBatchSize    = 20
 	// scheduledMaxAttempts: after this many transient failures (a link check
@@ -30,8 +34,15 @@ const (
 	scheduledMaxAttempts = 8
 )
 
-// errScheduledThrottled is the anti-spam budget saying "not now": transient.
-var errScheduledThrottled = errors.New("scheduled send throttled")
+var (
+	// errScheduledThrottled is the anti-spam budget saying "not now": transient.
+	errScheduledThrottled = errors.New("scheduled send throttled")
+	// errScheduledClaimLost: the claim ended before the send started (lease ran
+	// out, the author edited or cancelled it). Nothing is sent or settled.
+	errScheduledClaimLost = errors.New("scheduled claim lost")
+	// errScheduledSenderInactive: the author's account is suspended or deleted.
+	errScheduledSenderInactive = fmt.Errorf("%w: sender inactive", domain.ErrForbidden)
+)
 
 // ScheduledSender is the ordinary send path the scheduled messages go through.
 type ScheduledSender interface {
@@ -204,16 +215,23 @@ func (s *ScheduledMessageService) DispatchDue(ctx context.Context) {
 // else keeps its lease and is claimed again when the lease runs out. The
 // idempotency key makes that retry return the message a crash left behind.
 func (s *ScheduledMessageService) deliver(ctx context.Context, row domain.ScheduledMessage, spendBudget bool) (domain.Message, error) {
-	msg, err := s.send(ctx, row, spendBudget)
+	// Renewed right before the send, not only at claim: in a batch, a later
+	// row's claim may be minutes old by the time its turn comes.
+	if live, err := s.store.RenewScheduled(ctx, row.ID, row.ClaimToken, scheduledLease); err != nil || !live {
+		return domain.Message{}, errors.Join(errScheduledClaimLost, err)
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, scheduledSendTimeout)
+	defer cancel()
+	msg, err := s.send(sendCtx, row, spendBudget)
 	if err == nil {
-		return msg, s.store.CompleteScheduled(ctx, row.ID)
+		return msg, s.store.CompleteScheduled(ctx, row.ID, row.ClaimToken)
 	}
 	reason := scheduledFailureReason(err)
 	if reason == "" && row.Attempts >= scheduledMaxAttempts {
 		reason = domain.ScheduledFailureUnavailable
 	}
 	if reason != "" {
-		if failErr := s.store.FailScheduled(ctx, row.ID, reason); failErr != nil {
+		if failErr := s.store.FailScheduled(ctx, row.ID, row.ClaimToken, reason); failErr != nil {
 			return domain.Message{}, errors.Join(err, failErr)
 		}
 	}
@@ -221,6 +239,13 @@ func (s *ScheduledMessageService) deliver(ctx context.Context, row domain.Schedu
 }
 
 func (s *ScheduledMessageService) send(ctx context.Context, row domain.ScheduledMessage, spendBudget bool) (domain.Message, error) {
+	active, err := s.store.SenderActive(ctx, row.SenderID)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	if !active {
+		return domain.Message{}, errScheduledSenderInactive
+	}
 	if spendBudget && s.allow != nil {
 		allowed, err := s.allow(ctx, row.SenderID, row.WorkspaceID)
 		if err != nil {
