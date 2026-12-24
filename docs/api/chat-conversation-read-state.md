@@ -62,8 +62,13 @@ instant is not a read receipt time (ADR-0006 §6.2.1).
 | `read_through` | object or `null`     | The read point `unread_count` is counted from; `null` when never read here |
 
 and, once at the top level, `"precise_read_cursor": true` — the capability that
-says this server takes message positions (below). A server without it omits the
-field.
+says this server takes message positions (below), and `"mark_unread": true` —
+the capability that says this server implements `POST …/unread` and
+`unread_epoch` ordering (issue #1316). A server without them omits the fields.
+
+Every row and read-state response also carries `unread_epoch` (non-negative
+integer, default `0`). `unread_count` is capped at `100` on the server (rendered
+as `99+` in the web client) so rewinding a large conversation stays bounded.
 
 `read_through` is `{ "created_at": "<RFC 3339>", "message_id": "<uuid>" | null }`:
 the later of the two claims — the cursor as a message position, or, when the
@@ -91,8 +96,63 @@ conversations and groups use the same rule:
 The body is optional. When supplied, its strict JSON shape is:
 
 ```json
-{ "last_read_message_id": "00000000-0000-4000-8000-000000000000", "read_cursor": "message" }
+{
+  "last_read_message_id": "00000000-0000-4000-8000-000000000000",
+  "read_cursor": "message",
+  "unread_epoch": 0
+}
 ```
+
+`unread_epoch` is optional. When supplied, the server only advances the read
+claims when the row's current `unread_epoch` still equals it, preventing an
+in-flight read from undoing a newer manual "mark as unread". A negative value
+is `400`.
+
+## Marking a conversation unread (issue #1316)
+
+| Target             | Endpoint                                     |
+| ------------------ | -------------------------------------------- |
+| Channel            | `POST /api/chat/channels/{channelID}/unread` |
+| Direct or group DM | `POST /api/chat/dm/{conversationID}/unread`  |
+
+Strict JSON body:
+
+```json
+{ "message_id": "00000000-0000-4000-8000-000000000000" }
+```
+
+This is the documented exception to migration `000069`'s forward-only rule.
+In one statement, using the same read authorization as `POST …/read`, the
+server:
+
+- resolves `message_id` inside the authorized conversation and visible to the caller;
+- finds the immediately preceding visible message in canonical `(created_at, id)` order (or `NULL` when marking from the first message);
+- sets `cursor_created_at`/`cursor_message_id` to that preceding message (or `NULL`);
+- lowers `last_read_at` to one microsecond below that preceding message (or the chosen message when there is none), so a previous release reading only `last_read_at` sees the conversation as unread from at least that message;
+- increments `unread_epoch` (starting at `1` for a new row).
+
+Missing conversation, unauthorized access, and a message outside it or not
+visible to the caller all answer the same non-enumerating `404`. Malformed JSON,
+unknown fields, or invalid UUIDs answer `400`. Success answers `200 OK` with the
+same `{ "data": { "unread_count", "read_through", "unread_epoch" } }` shape
+(`unread_count` capped at `100`).
+
+`POST …/unread` has a dedicated per-user rate limit (30 req/min per replica).
+It never re-sends push notifications or sounds for old messages.
+
+After a `200`, chat-service emits the user-scoped WebSocket event
+`conversation.unread` (same routing and cross-instance remote re-authorization
+as `conversation.read`):
+
+```json
+{ "type": "conversation.unread", "target_type": "dm", "target_id": "…", "recipient_user_id": "…" }
+```
+
+Receiving sessions refetch the sidebar without withdrawing notifications or
+firing alerts. In the web client, marking a conversation unread suspends
+automatic viewport read advancement until a new user interaction occurs
+(scrolling, typing/sending, clicking the scroll navigation button, or leaving
+and re-entering the conversation).
 
 `read_cursor: "message"` is the protocol marker: the client means "a message
 position". Any other value is `400`, and a previous release — whose decoder

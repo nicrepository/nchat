@@ -847,6 +847,17 @@ keeps the counters, so neither renumbers. A future procedure that renumbers a
 conversation must clear `read_seq` and `read_seq_advanced_at` for it in the
 same approved change, and never remap them.
 
+From #1316 on, `chat.conversation_read_state` also holds `unread_epoch`
+(migration `000081`), which guards manual "mark as unread" rewinds against
+in-flight `POST …/read` writes. This is an explicit, documented exception to
+migration `000069`'s "only ever moves forward" invariant: `POST …/unread`
+intentionally rewinds `cursor_created_at`/`cursor_message_id` and lowers
+`last_read_at` to one microsecond below the chosen message. A previous release
+that reads only `last_read_at` sees the conversation as unread from at least
+that message (safe direction — never hiding unread messages). Rolling back the
+application alone needs no migration; to run the down of `000081`, move every
+slot to a release older than #1316 first.
+
 #### 3b.7.4 Verifying a restore
 
 A restore is not finished until these hold. Run them before letting traffic in:

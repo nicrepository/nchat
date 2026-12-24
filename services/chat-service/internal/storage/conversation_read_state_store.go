@@ -33,7 +33,8 @@ const (
 // written in shadow and read by nothing here: unread and read_through stay
 // on the two claims above until #1221 decides how to move them (ADR-0006 D-8).
 type ConversationReadStateStore interface {
-	MarkRead(ctx context.Context, workspaceID, userID, targetType, targetID string, lastReadMessageID *string) (domain.ConversationReadState, error)
+	MarkRead(ctx context.Context, workspaceID, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64) (domain.ConversationReadState, error)
+	MarkUnread(ctx context.Context, workspaceID, userID, targetType, targetID, messageID string) (domain.ConversationReadState, error)
 	ReadStates(ctx context.Context, workspaceID, userID string) (map[string]domain.ConversationReadState, error)
 }
 
@@ -93,13 +94,15 @@ var readTargets = map[string]readTarget{
 	},
 }
 
-// The two forward-only guards of markReadQuery's upsert, evaluated under
+// The forward-only guards of markReadQuery's upsert, evaluated under
 // ON CONFLICT against the latest committed row. Each claim moves only past
-// itself, so a request may advance one, both or neither.
+// itself, so a request may advance one, both or neither. unreadEpochMatches
+// prevents an in-flight read from undoing a newer manual mark-as-unread (#1316).
 const (
 	legacyCursorAdvances = `(rs.cursor_created_at IS NULL
 		OR (rs.cursor_created_at, rs.cursor_message_id) < (EXCLUDED.cursor_created_at, EXCLUDED.cursor_message_id))`
-	readSeqAdvances = `(EXCLUDED.read_seq IS NOT NULL AND (rs.read_seq IS NULL OR EXCLUDED.read_seq > rs.read_seq))`
+	readSeqAdvances    = `(EXCLUDED.read_seq IS NOT NULL AND (rs.read_seq IS NULL OR EXCLUDED.read_seq > rs.read_seq))`
+	unreadEpochMatches = `($5::bigint IS NULL OR rs.unread_epoch = $5::bigint)`
 )
 
 // markReadQuery advances the caller's read claims in one statement.
@@ -169,7 +172,55 @@ func markReadQuery(target readTarget) string {
 				read_seq_advanced_at = CASE WHEN ` + readSeqAdvances + `
 					THEN GREATEST(rs.read_seq_advanced_at, clock_timestamp()) ELSE rs.read_seq_advanced_at END,
 				updated_at = now()
-			WHERE ` + legacyCursorAdvances + ` OR ` + readSeqAdvances + `
+			WHERE (` + unreadEpochMatches + `) AND (` + legacyCursorAdvances + ` OR ` + readSeqAdvances + `)
+		)
+		SELECT EXISTS (SELECT 1 FROM authorized), EXISTS (SELECT 1 FROM target)`
+}
+
+// markUnreadQuery rewinds the caller's read cursor to the position immediately
+// preceding message $4 (or NULL when $4 is the first visible message), lowers
+// last_read_at to one microsecond below that position (or $4 when first), and
+// increments unread_epoch in one atomic statement (issue #1316).
+//
+// read_seq and read_seq_advanced_at are intentionally left untouched to
+// preserve migration 000080's pair check and ADR-0006's shadow invariants.
+func markUnreadQuery(target readTarget) string {
+	visible := messageVisibilityPredicate("m", "$2")
+	return `
+		WITH authorized AS (` + target.authorized + `
+		), target AS (
+			SELECT m.id, m.created_at
+			FROM chat.messages m
+			JOIN authorized a ON a.workspace_id = m.workspace_id AND a.id = m.` + target.column + `
+			WHERE m.id = $4::uuid
+			  AND ` + visible + `
+			LIMIT 1
+		), previous AS (
+			SELECT m.id, m.created_at
+			FROM chat.messages m
+			JOIN target t ON true
+			WHERE m.workspace_id = $1 AND m.` + target.column + ` = $3
+			  AND (m.created_at, m.id) < (t.created_at, t.id)
+			  AND ` + visible + `
+			ORDER BY m.created_at DESC, m.id DESC
+			LIMIT 1
+		), rewound AS (
+			INSERT INTO chat.conversation_read_state AS rs
+				(user_id, workspace_id, ` + target.column + `, last_read_message_id, last_read_at,
+				 cursor_created_at, cursor_message_id, unread_epoch, updated_at)
+			SELECT $2, a.workspace_id, a.id, p.id,
+				COALESCE(p.created_at, t.created_at) - interval '1 microsecond',
+				p.created_at, p.id, 1, now()
+			FROM authorized a
+			CROSS JOIN target t
+			LEFT JOIN previous p ON true
+			ON CONFLICT (user_id, ` + target.column + `) WHERE ` + target.column + ` IS NOT NULL DO UPDATE
+			SET last_read_message_id = EXCLUDED.last_read_message_id,
+				last_read_at = EXCLUDED.last_read_at,
+				cursor_created_at = EXCLUDED.cursor_created_at,
+				cursor_message_id = EXCLUDED.cursor_message_id,
+				unread_epoch = rs.unread_epoch + 1,
+				updated_at = now()
 		)
 		SELECT EXISTS (SELECT 1 FROM authorized), EXISTS (SELECT 1 FROM target)`
 }
@@ -180,35 +231,22 @@ const unreadPredicate = `m.created_at > COALESCE(rs.last_read_at, '-infinity'::t
 		AND (rs.cursor_created_at IS NULL OR (m.created_at, m.id) > (rs.cursor_created_at, rs.cursor_message_id))`
 
 // readStateSelect lists the caller's read state for every conversation of one
-// kind they may read: both claims, and the unread count — active messages from
-// other users neither claim covers.
+// kind they may read: both claims, the unread epoch, and the unread count
+// capped at domain.MaxUnreadCountCap (100, rendered as "99+" by the client).
 func readStateSelect(target readTarget) string {
-	return `
-		SELECT '` + target.kind + `', conv.id::text, rs.last_read_at, rs.cursor_created_at, rs.cursor_message_id::text,
-			(SELECT COUNT(*) FROM chat.messages m
-			 WHERE m.workspace_id = conv.workspace_id AND m.` + target.column + ` = conv.id AND m.status = 'active'
-			   AND m.sender_id <> $2 AND ` + unreadPredicate + `)` + target.visible
+	return fmt.Sprintf(`
+		SELECT '%s', conv.id::text, rs.last_read_at, rs.cursor_created_at, rs.cursor_message_id::text,
+			COALESCE(rs.unread_epoch, 0),
+			(SELECT COUNT(*) FROM (
+				SELECT 1 FROM chat.messages m
+				WHERE m.workspace_id = conv.workspace_id AND m.%s = conv.id AND m.status = 'active'
+				  AND m.sender_id <> $2 AND %s
+				LIMIT %d
+			) unread_bounded)%s`,
+		target.kind, target.column, unreadPredicate, domain.MaxUnreadCountCap, target.visible)
 }
 
-// MarkRead moves the message cursor to lastReadMessageID, or to the newest
-// visible message when it is nil, and returns the conversation's read state
-// as it stands afterwards. A missing conversation, one the caller may not
-// read, and a message outside it all answer the same ErrNotFound — so does a
-// conversation the caller stopped being able to read after the write.
-func (s *PGXConversationReadStateStore) MarkRead(ctx context.Context, workspaceID, userID, targetType, targetID string, lastReadMessageID *string) (domain.ConversationReadState, error) {
-	target, ok := readTargets[targetType]
-	if !ok {
-		return domain.ConversationReadState{}, domain.ErrInvalidInput
-	}
-	var allowed, resolved bool
-	if err := s.pool.QueryRow(ctx, markReadQuery(target), workspaceID, userID, targetID, lastReadMessageID).Scan(&allowed, &resolved); err != nil {
-		return domain.ConversationReadState{}, fmt.Errorf("mark conversation read: %w", err)
-	}
-	// An empty conversation has nothing to read through; a named message that
-	// did not resolve is not one this caller can claim to have read.
-	if !allowed || (lastReadMessageID != nil && !resolved) {
-		return domain.ConversationReadState{}, domain.ErrNotFound
-	}
+func (s *PGXConversationReadStateStore) readSingleConversationState(ctx context.Context, target readTarget, workspaceID, userID, targetID string) (domain.ConversationReadState, error) {
 	// A second statement, deliberately: the upsert's own effect is not visible
 	// to the rest of the statement that made it. Whatever another writer did in
 	// between is newer still, and equally the truth.
@@ -225,11 +263,49 @@ func (s *PGXConversationReadStateStore) MarkRead(ctx context.Context, workspaceI
 	// authorized by its own snapshot and stays; ErrNotFound does not undo it.
 	// The key is the id as PostgreSQL prints it: lower-case hex. The handler
 	// admits only the hyphenated form, so lower-casing is the whole difference.
-	state, ok := states[targetType+"\x00"+strings.ToLower(targetID)]
+	state, ok := states[target.kind+"\x00"+strings.ToLower(targetID)]
 	if !ok {
 		return domain.ConversationReadState{}, domain.ErrNotFound
 	}
 	return state, nil
+}
+
+// MarkRead moves the message cursor to lastReadMessageID, or to the newest
+// visible message when it is nil, and returns the conversation's read state
+// as it stands afterwards. When expectedUnreadEpoch is non-nil, the update is
+// skipped if a newer manual mark-as-unread incremented the row's epoch (#1316).
+func (s *PGXConversationReadStateStore) MarkRead(ctx context.Context, workspaceID, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64) (domain.ConversationReadState, error) {
+	target, ok := readTargets[targetType]
+	if !ok {
+		return domain.ConversationReadState{}, domain.ErrInvalidInput
+	}
+	var allowed, resolved bool
+	if err := s.pool.QueryRow(ctx, markReadQuery(target), workspaceID, userID, targetID, lastReadMessageID, expectedUnreadEpoch).Scan(&allowed, &resolved); err != nil {
+		return domain.ConversationReadState{}, fmt.Errorf("mark conversation read: %w", err)
+	}
+	// An empty conversation has nothing to read through; a named message that
+	// did not resolve is not one this caller can claim to have read.
+	if !allowed || (lastReadMessageID != nil && !resolved) {
+		return domain.ConversationReadState{}, domain.ErrNotFound
+	}
+	return s.readSingleConversationState(ctx, target, workspaceID, userID, targetID)
+}
+
+// MarkUnread rewinds the caller's read cursor to the position immediately
+// preceding messageID and returns the resulting read state (issue #1316).
+func (s *PGXConversationReadStateStore) MarkUnread(ctx context.Context, workspaceID, userID, targetType, targetID, messageID string) (domain.ConversationReadState, error) {
+	target, ok := readTargets[targetType]
+	if !ok || messageID == "" {
+		return domain.ConversationReadState{}, domain.ErrInvalidInput
+	}
+	var allowed, resolved bool
+	if err := s.pool.QueryRow(ctx, markUnreadQuery(target), workspaceID, userID, targetID, messageID).Scan(&allowed, &resolved); err != nil {
+		return domain.ConversationReadState{}, fmt.Errorf("mark conversation unread: %w", err)
+	}
+	if !allowed || !resolved {
+		return domain.ConversationReadState{}, domain.ErrNotFound
+	}
+	return s.readSingleConversationState(ctx, target, workspaceID, userID, targetID)
 }
 
 // ReadStates returns the caller's read state for every conversation they may
@@ -252,13 +328,14 @@ func collectReadStates(rows pgx.Rows) (map[string]domain.ConversationReadState, 
 		var targetType, targetID string
 		var boundary, cursorAt *time.Time
 		var cursorID *string
-		var count int64
-		if err := rows.Scan(&targetType, &targetID, &boundary, &cursorAt, &cursorID, &count); err != nil {
+		var unreadEpoch, count int64
+		if err := rows.Scan(&targetType, &targetID, &boundary, &cursorAt, &cursorID, &unreadEpoch, &count); err != nil {
 			return nil, fmt.Errorf("scan conversation read state: %w", err)
 		}
 		states[targetType+"\x00"+targetID] = domain.ConversationReadState{
 			UnreadCount: int(count),
 			ReadThrough: effectiveReadThrough(boundary, cursorAt, cursorID),
+			UnreadEpoch: unreadEpoch,
 		}
 	}
 	if err := rows.Err(); err != nil {

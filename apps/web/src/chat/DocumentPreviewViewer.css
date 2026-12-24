@@ -7,7 +7,8 @@
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  padding: 20px;
+  --document-padding: 20px;
+  padding: var(--document-padding);
   text-align: center;
 }
 
@@ -54,6 +55,45 @@
 
 @media (max-width: 640px) {
   .document-preview__canvas {
-    padding: 12px;
+    --document-padding: 12px;
   }
+}
+
+.document-preview__pdf {
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--document-padding);
+}
+
+.document-preview__pdf:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -3px;
+}
+
+.document-preview__position {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.document-preview__page {
+  margin-inline: auto;
+}
+
+.document-preview__page + .document-preview__page {
+  margin-top: 16px;
+}
+
+.document-preview__page img {
+  display: block;
+  width: 100%;
+  aspect-ratio: auto 1 / 1.414;
+  border-radius: 2px;
+  box-shadow: 0 3px 16px rgb(0 0 0 / 28%);
+}
+
+.document-preview__page:empty,
+.document-preview__page .attachment-viewer__state {
+  box-sizing: border-box;
+  aspect-ratio: 1 / 1.414;
+  background: rgb(255 255 255 / 6%);
+  border-radius: 2px;
 }

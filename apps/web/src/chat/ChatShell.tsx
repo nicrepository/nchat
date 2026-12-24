@@ -122,6 +122,10 @@ export interface ChatOutletContext {
    * fabricate one.
    */
   reportReadProgress?: (target: ReadTarget, progress: ReadProgress) => void;
+  /** Issue #1316: rewinds the read cursor to just before messageId. */
+  markUnreadFromMessage?: (target: ReadTarget, messageId: string) => Promise<void>;
+  /** Issue #1316: whether the server supports POST .../unread. */
+  markUnreadEnabled?: boolean;
   /**
    * #1082: the sidebar has not loaded yet, so no conversation's unread count is
    * known — and where a conversation opens depends on it.
@@ -207,6 +211,7 @@ export default function ChatShell() {
     state,
     retry,
     reportReadProgress,
+    markUnreadFromMessage,
     drafts,
     renameChannel,
     renameGroup,
@@ -320,6 +325,8 @@ export default function ChatShell() {
     dms: ready.dms,
     attachmentLimits: ready.attachmentLimits,
     reportReadProgress,
+    markUnreadFromMessage,
+    markUnreadEnabled: state.status === "ready" && Boolean(state.markUnreadEnabled),
     sidebarLoading: state.status === "loading",
     drafts,
     renameChannel,

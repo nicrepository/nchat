@@ -25,6 +25,7 @@ import type { Message } from "./chatTypes";
 import type { EmojiUsage } from "./emoji/emojiUsage";
 import { selectionHeaderClass } from "./message-area/timeline/useSelectionMode";
 import ReactionBadge from "./ReactionBadge";
+import MessageMoreActionsMenu from "./MessageMoreActionsMenu";
 import { useReactionPresence } from "./useReactionPresence";
 import {
   anchorIsVisible,
@@ -112,6 +113,7 @@ export interface MessageToolbarProps {
   onForwardMessage?: (message: Message) => void;
   onToggleFavorite: (messageId: string, isFavorited: boolean) => void;
   onTogglePin?: (messageId: string, pin: boolean) => void;
+  onMarkUnreadFromMessage?: (message: Message) => void;
   isPinned: boolean;
   reactionMenuVisible: boolean;
   onReactionMenuVisibleChange: (messageId: string, visible: boolean) => void;
@@ -260,8 +262,15 @@ function MessageActionButtons({
 function TouchMoreActions({
   open,
   onToggle,
+  canMarkUnread,
+  onMarkUnreadFromMessage,
   ...props
-}: MessageActionButtonsProps & { open: boolean; onToggle: () => void }) {
+}: MessageActionButtonsProps & {
+  open: boolean;
+  onToggle: () => void;
+  canMarkUnread: boolean;
+  onMarkUnreadFromMessage?: (message: Message) => void;
+}) {
   const groupId = useId();
   return (
     <>
@@ -285,6 +294,17 @@ function TouchMoreActions({
           aria-label="Outras ações"
         >
           <MessageActionButtons {...props} />
+          {canMarkUnread && onMarkUnreadFromMessage && (
+            <button
+              type="button"
+              aria-label="Marcar como não lida"
+              onClick={() => onMarkUnreadFromMessage(props.message)}
+            >
+              <span className="material-symbols-outlined" aria-hidden="true">
+                mark_chat_unread
+              </span>
+            </button>
+          )}
         </div>
       )}
     </>
@@ -1289,13 +1309,21 @@ function QuickReactionButtons({
 
 export default function MessageToolbar(props: MessageToolbarProps) {
   const { message, currentUserId, onToggleReaction, reactionMenuVisible } = props;
+  const [desktopMoreOpen, setDesktopMoreOpen] = useState(false);
+  const effectiveMenuVisible = reactionMenuVisible || desktopMoreOpen;
   const { menuRef, anchorRef, pickerRef, closePicker, closeTouchMenu, toneBounds } =
     useReactionPickerPlacement({
       ...props,
+      reactionMenuVisible: effectiveMenuVisible,
       messageId: message.id,
     });
   const touchMode = props.touchMode ?? false;
   const moreActions = useMoreActions(reactionMenuVisible);
+  const canMarkUnread =
+    !props.isMine &&
+    message.status === "active" &&
+    !message.isRemoved &&
+    Boolean(props.onMarkUnreadFromMessage);
 
   // A touch menu closes once an action in it is chosen — except "Mais
   // reações", which opens the picker over it, and "Mais ações", which opens
@@ -1324,7 +1352,7 @@ export default function MessageToolbar(props: MessageToolbarProps) {
         currentUserId={currentUserId}
         onToggleReaction={onToggleReaction}
       />
-      {reactionMenuVisible &&
+      {effectiveMenuVisible &&
         inBodyWithoutTopLayer(
           touchMode,
           <div
@@ -1353,6 +1381,14 @@ export default function MessageToolbar(props: MessageToolbarProps) {
             {/* Touch (issue #1238): reactions first, the rest behind "Mais ações".
               The hover toolbar keeps the order it was approved with (#1153). */}
             {!touchMode && <MessageActionButtons {...props} />}
+            {!touchMode && canMarkUnread && (
+              <MessageMoreActionsMenu
+                message={message}
+                onMarkUnread={props.onMarkUnreadFromMessage}
+                onOpenChange={setDesktopMoreOpen}
+                onActionTaken={() => props.onReactionMenuVisibleChange(message.id, false)}
+              />
+            )}
             <button
               ref={anchorRef}
               type="button"
@@ -1402,7 +1438,13 @@ export default function MessageToolbar(props: MessageToolbarProps) {
                 document.body,
               )}
             {touchMode && (
-              <TouchMoreActions {...props} open={moreActions.open} onToggle={moreActions.toggle} />
+              <TouchMoreActions
+                {...props}
+                open={moreActions.open}
+                onToggle={moreActions.toggle}
+                canMarkUnread={canMarkUnread}
+                onMarkUnreadFromMessage={props.onMarkUnreadFromMessage}
+              />
             )}
           </div>,
         )}
