@@ -44,11 +44,11 @@ test("aparece uma vez, percorre as novidades e não volta ao recarregar", async 
   await expect(dialog(page)).toBeVisible();
   expect(claims).toHaveLength(1);
 
-  await expect(dialog(page)).toHaveAccessibleName("Passe pelas imagens de uma mensagem");
+  await expect(dialog(page)).toHaveAccessibleName("Agende o envio de uma mensagem");
   await page.keyboard.press("ArrowRight");
-  await expect(dialog(page)).toHaveAccessibleName("Áudios baixam em MP3");
+  await expect(dialog(page)).toHaveAccessibleName("Marque uma conversa como não lida");
   await page.getByRole("button", { name: "Próximo" }).click();
-  await expect(dialog(page)).toHaveAccessibleName("ZIP, Office e planilhas com vínculo");
+  await expect(dialog(page)).toHaveAccessibleName("Leia PDFs rolando as páginas");
   await page.getByRole("button", { name: "Entendi" }).click();
   await expect(dialog(page)).toHaveCount(0);
 
@@ -91,7 +91,9 @@ test("mostra o pôster parado quando o sistema pede menos movimento", async ({ p
   await openApp(page, [true]);
   await expect(dialog(page)).toBeVisible();
   await expect(dialog(page).locator("video")).toHaveCount(0);
-  await expect(dialog(page).getByRole("img", { name: /Visualizador de imagens/ })).toBeVisible();
+  await expect(
+    dialog(page).getByRole("img", { name: /agendada para amanhã às 09:00/ }),
+  ).toBeVisible();
 });
 
 test.describe("no celular", () => {
@@ -117,6 +119,6 @@ test.describe("no celular", () => {
     const primary = page.getByTestId("whats-new-primary");
     expect((await primary.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
     await primary.tap();
-    await expect(sheet).toHaveAccessibleName("Áudios baixam em MP3");
+    await expect(sheet).toHaveAccessibleName("Marque uma conversa como não lida");
   });
 });
