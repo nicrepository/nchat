@@ -37,7 +37,6 @@
 .whats-new__stage {
   position: relative;
   flex: none;
-  aspect-ratio: 16 / 9;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -52,10 +51,13 @@
   user-select: none;
 }
 
+/* The media itself is 16:9 and the stage grows around it, so no screen width
+   crops the bottom of a capture — where the composer and its results live. */
 .whats-new__media {
   display: block;
   width: 100%;
-  height: 100%;
+  aspect-ratio: 16 / 9;
+  height: auto;
   object-fit: cover;
   object-position: top center;
   border-radius: 10px 10px 0 0;
