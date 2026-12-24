@@ -21,6 +21,7 @@ type fakeScheduledStore struct {
 	failed    map[string]string
 	inactive  bool
 	lost      bool
+	claims    int
 }
 
 func (f *fakeScheduledStore) RenewScheduled(context.Context, string, string, time.Duration) (bool, error) {
@@ -36,8 +37,12 @@ func (f *fakeScheduledStore) CreateScheduled(_ context.Context, in storage.Creat
 	return domain.ScheduledMessage{ID: "s1", SendAt: in.SendAt}, nil
 }
 
-func (f *fakeScheduledStore) ClaimDueScheduled(context.Context, int, time.Duration) ([]domain.ScheduledMessage, error) {
-	return f.due, nil
+func (f *fakeScheduledStore) ClaimDueScheduled(_ context.Context, limit int, _ time.Duration) ([]domain.ScheduledMessage, error) {
+	f.claims++
+	n := min(limit, len(f.due))
+	batch := f.due[:n]
+	f.due = f.due[n:]
+	return batch, nil
 }
 
 func (f *fakeScheduledStore) CompleteScheduled(_ context.Context, id, _ string) error {
@@ -207,5 +212,17 @@ func TestDispatchSkipsARowWhoseClaimIsGone(t *testing.T) {
 	newTestScheduled(store, sender, nil).DispatchDue(t.Context())
 	if len(sender.channel) != 0 || len(store.completed) != 0 || len(store.failed) != 0 {
 		t.Fatal("a row whose claim ended was sent or settled")
+	}
+}
+
+func TestDispatchDrainsABurstInOneTick(t *testing.T) {
+	store := &fakeScheduledStore{}
+	for i := range scheduledBatchSize*2 + 3 {
+		store.due = append(store.due, domain.ScheduledMessage{ID: string(rune('a' + i%26)), TargetType: domain.ScheduledTargetChannel, Attempts: 1})
+	}
+	sender := &fakeScheduledSender{}
+	newTestScheduled(store, sender, nil).DispatchDue(t.Context())
+	if len(sender.channel) != scheduledBatchSize*2+3 || store.claims != 3 {
+		t.Fatalf("sent %d in %d claims, want all %d in 3", len(sender.channel), store.claims, scheduledBatchSize*2+3)
 	}
 }

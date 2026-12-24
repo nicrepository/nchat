@@ -192,20 +192,26 @@ func (s *ScheduledMessageService) Run(ctx context.Context) {
 	}
 }
 
-// DispatchDue sends what is due now. Sequential on purpose: a batch is small,
-// and each send already fans out on its own.
+// DispatchDue sends what is due now, batch after batch while batches come back
+// full, so a burst (everyone's "amanhã às 09:00") drains in one tick instead of
+// one batch every poll. Sequential within a batch: each send already fans out.
 func (s *ScheduledMessageService) DispatchDue(ctx context.Context) {
-	rows, err := s.store.ClaimDueScheduled(ctx, scheduledBatchSize, scheduledLease)
-	if err != nil {
-		s.warn(ctx, "claim scheduled messages failed", err)
-		return
-	}
-	for _, row := range rows {
-		if ctx.Err() != nil {
+	for ctx.Err() == nil {
+		rows, err := s.store.ClaimDueScheduled(ctx, scheduledBatchSize, scheduledLease)
+		if err != nil {
+			s.warn(ctx, "claim scheduled messages failed", err)
 			return
 		}
-		if _, err := s.deliver(ctx, row, true); err != nil && !isPermanentScheduledError(err) {
-			s.warn(ctx, "scheduled message send deferred", err)
+		for _, row := range rows {
+			if ctx.Err() != nil {
+				return
+			}
+			if _, err := s.deliver(ctx, row, true); err != nil && !isPermanentScheduledError(err) {
+				s.warn(ctx, "scheduled message send deferred", err)
+			}
+		}
+		if len(rows) < scheduledBatchSize {
+			return
 		}
 	}
 }
