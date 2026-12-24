@@ -65,7 +65,7 @@ beforeEach(() => {
     pageCount: 2,
     labels: ["Página 1", "Página 2"],
   });
-  mockDocumentPage.mockReset().mockResolvedValue(new Blob(["jpeg-page"]));
+  mockDocumentPage.mockReset().mockResolvedValue(new Blob(["jpeg-page"], { type: "image/jpeg" }));
   mockDocumentSheet.mockReset().mockResolvedValue({
     columns: ["A", "B"],
     rows: [["1", "2"]],
