@@ -71,6 +71,8 @@ type App struct {
 	linkScanWG            *sync.WaitGroup
 	webhookWorkerCancel   context.CancelFunc
 	webhookWorkerWG       *sync.WaitGroup
+	scheduledWorkerCancel context.CancelFunc
+	scheduledWorkerWG     *sync.WaitGroup
 	closeDB               func()
 	shutdownOnce          sync.Once
 }
@@ -109,7 +111,7 @@ func (a *App) shutdownComponents(ctx context.Context) error {
 }
 
 func (a *App) stopWorkers(ctx context.Context) error {
-	var callErr, linkErr, ownershipErr, webhookErr error
+	var callErr, linkErr, ownershipErr, webhookErr, scheduledErr error
 	if a.callWorkerCancel != nil {
 		a.callWorkerCancel()
 		callErr = awaitWaitGroup(ctx, a.callWorkerWG)
@@ -126,7 +128,11 @@ func (a *App) stopWorkers(ctx context.Context) error {
 		a.webhookWorkerCancel()
 		webhookErr = awaitWaitGroup(ctx, a.webhookWorkerWG)
 	}
-	return firstShutdownError(callErr, linkErr, ownershipErr, webhookErr)
+	if a.scheduledWorkerCancel != nil {
+		a.scheduledWorkerCancel()
+		scheduledErr = awaitWaitGroup(ctx, a.scheduledWorkerWG)
+	}
+	return firstShutdownError(callErr, linkErr, ownershipErr, webhookErr, scheduledErr)
 }
 
 // closeResources releases what the hub was using, in the order that keeps the
@@ -215,6 +221,7 @@ func New(cfg config.Config) (*App, error) {
 	b.startOwnershipWorker()
 	b.startLinkWorkers()
 	b.startWebhookWorker()
+	b.startScheduledMessages()
 	b.attachMessageBroadcasters()
 	b.attachConversationBroadcasters()
 	b.attachMeetingBroadcaster()

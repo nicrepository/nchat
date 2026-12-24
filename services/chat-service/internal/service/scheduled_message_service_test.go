@@ -1,0 +1,175 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/nicrepository/nchat/services/chat-service/internal/domain"
+	"github.com/nicrepository/nchat/services/chat-service/internal/storage"
+)
+
+// Issue #1367: what the service decides. The store's SQL is covered against
+// PostgreSQL in storage.
+
+type fakeScheduledStore struct {
+	storage.ScheduledMessageStore
+	created   []storage.CreateScheduledInput
+	due       []domain.ScheduledMessage
+	completed []string
+	failed    map[string]string
+}
+
+func (f *fakeScheduledStore) CreateScheduled(_ context.Context, in storage.CreateScheduledInput) (domain.ScheduledMessage, error) {
+	f.created = append(f.created, in)
+	return domain.ScheduledMessage{ID: "s1", SendAt: in.SendAt}, nil
+}
+
+func (f *fakeScheduledStore) ClaimDueScheduled(context.Context, int, time.Duration) ([]domain.ScheduledMessage, error) {
+	return f.due, nil
+}
+
+func (f *fakeScheduledStore) CompleteScheduled(_ context.Context, id string) error {
+	f.completed = append(f.completed, id)
+	return nil
+}
+
+func (f *fakeScheduledStore) FailScheduled(_ context.Context, id, reason string) error {
+	if f.failed == nil {
+		f.failed = map[string]string{}
+	}
+	f.failed[id] = reason
+	return nil
+}
+
+type fakeScheduledSender struct {
+	targetErr error
+	sendErr   error
+	channel   []CreateChannelMessageInput
+	dm        []CreateDMMessageInput
+}
+
+func (f *fakeScheduledSender) CreateChannelMessage(_ context.Context, in CreateChannelMessageInput) (domain.Message, error) {
+	f.channel = append(f.channel, in)
+	return domain.Message{ID: "m-" + in.IdempotencyKey}, f.sendErr
+}
+
+func (f *fakeScheduledSender) CreateDMMessage(_ context.Context, in CreateDMMessageInput) (domain.Message, error) {
+	f.dm = append(f.dm, in)
+	return domain.Message{ID: "m-" + in.IdempotencyKey}, f.sendErr
+}
+
+func (f *fakeScheduledSender) CheckSendTarget(context.Context, string, string, string, string) error {
+	return f.targetErr
+}
+
+var scheduledNow = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+
+func newTestScheduled(store *fakeScheduledStore, sender *fakeScheduledSender, allow SendAllower) *ScheduledMessageService {
+	s := NewScheduledMessageService(store, sender, allow, nil)
+	s.now = func() time.Time { return scheduledNow }
+	return s
+}
+
+func validSchedule(sendAt time.Time) ScheduleMessageInput {
+	return ScheduleMessageInput{
+		WorkspaceID: "w", SenderID: "u", TargetType: domain.ScheduledTargetChannel, TargetID: "c",
+		BodyText: "  bom dia  ", BodyFormat: "v3", SendAt: sendAt,
+	}
+}
+
+func TestScheduleValidatesTimeAndTarget(t *testing.T) {
+	cases := []struct {
+		name   string
+		in     ScheduleMessageInput
+		target error
+		want   error
+	}{
+		{"past", validSchedule(scheduledNow.Add(-2 * time.Minute)), nil, domain.ErrInvalidInput},
+		{"too far", validSchedule(scheduledNow.Add(MaxScheduleAhead + time.Minute)), nil, domain.ErrInvalidInput},
+		{"empty body", func() ScheduleMessageInput { in := validSchedule(scheduledNow.Add(time.Hour)); in.BodyText = " "; return in }(), nil, domain.ErrInvalidInput},
+		{"bad target type", func() ScheduleMessageInput { in := validSchedule(scheduledNow.Add(time.Hour)); in.TargetType = "x"; return in }(), nil, domain.ErrInvalidInput},
+		{"no access", validSchedule(scheduledNow.Add(time.Hour)), domain.ErrNotFound, domain.ErrNotFound},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeScheduledStore{}
+			_, err := newTestScheduled(store, &fakeScheduledSender{targetErr: tc.target}, nil).Schedule(t.Context(), tc.in)
+			if !errors.Is(err, tc.want) || len(store.created) != 0 {
+				t.Fatalf("err %v created %d, want %v and nothing stored", err, len(store.created), tc.want)
+			}
+		})
+	}
+}
+
+func TestScheduleStoresTheNormalizedMessage(t *testing.T) {
+	store := &fakeScheduledStore{}
+	at := scheduledNow.Add(-30 * time.Second) // clock skew: accepted, sent at once
+	if _, err := newTestScheduled(store, &fakeScheduledSender{}, nil).Schedule(t.Context(), validSchedule(at)); err != nil {
+		t.Fatal(err)
+	}
+	got := store.created[0]
+	if got.BodyText != "bom dia" || got.Priority != domain.MessagePriorityStandard ||
+		got.MaxPending != MaxPendingScheduledMessages || !got.SendAt.Equal(at) {
+		t.Fatalf("stored %+v", got)
+	}
+}
+
+func TestDispatchSendsThroughTheOrdinaryPathOnce(t *testing.T) {
+	store := &fakeScheduledStore{due: []domain.ScheduledMessage{
+		{ID: "a", SenderID: "u", WorkspaceID: "w", TargetType: domain.ScheduledTargetChannel, TargetID: "c", BodyText: "oi", Attempts: 1},
+		{ID: "b", SenderID: "u", WorkspaceID: "w", TargetType: domain.ScheduledTargetDM, TargetID: "d", BodyText: "oi", Attempts: 1},
+	}}
+	sender := &fakeScheduledSender{}
+	spent := 0
+	allow := func(context.Context, string, string) (bool, error) { spent++; return true, nil }
+	newTestScheduled(store, sender, allow).DispatchDue(t.Context())
+
+	if len(sender.channel) != 1 || sender.channel[0].IdempotencyKey != "scheduled:a" || sender.channel[0].ChannelID != "c" {
+		t.Fatalf("channel sends %+v", sender.channel)
+	}
+	if len(sender.dm) != 1 || sender.dm[0].IdempotencyKey != "scheduled:b" || sender.dm[0].ConversationID != "d" {
+		t.Fatalf("dm sends %+v", sender.dm)
+	}
+	if spent != 2 || len(store.completed) != 2 || len(store.failed) != 0 {
+		t.Fatalf("budget %d completed %v failed %v", spent, store.completed, store.failed)
+	}
+}
+
+func TestDispatchFailsWhatCanNeverBeSentAndKeepsTheRest(t *testing.T) {
+	row := domain.ScheduledMessage{ID: "a", SenderID: "u", WorkspaceID: "w", TargetType: domain.ScheduledTargetChannel, TargetID: "c", BodyText: "oi", Attempts: 1}
+	cases := []struct {
+		name     string
+		err      error
+		attempts int
+		want     string
+	}{
+		{"left the channel", domain.ErrNotFound, 1, domain.ScheduledFailureNoAccess},
+		{"blocked link", domain.ErrMaliciousURL, 1, domain.ScheduledFailureBlockedLink},
+		{"mention not eligible", domain.ErrMentionNotEligible, 1, domain.ScheduledFailureInvalid},
+		{"link check down", domain.ErrURLCheckUnavailable, 1, ""},
+		{"link check down for too long", domain.ErrURLCheckUnavailable, scheduledMaxAttempts, domain.ScheduledFailureUnavailable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := row
+			r.Attempts = tc.attempts
+			store := &fakeScheduledStore{due: []domain.ScheduledMessage{r}}
+			newTestScheduled(store, &fakeScheduledSender{sendErr: tc.err}, nil).DispatchDue(t.Context())
+			if store.failed["a"] != tc.want || len(store.completed) != 0 {
+				t.Fatalf("failed %v completed %v, want reason %q", store.failed, store.completed, tc.want)
+			}
+		})
+	}
+}
+
+func TestDispatchWaitsForTheSendBudget(t *testing.T) {
+	store := &fakeScheduledStore{due: []domain.ScheduledMessage{{ID: "a", TargetType: domain.ScheduledTargetChannel, Attempts: 1}}}
+	sender := &fakeScheduledSender{}
+	deny := func(context.Context, string, string) (bool, error) { return false, nil }
+	newTestScheduled(store, sender, deny).DispatchDue(t.Context())
+	if len(sender.channel) != 0 || len(store.completed) != 0 || len(store.failed) != 0 {
+		t.Fatal("a throttled row was sent or settled; it must wait for its lease")
+	}
+}

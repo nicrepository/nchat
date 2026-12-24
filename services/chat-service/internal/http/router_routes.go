@@ -339,6 +339,23 @@ func (r *routeSet) registerMeetingRoutes(meetings *MeetingHandler) {
 	r.handle("PUT "+RouteMeetingRSVP, nil, meetings.RSVP)
 }
 
+// registerScheduledRoutes: issue #1367. Writes have their own budget in the
+// handler; an immediate send is a send, so it goes through sendLimit like the
+// ordinary message routes.
+func (r *routeSet) registerScheduledRoutes(messages *MessageHandler) {
+	if messages == nil || messages.scheduled == nil {
+		return
+	}
+	sm := messages.scheduled
+	r.handle("GET "+RouteChannelScheduledMessages, r.list, sm.ListChannel)
+	r.handle("POST "+RouteChannelScheduledMessages, nil, sm.CreateChannel)
+	r.handle("GET "+RouteDMScheduledMessages, r.list, sm.ListDM)
+	r.handle("POST "+RouteDMScheduledMessages, nil, sm.CreateDM)
+	r.handle("PATCH "+RouteScheduledMessage, nil, sm.Update)
+	r.handle("DELETE "+RouteScheduledMessage, nil, sm.Cancel)
+	r.mux.Handle("POST "+RouteScheduledMessageSend, r.auth(r.sendLimit(http.HandlerFunc(sm.SendNow))))
+}
+
 func (r *routeSet) registerWebhookRoutes(messages *MessageHandler) {
 	if messages == nil || messages.webhooks == nil {
 		return

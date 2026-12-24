@@ -77,7 +77,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 # recovery, goroutine cleanup. Each case uses its own workspace, so its own bus
 # channel, and the hubs are shut down by the tests themselves.
 SUITES=(
-  "services/chat-service|CHAT_TEST_DATABASE_URL|./internal/storage|-run ^(TestChannelMembershipContractPostgreSQL_|TestPresenceStorePostgreSQL_|TestCallPresencePG_|TestGroupIdentityPostgreSQL_|TestConversationReadStatePostgreSQL_)"
+  "services/chat-service|CHAT_TEST_DATABASE_URL|./internal/storage|-run ^(TestChannelMembershipContractPostgreSQL_|TestPresenceStorePostgreSQL_|TestCallPresencePG_|TestGroupIdentityPostgreSQL_|TestConversationReadStatePostgreSQL_|TestScheduledStorePostgreSQL_)"
   "services/chat-service|CHANNEL_CREATION_TEST_DATABASE_URL|./internal/storage|-run ^TestChannelCreationPostgreSQL_"
   "services/chat-service|MESSAGE_SEQ_TEST_DATABASE_URL|./internal/storage|-run ^TestMessageSequencePostgreSQL_"
   "services/admin-service|ADMIN_TEST_DATABASE_URL|./internal/storage|"
