@@ -24,14 +24,17 @@ const (
 //     and everything before it in the canonical (created_at, id) order are read.
 //
 // A message is read when either claim covers it. Both are prefixes of the same
-// total order, so their union is the later of the two, and since neither ever
-// moves back, neither does the union. A writer that predates the cursor only
-// knows the boundary, so it can neither corrupt nor reinterpret the cursor.
+// total order, so their union is the later of the two. A read never moves
+// either back, so it never moves the union back; only a manual mark-as-unread
+// rewinds both, under a new unread_epoch (issue #1316). A writer that predates
+// the cursor only knows the boundary, so it can neither corrupt nor reinterpret
+// the cursor.
 //
 // A third claim, read_seq (issue #1217, migration 000080), is a prefix of the
 // message_seq order instead, which can disagree with (created_at, id). It is
-// written in shadow and read by nothing here: unread and read_through stay
+// returned to the reader as a shadow claim: unread and read_through stay
 // on the two claims above until #1221 decides how to move them (ADR-0006 D-8).
+// It never moves back, a mark-as-unread included, so it can stay ahead of them.
 type ConversationReadStateStore interface {
 	MarkRead(ctx context.Context, workspaceID, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64) (domain.ConversationReadState, error)
 	MarkUnread(ctx context.Context, workspaceID, userID, targetType, targetID, messageID string) (domain.ConversationReadState, error)
@@ -125,8 +128,8 @@ const (
 // what was read, and leaves the union of the two claims unchanged. The
 // informational message id is left alone.
 //
-// read_seq is a third, shadow claim in message_seq order (issue #1217, ADR-0006;
-// nothing reads it yet): the named message's own message_seq, or for a mark-all
+// read_seq is a third, shadow claim in message_seq order (issue #1217, ADR-0006):
+// the named message's own message_seq, or for a mark-all
 // the greatest message_seq among the messages the caller can see in this same
 // snapshot. A message with no message_seq yet (sequencing not activated, or
 // history not backfilled) leaves it where it was. The max() names the
@@ -230,10 +233,16 @@ func markUnreadQuery(target readTarget) string {
 const unreadPredicate = `m.created_at > COALESCE(rs.last_read_at, '-infinity'::timestamptz)
 		AND (rs.cursor_created_at IS NULL OR (m.created_at, m.id) > (rs.cursor_created_at, rs.cursor_message_id))`
 
-// readStateSelect lists the caller's read state for every conversation of one
-// kind they may read: both claims, the unread epoch, and the unread count
-// capped at domain.MaxUnreadCountCap (100, rendered as "99+" by the client).
-func readStateSelect(target readTarget) string {
+// readStateSelect lists the caller's read state for conversations of one kind
+// they may read: both claims, the unread epoch, and the unread count capped at
+// domain.MaxUnreadCountCap (100, rendered as "99+" by the client). Only the
+// answer to a read asks for the shadow columns (includeSeq); the sidebar and a
+// mark-as-unread keep working with migration 000080 rolled back.
+func readStateSelect(target readTarget, includeSeq bool) string {
+	sequenceColumns := `NULL::bigint, NULL::timestamptz`
+	if includeSeq {
+		sequenceColumns = `rs.read_seq, rs.read_seq_advanced_at`
+	}
 	return fmt.Sprintf(`
 		SELECT '%s', conv.id::text, rs.last_read_at, rs.cursor_created_at, rs.cursor_message_id::text,
 			COALESCE(rs.unread_epoch, 0),
@@ -242,15 +251,15 @@ func readStateSelect(target readTarget) string {
 				WHERE m.workspace_id = conv.workspace_id AND m.%s = conv.id AND m.status = 'active'
 				  AND m.sender_id <> $2 AND %s
 				LIMIT %d
-			) unread_bounded)%s`,
-		target.kind, target.column, unreadPredicate, domain.MaxUnreadCountCap, target.visible)
+			) unread_bounded), %s%s`,
+		target.kind, target.column, unreadPredicate, domain.MaxUnreadCountCap, sequenceColumns, target.visible)
 }
 
-func (s *PGXConversationReadStateStore) readSingleConversationState(ctx context.Context, target readTarget, workspaceID, userID, targetID string) (domain.ConversationReadState, error) {
+func (s *PGXConversationReadStateStore) readSingleConversationState(ctx context.Context, target readTarget, workspaceID, userID, targetID string, includeSeq bool) (domain.ConversationReadState, error) {
 	// A second statement, deliberately: the upsert's own effect is not visible
 	// to the rest of the statement that made it. Whatever another writer did in
 	// between is newer still, and equally the truth.
-	rows, err := s.pool.Query(ctx, readStateSelect(target)+` AND conv.id = $3`, workspaceID, userID, targetID)
+	rows, err := s.pool.Query(ctx, readStateSelect(target, includeSeq)+` AND conv.id = $3`, workspaceID, userID, targetID)
 	if err != nil {
 		return domain.ConversationReadState{}, fmt.Errorf("read conversation read state: %w", err)
 	}
@@ -288,7 +297,7 @@ func (s *PGXConversationReadStateStore) MarkRead(ctx context.Context, workspaceI
 	if !allowed || (lastReadMessageID != nil && !resolved) {
 		return domain.ConversationReadState{}, domain.ErrNotFound
 	}
-	return s.readSingleConversationState(ctx, target, workspaceID, userID, targetID)
+	return s.readSingleConversationState(ctx, target, workspaceID, userID, targetID, true)
 }
 
 // MarkUnread rewinds the caller's read cursor to the position immediately
@@ -305,15 +314,15 @@ func (s *PGXConversationReadStateStore) MarkUnread(ctx context.Context, workspac
 	if !allowed || !resolved {
 		return domain.ConversationReadState{}, domain.ErrNotFound
 	}
-	return s.readSingleConversationState(ctx, target, workspaceID, userID, targetID)
+	return s.readSingleConversationState(ctx, target, workspaceID, userID, targetID, false)
 }
 
 // ReadStates returns the caller's read state for every conversation they may
 // read, keyed by target type and id joined by a NUL.
 func (s *PGXConversationReadStateStore) ReadStates(ctx context.Context, workspaceID, userID string) (map[string]domain.ConversationReadState, error) {
 	rows, err := s.pool.Query(ctx,
-		readStateSelect(readTargets[ConversationReadTargetChannel])+`
-		UNION ALL`+readStateSelect(readTargets[ConversationReadTargetDM]),
+		readStateSelect(readTargets[ConversationReadTargetChannel], false)+`
+		UNION ALL`+readStateSelect(readTargets[ConversationReadTargetDM], false),
 		workspaceID, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list conversation read states: %w", err)
@@ -329,13 +338,17 @@ func collectReadStates(rows pgx.Rows) (map[string]domain.ConversationReadState, 
 		var boundary, cursorAt *time.Time
 		var cursorID *string
 		var unreadEpoch, count int64
-		if err := rows.Scan(&targetType, &targetID, &boundary, &cursorAt, &cursorID, &unreadEpoch, &count); err != nil {
+		var readSeq *int64
+		var readSeqAdvancedAt *time.Time
+		if err := rows.Scan(&targetType, &targetID, &boundary, &cursorAt, &cursorID, &unreadEpoch, &count, &readSeq, &readSeqAdvancedAt); err != nil {
 			return nil, fmt.Errorf("scan conversation read state: %w", err)
 		}
 		states[targetType+"\x00"+targetID] = domain.ConversationReadState{
-			UnreadCount: int(count),
-			ReadThrough: effectiveReadThrough(boundary, cursorAt, cursorID),
-			UnreadEpoch: unreadEpoch,
+			UnreadCount:       int(count),
+			ReadThrough:       effectiveReadThrough(boundary, cursorAt, cursorID),
+			UnreadEpoch:       unreadEpoch,
+			ReadSeq:           readSeq,
+			ReadSeqAdvancedAt: readSeqAdvancedAt,
 		}
 	}
 	if err := rows.Err(); err != nil {

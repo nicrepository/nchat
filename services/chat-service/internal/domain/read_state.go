@@ -25,4 +25,10 @@ type ConversationReadState struct {
 	UnreadCount int
 	ReadThrough *ReadThrough
 	UnreadEpoch int64
+	// ReadSeq is the cumulative shadow cursor, with the database time of its
+	// last strict advance. Neither is evidence of individual exposure, and a
+	// manual mark-as-unread moves neither. Only MarkRead loads them: nil in any
+	// other answer means "not read here", not "never read".
+	ReadSeq           *int64
+	ReadSeqAdvancedAt *time.Time
 }

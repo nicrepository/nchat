@@ -836,12 +836,24 @@ after a consumer depends on message sequences.
 From #1217 on, chat-service reads `message_seq` to keep a shadow read claim,
 `read_seq` and `read_seq_advanced_at` in `chat.conversation_read_state`
 (migration 000080). Unwinding down to 000078 therefore follows one order:
-move every slot to a release older than #1217, then run the down of 000080,
-then the downs of 000079 and 000078 as above. Rolling back the application
+
+1. Remove every incompatible consumer: no slot, idle ones included, runs #1217 or
+   later (which covers #1316 and #1218), and no client depends on the values.
+2. Run the down of any chat migration newer than 000081.
+3. Run the down of 000081 (`unread_epoch`, #1316, below).
+4. Run the down of 000080 (`read_seq`).
+5. Run the downs of 000079 and 000078 as above.
+
+Step 1 takes production below the rollback floor of section 16g, so it needs the
+explicit approval described there. Rolling back the application
 alone needs no migration: an older release never names the new columns, and
-`read_seq` just stops advancing. The down of 000080 discards the shadow claim,
-which is acceptable only while nothing consumes it (#1218, #1221, #1224). A
-later up starts every claim at NULL again. A logical restore from one snapshot
+`read_seq` just stops advancing. From #1218 on, `POST …/read` also returns both
+values, so an application rollback makes them disappear from the response, and a
+target before #1218 also reintroduces SEC-02 (section 16g). The down of 000080 discards the shadow claim for good. Do not run it while any slot
+runs #1217 or later (its read endpoint would fail) or while any client, #1221 or
+#1224 depends on the values: from then on it is a contract operation with its
+own review. The comment inside the down file predates #1218. A later up starts
+every claim at NULL again. A logical restore from one snapshot
 keeps `read_seq` consistent with `message_seq`, and an assignment recovery
 keeps the counters, so neither renumbers. A future procedure that renumbers a
 conversation must clear `read_seq` and `read_seq_advanced_at` for it in the
@@ -851,12 +863,31 @@ From #1316 on, `chat.conversation_read_state` also holds `unread_epoch`
 (migration `000081`), which guards manual "mark as unread" rewinds against
 in-flight `POST …/read` writes. This is an explicit, documented exception to
 migration `000069`'s "only ever moves forward" invariant: `POST …/unread`
-intentionally rewinds `cursor_created_at`/`cursor_message_id` and lowers
-`last_read_at` to one microsecond below the chosen message. A previous release
-that reads only `last_read_at` sees the conversation as unread from at least
-that message (safe direction — never hiding unread messages). Rolling back the
-application alone needs no migration; to run the down of `000081`, move every
-slot to a release older than #1316 first.
+sets `cursor_created_at`/`cursor_message_id` to the visible message **before** the
+chosen one, and `last_read_at` to one microsecond below that preceding message.
+When there is none, the cursor is NULL and `last_read_at` is one microsecond below
+the chosen message. A previous release that reads only `last_read_at` sees the
+conversation as unread from the preceding message on. `read_seq` and
+`read_seq_advanced_at` are not part of the exception: a rewind leaves them alone,
+so finding `read_seq` ahead of the rewound cursor is expected.
+
+When reading a row during an incident, keep in mind what #1316 does today. This is
+inherited behaviour, not an approved product decision (ADR-0006 §14.4):
+
+- The position is written without comparison. Choosing a message ahead of the
+  cursor moves it **forward** and hides unread messages, so the claim "never
+  hiding unread messages" in the comment of 000081 does not hold in that case. The
+  file is not edited because its checksum is recorded.
+- The operation is not idempotent. A repeated or late request increments
+  `unread_epoch` again and can undo a newer read. Do not replay it by hand.
+
+Rolling back the application alone needs no migration, but open tabs may need a
+reload (section 16g). To run the down of `000081`, move every slot, idle ones
+included, to a release older than #1316 first: a #1316+ pod names `unread_epoch`
+in the sidebar, the read and the unread queries, and all three fail without it.
+The down discards every epoch, and a later up starts them at 0. A tab that kept a
+higher epoch would then have its reads refused until reloaded (deduced from the
+comparison, not tested).
 
 #### 3b.7.4 Verifying a restore
 
@@ -2367,6 +2398,12 @@ If the named target is not Ready the command **stops**. It never picks a
 different slot: moving traffic onto a slot that cannot serve it turns one
 incident into two.
 
+**The rollback floor is #1218.** A target before it can turn a read position into a
+mark-all when the request arrives without a known length, and ignores
+`unread_epoch` in the same request. The scripts do not refuse such a target. It
+needs explicit human approval and a recorded risk assessment: read section 16g
+first.
+
 The failed slot is left running for investigation, and no new reservation is
 created on it — offering the slot that just caused an incident as a one-click
 rollback target would offer a path straight back into it.
@@ -3018,6 +3055,96 @@ meeting read stops telling readers their join window, so the web stops offering
 Entrar, and new admissions are refused; calls in progress end as their
 participants leave or their leases lapse. Rolling back to a release from before
 #1060 requires the gate closed first and no active meeting call left.
+
+## 16g. Read cursor request framing (issue #1218)
+
+`POST /api/chat/{channels|dm}/{id}/read` takes an optional JSON body, and no body
+means "mark the whole conversation read". A chat-service pod **before #1218**
+reads that body only when `Content-Length` is positive. If the length is unknown
+when the request reaches the pod — chunked HTTP/1.1, or HTTP/2 without
+`content-length` — it ignores the body, can mark everything read, and answers
+`200` (SEC-02). Pods from #1218 on read the body whatever its framing.
+
+**This section is a mandatory gate before the rollout.** The local evidence below
+does not replace the validation in `nchat-dev`.
+
+What this means while the two kinds of pod coexist, and after a rollback:
+
+- The `read_cursor` marker does not help: it is inside the ignored body. Neither
+  does the `unread_epoch` guard of #1316, on a pod that has it but not #1218: the
+  epoch is dropped with the body, so the mark-all is unguarded and can undo a
+  manual "mark as unread". On a pod from #1217 on, `read_seq` advances too, for
+  good.
+- **A flat `400` rate is not evidence of safety.** The failure is a `200`, and
+  neither the status nor the response tells it from an intended mark-all. `400`
+  only reveals clients that send a shape #1218 refuses.
+- A read never moves the read point back, so an unintended mark-all is not undone by
+  rolling forward or by a retry.
+
+**Before traffic can reach both kinds of pod:**
+
+1. List the clients that send `last_read_message_id`. The web client in this
+   repository sends a complete string, whose length the browser computes; page
+   code cannot set `Content-Length` itself. Any other client must send a body of
+   known size, not a stream.
+2. Consider the whole path: ingress, any proxy or load balancer in front of it,
+   and any service mesh. Each may change protocol or framing, so a length sent by
+   the client is not proof of a length received by the pod.
+3. Do not count on Traefik to protect an old pod. The Security Review of
+   24/12/2026 tested v3.6.25 **locally**, over HTTP/1.1 and HTTP/2:
+
+   | Request reaching Traefik | What the backend received                      |
+   | ------------------------ | ---------------------------------------------- |
+   | Known `Content-Length`   | The same length: an old pod reads the body     |
+   | Body of unknown length   | `chunked`: an old pod ignores it and marks all |
+
+   That is one version with a local configuration, not the real path. **Still to
+   be validated in `nchat-dev`:** through the same ingress, with a test account,
+   name an older message, with and without a known length, over each protocol the
+   edge accepts, against a pod before #1218. With a known length, newer messages
+   must still be unread. Record the version, the protocols and the result.
+
+4. If a known length is not preserved, or if any client in step 1 sends a body of
+   unknown length, stop. Refusing or buffering unknown-length
+   bodies at the edge for this route is a possible mitigation, but it is an
+   infrastructure change with its own test, review and approval. #1218 changes no
+   production infrastructure.
+
+**Capabilities.** Keep every capability for individual exposure off while any slot
+that can receive traffic runs a release before #1218, the retained rollback target
+included. #1218 ships none.
+
+**Rollback floor: #1218.** A target before it reintroduces SEC-02, and with it
+the loss of the `unread_epoch` guard. The schema gate does not report this,
+because the schema is compatible, so the operator has to check it. Any exception
+needs, before traffic moves:
+
+- the explicit approval of a named person;
+- a risk assessment: which clients send a body of unknown length, for how long the
+  old pod will serve, and why no target from #1218 on is usable;
+- both recorded in the rollback reason, and the steps above applied again.
+
+On the first rollout of #1218 the retained slot is by definition below the floor.
+Settle before the cutover whether that exception is approved. If an exposure
+capability was ever on, turning it off does not reach tabs that already loaded it,
+which is one more reason not to go below the floor.
+
+**Open tabs after a rollback.** If the target does not know `unread_epoch` (before
+#1316, so already below the floor), every open tab of a reader who has marked a
+conversation as unread keeps the higher epoch, discards the answers of the old pod
+as stale, and its counter for that conversation freezes. The database is not
+affected. As a temporary mitigation, ask people to **reload the open tabs** after
+the traffic moves. The fix belongs in the web client and is not part of #1218
+(DR-I-006).
+
+**Production blockers inherited from #1316.** These do not block the merge of
+#1218. They block promotion to production until they are resolved, which for
+DR-I-001 starts with a Product decision (ADR-0006 §14.4):
+
+- **DR-I-001:** `POST …/unread` can move the cursor forward and hide messages that
+  were never read.
+- **DR-I-002:** with more than 100 unread messages, the "Novas mensagens" boundary
+  lands too late and older unread messages stay above it.
 
 ## 17. Troubleshooting
 
