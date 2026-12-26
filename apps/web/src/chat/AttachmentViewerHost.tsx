@@ -141,6 +141,7 @@ export default function AttachmentViewerHost({
       )}
       {active?.kind === "document" && (
         <DocumentPreviewViewer
+          key={active.attachment.id}
           attachment={active.attachment}
           context={active.context}
           onClose={closeActive}

@@ -74,6 +74,13 @@ export interface ConversationTimelineProps {
   onCaptureAnchor: (key: string, anchor: ViewportAnchor) => void;
   /** #1082: see MessageListProps. */
   serverReadThrough?: TimelinePosition | null;
+  /** #1316: see MessageListProps. */
+  markedUnreadMessageId?: string | null;
+  serverUnreadEpoch?: number;
+  serverUnreadCount?: number;
+  autoReadSuspended?: boolean;
+  interactionSignal?: number;
+  onResumeAutoRead?: () => void;
   /** #1082: see MessageListProps. */
   onReadProgress: (conversationKey: string, progress: ReadProgress) => void;
 }
@@ -170,6 +177,12 @@ export default function ConversationTimeline(props: ConversationTimelineProps) {
       initialAnchor={props.initialAnchor}
       onCaptureAnchor={props.onCaptureAnchor}
       serverReadThrough={props.serverReadThrough}
+      markedUnreadMessageId={props.markedUnreadMessageId}
+      serverUnreadEpoch={props.serverUnreadEpoch}
+      serverUnreadCount={props.serverUnreadCount}
+      autoReadSuspended={props.autoReadSuspended}
+      interactionSignal={props.interactionSignal}
+      onResumeAutoRead={props.onResumeAutoRead}
       onReadProgress={props.onReadProgress}
     />
   );

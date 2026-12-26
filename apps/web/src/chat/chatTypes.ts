@@ -461,6 +461,8 @@ export interface ConversationEventPayload {
 export interface ConversationReadState {
   unreadCount: number;
   readThrough: TimelinePosition | null;
+  /** Manual mark-as-unread epoch (issue #1316); defaults to 0 when absent. */
+  unreadEpoch?: number;
 }
 
 /**

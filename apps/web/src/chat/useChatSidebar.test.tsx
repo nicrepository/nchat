@@ -21,6 +21,7 @@ import { READ_RATE_LIMIT_BACKOFF_MS, useChatSidebar, type SidebarState } from ".
 const {
   mockFetchSidebarData,
   mockMarkConversationRead,
+  mockMarkConversationUnread,
   mockSetSidebarConversationPinned,
   mockRenameChannel,
   mockSetGroupAvatarEmoji,
@@ -34,6 +35,7 @@ const {
 } = vi.hoisted(() => ({
   mockFetchSidebarData: vi.fn(),
   mockMarkConversationRead: vi.fn(),
+  mockMarkConversationUnread: vi.fn(),
   mockSetSidebarConversationPinned: vi.fn(),
   mockRenameChannel: vi.fn(),
   mockSetGroupAvatarEmoji: vi.fn(),
@@ -53,6 +55,7 @@ const {
   websocket: {
     onMessageCreated: null as ((event: WSMessageCreatedEvent) => void) | null,
     onConversationAvailable: null as (() => void) | null,
+    onConversationUnread: null as (() => void) | null,
     onConversationUpdated: null as (() => void) | null,
     onConversationEvent: null as (() => void) | null,
   },
@@ -61,6 +64,7 @@ const {
 vi.mock("./chatApi", () => ({
   fetchSidebarData: mockFetchSidebarData,
   markConversationRead: mockMarkConversationRead,
+  markConversationUnread: mockMarkConversationUnread,
   setSidebarConversationPinned: mockSetSidebarConversationPinned,
   renameChannel: mockRenameChannel,
   setGroupAvatarEmoji: (...args: unknown[]) => mockSetGroupAvatarEmoji(...args),
@@ -85,16 +89,19 @@ vi.mock("./useChatWebSocket", () => ({
     ({
       onMessageCreated,
       onConversationAvailable,
+      onConversationUnread,
       onConversationUpdated,
       onConversationEvent,
     }: {
       onMessageCreated: (event: WSMessageCreatedEvent) => void;
       onConversationAvailable?: () => void;
+      onConversationUnread?: () => void;
       onConversationUpdated?: () => void;
       onConversationEvent?: () => void;
     }) => {
       websocket.onMessageCreated = onMessageCreated;
       websocket.onConversationAvailable = onConversationAvailable ?? null;
+      websocket.onConversationUnread = onConversationUnread ?? null;
       websocket.onConversationUpdated = onConversationUpdated ?? null;
       websocket.onConversationEvent = onConversationEvent ?? null;
       return { toggleReaction: vi.fn() };
@@ -6178,5 +6185,46 @@ describe("useChatSidebar — read cursor (#1082)", () => {
     expect(rowB(result.current.state).unreadCount).toBe(1);
     act(() => result.current.reportReadProgress(channelBTarget, progress(1)));
     expect(unreadCounts(result.current.state)).toEqual({ channelA: 0, channelB: 0, dmC: 0 });
+  });
+
+  it("refetches sidebar on conversation.unread without playing alerts or sounds (#1316)", async () => {
+    mockFetchSidebarData.mockResolvedValueOnce(sidebar(readState(0, 2))).mockResolvedValueOnce({
+      ...sidebar({
+        unreadCount: 2,
+        readThrough: position(0),
+        unreadEpoch: 1,
+      } as Parameters<typeof sidebar>[0]),
+      markUnread: true,
+    });
+    const { result } = await ready(`/chat/channel/${channelB}`);
+    expect(rowB(result.current.state).unreadCount).toBe(0);
+    mockPlayNotificationSound.mockClear();
+    mockShowBrowserMessageNotification.mockClear();
+
+    act(() => {
+      websocket.onConversationUnread?.();
+    });
+
+    await waitFor(() => expect(rowB(result.current.state).unreadCount).toBe(2));
+    expect(mockPlayNotificationSound).not.toHaveBeenCalled();
+    expect(mockShowBrowserMessageNotification).not.toHaveBeenCalled();
+  });
+
+  it("updates row state and epoch when markUnreadFromMessage succeeds (#1316)", async () => {
+    mockFetchSidebarData.mockResolvedValue(sidebar(readState(0, 2)));
+    mockMarkConversationUnread.mockResolvedValueOnce({
+      unreadCount: 2,
+      readThrough: position(0),
+      unreadEpoch: 1,
+    });
+    const { result } = await ready(`/chat/channel/${channelB}`);
+
+    await act(async () => {
+      await result.current.markUnreadFromMessage(channelBTarget, "m-1");
+    });
+
+    expect(mockMarkConversationUnread).toHaveBeenCalledWith("channel", channelB, "m-1");
+    expect(rowB(result.current.state).unreadCount).toBe(2);
+    expect(rowB(result.current.state).serverRead?.unreadEpoch).toBe(1);
   });
 });

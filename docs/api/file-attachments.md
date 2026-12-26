@@ -668,8 +668,26 @@ válidos no caminho legado (versão zero), sem autorizar novos previews v1 por
 fallback. A ausência de preview não impede o download de um original `clean`
 e autorizado. O worker também aplica a política persistida antes de abrir o objeto.
 
-Thumbnail de imagem e **primeira pagina** de PDF, gerados de forma assincrona e
-armazenados como objeto proprio, cifrado do mesmo jeito que o anexo original.
+O serviço gera miniaturas de imagem e páginas de PDF de forma assíncrona e
+armazena cada uma como objeto próprio, cifrado como o anexo original.
+
+### Leitura contínua de PDF (#1205)
+
+O visualizador web usa o manifesto autenticado em `/document-preview` e as
+páginas JPEG do PDFium em `/document-preview/pages/{page}`, numeradas a partir
+de 1. Cada requisição passa pela autorização e pelo controle de varredura do
+serviço. Abrir e rolar a prévia não solicita o original em `/content`.
+
+A roda do mouse, o gesto vertical e o teclado com foco na área de leitura
+percorrem as páginas em sequência. Os botões permitem saltar entre elas.
+A interface carrega páginas próximas da área visível e permite repetir a
+leitura de uma página que falhou. Ao fechar, cancela as requisições pendentes
+e libera as URLs locais.
+
+O contador indica o total **da prévia**, limitado às primeiras 20 páginas
+(`MaxPreviewPDFPages`). O manifesto atual não informa a orientação nem as
+dimensões de cada página. A área reservada se ajusta à proporção real quando
+a imagem carrega. O download autorizado continua disponível separadamente.
 
 ### Navegação entre imagens da mensagem (#1204)
 
@@ -1119,8 +1137,8 @@ modulo roda.
 | ------------------------- | ----------------------------------- |
 | Bytes lidos da fonte      | 20 MiB (acima disso: `unsupported`) |
 | Pixels da imagem de fonte | 40 MP, verificados **no header**    |
-| Dimensao de saida         | 512 px na maior aresta              |
-| Paginas de PDF            | somente a primeira                  |
+| Dimensao de saida         | 1280 px na maior aresta             |
+| Paginas de PDF            | até as 20 primeiras                 |
 | Formato de saida          | JPEG reencodado pelo servidor       |
 | Tentativas do renderer    | 3 por anexo, no total               |
 

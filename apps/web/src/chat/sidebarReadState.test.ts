@@ -371,4 +371,27 @@ describe("rows", () => {
       readThrough: p(3),
     });
   });
+
+  it("resets readThrough and markAllSince when a higher unreadEpoch arrives (#1316)", () => {
+    const row = applyMarkAllRequested(read(base(0, 5, 1), 5), 2);
+    const rewound = acceptServerRead(
+      row,
+      { unreadCount: 3, readThrough: p(2), unreadEpoch: 1 },
+      { startedAt: 3, receivedAt: 3.5 },
+    );
+    expect(rewound.unreadCount).toBe(3);
+    expect(rewound.readThrough).toEqual(p(2));
+    expect(rewound.markAllSince).toBeUndefined();
+    expect(rewound.serverRead?.unreadEpoch).toBe(1);
+
+    // A stale response from epoch 0 arriving late must be ignored.
+    const afterStale = acceptServerRead(
+      rewound,
+      { unreadCount: 0, readThrough: p(5), unreadEpoch: 0 },
+      { startedAt: 2.5, receivedAt: 4 },
+    );
+    expect(afterStale.unreadCount).toBe(3);
+    expect(afterStale.readThrough).toEqual(p(2));
+    expect(afterStale.serverRead?.unreadEpoch).toBe(1);
+  });
 });

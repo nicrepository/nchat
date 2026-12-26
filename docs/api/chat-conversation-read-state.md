@@ -30,10 +30,12 @@ A row of `chat.conversation_read_state` holds two independent claims. Migration
 | Message cursor  | `cursor_created_at`, `cursor_message_id` (both or neither)    | That message and everything before it in canonical order are read. Only this release writes it; a previous release never sees it. |
 
 A message is read when **either** claim covers it. Both are prefixes of the same
-total order, so their union is simply the later of the two, and since neither
-ever moves back, neither does the union. A writer that only knows the boundary
-can therefore neither corrupt nor reinterpret the cursor: whatever it writes
-can only add to what is read, never turn `(now(), id)` into a message position.
+total order, so their union is simply the later of the two. A read never moves
+either back, so it never moves the union back; the only operation that can is
+the reader's own [mark as unread](#marking-a-conversation-unread-issue-1316),
+under a new `unread_epoch`. A writer that only knows the boundary can therefore
+neither corrupt nor reinterpret the cursor: whatever it writes can only add to
+what is read, never turn `(now(), id)` into a message position.
 
 When this release advances the cursor to message `c`, it also raises the
 boundary to `c.created_at − 1µs` (never lowering it). `created_at` has
@@ -53,6 +55,11 @@ events below are defined by the two legacy claims alone.
 `read_seq` is a cumulative claim, not proof that any message was seen, and its
 instant is not a read receipt time (ADR-0006 §6.2.1).
 
+Marking a conversation unread leaves `read_seq` and its instant alone: they
+record what a read has accepted, which a rewind does not undo. From then on
+`read_seq` can cover messages that count as unread, so it says nothing about
+unread in either direction.
+
 ## Sidebar response
 
 `GET /api/chat/sidebar` includes, on every channel and DM row:
@@ -63,8 +70,13 @@ instant is not a read receipt time (ADR-0006 §6.2.1).
 | `read_through` | object or `null`     | The read point `unread_count` is counted from; `null` when never read here |
 
 and, once at the top level, `"precise_read_cursor": true` — the capability that
-says this server takes message positions (below). A server without it omits the
-field.
+says this server takes message positions (below), and `"mark_unread": true` —
+the capability that says this server implements `POST …/unread` and
+`unread_epoch` ordering (issue #1316). A server without them omits the fields.
+
+Every row and read-state response also carries `unread_epoch` (non-negative
+integer, default `0`). `unread_count` is capped at `100` on the server (rendered
+as `99+` in the web client) so rewinding a large conversation stays bounded.
 
 `read_through` is `{ "created_at": "<RFC 3339>", "message_id": "<uuid>" | null }`:
 the later of the two claims — the cursor as a message position, or, when the
@@ -75,7 +87,8 @@ position). `created_at` keeps its full sub-second fraction.
 No field says which messages a count included or how fresh it is: the newest
 message a count happened to see is no clock — a late commit can land before
 it, and a deletion can move it back. The one ordering a client can rely on is
-the read point's: it never moves back (see Web client).
+the read point's: within one `unread_epoch` it never moves back, and a higher
+epoch always wins (see Web client).
 
 Messages sent by the caller never count. Messages withheld by link scanning
 (`pending_link_scan`) and removed messages do not count. Channels, direct
@@ -92,8 +105,29 @@ conversations and groups use the same rule:
 The body is optional. When supplied, its strict JSON shape is:
 
 ```json
-{ "last_read_message_id": "00000000-0000-4000-8000-000000000000", "read_cursor": "message" }
+{
+  "last_read_message_id": "00000000-0000-4000-8000-000000000000",
+  "read_cursor": "message",
+  "unread_epoch": 0
+}
 ```
+
+`unread_epoch` is optional. When supplied, the server only advances the read
+claims when the row's current `unread_epoch` still equals it, preventing an
+in-flight read from undoing a newer manual "mark as unread". A refused read
+moves no claim, `read_seq` included, and still answers `200` with the current
+state, whose `unread_epoch` tells the client it was late. Without the field —
+a client older than #1316 — a read is not guarded: one that names a message past
+the rewound cursor moves it forward again.
+
+The guard compares against a **stored row**, so it applies only to the update of
+one. When the reader has no row for the conversation yet, there is nothing to
+compare: the read is accepted under any non-negative `unread_epoch`, creates the
+row at epoch `0`, and answers `unread_epoch: 0`. If the client sent another
+value, chat-service takes that answer for a late read and announces no
+`conversation.read`, although the read was stored. With a row, the same request
+is refused and changes nothing. If another request creates the row first, the
+insert becomes an update and the guard applies.
 
 `read_cursor: "message"` is the protocol marker: the client means "a message
 position". Any other value is `400`, and a previous release — whose decoder
@@ -111,15 +145,16 @@ time or anything else the client sends.
 
 An absent body or `{}` means "mark the whole conversation read". The server
 reads at most 64 KiB regardless of Content-Length, including chunked bodies.
-Only a single JSON object with unique, exact field names and non-null string
-values is accepted when a body is present. `read_cursor: "message"` requires
-`last_read_message_id`. For mark-all, the server resolves the newest message
+Only a single JSON object with unique, exact field names and non-null values —
+strings, and an integer for `unread_epoch` — is accepted when a body is present.
+`read_cursor: "message"` requires `last_read_message_id`; `unread_epoch` alone is
+a guarded mark-all. For mark-all, the server resolves the newest message
 visible to the caller at that moment and advances to it under the same rule.
 Messages that arrive afterwards
 — including one at the same microsecond with a later id — stay unread. Marking
 an empty conversation read succeeds and writes nothing.
 
-The cursor only moves forward in canonical order, and the boundary only moves
+A read only moves the cursor forward in canonical order, and the boundary only
 up. The comparison runs in PostgreSQL against the latest committed row
 (`INSERT … ON CONFLICT … DO UPDATE … WHERE`), so duplicate, out-of-order and
 concurrent requests from several tabs, devices or releases all leave the
@@ -133,6 +168,7 @@ write — including a call that moved nothing:
   "data": {
     "unread_count": 2,
     "read_through": { "created_at": "2026-07-15T10:03:00.123456Z", "message_id": "…" },
+    "unread_epoch": 0,
     "read_seq": "1547",
     "read_seq_advanced_at": "2026-07-15T10:04:00.123456Z"
   }
@@ -154,12 +190,13 @@ visible to the caller or nonexistent all return the same non-enumerating `404`.
 
 A refused body is `400` and writes nothing. The message tells the cases apart:
 
-| Case                                                                               | Message                                     |
-| ---------------------------------------------------------------------------------- | ------------------------------------------- |
-| Malformed or oversized JSON, unknown or repeated field, `null` or non-string value | `invalid request body`                      |
-| `last_read_message_id` is not a UUID                                               | `last_read_message_id must be a valid UUID` |
-| `read_cursor` is not `"message"`                                                   | `read_cursor must be "message"`             |
-| `read_cursor: "message"` without `last_read_message_id`                            | `read_cursor requires last_read_message_id` |
+| Case                                                                                        | Message                                     |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| Malformed or oversized JSON, unknown or repeated field, `null` or a value of the wrong type | `invalid request body`                      |
+| `last_read_message_id` is not a UUID                                                        | `last_read_message_id must be a valid UUID` |
+| `read_cursor` is not `"message"`                                                            | `read_cursor must be "message"`             |
+| `read_cursor: "message"` without `last_read_message_id`                                     | `read_cursor requires last_read_message_id` |
+| `unread_epoch` is negative                                                                  | `unread_epoch must be non-negative`         |
 
 Access is decided by the write statement's snapshot. If the caller loses access
 after it — leaves the DM, is removed from the private channel or the workspace
@@ -198,11 +235,13 @@ releases run against it during blue/green:
 `000080` is expand-only as well. A release before #1217 never names its
 columns, so it keeps reading and writing the claims above and `read_seq` just
 stops advancing — the shadow claim can lag what the other two cover. Undoing
-it follows one order: every slot on a release before #1217, no client depending
-on the two fields, then the down of `000080`, then any down of
-`000079`/`000078` (production runbook, message sequence). That down is not safe
-while a binary or a client depends on them: the read endpoint of a #1217+ pod
-fails without the columns, and the values are lost for good.
+it follows one order: every slot on a release before #1217 (so before #1316
+too), no client depending on the two fields, the down of `000081`, the down of
+`000080`, then any down of `000079`/`000078` (production runbook, message
+sequence). No down is safe while a binary or a client depends on its columns.
+Without `000080`, the read endpoint of a #1217+ pod fails, and the values are
+lost for good. Without `000081`, a #1316+ pod fails on the read and unread
+endpoints and on the sidebar.
 
 #### Response fields and body validation (#1218)
 
@@ -223,8 +262,8 @@ fails without the columns, and the values are lost for good.
   Until every pod is new, the same request can get either answer, so a client
   must already send only the accepted shapes.
 - **Shapes the web client has sent stay valid:** no body, `last_read_message_id`
-  alone (#623), and the id with `read_cursor: "message"` (#1082). `{}` is still
-  a mark-all. A client outside this repository that sends a refused shape must
+  alone (#623), the id with `read_cursor: "message"` (#1082), and either a
+  position or a mark-all with `unread_epoch` (#1316). `{}` is still a mark-all. A client outside this repository that sends a refused shape must
   be fixed before the rollout; watch the `400` rate of the endpoint during it.
   That rate says nothing about the case below.
 
@@ -237,7 +276,9 @@ the whole conversation read and answer `200`. This is SEC-02; #1218 fixes it onl
 in the pods that run it.
 
 - **`read_cursor` does not protect.** The marker is in the body the old pod never
-  reads. The same holds for any field added later, an exposure origin included.
+  reads. The same holds for any field added later, an exposure origin included,
+  and for `unread_epoch`: a pod with #1316 but before #1218 ignores that guard
+  too, so the mark-all can also undo a manual mark as unread.
 - **`400` monitoring does not detect it.** The failure is a `200` with a
   well-formed read state, the same answer as a mark-all the reader asked for.
 - **While such pods can receive traffic**, a client that sends a position must use
@@ -248,19 +289,91 @@ in the pods that run it.
   the browser derives it from the body. Send a complete value, such as the string
   from `JSON.stringify` that the web client uses, and never a `ReadableStream`.
   That fixes only the browser's side of the path.
-- **Rolling back to a release before #1218 brings SEC-02 back.**
+- **Rolling back to a release before #1218 brings SEC-02 back**, so #1218 is the
+  rollback floor (production runbook, section 16g).
 - **No capability for individual exposure may be announced** while a slot that can
   receive traffic, the rollback target included, runs a release before #1218.
 
-How the production ingress (Traefik) forwards these requests has not been tested.
-The operational side is in the production runbook, section 16g.
+**The ingress does not protect an old pod.** In a local test of Traefik v3.6.25,
+over HTTP/1.1 and HTTP/2, a known `Content-Length` was preserved, and a body of
+unknown length reached the backend as `chunked`, the case an old pod ignores. The
+real path in `nchat-dev` has not been validated. That validation is a gate before
+the rollout: production runbook, section 16g.
+
+## Marking a conversation unread (issue #1316)
+
+| Target             | Endpoint                                     |
+| ------------------ | -------------------------------------------- |
+| Channel            | `POST /api/chat/channels/{channelID}/unread` |
+| Direct or group DM | `POST /api/chat/dm/{conversationID}/unread`  |
+
+Strict JSON body:
+
+```json
+{ "message_id": "00000000-0000-4000-8000-000000000000" }
+```
+
+This is the documented exception to migration `000069`'s forward-only rule.
+In one statement, using the same read authorization as `POST …/read`, the
+server:
+
+- resolves `message_id` inside the authorized conversation and visible to the caller;
+- finds the immediately preceding visible message in canonical `(created_at, id)` order (or `NULL` when marking from the first message);
+- sets `cursor_created_at`/`cursor_message_id` to that preceding message (or `NULL`);
+- sets `last_read_at` to one microsecond below that **preceding** message, not the chosen one. Only when there is no preceding message is it one microsecond below the chosen message. A previous release, which reads only `last_read_at`, therefore also counts the preceding message as unread, if someone else sent it;
+- sets the informational `last_read_message_id` to the preceding message (or `NULL`);
+- increments `unread_epoch` (starting at `1` for a new row).
+
+The position is written as is, never compared with the current one. The
+consequences below are the behaviour inherited from #1316. They are recorded
+here, not approved as a product decision (ADR-0006 §14.4):
+
+- **It can move the read point forward.** Choosing a message past the cursor
+  marks everything before it as read. With the cursor at message 2 of 9, unread
+  from 7 leaves 3 unread, and 3 to 6 count as read without having been seen. This
+  blocks production (DR-I-001).
+- **It is not idempotent.** Every accepted call writes the position again,
+  increments `unread_epoch` and emits `conversation.unread`, even for the same
+  message. There is no idempotency key and no expected epoch.
+- **A late retry is applied as a new request.** It can undo a read made after the
+  original call. It also makes the server refuse reads still in flight under the
+  previous epoch. If the reader has since marked an earlier message, it moves the
+  cursor forward and hides unread messages. A client must not retry
+  automatically, and after an unknown outcome should refetch the sidebar first.
+  The web client sends each request once.
+
+Missing conversation, unauthorized access, and a message outside it or not
+visible to the caller all answer the same non-enumerating `404`. Malformed JSON,
+unknown fields, or invalid UUIDs answer `400`. Success answers `200 OK` with the
+`{ "data": { "unread_count", "read_through", "unread_epoch" } }` part of the
+answer to a read (`unread_count` capped at `100`; [known
+limit](#web-client) for the first unread message). It carries no `read_seq`: this
+write neither moves nor reads the shadow claim.
+
+`POST …/unread` has a dedicated per-user rate limit (30 req/min per replica).
+It never re-sends push notifications or sounds for old messages.
+
+After a `200`, chat-service emits the user-scoped WebSocket event
+`conversation.unread` (same routing and cross-instance remote re-authorization
+as `conversation.read`):
+
+```json
+{ "type": "conversation.unread", "target_type": "dm", "target_id": "…", "recipient_user_id": "…" }
+```
+
+Receiving sessions refetch the sidebar without withdrawing notifications or
+firing alerts. In the web client, marking a conversation unread suspends
+automatic viewport read advancement until a new user interaction occurs
+(scrolling, typing/sending, clicking the scroll navigation button, or leaving
+and re-entering the conversation).
 
 ## Other sessions of the reader
 
 A read answered `200` is announced to the reader's own sessions — other tabs
 and other devices — as the user-scoped WebSocket event `conversation.read`. A
 write that persisted but was answered `404` (access lost between the
-statements, above) is not announced:
+statements, above) is not announced, and neither is a read refused for its older
+`unread_epoch`:
 
 ```json
 { "type": "conversation.read", "target_type": "dm", "target_id": "…", "recipient_user_id": "…" }
@@ -297,7 +410,9 @@ The server is authoritative; the client keeps a projection in between.
   server's base (below), so the two can differ while a timeline holds a gap. The
   timeline also adopts a later server `read_through` (read on another device)
   without writing it back; the count at opening only places the "Novas
-  mensagens" boundary.
+  mensagens" boundary. **Known defect (DR-I-002), blocks production:** that count
+  is capped at `100`, so with more unread messages the boundary lands on the
+  hundredth from the end and the older unread ones stay above it.
 - **Capability.** Progressive positions are sent only to a server that
   advertises `precise_read_cursor`, as the newest sidebar payload says — any
   refetch, a reconnect's included, can change it. It is checked again when a
@@ -310,7 +425,11 @@ The server is authoritative; the client keeps a projection in between.
   replaces the row's precise state wholesale: its `unread_count` becomes the
   count, and no earlier snapshot, local read or pending "mark as read" is
   carried into it — showing more unread for a while is the safe side. The
-  first precise payload afterwards starts a fresh precise state.
+  first precise payload afterwards starts a fresh precise state. **Known gap
+  (DR-I-006):** the absence of `mark_unread` is not treated this way. After a
+  rollback to a pod without `unread_epoch`, an open tab whose row is at epoch 1 or
+  more reads the missing field as epoch `0`, discards every answer as older, and
+  its count freezes. Until the client handles it, reload the open tabs.
 - **Coalesced writes.** Per conversation, writes are debounced (400 ms): the
   window is armed by the first position after a quiet spell and never pushed
   back, so a reader scrolling without pause still gets a write every window.
@@ -330,8 +449,9 @@ The server is authoritative; the client keeps a projection in between.
   writes wait until a sidebar fetch confirms the same `current_user_id`; a
   different user, or no answer, is handled as a session change — pending
   positions are dropped and the sidebar loads again.
-- **Confirmed read frontier.** The furthest read point any server answer
-  confirmed never moves back; the writer holds the same rule for its
+- **Confirmed read frontier.** Within one `unread_epoch`, the furthest read point
+  any server answer confirmed never moves back, and a higher epoch replaces it
+  even with an earlier point; the writer holds the same rule for its
   acknowledgements. An answer — a refetch's or a write's, normal or terminal —
   whose point is behind it was computed before that point was written,
   whatever order the requests started in: its count is ignored. An answer from

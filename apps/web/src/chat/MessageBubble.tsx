@@ -53,6 +53,8 @@ export interface MessageBubbleProps {
   presenceTarget?: string;
   /** RF-05: pin/unpin action for readable channels and DMs. */
   onTogglePin?: (messageId: string, pin: boolean) => void;
+  /** Issue #1316: marks the conversation unread starting at this message. */
+  onMarkUnreadFromMessage?: (message: Message) => void;
   /** RF-05: whether this message is currently pinned in the active target. */
   isPinned?: boolean;
   recentReactionEmojis: string[];
@@ -631,6 +633,7 @@ function MessageBubbleBody({
         onForwardMessage={props.onForwardMessage}
         onToggleFavorite={props.onToggleFavorite}
         onTogglePin={props.onTogglePin}
+        onMarkUnreadFromMessage={props.onMarkUnreadFromMessage}
         isPinned={props.isPinned ?? false}
         reactionMenuVisible={props.reactionMenuVisible || props.pickerOpen}
         onReactionMenuVisibleChange={onReactionMenuVisibleChange}

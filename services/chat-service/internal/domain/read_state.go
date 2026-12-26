@@ -13,13 +13,22 @@ type ReadThrough struct {
 	MessageID *string
 }
 
+// MaxUnreadCountCap bounds the unread count returned per conversation (issue
+// #1316): 0..99 are exact, and 100 means "99+" in the UI so rewinding a large
+// conversation never scans an unbounded history.
+const MaxUnreadCountCap = 100
+
 // ConversationReadState is the server's answer to "what has this reader not
-// read here": the count, and the point it is counted from.
+// read here": the count (capped at MaxUnreadCountCap), the point it is counted
+// from, and the manual mark-as-unread epoch.
 type ConversationReadState struct {
 	UnreadCount int
 	ReadThrough *ReadThrough
+	UnreadEpoch int64
 	// ReadSeq is the cumulative shadow cursor, with the database time of its
-	// last strict advance. Neither is evidence of individual exposure.
+	// last strict advance. Neither is evidence of individual exposure, and a
+	// manual mark-as-unread moves neither. Only MarkRead loads them: nil in any
+	// other answer means "not read here", not "never read".
 	ReadSeq           *int64
 	ReadSeqAdvancedAt *time.Time
 }

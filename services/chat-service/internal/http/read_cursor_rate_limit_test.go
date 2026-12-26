@@ -28,7 +28,7 @@ type readingAndPinningProvider struct {
 	reads, pins int
 }
 
-func (s *readingAndPinningProvider) MarkConversationRead(context.Context, string, string, string, *string) (domain.ConversationReadState, error) {
+func (s *readingAndPinningProvider) MarkConversationRead(context.Context, string, string, string, *string, *int64) (domain.ConversationReadState, error) {
 	s.reads++
 	return domain.ConversationReadState{}, nil
 }

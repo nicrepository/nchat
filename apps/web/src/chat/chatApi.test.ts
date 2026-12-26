@@ -33,6 +33,7 @@ import {
   fetchGroupCallParticipantProfiles,
   fetchPins,
   fetchFavorites,
+  markConversationUnread,
   fetchAllowedReactionEmojis,
   fetchChannels,
   fetchDMMessage,
@@ -1421,6 +1422,7 @@ describe("partial sidebar compatibility", () => {
       // as shut and the settings page offers the binary control.
       notificationLevelsEnabled: false,
       preciseReadCursor: false,
+      markUnread: false,
       channels: [],
       dms: [],
       categories: [],
@@ -3183,6 +3185,7 @@ describe("fetchSidebarData", () => {
         maxBytes: Number.MAX_SAFE_INTEGER,
         notificationLevelsEnabled: false,
         preciseReadCursor: false,
+        markUnread: false,
         channels: [],
         dms: [],
         categories: [],
@@ -3202,6 +3205,7 @@ describe("fetchSidebarData", () => {
       // as shut and the settings page offers the binary control.
       notificationLevelsEnabled: false,
       preciseReadCursor: false,
+      markUnread: false,
       channels: [],
       dms: [],
       categories: [],
@@ -4558,5 +4562,74 @@ describe("removeGroupParticipant", () => {
     mockAuthFetch.mockRejectedValueOnce(new ApiRequestError(404, "not_found", "not found"));
 
     await expect(removeGroupParticipant("conv-1", "u-2")).rejects.toBeInstanceOf(ApiRequestError);
+  });
+});
+
+describe("markConversationUnread and unread_epoch (#1316)", () => {
+  it("parses mark_unread capability and unread_epoch on sidebar", async () => {
+    mockAuthFetch.mockResolvedValueOnce({
+      data: {
+        current_user_id: "u-1",
+        workspace: { id: "ws-1" },
+        mark_unread: true,
+        channels: [
+          {
+            id: "ch-1",
+            slug: "geral",
+            display_name: "Geral",
+            type: "public",
+            unread_count: 3,
+            read_through: null,
+            unread_epoch: 2,
+          },
+        ],
+        dm_conversations: [],
+      },
+    });
+    const res = await fetchSidebarData();
+    expect(res.markUnread).toBe(true);
+    expect(res.channels[0].readState?.unreadEpoch).toBe(2);
+  });
+
+  it("sends POST .../unread and returns parsed read state", async () => {
+    mockAuthFetch.mockResolvedValueOnce({
+      data: {
+        unread_count: 4,
+        read_through: { created_at: "2026-07-15T10:00:00Z", message_id: "m-1" },
+        unread_epoch: 3,
+      },
+    });
+    const state = await markConversationUnread("channel", "ch 1", "m-2");
+    expect(mockAuthFetch).toHaveBeenCalledWith(
+      "/api/chat/channels/ch%201/unread",
+      expect.objectContaining({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message_id: "m-2" }),
+      }),
+      undefined,
+      expect.any(Function),
+    );
+    expect(state).toEqual({
+      unreadCount: 4,
+      readThrough: { createdAt: "2026-07-15T10:00:00Z", id: "m-1" },
+      unreadEpoch: 3,
+    });
+  });
+
+  it("includes unread_epoch in markConversationRead only when provided", async () => {
+    mockAuthFetch.mockResolvedValueOnce({
+      data: { unread_count: 0, read_through: null, unread_epoch: 2 },
+    });
+    await markConversationRead("dm", "dm-1", undefined, { unreadEpoch: 2 });
+    expect(mockAuthFetch).toHaveBeenCalledWith(
+      "/api/chat/dm/dm-1/read",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ unread_epoch: 2 }),
+      }),
+      undefined,
+      expect.any(Function),
+    );
   });
 });

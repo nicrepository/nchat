@@ -49,6 +49,9 @@ const pinActionRateLimit = 10
 // read" clicks. A client past it is not reading — it is flooding.
 const readCursorRateLimit = 180
 
+// unreadActionRateLimit bounds manual mark-as-unread writes per user/minute.
+const unreadActionRateLimit = 30
+
 // mentionSearchRateLimit limits autocomplete enumeration independently from messages.
 const mentionSearchRateLimit = 30
 

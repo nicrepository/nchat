@@ -146,6 +146,8 @@ interface SidebarResponse {
   conversation_notification_levels_enabled?: unknown;
   /** Issue #1082: the server implements the precise read cursor. */
   precise_read_cursor?: unknown;
+  /** Issue #1316: the server implements POST .../unread and unread_epoch. */
+  mark_unread?: unknown;
 }
 
 interface SidebarEnvelope {
@@ -307,6 +309,12 @@ function parseReadThrough(raw: unknown): TimelinePosition | null | undefined {
 interface ReadStateResponse {
   unread_count?: unknown;
   read_through?: unknown;
+  unread_epoch?: unknown;
+}
+
+function parseUnreadEpoch(value: unknown): number | null | undefined {
+  if (value === undefined) return null;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
 /**
@@ -316,8 +324,13 @@ interface ReadStateResponse {
  */
 function readStateOf(raw: ReadStateResponse): ConversationReadState | undefined {
   const readThrough = parseReadThrough(raw.read_through);
-  if (readThrough === undefined || !isUnreadCount(raw.unread_count)) return undefined;
-  return { unreadCount: raw.unread_count, readThrough };
+  const unreadEpoch = parseUnreadEpoch(raw.unread_epoch);
+  if (readThrough === undefined || unreadEpoch === undefined || !isUnreadCount(raw.unread_count)) {
+    return undefined;
+  }
+  return unreadEpoch === null
+    ? { unreadCount: raw.unread_count, readThrough }
+    : { unreadCount: raw.unread_count, readThrough, unreadEpoch };
 }
 
 /** Spread into a sidebar row: present only when this server sent a read state. */
@@ -482,6 +495,11 @@ export async function fetchSidebarData(): Promise<{
    * then does the client persist reading progressively; absent is "no".
    */
   preciseReadCursor?: boolean;
+  /**
+   * Issue #1316: whether this server implements POST .../unread and
+   * unread_epoch ordering. Absent is "no".
+   */
+  markUnread?: boolean;
   channels: Channel[];
   dms: DMConversation[];
   categories: ChannelCategory[];
@@ -546,6 +564,7 @@ export async function fetchSidebarData(): Promise<{
     // change which error it receives (issue #136).
     notificationLevelsEnabled: sidebar.conversation_notification_levels_enabled === true,
     preciseReadCursor: sidebar.precise_read_cursor === true,
+    markUnread: sidebar.mark_unread === true,
     channels,
     dms,
     categories,
@@ -586,42 +605,69 @@ export type { ConversationReadState } from "./chatTypes";
  * rejects with a 401: the caller decides whether to ask again, once it knows
  * whose token is installed. The refresh itself still happens.
  */
+function singleAttemptFetch(url: string, init: RequestInit) {
+  let dispatched = false;
+  const once: RequestSender = (reqUrl, reqInit, reqParse) => {
+    if (dispatched) {
+      return Promise.reject(new ApiRequestError(401, "replay_refused", "Read cursor not replayed"));
+    }
+    dispatched = true;
+    return apiFetch(reqUrl, reqInit, reqParse);
+  };
+  return authenticatedFetch<{ data?: ReadStateResponse }>(url, init, undefined, once);
+}
+
 export async function markConversationRead(
   targetType: "channel" | "dm",
   targetId: string,
   lastReadMessageId?: string,
-  options: { keepalive?: boolean } = {},
+  options: { keepalive?: boolean; unreadEpoch?: number } = {},
 ): Promise<ConversationReadState | undefined> {
   const target =
     targetType === "channel"
       ? `${CHAT_BASE}/channels/${encodeURIComponent(targetId)}/read`
       : `${CHAT_BASE}/dm/${encodeURIComponent(targetId)}/read`;
-  let dispatched = false;
-  const once: RequestSender = (url, init, parse) => {
-    if (dispatched) {
-      return Promise.reject(new ApiRequestError(401, "replay_refused", "Read cursor not replayed"));
-    }
-    dispatched = true;
-    return apiFetch(url, init, parse);
-  };
-  const res = await authenticatedFetch<{ data?: ReadStateResponse }>(
-    target,
-    {
-      method: "POST",
-      ...(options.keepalive ? { keepalive: true } : {}),
-      ...(lastReadMessageId
-        ? {
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              last_read_message_id: lastReadMessageId,
-              read_cursor: "message",
-            }),
-          }
-        : {}),
-    },
-    undefined,
-    once,
-  );
+  const payload: Record<string, unknown> = {};
+  if (lastReadMessageId) {
+    payload.last_read_message_id = lastReadMessageId;
+    payload.read_cursor = "message";
+  }
+  if (options.unreadEpoch !== undefined) {
+    payload.unread_epoch = options.unreadEpoch;
+  }
+  const hasBody = Object.keys(payload).length > 0;
+  const res = await singleAttemptFetch(target, {
+    method: "POST",
+    ...(options.keepalive ? { keepalive: true } : {}),
+    ...(hasBody
+      ? {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }
+      : {}),
+  });
+  return res?.data ? readStateOf(res.data) : undefined;
+}
+
+/**
+ * Rewinds the read cursor to just before `messageId` (issue #1316). Uses the
+ * same single-attempt sender as markConversationRead so a 401 refresh cannot
+ * replay the mutation under another account's token.
+ */
+export async function markConversationUnread(
+  targetType: "channel" | "dm",
+  targetId: string,
+  messageId: string,
+): Promise<ConversationReadState | undefined> {
+  const target =
+    targetType === "channel"
+      ? `${CHAT_BASE}/channels/${encodeURIComponent(targetId)}/unread`
+      : `${CHAT_BASE}/dm/${encodeURIComponent(targetId)}/unread`;
+  const res = await singleAttemptFetch(target, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message_id: messageId }),
+  });
   return res?.data ? readStateOf(res.data) : undefined;
 }
 

@@ -454,6 +454,17 @@ export interface WSConversationReadEvent {
 }
 
 /**
+ * User-scoped event emitted when the user marks a conversation unread from a
+ * message in another tab or device (issue #1316). Receiving sessions refetch
+ * the sidebar without withdrawing notifications or triggering alerts.
+ */
+export interface WSConversationUnreadEvent {
+  type: "conversation.unread";
+  target_type: "channel" | "dm";
+  target_id: string;
+}
+
+/**
  * A conversation's own metadata changed — today, it was renamed (issue #527).
  *
  * Carries no payload at all, not even the new name: like members.added it means
@@ -565,6 +576,7 @@ interface UseChatWebSocketOptions {
   onAttachmentStatus?: (event: WSAttachmentStatusEvent) => void;
   onConversationAvailable?: (event: WSConversationAvailableEvent) => void;
   onConversationRead?: (event: WSConversationReadEvent) => void;
+  onConversationUnread?: (event: WSConversationUnreadEvent) => void;
   onConversationUpdated?: (event: WSConversationUpdatedEvent) => void;
   onConversationEvent?: (event: WSConversationEventMessage) => void;
   /** Issue #824: one message's acknowledgement changed; re-read just that one. */
@@ -617,6 +629,7 @@ export function useChatWebSocket({
   onAttachmentStatus,
   onConversationAvailable,
   onConversationRead,
+  onConversationUnread,
   onConversationUpdated,
   onConversationEvent,
   onAcknowledgementUpdated,
@@ -653,6 +666,7 @@ export function useChatWebSocket({
   const onAttachmentStatusRef = useRef(onAttachmentStatus);
   const onConversationAvailableRef = useRef(onConversationAvailable);
   const onConversationReadRef = useRef(onConversationRead);
+  const onConversationUnreadRef = useRef(onConversationUnread);
   const onConversationUpdatedRef = useRef(onConversationUpdated);
   const onConversationEventRef = useRef(onConversationEvent);
   const onAcknowledgementUpdatedRef = useRef(onAcknowledgementUpdated);
@@ -682,6 +696,7 @@ export function useChatWebSocket({
     onAttachmentStatusRef.current = onAttachmentStatus;
     onConversationAvailableRef.current = onConversationAvailable;
     onConversationReadRef.current = onConversationRead;
+    onConversationUnreadRef.current = onConversationUnread;
     onConversationUpdatedRef.current = onConversationUpdated;
     onConversationEventRef.current = onConversationEvent;
     onAcknowledgementUpdatedRef.current = onAcknowledgementUpdated;
@@ -868,6 +883,10 @@ export function useChatWebSocket({
       }
       if (d["type"] === "conversation.read" && incoming.id && incoming.type) {
         onConversationReadRef.current?.(incoming.data as unknown as WSConversationReadEvent);
+        return true;
+      }
+      if (d["type"] === "conversation.unread" && incoming.id && incoming.type) {
+        onConversationUnreadRef.current?.(incoming.data as unknown as WSConversationUnreadEvent);
         return true;
       }
       if (d["type"] === "message.blocked" && typeof d["message_id"] === "string") {

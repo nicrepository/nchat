@@ -977,7 +977,7 @@ func TestNotificationOutboxLeavesUnreadIndependentPostgreSQL(t *testing.T) {
 		notifyConversation, 0, "producing a notification must not write read state")
 
 	readState := storage.NewPGXConversationReadStateStore(pool)
-	if _, err := readState.MarkRead(ctx, notifyWorkspace, notifyPeer, "dm", notifyConversation, &msg.ID); err != nil {
+	if _, err := readState.MarkRead(ctx, notifyWorkspace, notifyPeer, "dm", notifyConversation, &msg.ID, nil); err != nil {
 		t.Fatalf("mark read: %v", err)
 	}
 	states, err := readState.ReadStates(ctx, notifyWorkspace, notifyPeer)

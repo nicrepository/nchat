@@ -93,6 +93,13 @@ export interface MessageListProps {
   onCaptureAnchor: (key: string, anchor: ViewportAnchor) => void;
   /** #1082: the server's current read point for this conversation, live. */
   serverReadThrough?: TimelinePosition | null;
+  /** #1316: manual mark-as-unread boundary and suspension state. */
+  markedUnreadMessageId?: string | null;
+  serverUnreadEpoch?: number;
+  serverUnreadCount?: number;
+  autoReadSuspended?: boolean;
+  interactionSignal?: number;
+  onResumeAutoRead?: () => void;
   /** #1082: the read cursor advanced, or the unread it leaves changed. */
   onReadProgress: (conversationKey: string, progress: ReadProgress) => void;
 }
@@ -151,6 +158,12 @@ export default function MessageList(props: MessageListProps) {
     onCaptureAnchor,
     onReadProgress,
     serverReadThrough: props.serverReadThrough,
+    markedUnreadMessageId: props.markedUnreadMessageId,
+    serverUnreadEpoch: props.serverUnreadEpoch,
+    serverUnreadCount: props.serverUnreadCount,
+    autoReadSuspended: props.autoReadSuspended,
+    interactionSignal: props.interactionSignal,
+    onResumeAutoRead: props.onResumeAutoRead,
   });
   const messagesById = useMemo(
     () => new Map(messages.map((message) => [message.id, message])),

@@ -605,6 +605,12 @@
   white-space: nowrap;
 }
 
+.chat-sidebar__nav-item--unread,
+.chat-sidebar__dm-item--unread {
+  font-weight: 700;
+  color: #fff;
+}
+
 /* ── Row lines (issue #769: draft preview under the name, never inline with
    it) ───────────────────────────────────────────────────────────────────── */
 

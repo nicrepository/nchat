@@ -55,6 +55,16 @@ interface Params {
   unreadCountAtOpen: number;
   /** The server's current read point for this conversation, live. */
   serverReadThrough: TimelinePosition | null | undefined;
+  /** Issue #1316: the server's manual mark-as-unread epoch, live. */
+  serverUnreadEpoch?: number;
+  /** Issue #1316: the server's unread count for resetting on remote unread. */
+  serverUnreadCount?: number;
+  /** Issue #1316: suspends automatic viewport reads after marking unread. */
+  autoReadSuspended?: boolean;
+  /** Issue #1316: increments when the user interacts (typing/sending/scroll button). */
+  interactionSignal?: number;
+  /** Issue #1316: called when a user interaction resumes automatic reading. */
+  onResumeAutoRead?: () => void;
   /** Whether the opening position has been settled; nothing is read before. */
   resolved: boolean;
   /** `${kind}:${targetId}` of the conversation this timeline was mounted for. */
@@ -68,16 +78,75 @@ function pageIsAttended(): boolean {
 }
 
 export function useReadCursor(params: Params): { unreadCount: number } {
-  const { core, messages, currentUserId, resolved } = params;
+  const {
+    core,
+    messages,
+    currentUserId,
+    resolved,
+    serverUnreadEpoch = 0,
+    serverUnreadCount,
+    autoReadSuspended = false,
+    interactionSignal = 0,
+    onResumeAutoRead,
+  } = params;
   // Frozen when the timeline mounts — which is per conversation, since it
-  // unmounts on every switch.
-  const [opening] = useState(() => ({
+  // unmounts on every switch — and reset when a manual mark-as-unread advances
+  // the server epoch (#1316).
+  const [opening, setOpening] = useState<{
+    conversationKey: string;
+    unreadCount: number;
+    cursor: TimelinePosition | null;
+    tail: ReadPosition | null;
+  }>(() => ({
     conversationKey: params.conversationKey,
     unreadCount: params.unreadCountAtOpen,
     cursor: openingReadCursor(messages, currentUserId, params.unreadCountAtOpen),
     tail: messages.at(-1) ?? null,
   }));
   const [observed, setObserved] = useState<ReadPosition | null>(null);
+  const [remoteSuspended, setRemoteSuspended] = useState(false);
+  const [epochResetKey, setEpochResetKey] = useState(0);
+  const [knownEpoch, setKnownEpoch] = useState(serverUnreadEpoch);
+  const [lastInteraction, setLastInteraction] = useState(interactionSignal);
+
+  // Adjusting state directly during render when serverUnreadEpoch advances
+  // ensures auto-read is suspended synchronously before useReadDetection's
+  // layout effect runs in the same commit (#1316).
+  if (serverUnreadEpoch > knownEpoch) {
+    setKnownEpoch(serverUnreadEpoch);
+    const nextCursor = pointInWindow(params.serverReadThrough, messages)
+      ? params.serverReadThrough
+      : null;
+    setOpening({
+      conversationKey: params.conversationKey,
+      unreadCount: serverUnreadCount ?? 0,
+      cursor: nextCursor,
+      tail: messages.at(-1) ?? null,
+    });
+    setObserved(null);
+    setRemoteSuspended(true);
+    setEpochResetKey((key) => key + 1);
+  }
+
+  // Similarly, adjust remoteSuspended synchronously on user interaction signals.
+  if (interactionSignal !== lastInteraction) {
+    setLastInteraction(interactionSignal);
+    if (remoteSuspended) setRemoteSuspended(false);
+  }
+
+  const prevInteractionRef = useRef(interactionSignal);
+  useEffect(() => {
+    if (interactionSignal === prevInteractionRef.current) return;
+    prevInteractionRef.current = interactionSignal;
+    if (autoReadSuspended) onResumeAutoRead?.();
+  }, [interactionSignal, autoReadSuspended, onResumeAutoRead]);
+
+  const suspended = autoReadSuspended || remoteSuspended;
+  const resumeAutoRead = useCallback(() => {
+    setRemoteSuspended(false);
+    onResumeAutoRead?.();
+  }, [onResumeAutoRead]);
+
   const advance = useCallback(
     (position: ReadPosition) => setObserved((current) => laterReadPosition(current, position)),
     [],
@@ -101,8 +170,14 @@ export function useReadCursor(params: Params): { unreadCount: number } {
     [messages, currentUserId, cursor, opening],
   );
 
-  useReadDetection(core, messages, currentUserId, resolved, advance);
-  usePublishProgress(opening.conversationKey, observed, known, params.onReadProgress);
+  useReadDetection(core, messages, currentUserId, resolved, suspended, resumeAutoRead, advance);
+  usePublishProgress(
+    opening.conversationKey,
+    observed,
+    known,
+    epochResetKey,
+    params.onReadProgress,
+  );
 
   return { unreadCount };
 }
@@ -128,15 +203,21 @@ function usePublishProgress(
   conversationKey: string,
   observed: ReadPosition | null,
   known: TimelinePosition | null,
+  epochResetKey: number,
   onReadProgress: (conversationKey: string, progress: ReadProgress) => void,
 ) {
   const latestOnReadProgress = useLatestRef(onReadProgress);
   const published = useRef<ReadPosition | null>(null);
+  const lastResetRef = useRef(epochResetKey);
   useLayoutEffect(() => {
+    if (epochResetKey !== lastResetRef.current) {
+      lastResetRef.current = epochResetKey;
+      published.current = null;
+    }
     if (!observed || observed === published.current || isReadThrough(known, observed)) return;
     published.current = observed;
     latestOnReadProgress.current(conversationKey, { readThrough: observed });
-  }, [conversationKey, observed, known, latestOnReadProgress]);
+  }, [conversationKey, observed, known, epochResetKey, latestOnReadProgress]);
 }
 
 /**
@@ -150,6 +231,8 @@ function useReadDetection(
   messages: Message[],
   currentUserId: string,
   resolved: boolean,
+  suspended: boolean,
+  onResumeAutoRead: () => void,
   advance: (position: ReadPosition) => void,
 ) {
   // What a row accounts for when it is seen: its own message, when that can be
@@ -166,7 +249,7 @@ function useReadDetection(
 
   const look = () => {
     const list = core.listRef.current;
-    if (!list || !resolved || core.ownsScrollport() || !pageIsAttended()) return;
+    if (!list || !resolved || suspended || core.ownsScrollport() || !pageIsAttended()) return;
     const viewport = list.getBoundingClientRect();
     const seen = latestExposedMessage(core.messageRefs.current, viewport, (id) =>
       readByRow.get(id),
@@ -175,6 +258,8 @@ function useReadDetection(
   };
   // The listeners below are registered once and always call this render's look.
   const latestLook = useLatestRef(look);
+  const latestSuspended = useLatestRef(suspended);
+  const latestResume = useLatestRef(onResumeAutoRead);
 
   // After every commit: new rows, a remeasure, the end of a trip. Registered
   // last in useConversationViewport, so every ownership the viewport takes in
@@ -186,14 +271,21 @@ function useReadDetection(
   useEffect(() => {
     const list = core.listRef.current;
     if (!list) return;
+    const onScroll = () => {
+      if (latestSuspended.current) {
+        if (!core.ownsScrollport()) latestResume.current();
+        return;
+      }
+      latestLook.current();
+    };
     const onChange = () => latestLook.current();
-    list.addEventListener("scroll", onChange, { passive: true });
+    list.addEventListener("scroll", onScroll, { passive: true });
     document.addEventListener("visibilitychange", onChange);
     window.addEventListener("focus", onChange);
     return () => {
-      list.removeEventListener("scroll", onChange);
+      list.removeEventListener("scroll", onScroll);
       document.removeEventListener("visibilitychange", onChange);
       window.removeEventListener("focus", onChange);
     };
-  }, [core, latestLook]);
+  }, [core, latestLook, latestSuspended, latestResume]);
 }

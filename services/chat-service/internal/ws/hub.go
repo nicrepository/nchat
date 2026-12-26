@@ -1057,11 +1057,25 @@ func (h *Hub) PublishConversationAvailable(
 func (h *Hub) PublishConversationRead(
 	ctx context.Context, workspaceID string, targetType TargetType, targetID, userID string,
 ) {
+	h.publishUserScopedConversationEvent(ctx, EventTypeConversationRead, workspaceID, targetType, targetID, userID)
+}
+
+// PublishConversationUnread tells userID's other sessions, on every instance,
+// that they marked the conversation unread (see EventTypeConversationUnread).
+func (h *Hub) PublishConversationUnread(
+	ctx context.Context, workspaceID string, targetType TargetType, targetID, userID string,
+) {
+	h.publishUserScopedConversationEvent(ctx, EventTypeConversationUnread, workspaceID, targetType, targetID, userID)
+}
+
+func (h *Hub) publishUserScopedConversationEvent(
+	ctx context.Context, eventType EventType, workspaceID string, targetType TargetType, targetID, userID string,
+) {
 	if userID == "" || targetID == "" {
 		return
 	}
 	evt := Event{
-		SchemaVersion: CurrentEventSchemaVersion, Type: EventTypeConversationRead,
+		SchemaVersion: CurrentEventSchemaVersion, Type: eventType,
 		WorkspaceID: workspaceID, TargetType: targetType, TargetID: targetID,
 		RecipientUserID:  userID,
 		EventID:          uuid.New().String(),
@@ -1069,13 +1083,13 @@ func (h *Hub) PublishConversationRead(
 	}
 	data, err := json.Marshal(evt)
 	if err != nil {
-		h.logger.ErrorContext(ctx, "ws: marshal conversation.read event", "error", err)
+		h.logger.ErrorContext(ctx, "ws: marshal user-scoped conversation event", "event_type", string(eventType), "error", err)
 		return
 	}
 	h.deliverToLocalUserSessions(evt, data)
 	if err := h.bus.Publish(ctx, evt); err != nil {
-		h.logger.WarnContext(ctx, "ws: conversation.read bus publish failed",
-			"target_type", string(targetType), "error", err)
+		h.logger.WarnContext(ctx, "ws: user-scoped conversation event bus publish failed",
+			"event_type", string(eventType), "target_type", string(targetType), "error", err)
 	}
 }
 
@@ -2763,7 +2777,7 @@ func (h *Hub) handleRemoteBusEvent(evt Event) {
 	// Delivering here also closes the republication loop: this returns without
 	// ever calling bus.Publish, so an event received from the bus is never sent
 	// back to it.
-	if canonical.Type == EventTypeConversationAvailable || canonical.Type == EventTypeConversationRead {
+	if canonical.Type == EventTypeConversationAvailable || canonical.Type == EventTypeConversationRead || canonical.Type == EventTypeConversationUnread {
 		if !h.remoteRecipientMayAccess(canonical) {
 			return
 		}
@@ -2947,7 +2961,7 @@ func canonicalizeRemoteEnvelope(evt Event) (Event, bool) {
 	switch evt.Type {
 	case EventTypeMessageBlocked, EventTypeMessageLinkSafetyChanged, EventTypeMessageLinkUpdated,
 		EventTypeMessageCreated, EventTypeMessageUpdated, EventTypeReactionUpdated, EventTypePinUpdated,
-		EventTypeMembersAdded, EventTypeConversationAvailable, EventTypeConversationRead, EventTypeConversationUpdated,
+		EventTypeMembersAdded, EventTypeConversationAvailable, EventTypeConversationRead, EventTypeConversationUnread, EventTypeConversationUpdated,
 		EventTypeConversationEvent, EventTypeAcknowledgementUpdated, EventTypeAttachmentStatus,
 		EventTypePresenceUpdated, EventTypeTypingUpdated, EventTypePresenceSettingsChanged,
 		EventTypeCallRinging, EventTypeCallAccepted, EventTypeCallDeclined,
@@ -3000,7 +3014,7 @@ func canonicalizeEventIDs(evt Event) (Event, bool) {
 		return Event{}, false
 	}
 	if evt.Type == EventTypeConversationAvailable || evt.Type == EventTypeConversationRead ||
-		evt.Type == EventTypePresenceSettingsChanged {
+		evt.Type == EventTypeConversationUnread || evt.Type == EventTypePresenceSettingsChanged {
 		return canonicalizeRecipientScopedIDs(evt)
 	}
 	// No other event type may carry a recipient — that field is what makes

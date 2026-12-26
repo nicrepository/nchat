@@ -155,12 +155,52 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
   const reportReadProgress = ctx.reportReadProgress;
   // The server's read point for this conversation, as the sidebar holds it now
   // — not as of opening — so a read on another device reaches the timeline.
-  const serverReadThrough = useMemo(
-    () =>
-      (kind === "channel" ? ctx.channels : ctx.dms).find((item) => item.id === targetId)?.serverRead
-        ?.readThrough,
+  const serverRow = useMemo(
+    () => (kind === "channel" ? ctx.channels : ctx.dms).find((item) => item.id === targetId),
     [kind, targetId, ctx.channels, ctx.dms],
   );
+  const serverReadThrough = serverRow?.serverRead?.readThrough;
+  const serverUnreadEpoch = serverRow?.serverRead?.unreadEpoch ?? 0;
+  const serverUnreadCount = serverRow?.serverRead?.unreadCount ?? serverRow?.unreadCount;
+  const [unreadControl, setUnreadControl] = useState<{
+    key: string;
+    suspended: boolean;
+    markedMessageId: string | null;
+    error: string | null;
+  }>({ key: "", suspended: false, markedMessageId: null, error: null });
+  const activeUnreadControl =
+    unreadControl.key === anchors.conversationKey
+      ? unreadControl
+      : { key: anchors.conversationKey, suspended: false, markedMessageId: null, error: null };
+  const autoReadSuspended = activeUnreadControl.suspended;
+  const autoReadSuspendedRef = useLatestRef(autoReadSuspended);
+  const [interactionSignal, setInteractionSignal] = useState(0);
+  const markUnreadFromMessage = ctx.markUnreadFromMessage;
+  const handleMarkUnreadFromMessage = useCallback(
+    async (message: Message) => {
+      if (!markUnreadFromMessage || !targetId) return;
+      const key = anchors.conversationKey;
+      setUnreadControl({ key, suspended: true, markedMessageId: message.id, error: null });
+      try {
+        await markUnreadFromMessage({ kind, targetId }, message.id);
+      } catch {
+        setUnreadControl((current) =>
+          current.key === key
+            ? {
+                key,
+                suspended: false,
+                markedMessageId: null,
+                error: "Não foi possível marcar a conversa como não lida. Tente novamente.",
+              }
+            : current,
+        );
+      }
+    },
+    [anchors.conversationKey, kind, markUnreadFromMessage, targetId],
+  );
+  const handleResumeAutoRead = useCallback(() => {
+    setUnreadControl((current) => (current.suspended ? { ...current, suspended: false } : current));
+  }, []);
   const onReadProgress = useCallback(
     (conversationKey: string, progress: ReadProgress) => {
       const readTarget = readTargetFromKey(conversationKey);
@@ -413,10 +453,14 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
   // stops it immediately rather than waiting out the inactivity timer.
   const handleComposerActivity = useCallback(
     (hasContent: boolean) => {
-      if (hasContent) typingNotifyActivity();
-      else typingStop();
+      if (hasContent) {
+        typingNotifyActivity();
+        if (autoReadSuspendedRef.current) setInteractionSignal((n) => n + 1);
+      } else {
+        typingStop();
+      }
     },
-    [typingNotifyActivity, typingStop],
+    [autoReadSuspendedRef, typingNotifyActivity, typingStop],
   );
 
   useEffect(() => {
@@ -457,12 +501,14 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
         // not wait for the composer-cleared activity event or the inactivity
         // timeout to catch up.
         typingStop();
+        if (autoReadSuspendedRef.current) setInteractionSignal((n) => n + 1);
         navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
       }
       return result;
     },
     [
       anchors.conversationKey,
+      autoReadSuspendedRef,
       conversationKeyRef,
       location.pathname,
       location.search,
@@ -571,6 +617,8 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
     onEditForbidden: handleEditForbidden,
     onDeleteMessage: deleteMessageLocal,
     onTogglePin: togglePin,
+    onMarkUnreadFromMessage:
+      ctx.markUnreadEnabled && markUnreadFromMessage ? handleMarkUnreadFromMessage : undefined,
     onAcknowledge: acknowledge,
     onOpenAcknowledgementDetails: loadAcknowledgementDetail,
   };
@@ -665,6 +713,12 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
           initialAnchor={anchors.initialAnchor}
           onCaptureAnchor={anchors.onCaptureAnchor}
           serverReadThrough={serverReadThrough}
+          markedUnreadMessageId={activeUnreadControl.markedMessageId}
+          serverUnreadEpoch={serverUnreadEpoch}
+          serverUnreadCount={serverUnreadCount}
+          autoReadSuspended={autoReadSuspended}
+          interactionSignal={interactionSignal}
+          onResumeAutoRead={handleResumeAutoRead}
           onReadProgress={onReadProgress}
         />
 
@@ -675,6 +729,7 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
           actionError={state.actionError}
           pinError={pinError}
           acknowledgeError={acknowledgeError}
+          unreadError={activeUnreadControl.error}
           typingLabel={typingIndicatorLabel}
         />
 

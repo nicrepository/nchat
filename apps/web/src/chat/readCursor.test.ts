@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  isReadStateAhead,
+  isReadStateBehind,
   isReadThrough,
   laterReadPosition,
   openingReadCursor,
   pointInWindow,
   projectUnread,
+  readEpochOf,
   unreadAfter,
 } from "./readCursor";
 
@@ -172,5 +175,43 @@ describe("projectUnread", () => {
         openTail: p(5),
       }),
     ).toBe(0);
+  });
+});
+
+describe("unreadEpoch ordering (#1316)", () => {
+  it("normalizes missing epoch to 0", () => {
+    expect(readEpochOf(undefined)).toBe(0);
+    expect(readEpochOf(null)).toBe(0);
+    expect(readEpochOf({})).toBe(0);
+    expect(readEpochOf({ unreadEpoch: 3 })).toBe(3);
+  });
+
+  it("orders higher epoch ahead even when its read cursor is earlier", () => {
+    const olderEpochLaterCursor = { readThrough: p(10), unreadEpoch: 0 };
+    const newerEpochEarlierCursor = { readThrough: p(2), unreadEpoch: 1 };
+    expect(isReadStateBehind(olderEpochLaterCursor, newerEpochEarlierCursor)).toBe(true);
+    expect(isReadStateAhead(newerEpochEarlierCursor, olderEpochLaterCursor)).toBe(true);
+    expect(isReadStateBehind(newerEpochEarlierCursor, olderEpochLaterCursor)).toBe(false);
+  });
+
+  it("falls back to readThrough comparison within the same epoch", () => {
+    expect(
+      isReadStateBehind(
+        { readThrough: p(2), unreadEpoch: 2 },
+        { readThrough: p(5), unreadEpoch: 2 },
+      ),
+    ).toBe(true);
+    expect(
+      isReadStateAhead(
+        { readThrough: p(5), unreadEpoch: 2 },
+        { readThrough: p(2), unreadEpoch: 2 },
+      ),
+    ).toBe(true);
+    expect(
+      isReadStateBehind(
+        { readThrough: p(5), unreadEpoch: 2 },
+        { readThrough: p(5), unreadEpoch: 2 },
+      ),
+    ).toBe(false);
   });
 });

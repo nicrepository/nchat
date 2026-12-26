@@ -53,7 +53,11 @@ type sidebarCapabilityProvider interface {
 }
 
 type sidebarReadProvider interface {
-	MarkConversationRead(ctx context.Context, userID, targetType, targetID string, lastReadMessageID *string) (domain.ConversationReadState, error)
+	MarkConversationRead(ctx context.Context, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64) (domain.ConversationReadState, error)
+}
+
+type sidebarUnreadProvider interface {
+	MarkConversationUnread(ctx context.Context, userID, targetType, targetID, messageID string) (domain.ConversationReadState, error)
 }
 
 // readThroughJSON is the point unread_count is counted from (issue #1082):
@@ -73,13 +77,29 @@ func mapReadThrough(point *domain.ReadThrough) *readThroughJSON {
 	return &readThroughJSON{CreatedAt: formatSidebarTime(point.CreatedAt), MessageID: point.MessageID}
 }
 
-// conversationReadStateJSON answers POST …/read: the read state as it stands
-// after the write, which is what the client reconciles its projection with.
+// conversationReadStateJSON answers POST …/unread, and is the base of the
+// answer to POST …/read: the read state as it stands after the write, which is
+// what the client reconciles its projection with.
 type conversationReadStateJSON struct {
-	UnreadCount       int              `json:"unread_count"`
-	ReadThrough       *readThroughJSON `json:"read_through"`
-	ReadSeq           *int64           `json:"read_seq,string"`
-	ReadSeqAdvancedAt *string          `json:"read_seq_advanced_at"`
+	UnreadCount int              `json:"unread_count"`
+	ReadThrough *readThroughJSON `json:"read_through"`
+	UnreadEpoch int64            `json:"unread_epoch"`
+}
+
+func mapConversationReadState(state domain.ConversationReadState) conversationReadStateJSON {
+	return conversationReadStateJSON{
+		UnreadCount: state.UnreadCount,
+		ReadThrough: mapReadThrough(state.ReadThrough),
+		UnreadEpoch: state.UnreadEpoch,
+	}
+}
+
+// markReadResponseJSON answers POST …/read, the one answer that carries the
+// cumulative shadow cursor (issue #1218).
+type markReadResponseJSON struct {
+	conversationReadStateJSON
+	ReadSeq           *int64  `json:"read_seq,string"`
+	ReadSeqAdvancedAt *string `json:"read_seq_advanced_at"`
 }
 
 // sidebarWorkspaceJSON is the JSON shape for workspace info in the sidebar response.
@@ -155,6 +175,8 @@ type sidebarChannelJSON struct {
 	// ReadThrough is the point UnreadCount is counted from (issue #1082); null
 	// when the viewer has never read here.
 	ReadThrough *readThroughJSON `json:"read_through"`
+	// UnreadEpoch increments on every manual mark-as-unread (issue #1316).
+	UnreadEpoch int64 `json:"unread_epoch"`
 }
 
 // sidebarDMCounterpartJSON is the identity of the other participant of a 1:1
@@ -193,6 +215,8 @@ type sidebarDMJSON struct {
 	UnreadCount   int     `json:"unread_count"`
 	// Same contract as sidebarChannelJSON's read_through (issue #1082).
 	ReadThrough *readThroughJSON `json:"read_through"`
+	// Same contract as sidebarChannelJSON's unread_epoch (issue #1316).
+	UnreadEpoch int64 `json:"unread_epoch"`
 	// Muted is this viewer's own notification preference (issue #527), and
 	// NotificationLevel its other, independent half (issue #136). Same contract
 	// and same reasoning as sidebarChannelJSON's pair.
@@ -227,6 +251,9 @@ type sidebarResponseBody struct {
 	// without it — one an open tab may meet during a rollback — it keeps the
 	// behaviour that server understands. Never omitempty: absent means "no".
 	PreciseReadCursor bool `json:"precise_read_cursor"`
+	// MarkUnread says this server implements POST .../unread and unread_epoch
+	// ordering (issue #1316). Never omitempty: absent means "no".
+	MarkUnread bool `json:"mark_unread"`
 	// Deprecated: retained for compatibility with older clients. Active
 	// workspace members can create channels (BUG #393), so a 200 here already
 	// implies true. Never omitempty — a client that predates the change reads a
@@ -318,6 +345,7 @@ func (h *SidebarHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		CanCreateChannel:                      data.CanCreateChannel,
 		ConversationNotificationLevelsEnabled: h.conversationNotificationLevelsEnabled(),
 		PreciseReadCursor:                     true,
+		MarkUnread:                            true,
 	}
 	// Ensure arrays are never null in JSON output.
 	if body.Channels == nil {
@@ -348,6 +376,7 @@ func mapChannels(channels []service.SidebarChannel) []sidebarChannelJSON {
 			PinnedAt:          formatSidebarTimePtr(sidebarChannel.PinnedAt),
 			UnreadCount:       &unreadCount,
 			ReadThrough:       mapReadThrough(sidebarChannel.ReadThrough),
+			UnreadEpoch:       sidebarChannel.UnreadEpoch,
 			Muted:             sidebarChannel.Muted,
 			NotificationLevel: sidebarChannel.NotificationLevel,
 		})
@@ -371,6 +400,7 @@ func mapDMs(dms []domain.DMConversationWithParticipantIDs) []sidebarDMJSON {
 			PinnedAt:          formatSidebarTimePtr(dm.PinnedAt),
 			UnreadCount:       dm.UnreadCount,
 			ReadThrough:       mapReadThrough(dm.ReadThrough),
+			UnreadEpoch:       dm.UnreadEpoch,
 			Muted:             dm.Muted,
 			NotificationLevel: dm.NotificationLevel,
 		})
@@ -512,12 +542,30 @@ func (h *SidebarHandler) setNotificationPreference(
 // would consume messages the reader never saw.
 const readCursorMessage = "message"
 
+// markReadBody is the optional body of POST …/read. A nil field was absent.
+type markReadBody struct {
+	messageID, cursor *string
+	unreadEpoch       *int64
+}
+
+type markConversationUnreadRequest struct {
+	MessageID string `json:"message_id"`
+}
+
 func (h *SidebarHandler) MarkChannelRead(w http.ResponseWriter, r *http.Request) {
 	h.markConversationRead(w, r, service.ReadTargetChannel, r.PathValue("channelID"), "channel_id")
 }
 
 func (h *SidebarHandler) MarkDMRead(w http.ResponseWriter, r *http.Request) {
 	h.markConversationRead(w, r, service.ReadTargetDM, r.PathValue("conversationID"), "conversation_id")
+}
+
+func (h *SidebarHandler) MarkChannelUnread(w http.ResponseWriter, r *http.Request) {
+	h.markConversationUnread(w, r, service.ReadTargetChannel, r.PathValue("channelID"), "channel_id")
+}
+
+func (h *SidebarHandler) MarkDMUnread(w http.ResponseWriter, r *http.Request) {
+	h.markConversationUnread(w, r, service.ReadTargetDM, r.PathValue("conversationID"), "conversation_id")
 }
 
 func (h *SidebarHandler) markConversationRead(w http.ResponseWriter, r *http.Request, targetType, targetID, targetParam string) {
@@ -534,52 +582,87 @@ func (h *SidebarHandler) markConversationRead(w http.ResponseWriter, r *http.Req
 		httputil.WriteError(w, http.StatusUnauthorized, httputil.ErrCodeUnauthorized, "unauthorized")
 		return
 	}
-	lastReadMessageID, ok := decodeMarkReadRequest(w, r)
+	body, ok := decodeMarkReadRequest(w, r)
 	if !ok {
 		return
 	}
-	state, err := reads.MarkConversationRead(r.Context(), userID, targetType, targetID, lastReadMessageID)
+	state, err := reads.MarkConversationRead(r.Context(), userID, targetType, targetID, body.messageID, body.unreadEpoch)
 	if err != nil {
 		mapServiceError(w, err)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, conversationReadStateJSON{
-		UnreadCount:       state.UnreadCount,
-		ReadThrough:       mapReadThrough(state.ReadThrough),
-		ReadSeq:           state.ReadSeq,
-		ReadSeqAdvancedAt: formatSidebarTimePtr(state.ReadSeqAdvancedAt),
+	httputil.WriteJSON(w, http.StatusOK, markReadResponseJSON{
+		conversationReadStateJSON: mapConversationReadState(state),
+		ReadSeq:                   state.ReadSeq,
+		ReadSeqAdvancedAt:         formatSidebarTimePtr(state.ReadSeqAdvancedAt),
 	})
 }
 
+func (h *SidebarHandler) markConversationUnread(w http.ResponseWriter, r *http.Request, targetType, targetID, targetParam string) {
+	unreads, ok := h.svc.(sidebarUnreadProvider)
+	if h.svc == nil || !ok {
+		httputil.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "sidebar not available")
+		return
+	}
+	if !validateTargetID(w, targetID, targetParam) {
+		return
+	}
+	userID := GetContextUserID(r)
+	if userID == "" {
+		httputil.WriteError(w, http.StatusUnauthorized, httputil.ErrCodeUnauthorized, "unauthorized")
+		return
+	}
+	var body markConversationUnreadRequest
+	if !decodeStrictJSON(w, r, &body) {
+		return
+	}
+	if !validateTargetID(w, body.MessageID, "message_id") {
+		return
+	}
+	state, err := unreads.MarkConversationUnread(r.Context(), userID, targetType, targetID, body.MessageID)
+	if err != nil {
+		mapServiceError(w, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, mapConversationReadState(state))
+}
+
 // decodeMarkReadRequest reads the optional body of POST …/read: the message
-// read through, or nil for "the whole conversation". It writes the 400 itself
-// and reports false for a body the endpoint refuses.
-func decodeMarkReadRequest(w http.ResponseWriter, r *http.Request) (*string, bool) {
+// read through (nil for "the whole conversation") and the unread_epoch guard.
+// It writes the 400 itself and reports false for a body the endpoint refuses.
+func decodeMarkReadRequest(w http.ResponseWriter, r *http.Request) (markReadBody, bool) {
 	if r.Body == nil {
-		return nil, true
+		return markReadBody{}, true
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, httputil.ErrCodeBadRequest, "invalid request body")
-		return nil, false
+		return markReadBody{}, false
 	}
 	if len(raw) == 0 {
-		return nil, true
+		return markReadBody{}, true
 	}
-	fields, ok := decodeMarkReadFields(raw)
+	body, ok := decodeMarkReadFields(raw)
 	if !ok {
 		httputil.WriteError(w, http.StatusBadRequest, httputil.ErrCodeBadRequest, "invalid request body")
-		return nil, false
+		return markReadBody{}, false
 	}
-	messageID, cursor := fields["last_read_message_id"], fields["read_cursor"]
-	if messageID != nil && !validateTargetID(w, *messageID, "last_read_message_id") {
-		return nil, false
+	return body, validateMarkReadBody(w, body)
+}
+
+func validateMarkReadBody(w http.ResponseWriter, body markReadBody) bool {
+	if body.messageID != nil && !validateTargetID(w, *body.messageID, "last_read_message_id") {
+		return false
 	}
-	if !validateReadCursor(w, cursor, messageID) {
-		return nil, false
+	if !validateReadCursor(w, body.cursor, body.messageID) {
+		return false
 	}
-	return messageID, true
+	if body.unreadEpoch != nil && *body.unreadEpoch < 0 {
+		httputil.WriteError(w, http.StatusBadRequest, httputil.ErrCodeBadRequest, "unread_epoch must be non-negative")
+		return false
+	}
+	return true
 }
 
 // validateReadCursor accepts an absent marker, or the one value this server
@@ -598,32 +681,38 @@ func validateReadCursor(w http.ResponseWriter, cursor, messageID *string) bool {
 	return false
 }
 
-// A struct decoder accepts duplicate keys, case variants and null strings.
-// Refuse them here so an ambiguous position cannot become a mark-all.
-func decodeMarkReadFields(raw []byte) (map[string]*string, bool) {
+// A struct decoder accepts duplicate keys, case variants and null values.
+// Refuse them here so an ambiguous position cannot become a mark-all, nor an
+// ambiguous epoch an unguarded read.
+func decodeMarkReadFields(raw []byte) (markReadBody, bool) {
+	var body markReadBody
 	if !json.Valid(raw) {
-		return nil, false
+		return body, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	opening, err := dec.Token()
 	if err != nil || opening != json.Delim('{') {
-		return nil, false
+		return body, false
 	}
-	fields := map[string]*string{"last_read_message_id": nil, "read_cursor": nil}
+	fields := map[string]any{
+		"last_read_message_id": &body.messageID,
+		"read_cursor":          &body.cursor,
+		"unread_epoch":         &body.unreadEpoch,
+	}
 	for dec.More() {
 		token, err := dec.Token()
 		key, _ := token.(string)
-		previous, known := fields[key]
-		if err != nil || !known || previous != nil {
-			return nil, false
+		field, known := fields[key]
+		if err != nil || !known {
+			return body, false
 		}
-		var value *string
-		if err := dec.Decode(&value); err != nil || value == nil {
-			return nil, false
+		delete(fields, key) // a repeated field is as unknown as any other
+		var value json.RawMessage
+		if dec.Decode(&value) != nil || string(value) == "null" || json.Unmarshal(value, field) != nil {
+			return body, false
 		}
-		fields[key] = value
 	}
-	return fields, true
+	return body, true
 }
 
 func (h *SidebarHandler) pinConversation(w http.ResponseWriter, r *http.Request, targetType, targetID, targetParam string, pinned bool) {

@@ -173,6 +173,14 @@ const (
 	// message read on one device stops calling for attention on the others.
 	EventTypeConversationRead EventType = "conversation.read"
 
+	// EventTypeConversationUnread tells a reader's own sessions that they marked
+	// a conversation unread from a message somewhere else (issue #1316).
+	//
+	// User-scoped like conversation.read, route-only, and re-authorized on
+	// remote delivery. Receiving sessions refetch the sidebar without
+	// withdrawing notifications or firing push/sound alerts.
+	EventTypeConversationUnread EventType = "conversation.unread"
+
 	// EventTypeConversationUpdated tells the subscribers of a channel or group
 	// that its metadata changed — today, that it was renamed (issue #527).
 	//

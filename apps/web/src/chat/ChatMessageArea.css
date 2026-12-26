@@ -1392,6 +1392,50 @@
   justify-content: center;
 }
 
+/* Desktop "Mais ações" dropdown menu (issue #1316) */
+.chat-msg-area__more-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: var(--z-overlay-emoji);
+  min-width: 210px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.chat-msg-area__more-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.chat-msg-area__more-menu-item:hover,
+.chat-msg-area__more-menu-item:focus-visible {
+  background: var(--color-primary-tint);
+  outline: none;
+}
+
+.chat-msg-area__more-menu-item .material-symbols-outlined {
+  font-size: 18px;
+  color: var(--color-text-muted);
+}
+
 /* The selected message on touch (CQR R3 of issue #1238). Its actions and the
    way back are the header's, in a contextual mode that replaces the header's
    controls (see ConversationHeader); the message itself only shows which one

@@ -99,18 +99,28 @@ type sidebarFakeChannelStore struct {
 }
 
 type sidebarFakeReadStateStore struct {
-	states    map[string]domain.ConversationReadState
-	statesErr error
-	markState domain.ConversationReadState
-	markErr   error
-	markArgs  []string
-	message   *string
+	states      map[string]domain.ConversationReadState
+	statesErr   error
+	markState   domain.ConversationReadState
+	markErr     error
+	markArgs    []string
+	message     *string
+	unreadEpoch *int64
+	unreadState domain.ConversationReadState
+	unreadErr   error
+	unreadArgs  []string
 }
 
-func (f *sidebarFakeReadStateStore) MarkRead(_ context.Context, workspaceID, userID, targetType, targetID string, lastReadMessageID *string) (domain.ConversationReadState, error) {
+func (f *sidebarFakeReadStateStore) MarkRead(_ context.Context, workspaceID, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64) (domain.ConversationReadState, error) {
 	f.markArgs = []string{workspaceID, userID, targetType, targetID}
 	f.message = lastReadMessageID
+	f.unreadEpoch = expectedUnreadEpoch
 	return f.markState, f.markErr
+}
+
+func (f *sidebarFakeReadStateStore) MarkUnread(_ context.Context, workspaceID, userID, targetType, targetID, messageID string) (domain.ConversationReadState, error) {
+	f.unreadArgs = []string{workspaceID, userID, targetType, targetID, messageID}
+	return f.unreadState, f.unreadErr
 }
 
 func (f *sidebarFakeReadStateStore) ReadStates(_ context.Context, _, _ string) (map[string]domain.ConversationReadState, error) {
@@ -745,7 +755,7 @@ func TestSidebarService_MarkConversationReadDerivesWorkspaceAndUser(t *testing.T
 	svc.WithReadState(readState)
 	messageID := "22222222-2222-4222-8222-222222222222"
 
-	state, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetChannel, "channel-1", &messageID)
+	state, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetChannel, "channel-1", &messageID, nil)
 	if err != nil {
 		t.Fatalf("MarkConversationRead: %v", err)
 	}
@@ -900,10 +910,17 @@ func TestSidebarService_CanRenameIsFalseForTheGeneralChannel(t *testing.T) {
 	}
 }
 
-type recordingReadPublisher struct{ calls [][5]string }
+type recordingReadPublisher struct {
+	calls       [][5]string
+	unreadCalls [][4]string
+}
 
 func (p *recordingReadPublisher) PublishConversationRead(_ context.Context, workspaceID, targetType, targetID, userID string) {
 	p.calls = append(p.calls, [5]string{workspaceID, targetType, targetID, userID})
+}
+
+func (p *recordingReadPublisher) PublishConversationUnread(_ context.Context, workspaceID, targetType, targetID, userID string) {
+	p.unreadCalls = append(p.unreadCalls, [4]string{workspaceID, targetType, targetID, userID})
 }
 
 func TestSidebarService_MarkConversationReadAnnouncesCommittedReadsOnly(t *testing.T) {
@@ -912,7 +929,7 @@ func TestSidebarService_MarkConversationReadAnnouncesCommittedReadsOnly(t *testi
 	svc, _, _ := newPinnedSidebarService(nil)
 	svc.WithReadState(readState).WithConversationReadPublisher(publisher)
 
-	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil); err != nil {
+	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil, nil); err != nil {
 		t.Fatalf("MarkConversationRead: %v", err)
 	}
 	want := [5]string{sidebarWsID, service.ReadTargetDM, "dm-1", sidebarUserID}
@@ -920,8 +937,19 @@ func TestSidebarService_MarkConversationReadAnnouncesCommittedReadsOnly(t *testi
 		t.Fatalf("announcements = %#v, want one %#v", publisher.calls, want)
 	}
 
+	// A stale read whose expected epoch no longer matches the persisted row must
+	// not emit conversation.read (#1316).
+	staleEpoch := int64(0)
+	readState.markState = domain.ConversationReadState{UnreadEpoch: 1}
+	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil, &staleEpoch); err != nil {
+		t.Fatalf("stale MarkConversationRead: %v", err)
+	}
+	if len(publisher.calls) != 1 {
+		t.Fatalf("a stale read announced conversation.read: %#v", publisher.calls)
+	}
+
 	readState.markErr = errors.New("write failed")
-	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil); err == nil {
+	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil, nil); err == nil {
 		t.Fatal("a failed write reported success")
 	}
 	if len(publisher.calls) != 1 {
@@ -931,10 +959,43 @@ func TestSidebarService_MarkConversationReadAnnouncesCommittedReadsOnly(t *testi
 	// Access lost after the store's write (#1217, H3): the write may stand, but
 	// the caller no longer reads the conversation, so nothing is announced.
 	readState.markErr = domain.ErrNotFound
-	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil, nil); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("revoked read: err = %v, want ErrNotFound", err)
 	}
 	if len(publisher.calls) != 1 {
 		t.Fatalf("a read by a caller who lost access was announced: %#v", publisher.calls)
+	}
+}
+
+func TestSidebarService_MarkConversationUnreadAnnouncesCommittedOnly(t *testing.T) {
+	publisher := &recordingReadPublisher{}
+	readState := &sidebarFakeReadStateStore{
+		unreadState: domain.ConversationReadState{UnreadCount: 3, UnreadEpoch: 1},
+	}
+	svc, _, _ := newPinnedSidebarService(nil)
+	svc.WithReadState(readState).WithConversationReadPublisher(publisher)
+
+	if _, err := svc.MarkConversationUnread(context.Background(), sidebarUserID, service.ReadTargetChannel, "ch-1", ""); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("empty message_id: got %v, want ErrInvalidInput", err)
+	}
+
+	state, err := svc.MarkConversationUnread(context.Background(), sidebarUserID, service.ReadTargetChannel, "ch-1", "msg-1")
+	if err != nil {
+		t.Fatalf("MarkConversationUnread: %v", err)
+	}
+	if state.UnreadCount != 3 || state.UnreadEpoch != 1 {
+		t.Fatalf("state = %+v, want unread=3 epoch=1", state)
+	}
+	want := [4]string{sidebarWsID, service.ReadTargetChannel, "ch-1", sidebarUserID}
+	if len(publisher.unreadCalls) != 1 || publisher.unreadCalls[0] != want {
+		t.Fatalf("unread announcements = %#v, want one %#v", publisher.unreadCalls, want)
+	}
+
+	readState.unreadErr = domain.ErrNotFound
+	if _, err := svc.MarkConversationUnread(context.Background(), sidebarUserID, service.ReadTargetChannel, "ch-1", "msg-2"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("inaccessible target: err = %v, want ErrNotFound", err)
+	}
+	if len(publisher.unreadCalls) != 1 {
+		t.Fatalf("failed unread announced: %#v", publisher.unreadCalls)
 	}
 }

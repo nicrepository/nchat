@@ -63,6 +63,13 @@ export interface ConversationViewportInput {
   onCaptureAnchor: (key: string, anchor: ViewportAnchor) => void;
   /** #1082: the server's current read point for this conversation, live. */
   serverReadThrough: TimelinePosition | null | undefined;
+  /** #1316: manual mark-as-unread boundary and suspension state. */
+  markedUnreadMessageId?: string | null;
+  serverUnreadEpoch?: number;
+  serverUnreadCount?: number;
+  autoReadSuspended?: boolean;
+  interactionSignal?: number;
+  onResumeAutoRead?: () => void;
   /** #1082: the read cursor advanced, or the unread it leaves changed. */
   onReadProgress: (conversationKey: string, progress: ReadProgress) => void;
 }
@@ -138,13 +145,14 @@ export function useConversationViewport(input: ConversationViewportInput): Conve
     onLoadMore: input.onLoadMore,
   });
   const { firstUnreadMessageId, resolved } = resolution;
+  const effectiveFirstUnreadMessageId = input.markedUnreadMessageId ?? firstUnreadMessageId;
 
   const adjustForRowResize = useRowResizeAdjustment(core);
 
   const { rows, virtualized, virtualizer } = useTimelineRows({
     core,
     messages: input.messages,
-    firstUnreadMessageId,
+    firstUnreadMessageId: effectiveFirstUnreadMessageId,
     adjustForRowResize,
   });
 
@@ -226,26 +234,33 @@ export function useConversationViewport(input: ConversationViewportInput): Conve
     currentUserId: input.currentUserId,
     unreadCountAtOpen: input.unreadCountAtOpen,
     serverReadThrough: input.serverReadThrough,
+    serverUnreadEpoch: input.serverUnreadEpoch,
+    serverUnreadCount: input.serverUnreadCount,
+    autoReadSuspended: input.autoReadSuspended,
+    interactionSignal: input.interactionSignal,
+    onResumeAutoRead: input.onResumeAutoRead,
     resolved,
     conversationKey: input.conversationKey,
     onReadProgress: input.onReadProgress,
   });
 
-  const boundaryAhead = useUnreadBoundary(core, firstUnreadMessageId);
+  const boundaryAhead = useUnreadBoundary(core, effectiveFirstUnreadMessageId);
   const scrollButton = scrollButtonState({
     awayFromTail: phase !== "AT_BOTTOM" && phase !== "RESTORING_POSITION",
     unreadCount: read.unreadCount,
-    hasBoundary: firstUnreadMessageId !== null,
+    hasBoundary: effectiveFirstUnreadMessageId !== null,
     boundaryAhead,
   });
   // #880 item 10: one control, two destinations. Which one it means is the
   // button state's answer, so pressing it can only ever agree with what it
   // says — there is no second source deciding where it goes.
   const { navigateToFirstUnread, navigateToTail } = navigator;
+  const onResumeAutoRead = input.onResumeAutoRead;
   const onScrollButtonClick = useCallback(() => {
+    onResumeAutoRead?.();
     if (scrollButton.mode === "first-unread") navigateToFirstUnread("button");
     else navigateToTail("button");
-  }, [navigateToFirstUnread, navigateToTail, scrollButton.mode]);
+  }, [navigateToFirstUnread, navigateToTail, scrollButton.mode, onResumeAutoRead]);
 
   return {
     attachList: core.attachList,

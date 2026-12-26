@@ -4276,4 +4276,22 @@ describe("ChatSidebar — channel identity (#1024)", () => {
     expect(iconOf(row("Canal anuncios"))).toHaveAttribute("data-channel-icon", "public");
     expect(iconOf(row("Canal privado diretoria"))).toHaveAttribute("data-channel-icon", "private");
   });
+
+  it("marks unread rows bold and caps badges above 99 as 99+ (#1316)", () => {
+    render(
+      tree([
+        { ...PUBLIC, unreadCount: 120 },
+        { ...PRIVATE, unreadCount: 105, hasMentionUnread: true },
+      ]),
+    );
+    const publicRow = row("Canal geral");
+    expect(publicRow).toHaveClass("chat-sidebar__nav-item--unread");
+    expect(within(publicRow).getByLabelText("Mais de 99 não lidas")).toHaveTextContent("99+");
+
+    const privateRow = row("Canal privado financeiro");
+    expect(privateRow).toHaveClass("chat-sidebar__nav-item--unread");
+    expect(
+      within(privateRow).getByLabelText("Mais de 99 não lidas, incluindo menção"),
+    ).toHaveTextContent("@99+");
+  });
 });

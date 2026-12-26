@@ -33,6 +33,7 @@ type routeSet struct {
 	forward       *UserRateLimiter
 	pinAction     *UserRateLimiter
 	readCursor    *UserRateLimiter
+	unreadAction  *UserRateLimiter
 	mentionSearch *UserRateLimiter
 	presence      *UserRateLimiter
 }
@@ -46,6 +47,7 @@ func newRouteSet(validator *TokenValidator, sessionValidator SessionValidator, a
 		forward:       NewUserRateLimiter(messageForwardRateLimit, time.Minute),
 		pinAction:     NewUserRateLimiter(pinActionRateLimit, time.Minute),
 		readCursor:    NewUserRateLimiter(readCursorRateLimit, time.Minute),
+		unreadAction:  NewUserRateLimiter(unreadActionRateLimit, time.Minute),
 		mentionSearch: NewUserRateLimiter(mentionSearchRateLimit, time.Minute),
 		presence:      NewUserRateLimiter(presenceRateLimit, time.Minute),
 	}
@@ -101,6 +103,8 @@ func (r *routeSet) registerSidebarRoutes(sidebar *SidebarHandler) {
 	r.handle("DELETE "+RouteDMMute, r.pinAction, sidebar.UnmuteDM)
 	r.handle("POST "+RouteChannelRead, r.readCursor, sidebar.MarkChannelRead)
 	r.handle("POST "+RouteDMRead, r.readCursor, sidebar.MarkDMRead)
+	r.handle("POST "+RouteChannelUnread, r.unreadAction, sidebar.MarkChannelUnread)
+	r.handle("POST "+RouteDMUnread, r.unreadAction, sidebar.MarkDMUnread)
 	// The canonical whole-preference write (issue #136) shares the pin-action
 	// budget with the mute shortcut above, deliberately: they change the same
 	// row, so giving the newer route its own budget would only mean a caller

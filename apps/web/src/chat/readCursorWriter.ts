@@ -46,7 +46,7 @@
 
 import type { ConversationReadState } from "./chatApi";
 import { compareTimelinePositions, type TimelinePosition } from "./messages/messageOrder";
-import { isBehind, type ReadPosition } from "./readCursor";
+import { isBehind, readEpochOf, type ReadPosition } from "./readCursor";
 
 export interface ReadTarget {
   kind: "channel" | "dm";
@@ -59,7 +59,7 @@ export const READ_CURSOR_DEBOUNCE_MS = 400;
 export type ReadWriteSender<S extends ConversationReadState = ConversationReadState> = (
   target: ReadTarget,
   lastReadMessageId: string | undefined,
-  options: { keepalive: boolean },
+  options: { keepalive: boolean; unreadEpoch?: number },
 ) => Promise<S | undefined>;
 
 /**
@@ -103,6 +103,8 @@ interface Entry {
   timer: ReturnType<typeof setTimeout> | null;
   /** Until when (epoch ms) the server asked for no more writes here. */
   blockedUntil: number;
+  /** The manual mark-as-unread epoch this entry writes under (issue #1316). */
+  epoch: number;
   /** A refused write is pending, and waits for the reader's next trigger. */
   held: boolean;
   /** The automatic retry after a refusal is spent until a write succeeds. */
@@ -114,6 +116,17 @@ export interface ReadCursorWriter {
   advance: (target: ReadTarget, position: ReadPosition) => void;
   /** Everything the server holds in this conversation, as of the request. */
   markAll: (target: ReadTarget) => void;
+  /** Drops any queued timer or pending write for target (issue #1316). */
+  cancelPending: (target: ReadTarget) => void;
+  /**
+   * Advances this entry's epoch when a manual mark-as-unread committed here or
+   * on another device (issue #1316), cancelling pending writes from older epochs.
+   */
+  syncEpoch: (
+    target: ReadTarget,
+    unreadEpoch: number,
+    readThrough: TimelinePosition | null,
+  ) => void;
   /**
    * Sends every debounced write now, as keepalive, still one in flight per
    * conversation — for a tab going to the background, which may never return.
@@ -161,6 +174,7 @@ function newEntry(target: ReadTarget): Entry {
     acknowledged: null,
     timer: null,
     blockedUntil: 0,
+    epoch: 0,
     held: false,
     retried: false,
   };
@@ -193,13 +207,17 @@ export function createReadCursorWriter<S extends ConversationReadState = Convers
   const entries = new Map<string, Entry>();
   let disposed = false;
 
-  const request = (entry: Entry, through: ReadPosition | "all", keepalive: boolean) =>
+  const request = (entry: Entry, through: ReadPosition | "all", keepalive: boolean) => {
+    const requestEpoch = entry.epoch;
     // Started from a resolved promise so that a `send` throwing synchronously
     // becomes a rejection like any other: a write always settles exactly once.
-    Promise.resolve()
+    return Promise.resolve()
       .then(() => {
         if (disposed) return undefined;
-        return send(entry.target, through === "all" ? undefined : through.id, { keepalive });
+        return send(entry.target, through === "all" ? undefined : through.id, {
+          keepalive,
+          unreadEpoch: requestEpoch,
+        });
       })
       .then(
         (state) => acknowledge(entry, through, state),
@@ -207,10 +225,11 @@ export function createReadCursorWriter<S extends ConversationReadState = Convers
           if (disposed) return;
           // Not acknowledged: a later advance is free to try again.
           const backoff = backoffAfter(error);
-          if (backoff !== undefined) hold(entry, through, backoff);
+          if (backoff !== undefined && entry.epoch === requestEpoch) hold(entry, through, backoff);
           onSettled(entry.target, { request: through, ok: false });
         },
       );
+  };
 
   /**
    * A write refused for now: kept, and nothing more sent until the window
@@ -227,10 +246,22 @@ export function createReadCursorWriter<S extends ConversationReadState = Convers
   const acknowledge = (entry: Entry, through: ReadPosition | "all", state: S | undefined) => {
     if (disposed) return;
     entry.retried = false;
-    const fresh = state && !isBehind(state.readThrough, entry.acknowledged) ? state : undefined;
-    if (fresh?.readThrough) entry.acknowledged = fresh.readThrough;
-    // A pending position the server already holds is not worth a request.
-    if (entry.pending && !isAhead(entry.pending, entry.acknowledged)) entry.pending = null;
+    const stateEpoch = readEpochOf(state);
+    let fresh: S | undefined;
+    if (state && stateEpoch > entry.epoch) {
+      entry.epoch = stateEpoch;
+      entry.acknowledged = state.readThrough;
+      entry.pending = null;
+      entry.markAllPending = false;
+      fresh = state;
+    } else if (state && stateEpoch < entry.epoch) {
+      fresh = undefined;
+    } else {
+      fresh = state && !isBehind(state.readThrough, entry.acknowledged) ? state : undefined;
+      if (fresh?.readThrough) entry.acknowledged = fresh.readThrough;
+      // A pending position the server already holds is not worth a request.
+      if (entry.pending && !isAhead(entry.pending, entry.acknowledged)) entry.pending = null;
+    }
     onSettled(entry.target, { request: through, ok: true, state: fresh });
   };
 
@@ -282,6 +313,27 @@ export function createReadCursorWriter<S extends ConversationReadState = Convers
       const entry = entryFor(target);
       entry.markAllPending = true;
       trigger(entry);
+    },
+    cancelPending: (target) => {
+      const entry = entries.get(readTargetKey(target));
+      if (!entry) return;
+      if (entry.timer !== null) clearTimeout(entry.timer);
+      entry.timer = null;
+      entry.pending = null;
+      entry.markAllPending = false;
+      entry.held = false;
+    },
+    syncEpoch: (target, unreadEpoch, readThrough) => {
+      if (disposed) return;
+      const entry = entryFor(target);
+      if (unreadEpoch <= entry.epoch) return;
+      if (entry.timer !== null) clearTimeout(entry.timer);
+      entry.timer = null;
+      entry.pending = null;
+      entry.markAllPending = false;
+      entry.held = false;
+      entry.epoch = unreadEpoch;
+      entry.acknowledged = readThrough;
     },
     flush: () => {
       for (const entry of entries.values()) {

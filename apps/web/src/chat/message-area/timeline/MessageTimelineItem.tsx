@@ -49,6 +49,8 @@ export interface TimelineMessageActions {
   onDeleteMessage: MessageBubbleProps["onDeleteMessage"];
   /** RF-05: pin/unpin action for readable channels and DMs. */
   onTogglePin?: (messageId: string, pin: boolean) => void;
+  /** Issue #1316: marks the conversation unread starting at this message. */
+  onMarkUnreadFromMessage?: (message: Message) => void;
   /** Issue #824: confirms receipt of one message. See MessageBubbleProps. */
   onAcknowledge?: (messageId: string) => void;
   /**
@@ -267,6 +269,7 @@ function TimelineMessageRow({
       mentionTarget={context.mentionTarget}
       presenceTarget={context.presenceTarget}
       onTogglePin={actions.onTogglePin}
+      onMarkUnreadFromMessage={actions.onMarkUnreadFromMessage}
       isPinned={context.pinnedIds?.has(message.id) ?? false}
       recentReactionEmojis={context.recentReactionEmojis}
       emojiUsage={context.emojiUsage}
