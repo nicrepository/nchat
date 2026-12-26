@@ -54,6 +54,7 @@ type bootstrapStores struct {
 	presence              *storage.PGXPresenceStore
 	calls                 *storage.PGXCallStore
 	webhooks              *storage.PGXWebhookStore
+	scheduled             *storage.PGXScheduledMessageStore
 	mentionCache          *storage.ValkeyMentionLabelCache
 }
 
@@ -116,6 +117,8 @@ type bootstrapWorkers struct {
 	linkWG          *sync.WaitGroup
 	webhookCancel   context.CancelFunc
 	webhookWG       *sync.WaitGroup
+	scheduledCancel context.CancelFunc
+	scheduledWG     *sync.WaitGroup
 }
 
 // newBootstrap builds the process-wide primitives every stage shares.
@@ -186,6 +189,7 @@ func (b *bootstrap) wireStores(pool storage.Pool) {
 	b.stores.notificationPrefs = storage.NewPGXNotificationPrefStore(pool)
 	b.stores.presence = storage.NewPGXPresenceStore(pool)
 	b.stores.webhooks = storage.NewPGXWebhookStore(pool)
+	b.stores.scheduled = storage.NewPGXScheduledMessageStore(pool)
 }
 
 func (b *bootstrap) wireServices(pool storage.Pool) {
@@ -269,6 +273,29 @@ func (b *bootstrap) startWebhookWorker() {
 	go func() {
 		defer b.workers.webhookWG.Done()
 		worker.Run(ctx)
+	}()
+}
+
+// startScheduledMessages wires issue #1367: the author's routes and the
+// dispatcher. Both need the send budget (the anti-spam guard, so Valkey) and
+// the action limiter; without them the routes stay unregistered (404) and
+// nothing is dispatched, rather than sending outside RF-19.
+func (b *bootstrap) startScheduledMessages() {
+	guard, limiter := b.handlers.antiSpam, b.realtime.reactionLimiter
+	if b.stores.scheduled == nil || b.services.message == nil || b.handlers.message == nil || guard == nil || limiter == nil {
+		return
+	}
+	scheduled := service.NewScheduledMessageService(b.stores.scheduled, b.services.message, guard.Allow, b.logger)
+	b.handlers.message = b.handlers.message.WithScheduled(
+		httpapi.NewScheduledMessageHandler(b.stores.workspaces, scheduled, limiter),
+	)
+	ctx, cancel := workerLifecycle()
+	b.workers.scheduledCancel = cancel
+	b.workers.scheduledWG = &sync.WaitGroup{}
+	b.workers.scheduledWG.Add(1)
+	go func() {
+		defer b.workers.scheduledWG.Done()
+		scheduled.Run(ctx)
 	}()
 }
 
@@ -623,6 +650,8 @@ func (b *bootstrap) app() *App {
 		linkScanWG:            b.workers.linkWG,
 		webhookWorkerCancel:   b.workers.webhookCancel,
 		webhookWorkerWG:       b.workers.webhookWG,
+		scheduledWorkerCancel: b.workers.scheduledCancel,
+		scheduledWorkerWG:     b.workers.scheduledWG,
 		closeDB:               b.stores.closeDB,
 	}
 }

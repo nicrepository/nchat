@@ -51,7 +51,9 @@ import { useConversationDetailsPanel } from "./useConversationDetailsPanel";
 import { useResourceCallBar } from "./useResourceCallBar";
 import ConversationDetailsPanel from "./ConversationDetailsPanel";
 import { conversationRenameAction } from "./conversationRename";
-import ChatComposer from "./ChatComposer";
+import ChatComposer, { type ComposerScheduleOptions } from "./ChatComposer";
+import { ScheduledStrip } from "../scheduled/ScheduledStrip";
+import { useScheduledMessages } from "../scheduled/useScheduledMessages";
 import { noopConversationDrafts } from "./useConversationDrafts";
 import { senderLabel } from "./messageDisplay";
 import ConversationHeader from "./message-area/ConversationHeader";
@@ -102,6 +104,14 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
   const navigate = useNavigate();
   const target = useConversationTarget(kind);
   const { ctx, targetId, focusMessageId, activeDM, resolvedName } = target;
+  // Issue #1367: the author's scheduled messages for this conversation.
+  const scheduled = useScheduledMessages(kind, targetId);
+  const composerSchedule: ComposerScheduleOptions = {
+    onSchedule: async (bodyText, priority, sendAt) =>
+      (await scheduled.schedule({ bodyText, bodyFormat: target.bodyFormat, priority, sendAt }))
+        ? { status: "sent" }
+        : { status: "stale" },
+  };
   // Issue #769: falls back to a no-op store when the outlet context has not
   // reached AppShell's real one yet (mirrors emptyOutletContext), so a
   // screen rendered before that is ready never behaves as if drafts exist.
@@ -746,6 +756,11 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
         seeds itself from and writes back into, so the same content comes
         back on returning to this target instead of finding it gone.
       */}
+        <ScheduledStrip
+          conversationName={resolvedName}
+          mentionTarget={target.mentionTarget}
+          scheduled={scheduled}
+        />
         <ChatComposer
           key={`${kind}:${targetId}`}
           mentionTarget={target.mentionTarget}
@@ -759,6 +774,7 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
           referenceTargetLabel={pendingReference.originLabel}
           onCancelReference={clearPendingReference}
           onSend={handleSend}
+          schedule={composerSchedule}
           onActivity={handleComposerActivity}
           // The composer's emoji button opens the same picker the reactions use,
           // over the same history — one emoji experience in one product (#496).

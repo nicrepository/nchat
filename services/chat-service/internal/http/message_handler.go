@@ -116,6 +116,7 @@ type MessageHandler struct {
 	workspaces     workspaceResolver
 	presence       *PresenceHandler
 	webhooks       *WebhookHandler
+	scheduled      *ScheduledMessageHandler
 	messages       messageProvider
 	mentions       mentionProvider
 	favorites      favoriteProvider
@@ -185,6 +186,12 @@ func (h *MessageHandler) WithPresence(presence *PresenceHandler) *MessageHandler
 
 // WithWebhooks attaches the conversation webhook administration and incoming
 // delivery routes (issue #499).
+// WithScheduled attaches the scheduled-message routes of issue #1367.
+func (h *MessageHandler) WithScheduled(scheduled *ScheduledMessageHandler) *MessageHandler {
+	h.scheduled = scheduled
+	return h
+}
+
 func (h *MessageHandler) WithWebhooks(webhooks *WebhookHandler) *MessageHandler {
 	h.webhooks = webhooks
 	return h

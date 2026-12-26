@@ -7,11 +7,15 @@
  * is about to be shown. Keep each edition's media small (target ≤ 1.5 MB in
  * total): short muted loops, images as WebP.
  */
-import imageNavigationMp4 from "./media/image-navigation.mp4";
-import imageNavigationPoster from "./media/image-navigation-poster.webp";
-import imageNavigationWebm from "./media/image-navigation.webm";
-import voiceMp3 from "./media/voice-mp3.webp";
-import zipAndOffice from "./media/zip-office.webp";
+import markUnreadMp4 from "./media/mark-unread.mp4";
+import markUnreadPoster from "./media/mark-unread-poster.webp";
+import markUnreadWebm from "./media/mark-unread.webm";
+import pdfScrollMp4 from "./media/pdf-scroll.mp4";
+import pdfScrollPoster from "./media/pdf-scroll-poster.webp";
+import pdfScrollWebm from "./media/pdf-scroll.webm";
+import scheduleMp4 from "./media/schedule-message.mp4";
+import schedulePoster from "./media/schedule-message-poster.webp";
+import scheduleWebm from "./media/schedule-message.webm";
 
 export type WhatsNewMedia =
   | { kind: "image"; src: string; alt: string }
@@ -34,39 +38,49 @@ export interface WhatsNewEdition {
   items: ReadonlyArray<WhatsNewItem>;
 }
 
+// MP4 (H.264) first: every current browser plays it, and for screen recordings
+// it is smaller than VP9 at the same sharpness. WebM stays as the fallback.
 export const LATEST_EDITION: WhatsNewEdition = {
   seq: 1,
   version: "1.6.0",
   items: [
     {
-      title: "Passe pelas imagens de uma mensagem",
-      body: "Quando uma mensagem traz várias imagens, abra uma e avance pelas outras com as setas, o teclado ou deslizando o dedo.",
+      title: "Agende o envio de uma mensagem",
+      body: "Escreva agora e escolha quando ela sai: clique no relógio ao lado de Enviar. As agendadas aparecem acima da caixa de texto, para enviar antes, reagendar, editar ou excluir.",
       media: {
         kind: "video",
         sources: [
-          { src: imageNavigationWebm, type: "video/webm" },
-          { src: imageNavigationMp4, type: "video/mp4" },
+          { src: scheduleMp4, type: "video/mp4" },
+          { src: scheduleWebm, type: "video/webm" },
         ],
-        poster: imageNavigationPoster,
-        alt: "Visualizador de imagens passando da primeira para a segunda imagem de uma mensagem.",
+        poster: schedulePoster,
+        alt: "Mensagem escrita no canal e agendada para amanhã às 09:00 pelo relógio ao lado de Enviar; a faixa acima da caixa de texto confirma o horário.",
       },
     },
     {
-      title: "Áudios baixam em MP3",
-      body: "Mensagens de voz e arquivos de áudio são salvos como .mp3 e abrem em qualquer player, no computador ou no celular.",
+      title: "Marque uma conversa como não lida",
+      body: "Em Mais ações de uma mensagem, escolha Marcar como não lida. A conversa volta a contar como nova a partir dali, em todos os seus aparelhos.",
       media: {
-        kind: "image",
-        src: voiceMp3,
-        alt: "Mensagem de voz com o botão Baixar áudio em destaque.",
+        kind: "video",
+        sources: [
+          { src: markUnreadMp4, type: "video/mp4" },
+          { src: markUnreadWebm, type: "video/webm" },
+        ],
+        poster: markUnreadPoster,
+        alt: "Menu Mais ações de uma mensagem com a opção Marcar como não lida; depois o separador Novas mensagens aparece acima dela.",
       },
     },
     {
-      title: "ZIP, Office e planilhas com vínculo",
-      body: "ZIPs com projetos e arquivos SAP, documentos do Office dentro de ZIP e planilhas que puxam dados de outra planilha agora podem ser enviados.",
+      title: "Leia PDFs rolando as páginas",
+      body: "A prévia de um PDF mostra as páginas em sequência: role com o mouse, o trackpad ou o dedo, e use as setas para pular de página.",
       media: {
-        kind: "image",
-        src: zipAndOffice,
-        alt: "Conversa com um ZIP de projeto SAP e uma planilha do Excel enviados e verificados.",
+        kind: "video",
+        sources: [
+          { src: pdfScrollMp4, type: "video/mp4" },
+          { src: pdfScrollWebm, type: "video/webm" },
+        ],
+        poster: pdfScrollPoster,
+        alt: "Prévia de um relatório em PDF rolando da página 1 até a página 3, com o indicador de página no topo.",
       },
     },
   ],

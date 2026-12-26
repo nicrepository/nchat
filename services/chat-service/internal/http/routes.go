@@ -110,6 +110,11 @@ const (
 	RouteChannelMentions          = "/api/chat/channels/{channelID}/mentions"
 	RouteDMMentions               = "/api/chat/dm/{conversationID}/mentions"
 	RouteDMMessages               = "/api/chat/dm/{conversationID}/messages"
+	// Issue #1367: the author's scheduled messages.
+	RouteChannelScheduledMessages = "/api/chat/channels/{channelID}/scheduled-messages"
+	RouteDMScheduledMessages      = "/api/chat/dm/{conversationID}/scheduled-messages"
+	RouteScheduledMessage         = "/api/chat/scheduled-messages/{scheduledID}"
+	RouteScheduledMessageSend     = "/api/chat/scheduled-messages/{scheduledID}/send"
 	RouteDMMessage                = "/api/chat/dm/{conversationID}/messages/{messageID}"
 	RouteDMReferences             = "/api/chat/dm/{conversationID}/message-references"
 	RouteDMSecuritySnapshots      = "/api/chat/dm/{conversationID}/message-security-snapshots"

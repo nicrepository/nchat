@@ -1,0 +1,483 @@
+/* Issue #1367: scheduled messages. The tokens are the app's; the one thing
+   this surface spends boldness on is the time itself — tabular, set heavier
+   than its day, like a departures board. */
+
+/* ── Composer ─────────────────────────────────────────────────────────── */
+.chat-msg-area__schedule-btn {
+  margin-left: auto;
+}
+.chat-msg-area__schedule-btn + .chat-msg-area__send-btn {
+  margin-left: 4px;
+}
+
+/* ── Strip above the composer ─────────────────────────────────────────── */
+.scheduled-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 clamp(12px, 2vw, 24px) 6px;
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--radius-md, 10px);
+  background: var(--color-primary-tint, #ecfeff);
+  color: var(--color-ink-2, #3a3347);
+  font-size: 13px;
+  line-height: 18px;
+}
+.scheduled-strip .material-symbols-outlined {
+  font-size: 18px;
+  color: var(--color-primary, #0e7490);
+}
+.scheduled-strip--failed {
+  background: var(--color-danger-tint, #fef2f2);
+  color: var(--color-danger-ink, #991b1b);
+}
+.scheduled-strip--failed .material-symbols-outlined {
+  color: var(--color-danger, #dc2626);
+}
+.scheduled-strip__text {
+  flex: 1;
+  min-width: 0;
+}
+.scheduled-strip__action {
+  flex-shrink: 0;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.scheduled-strip__action:hover {
+  background: rgba(22, 18, 31, 0.06);
+}
+.scheduled-strip__action:focus-visible,
+.schedule-btn:focus-visible,
+.schedule-picker__preset:focus-visible,
+.scheduled-panel__close:focus-visible {
+  outline: 2px solid var(--color-primary, #0e7490);
+  outline-offset: 2px;
+}
+
+/* ── Shell: popover on desktop, sheet on phones ───────────────────────── */
+.scheduled-shell__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 420;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(22, 18, 31, 0.45);
+}
+.scheduled-shell__backdrop--anchored {
+  background: transparent;
+}
+.scheduled-shell {
+  position: relative;
+  width: 100%;
+  max-height: 92dvh;
+  overflow-y: auto;
+  padding: 10px 16px calc(16px + env(safe-area-inset-bottom));
+  border-radius: 20px 20px 0 0;
+  background: var(--color-surface, #fff);
+  box-shadow: var(--shadow-lg, 0 24px 64px rgba(22, 18, 31, 0.24));
+  color: var(--color-ink, #16121f);
+  font-family: var(--font-sans, Inter, system-ui, sans-serif);
+  animation: scheduled-sheet 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.scheduled-shell:focus {
+  outline: none;
+}
+.scheduled-shell--anchored {
+  position: fixed;
+  width: 340px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--color-border, #e8e3f0);
+  border-radius: var(--radius-lg, 14px);
+  box-shadow: var(--shadow-md, 0 18px 48px rgba(22, 18, 31, 0.18));
+  animation: scheduled-pop 140ms ease-out;
+}
+.scheduled-shell__handle {
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 0 auto 10px;
+  border-radius: 2px;
+  background: var(--color-border-strong, #d6cfe2);
+}
+.scheduled-shell--anchored .scheduled-shell__handle {
+  display: none;
+}
+.scheduled-shell__title {
+  margin: 0 0 10px;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+/* ── Picker ───────────────────────────────────────────────────────────── */
+.schedule-picker__presets {
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.schedule-picker__preset {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-md, 10px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.schedule-picker__preset:hover:not(:disabled) {
+  background: var(--color-primary-tint, #ecfeff);
+}
+.schedule-picker__day {
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 500;
+}
+.schedule-picker__date {
+  color: var(--color-muted, #6b6478);
+  font-size: 12px;
+  font-weight: 400;
+}
+.schedule-picker__time,
+.scheduled-item__time {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+/* Tabular figures only where the text is all figures: in a sentence they also
+   widen the hyphen of "sexta-feira". */
+.schedule-picker__time {
+  font-variant-numeric: tabular-nums;
+}
+.schedule-picker__time {
+  font-size: 17px;
+  color: var(--color-primary-strong, #155e75);
+}
+.schedule-picker__custom {
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border, #e8e3f0);
+}
+.schedule-picker__legend {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-ink-2, #3a3347);
+}
+.schedule-picker__fields {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 8px;
+}
+.schedule-picker__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--color-muted, #6b6478);
+}
+.schedule-picker__field input {
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border-strong, #d6cfe2);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--color-surface, #fff);
+  color: var(--color-ink, #16121f);
+  font: inherit;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.schedule-picker__field input:focus-visible {
+  outline: 2px solid var(--color-primary, #0e7490);
+  outline-offset: 1px;
+  border-color: transparent;
+}
+.schedule-picker__status {
+  min-height: 20px;
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--color-ink, #16121f);
+}
+.schedule-picker__status--problem {
+  color: var(--color-danger-ink, #991b1b);
+}
+.schedule-picker__zone {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-muted, #6b6478);
+}
+.schedule-picker__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* ── Buttons ──────────────────────────────────────────────────────────── */
+.schedule-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border-strong, #d6cfe2);
+  border-radius: var(--radius-md, 10px);
+  background: var(--color-surface, #fff);
+  color: var(--color-ink, #16121f);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.schedule-btn .material-symbols-outlined {
+  font-size: 17px;
+}
+.schedule-btn:hover:not(:disabled) {
+  background: var(--color-surface-2, #f4f1f8);
+}
+.schedule-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.schedule-btn--primary {
+  border-color: var(--color-primary, #0e7490);
+  background: var(--color-primary, #0e7490);
+  color: #fff;
+}
+.schedule-btn--primary:hover:not(:disabled) {
+  background: var(--color-primary-strong, #155e75);
+}
+.schedule-btn--danger {
+  border-color: var(--color-danger, #dc2626);
+  background: var(--color-danger, #dc2626);
+  color: #fff;
+}
+.schedule-btn--quiet-danger {
+  border-color: transparent;
+  color: var(--color-danger-ink, #991b1b);
+}
+
+/* ── Panel ────────────────────────────────────────────────────────────── */
+.scheduled-panel__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.scheduled-panel__subtitle {
+  margin: -6px 0 4px;
+  font-size: 13px;
+  color: var(--color-muted, #6b6478);
+}
+.scheduled-panel__close {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-muted, #6b6478);
+  cursor: pointer;
+}
+.scheduled-panel__close:hover {
+  background: var(--color-surface-2, #f4f1f8);
+}
+.scheduled-panel__error {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-md, 10px);
+  background: var(--color-danger-tint, #fef2f2);
+  color: var(--color-danger-ink, #991b1b);
+  font-size: 13px;
+}
+.scheduled-panel__empty {
+  margin: 24px 0 12px;
+  color: var(--color-muted, #6b6478);
+  font-size: 14px;
+  text-align: center;
+}
+.scheduled-panel__list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.scheduled-item {
+  padding: 14px 0;
+  border-top: 1px solid var(--color-border, #e8e3f0);
+}
+.scheduled-item:first-child {
+  border-top: 0;
+}
+.scheduled-item__when {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.scheduled-item__when .material-symbols-outlined {
+  font-size: 18px;
+  color: var(--color-primary, #0e7490);
+}
+.scheduled-item--failed .scheduled-item__when .material-symbols-outlined {
+  color: var(--color-danger, #dc2626);
+}
+.scheduled-item__time {
+  font-size: 15px;
+}
+.scheduled-item__priority {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--color-surface-2, #f4f1f8);
+}
+.scheduled-item__priority--urgent {
+  background: var(--color-danger-tint, #fef2f2);
+  color: var(--color-danger-ink, #991b1b);
+}
+.scheduled-item__sending {
+  color: var(--color-muted, #6b6478);
+  font-size: 12.5px;
+}
+.scheduled-item__failure {
+  margin: 4px 0 0;
+  padding-left: 24px;
+  font-size: 13px;
+  color: var(--color-danger-ink, #991b1b);
+}
+.scheduled-item__body {
+  margin-top: 6px;
+  padding-left: 24px;
+  font-size: 14px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.scheduled-item__actions,
+.scheduled-item__confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding-left: 24px;
+}
+.scheduled-item__confirm p {
+  flex-basis: 100%;
+  margin: 0 0 2px;
+  font-size: 13px;
+}
+.scheduled-item__reschedule,
+.scheduled-item__editor {
+  margin: 10px 0 0 24px;
+  padding: 12px;
+  border: 1px solid var(--color-border, #e8e3f0);
+  border-radius: var(--radius-md, 10px);
+  background: var(--color-bg, #f7f5fb);
+}
+.scheduled-item__editor .ProseMirror {
+  min-height: 60px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--color-surface, #fff);
+  outline: none;
+}
+.scheduled-item__editor-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.scheduled-item__spacer {
+  flex: 1;
+}
+.scheduled-item__error {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--color-danger-ink, #991b1b);
+}
+
+@media (min-width: 1024px) {
+  .scheduled-shell__backdrop:not(.scheduled-shell__backdrop--anchored) {
+    align-items: center;
+  }
+  .scheduled-shell:not(.scheduled-shell--anchored) {
+    width: min(560px, calc(100vw - 48px));
+    max-height: min(720px, calc(100dvh - 64px));
+    padding: 18px 20px 20px;
+    border-radius: var(--radius-xl, 18px);
+    animation-name: scheduled-pop;
+  }
+  .scheduled-shell:not(.scheduled-shell--anchored) .scheduled-shell__handle {
+    display: none;
+  }
+}
+
+/* Phones: everything a thumb touches is at least 44px. */
+@media (max-width: 600px) {
+  .schedule-btn {
+    min-height: 44px;
+  }
+  .schedule-picker__actions .schedule-btn {
+    flex: 1;
+    justify-content: center;
+  }
+  .scheduled-item__body,
+  .scheduled-item__failure,
+  .scheduled-item__actions,
+  .scheduled-item__confirm {
+    padding-left: 0;
+  }
+  .scheduled-item__reschedule,
+  .scheduled-item__editor {
+    margin-left: 0;
+  }
+  .scheduled-item__actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .scheduled-item__actions .schedule-btn {
+    justify-content: center;
+  }
+}
+
+@keyframes scheduled-sheet {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+@keyframes scheduled-pop {
+  from {
+    transform: translateY(4px) scale(0.98);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scheduled-shell,
+  .scheduled-shell--anchored {
+    animation: none;
+  }
+}
