@@ -62,5 +62,15 @@ export default tseslint.config(
       globals: globals.serviceworker,
     },
   },
+  {
+    // Blocking first-paint script, classic for the same reason: the CSP allows
+    // no inline script and a module would run after the page is painted (#1383).
+    files: ["public/appearance.js"],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: "script",
+      globals: globals.browser,
+    },
+  },
   eslintConfigPrettier,
 );

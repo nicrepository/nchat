@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useOutletContext } from "react-router";
 
 import type { AppShellOutletContext } from "../chat/AppShell";
+import AppearanceSettings from "../redesign/AppearanceSettings";
 import "./ProfileOverviewPage.css";
 import { refreshSelfProfile, useSelfProfile } from "./selfProfile";
 import ProfileIdentityCard from "./ProfileIdentityCard";
@@ -53,6 +54,7 @@ export default function ProfileOverviewPage() {
         onChangePhoto={() => setOpenDialog("avatar")}
       />
       <ProfileInfoCard profile={profile} />
+      <AppearanceSettings />
       {openDialog === "edit" && (
         <ProfileEditDialog
           profile={profile}

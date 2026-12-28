@@ -1,0 +1,157 @@
+/*
+ * Tokens of the redesign (issue #1383). Values come from the "nChat · Redesenho"
+ * collection in Figma, one block per mode.
+ *
+ * Everything here is scoped by [data-ui="redesign"], which only exists when the
+ * switch in appearance.ts is on: with it off, this file changes nothing.
+ *
+ * Relief has four levels, flat (no shadow), low, panel and inset, plus the main
+ * button's. Glass (--overlay-*) is only for what opens on top of the page.
+ */
+:root[data-ui="redesign"] {
+  color-scheme: light;
+
+  --surface-base: #eceaf5;
+  --surface-raised: #f3f1fa;
+  --surface-inset: #e3e0ef;
+  --surface-own: #ddd3f7;
+  --text-ink: #231b3a;
+  --text-muted: #5a5275;
+  --text-brand: #5b21b6;
+  --text-on-brand: #ffffff;
+  --text-on-glass: #4a4266;
+  --brand-violet: #6d28d9;
+  --brand-hover: #5b21b6;
+  --brand-pressed: #4c1d95;
+  --border-field: #8178a0;
+  --border-hairline: #d5d0e6;
+  --border-on-glass: #8178a0;
+  --attention-amber: #f2b544;
+  --attention-ink: #3b2203;
+  --attention-text: #7a4206;
+  --attention-soft: #f8e7c4;
+  --status-online: #1f9254;
+  --status-online-text: #17653a;
+  --status-success-soft: #d3ebdc;
+  --status-away: #9a4a08;
+  --status-danger: #b42335;
+  --status-danger-text: #a11d2e;
+  --status-danger-soft: #f5dce3;
+  --status-glyph: #ffffff;
+  --overlay-glass: rgba(247, 244, 254, 0.76);
+  --overlay-control: rgba(255, 255, 255, 0.55);
+  --overlay-edge: rgba(255, 255, 255, 0.9);
+  --overlay-veil: rgba(46, 26, 94, 0.32);
+
+  --relief-low: 2px 2px 5px rgba(167, 159, 200, 0.5), -2px -2px 5px rgba(255, 255, 255, 0.95);
+  --relief-panel: 6px 6px 16px rgba(167, 159, 200, 0.42), -5px -5px 14px rgba(255, 255, 255, 0.9);
+  --relief-inset:
+    inset 2px 2px 5px rgba(167, 159, 200, 0.55), inset -2px -2px 5px rgba(255, 255, 255, 0.9);
+  --relief-brand:
+    2px 3px 8px rgba(109, 40, 217, 0.32), -2px -2px 5px rgba(255, 255, 255, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  --overlay-shadow: 0 12px 36px rgba(46, 26, 94, 0.22);
+  --overlay-blur: 28px;
+  --focus-ring: var(--text-brand);
+
+  /* The call stage is dark in both themes. */
+  --stage-base: #15111f;
+  --stage-tile: #241d36;
+  --stage-line: #4a4063;
+  --stage-control: #352d49;
+  --stage-on: #f1edfa;
+  --stage-ink: #f1edfa;
+  --stage-muted: #b8b0ce;
+  --stage-speaking: #b79bff;
+  --stage-warn: #f5c263;
+  --stage-danger: #d6344a;
+
+  --radius-control: 10px;
+  --radius-panel: 18px;
+}
+
+:root[data-ui="redesign"][data-theme="dark"] {
+  color-scheme: dark;
+
+  --surface-base: #231f31;
+  --surface-raised: #2c273c;
+  --surface-inset: #1a1626;
+  --surface-own: #3b2c66;
+  --text-ink: #ece8f8;
+  --text-muted: #b0a8c9;
+  --text-brand: #c9b0ff;
+  --text-on-brand: #ffffff;
+  --text-on-glass: #c9c1df;
+  --brand-violet: #8048ef;
+  --brand-hover: #6f38d9;
+  --brand-pressed: #5e2bc0;
+  --border-field: #81779f;
+  --border-hairline: #3d3652;
+  --border-on-glass: #aca3ca;
+  --attention-amber: #f2b544;
+  --attention-ink: #3b2203;
+  --attention-text: #f5c263;
+  --attention-soft: #46361b;
+  --status-online: #3dbe78;
+  --status-online-text: #63d497;
+  --status-success-soft: #1e4032;
+  --status-away: #f0a35e;
+  --status-danger: #d6344a;
+  --status-danger-text: #ff9da9;
+  --status-danger-soft: #4a2333;
+  --status-glyph: #15111f;
+  --overlay-glass: rgba(53, 46, 76, 0.88);
+  --overlay-control: rgba(255, 255, 255, 0.07);
+  --overlay-edge: rgba(255, 255, 255, 0.16);
+  --overlay-veil: rgba(11, 8, 21, 0.55);
+
+  --relief-low: 2px 2px 5px rgba(14, 11, 23, 0.75), -2px -2px 5px rgba(68, 60, 94, 0.55);
+  --relief-panel: 6px 6px 16px rgba(14, 11, 23, 0.6), -5px -5px 14px rgba(58, 51, 81, 0.5);
+  --relief-inset:
+    inset 2px 2px 5px rgba(10, 8, 18, 0.8), inset -2px -2px 5px rgba(58, 51, 81, 0.45);
+  --relief-brand:
+    2px 3px 8px rgba(14, 11, 23, 0.7), -2px -2px 5px rgba(68, 60, 94, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --overlay-shadow: 0 12px 36px rgba(5, 3, 11, 0.6);
+}
+
+/* Current tokens, answered by the redesign's palette, so a surface that has not been
+   redrawn yet still belongs to the same page. The chat and the admin redeclare them
+   on their own root, which is why those are named here. */
+:root[data-ui="redesign"],
+:root[data-ui="redesign"] :is(.chat-app, .chat-theme, .admin-app) {
+  --color-primary: var(--brand-violet);
+  --color-primary-strong: var(--text-brand);
+  --color-primary-soft: var(--surface-own);
+  --color-primary-tint: var(--surface-own);
+  --color-primary-tint-strong: var(--surface-own);
+  --color-accent: var(--text-brand);
+  --color-bg: var(--surface-base);
+  --color-surface: var(--surface-raised);
+  --color-surface-2: var(--surface-base);
+  --color-border: var(--border-hairline);
+  --color-border-strong: var(--border-field);
+  --color-ink: var(--text-ink);
+  --color-ink-2: var(--text-ink);
+  --color-muted: var(--text-muted);
+  --color-muted-2: var(--text-muted);
+  --color-danger: var(--status-danger);
+  --color-danger-tint: var(--status-danger-soft);
+  --color-danger-ink: var(--status-danger-text);
+  --color-success: var(--status-online);
+  --color-success-tint: var(--status-success-soft);
+  --color-success-ink: var(--status-online-text);
+  --color-warning-tint: var(--attention-soft);
+  --color-warning-ink: var(--attention-text);
+  --shadow-sm: none;
+  --shadow-md: var(--relief-low);
+  --shadow-lg: var(--overlay-shadow);
+}
+
+/* The logo is drawn in dark ink: on a dark page it sits on a light plate. */
+:root[data-ui="redesign"][data-theme="dark"]
+  :is(img[src$="nic-labs-logo.png"], img[src$="icononly_transparent.png"]) {
+  padding: 2px;
+  border-radius: 8px;
+  background: #f3f1fa;
+}
