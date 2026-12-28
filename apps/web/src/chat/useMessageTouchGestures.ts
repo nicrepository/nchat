@@ -149,6 +149,23 @@ function blockedByModal(gesture: Gesture): boolean {
   return !hit || !gesture.row.contains(hit);
 }
 
+/**
+ * The finger that opened the menu is still down, and the menu may open under
+ * it: the click the browser makes of its release would land on whatever the
+ * menu put there, and react to the message with nobody having chosen to
+ * (issue #1384). That release, and only that one, makes no click.
+ */
+function swallowRelease(row: HTMLElement) {
+  const press = new AbortController();
+  const release = (event: Event) => {
+    press.abort();
+    if (event.cancelable) event.preventDefault();
+  };
+  for (const type of ["touchend", "touchcancel"]) {
+    row.addEventListener(type, release, { passive: false, signal: press.signal });
+  }
+}
+
 /** Where the finger is now — what a revalidation hit-tests — and how far it has come. */
 function track(gesture: Gesture, event: ReactPointerEvent<HTMLElement>) {
   gesture.x = event.clientX;
@@ -210,6 +227,7 @@ export function useMessageTouchGestures(
       return;
     }
     gesture.phase = "longPressed";
+    swallowRelease(gesture.row);
     latestRef.current.onLongPress(gesture.messageId);
   }, [reset, stillValid]);
 

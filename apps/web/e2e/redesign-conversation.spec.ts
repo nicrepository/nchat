@@ -148,6 +148,40 @@ test("the six states differ by drawing, not by colour alone", async ({ page }, t
   expect(new Set(drawings).size).toBe(STATES.length);
 });
 
+test.describe("under a finger", () => {
+  test.use({ viewport: { width: 320, height: 740 }, hasTouch: true, isMobile: true });
+
+  test("lifting the finger of a long press chooses nothing in the menu it opened", async ({
+    page,
+  }, testInfo) => {
+    const { messages } = await openChannel(page, uniqueId(testInfo, "press"));
+    const reactions: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() !== "GET" && request.url().includes("/reactions")) {
+        reactions.push(request.url());
+      }
+    });
+    const bubble = messageBubble(page, messages.at(-1)!.id).locator(".chat-msg-area__msg-bubble");
+    const { x, y, height } = await box(bubble);
+    const finger = await page.context().newCDPSession(page);
+    const touchPoints = [{ x: x + 40, y: y + height / 2 }];
+    await finger.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints });
+    const menu = page.getByRole("toolbar", { name: "Reagir à mensagem" });
+    await expect(menu).toBeVisible();
+    // The case under test: the menu is what is under the finger now.
+    expect(
+      await page.evaluate(
+        ([at]) => Boolean(document.elementFromPoint(at.x, at.y)?.closest('[role="toolbar"]')),
+        touchPoints,
+      ),
+    ).toBe(true);
+    await finger.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await menu.getByRole("button", { name: "Mais reações" }).tap();
+    await expect(page.getByRole("dialog", { name: "Escolher reação" })).toBeVisible();
+    expect(reactions).toEqual([]);
+  });
+});
+
 for (const width of [360, 834, 1440]) {
   test(`nothing overflows at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 800 });
