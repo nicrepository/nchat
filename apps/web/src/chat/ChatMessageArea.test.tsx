@@ -9623,6 +9623,41 @@ describe("ChatMessageArea — #492 scroll navigation & read-state", () => {
       expect(list.scrollTop).toBe(1200);
     });
 
+    it("follows the tail while the composer takes room from the list, and lets go at the first scroll", async () => {
+      // Issue #1385: files or lines being written shorten the list instead of
+      // lengthening the timeline, and the last messages went under them.
+      sessionStorage.removeItem(anchorKey);
+      mockFetchChannelMessages.mockResolvedValue(
+        messagePage([makeMessage({ id: "m1", bodyText: "Msg" })]),
+      );
+      renderWithContext("geral", { currentUserId: "me-123" });
+      const list = await screen.findByRole("log");
+      await screen.findByText("Msg");
+      expect(observedElements()).toContain(list);
+      settleListLayout(list, 1000, 400);
+      userScrollTo(list, 600);
+      const resizeListTo = (value: number) =>
+        Object.defineProperty(list, "clientHeight", { configurable: true, value });
+
+      resizeListTo(300);
+      act(() => flushResizeObservers());
+      expect(list.scrollTop).toBe(700);
+
+      // The pin's own event arrives after one more line was written.
+      resizeListTo(280);
+      fireEvent.scroll(list);
+      act(() => flushResizeObservers());
+      expect(list.scrollTop).toBe(720);
+
+      // The reader's one scroll after a resize is theirs, and it holds.
+      resizeListTo(270);
+      act(() => flushResizeObservers());
+      userScrollTo(list, 620);
+      resizeListTo(260);
+      act(() => flushResizeObservers());
+      expect(list.scrollTop).toBe(620);
+    });
+
     it("stops following the tail on the reader's first real scroll once the layout has stabilised", async () => {
       // #788: the scrollHeight gate must not be a one-way street. It exists to
       // stop a reflow from being mistaken for intent — but the moment the

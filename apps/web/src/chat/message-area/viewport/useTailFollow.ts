@@ -138,8 +138,21 @@ function useScrollTracking(core: ViewportCore, yieldToReader: () => void) {
     // throttling via rAF — fine at MVP message-list sizes; add throttling if
     // profiling ever shows this loop hot.
     core.recordScrollEvent(el.scrollHeight, null);
+    // The list's own height is layout too (#1385): the composer growing again
+    // before this event arrives is not the reader leaving the end. Kept by an
+    // observer as well, so the reader's next scroll is never taken for it.
+    let lastClientHeight = el.clientHeight;
+    const keepClientHeight = () => {
+      lastClientHeight = el.clientHeight;
+    };
+    const resize =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(keepClientHeight);
+    resize?.observe(el);
     const onScroll = () => {
-      const layoutChanged = el.scrollHeight !== core.lastScrollHeightRef.current;
+      const layoutChanged =
+        el.scrollHeight !== core.lastScrollHeightRef.current ||
+        el.clientHeight !== lastClientHeight;
+      keepClientHeight();
       const reading = layoutChanged ? null : readingPositionOf(el);
       core.recordScrollEvent(el.scrollHeight, reading);
       // #880: a settled scroll that left the scrollport somewhere the
@@ -161,7 +174,10 @@ function useScrollTracking(core: ViewportCore, yieldToReader: () => void) {
       core.recordAnchor(computeTopmostVisible(el, core.messageRefs.current));
     };
     el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      resize?.disconnect();
+    };
   }, [core, yieldToReader]);
 }
 
@@ -228,9 +244,10 @@ function useBottomConfirmation(core: ViewportCore, arrival: TailArrival, request
  * initial positioning) — for ANY variable-height content, never an
  * attachment-specific special case.
  *
- * Observes contentRef, not listRef: listRef's clientHeight is fixed by CSS and
- * never changes when a message grows, so only the content wrapper's own box
- * height tracks what would otherwise show up as listRef.scrollHeight.
+ * Observes contentRef, because listRef's own box never changes when a message
+ * grows: only the content wrapper's height tracks what would otherwise show up
+ * as listRef.scrollHeight. And listRef, because the composer takes its room from
+ * it (#1385): files or lines being written hid the last messages under them.
  *
  * It re-pins while AT_BOTTOM, and ONLY while the follow-the-tail intent still
  * holds: #492's scroll handler assigns AT_BOTTOM anywhere within 150px of the
@@ -264,6 +281,7 @@ function useTailLock(core: ViewportCore) {
       if (holdsTail) el.scrollTop = el.scrollHeight - el.clientHeight;
     });
     observer.observe(content);
+    if (core.listRef.current) observer.observe(core.listRef.current);
     return () => observer.disconnect();
   }, [core]);
 }

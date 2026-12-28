@@ -1,0 +1,583 @@
+/* The composer, redesigned (issue #1385): the field, its tools, the files of the
+   message and its priority. Every rule is nested in [data-ui="redesign"]. */
+:root[data-ui="redesign"] {
+  .chat-msg-area__composer-box {
+    border-color: var(--border-field);
+    border-radius: var(--radius-panel);
+    background: var(--surface-inset);
+    box-shadow: var(--relief-inset);
+  }
+
+  .chat-msg-area__composer-box:focus-within {
+    border-color: var(--text-brand);
+    box-shadow:
+      var(--relief-inset),
+      0 0 0 3px var(--surface-own);
+  }
+
+  .chat-msg-area__composer-box--drag {
+    border-color: var(--text-brand);
+  }
+
+  /* A disabled field keeps its text readable. */
+  .chat-msg-area__composer-box--disabled {
+    opacity: 1;
+    background: var(--surface-base);
+    box-shadow: none;
+  }
+
+  .chat-msg-area__composer-input,
+  .chat-msg-area__composer-placeholder {
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .chat-msg-area__composer-placeholder {
+    color: var(--text-muted);
+    text-overflow: ellipsis;
+  }
+
+  /* ── Tools ──────────────────────────────────────────────────────────────── */
+  .chat-msg-area__composer-bar {
+    gap: 2px;
+    padding: 0 8px 8px;
+    border-top: 0;
+  }
+
+  .composer-toolbar__btn {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-control);
+    color: var(--text-muted);
+  }
+
+  .composer-toolbar__btn:hover:not(:disabled) {
+    background: var(--surface-raised);
+    color: var(--text-ink);
+  }
+
+  .composer-toolbar__btn--active,
+  .composer-toolbar__btn--active:hover:not(:disabled),
+  .composer-toolbar__btn[aria-expanded="true"] {
+    background: var(--surface-own);
+    color: var(--text-brand);
+  }
+
+  .composer-toolbar__btn--priority-important {
+    background: var(--surface-own);
+    color: var(--text-brand);
+  }
+
+  .composer-toolbar__btn--priority-urgent {
+    background: var(--attention-soft);
+    color: var(--attention-text);
+  }
+
+  .composer-toolbar__btn:focus-visible,
+  .chat-msg-area__send-btn:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+
+  /* Formatting on one side, what goes with the message on the other. */
+  .composer-toolbar__btn[data-testid="toolbar-priority-btn"] {
+    position: relative;
+    margin-left: 13px;
+  }
+
+  .composer-toolbar__btn[data-testid="toolbar-priority-btn"]::before {
+    content: "";
+    position: absolute;
+    inset-block: 7px;
+    left: -7px;
+    width: 1px;
+    background: var(--border-field);
+  }
+
+  .chat-msg-area__schedule-btn {
+    margin-left: auto;
+  }
+
+  .chat-msg-area__send-btn,
+  .chat-msg-area__voice-start:last-child {
+    width: 34px;
+    height: 32px;
+    border-radius: var(--radius-control);
+  }
+
+  .chat-msg-area__send-btn {
+    box-shadow: var(--relief-brand);
+  }
+
+  .chat-msg-area__send-btn:hover:not(:disabled) {
+    background: var(--brand-hover);
+  }
+
+  .chat-msg-area__send-btn:active:not(:disabled) {
+    background: var(--brand-pressed);
+    box-shadow: none;
+  }
+
+  .chat-msg-area__send-btn:disabled {
+    background: var(--surface-raised);
+    box-shadow: none;
+    color: var(--text-muted);
+    opacity: 1;
+  }
+
+  /* On a phone the microphone stands where Enviar will. */
+  .chat-msg-area__voice-start:last-child {
+    margin-left: auto;
+    background: var(--surface-raised);
+    box-shadow: var(--relief-low);
+    color: var(--text-brand);
+  }
+
+  .chat-msg-area__schedule-btn + .chat-msg-area__voice-start:last-child {
+    margin-left: 4px;
+  }
+
+  /* ── What the message carries ───────────────────────────────────────────── */
+  .chat-msg-area__composer-quote,
+  .chat-msg-area__composer-priority {
+    margin: 8px 8px 0;
+    border-left-width: 1px;
+    border-color: var(--border-hairline);
+    border-radius: 12px;
+    background: var(--surface-raised);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .chat-msg-area__composer-priority {
+    padding: 5px 5px 5px 8px;
+    color: var(--text-ink);
+  }
+
+  .chat-msg-area__composer-priority-badge {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  .chat-msg-area__composer-priority > .chat-msg-area__composer-quote-close {
+    margin-left: auto;
+  }
+
+  .chat-msg-area__composer-quote-close:focus-visible {
+    outline: 2px solid var(--focus-ring);
+  }
+
+  .chat-msg-area__voice-recorder {
+    padding: 12px;
+  }
+
+  .chat-msg-area__voice-btn {
+    border-color: var(--border-hairline);
+    background: var(--surface-raised);
+    box-shadow: var(--relief-low);
+    color: var(--text-ink);
+  }
+
+  .chat-msg-area__voice-btn--primary {
+    border-color: transparent;
+    background: var(--brand-violet);
+    box-shadow: var(--relief-brand);
+    color: var(--text-on-brand);
+  }
+
+  .chat-msg-area__voice-btn--primary:hover:not(:disabled) {
+    background: var(--brand-hover);
+  }
+
+  .chat-msg-area__voice-btn:focus-visible {
+    outline-color: var(--focus-ring);
+  }
+
+  /* ── Files ──────────────────────────────────────────────────────────────── */
+  .composer-files {
+    padding: 12px 10px 0;
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .composer-files__header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 8px;
+    margin: 0 4px 10px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .composer-files__header strong {
+    color: var(--text-ink);
+    font-weight: 600;
+  }
+
+  .composer-files__notice {
+    margin: 0 0 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius-control);
+    background: var(--surface-own);
+    color: var(--text-ink);
+  }
+
+  .composer-files__list {
+    display: flex;
+    gap: 10px;
+    margin: 0;
+    /* Room for the focus ring and the relief inside the scroller. */
+    padding: 2px 2px 6px;
+    overflow-x: auto;
+    list-style: none;
+    scrollbar-width: thin;
+  }
+
+  .composer-files__list > li {
+    flex: 0 0 auto;
+  }
+
+  .composer-file {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 170px;
+    padding: 6px;
+    border: 1px solid var(--border-hairline);
+    border-radius: 14px;
+    background: var(--surface-raised);
+  }
+
+  .composer-file--failed {
+    border-color: var(--status-danger-text);
+  }
+
+  .composer-file__preview {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 92px;
+    overflow: hidden;
+    border-radius: 9px;
+    background: var(--surface-inset);
+    color: var(--text-brand);
+  }
+
+  .composer-file__image {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .composer-file__image[hidden] {
+    display: none;
+  }
+
+  .composer-file__icon {
+    font-size: 36px;
+  }
+
+  .composer-file__size {
+    position: absolute;
+    top: 76px;
+    left: 11px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--surface-raised);
+    color: var(--text-ink);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .composer-file__progress {
+    position: absolute;
+    top: 94px;
+    left: 6px;
+    width: calc(100% - 12px);
+    height: 4px;
+    border: 0;
+    border-radius: 0 0 9px 9px;
+    appearance: none;
+    background: var(--border-hairline);
+  }
+
+  .composer-file__progress::-webkit-progress-bar {
+    background: var(--border-hairline);
+  }
+
+  .composer-file__progress::-webkit-progress-value {
+    background: var(--text-brand);
+  }
+
+  .composer-file__progress::-moz-progress-bar {
+    background: var(--text-brand);
+  }
+
+  .composer-file__name {
+    margin: 7px 4px 0;
+    overflow: hidden;
+    color: var(--text-ink);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .composer-file__state {
+    display: flex;
+    gap: 4px;
+    margin: 0 4px 3px;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .composer-file__state .material-symbols-outlined,
+  .composer-file__retry .material-symbols-outlined {
+    font-size: 15px;
+    line-height: 16px;
+  }
+
+  .composer-file--success .composer-file__state {
+    color: var(--status-online-text);
+  }
+
+  .composer-file--failed .composer-file__state {
+    color: var(--status-danger-text);
+  }
+
+  .composer-file__retry {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 4px;
+    min-height: 24px;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--text-brand);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .composer-file__retry:hover {
+    background: var(--surface-inset);
+  }
+
+  .composer-file__remove {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid var(--border-hairline);
+    border-radius: 8px;
+    background: var(--surface-raised);
+    color: var(--text-ink);
+    cursor: pointer;
+  }
+
+  .composer-file__remove .material-symbols-outlined {
+    font-size: 18px;
+  }
+
+  .composer-files__add {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 104px;
+    height: 100%;
+    min-height: 148px;
+    border: 1px dashed var(--border-field);
+    border-radius: 14px;
+    background: none;
+    color: var(--text-brand);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .composer-files__add:hover {
+    background: var(--surface-raised);
+  }
+
+  :is(.composer-file__retry, .composer-file__remove, .composer-files__add):focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+
+  /* A finger's worth of room around each file's own buttons. */
+  @media (hover: none), (pointer: coarse) {
+    .composer-file__remove::after {
+      content: "";
+      position: absolute;
+      inset: -9px;
+    }
+
+    .composer-file__retry {
+      min-height: 44px;
+    }
+  }
+
+  /* ── Priority: opens on top of the page, so it is glass ─────────────────── */
+  .msg-priority {
+    border-color: var(--overlay-edge);
+    background: var(--overlay-glass);
+    backdrop-filter: blur(var(--overlay-blur));
+    box-shadow: var(--overlay-shadow);
+    font-size: 13px;
+  }
+
+  .msg-priority__backdrop:not(.msg-priority__backdrop--anchored) {
+    background: var(--overlay-veil);
+  }
+
+  .msg-priority--anchored {
+    width: 340px;
+    border-radius: var(--radius-panel);
+  }
+
+  .msg-priority__title {
+    margin-bottom: 10px;
+    color: var(--text-ink);
+    font-size: 16px;
+    letter-spacing: 0;
+    line-height: 22px;
+    text-transform: none;
+  }
+
+  .msg-priority__choice {
+    display: grid;
+    grid-template: "icon name mark" "icon meaning mark" / 22px 1fr auto;
+    gap: 0 12px;
+    padding: 7px 10px;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    line-height: 18px;
+  }
+
+  .msg-priority__choice > input {
+    grid-area: mark;
+  }
+
+  .msg-priority__choice > span:not(.msg-priority__icon) {
+    grid-area: name;
+    font-weight: 600;
+  }
+
+  .msg-priority__icon {
+    grid-area: icon;
+    font-size: 20px;
+    color: var(--text-on-glass);
+  }
+
+  .msg-priority__choice--important .msg-priority__icon {
+    color: var(--attention-text);
+  }
+
+  .msg-priority__choice--urgent .msg-priority__icon {
+    color: var(--status-danger-text);
+  }
+
+  .msg-priority__meaning {
+    grid-area: meaning;
+    color: var(--text-on-glass);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .msg-priority__choice:hover,
+  .msg-priority__option:hover {
+    background: var(--overlay-control);
+  }
+
+  .msg-priority__choice:has(:checked) {
+    border-color: var(--text-brand);
+    background: var(--overlay-control);
+  }
+
+  .msg-priority input {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--brand-violet);
+  }
+
+  .msg-priority__options {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 0;
+  }
+
+  .msg-priority__option {
+    gap: 12px;
+    padding: 6px 10px 0;
+    border-radius: 8px;
+    font-weight: 600;
+    line-height: 18px;
+  }
+
+  .msg-priority__hint {
+    margin: 0 10px 4px 40px;
+    color: var(--text-on-glass);
+    line-height: 16px;
+  }
+
+  .msg-priority__hint::first-letter {
+    text-transform: uppercase;
+  }
+
+  .msg-priority__cancel {
+    border-color: var(--border-on-glass);
+    background: var(--overlay-control);
+  }
+
+  .msg-priority__apply {
+    box-shadow: var(--relief-brand);
+  }
+
+  .msg-priority__apply:hover {
+    background: var(--brand-hover);
+  }
+
+  .msg-priority :focus-visible {
+    outline-color: var(--focus-ring);
+  }
+
+  /* Read at arm's length. */
+  @media (max-width: 767.98px) {
+    .chat-msg-area__composer-input,
+    .chat-msg-area__composer-placeholder {
+      font-size: 15px;
+      line-height: 21px;
+    }
+  }
+
+  /* With the keyboard open or the phone on its side, the files keep to a line. */
+  @media (max-height: 480px) {
+    .composer-file__preview {
+      height: 44px;
+    }
+
+    .composer-file__size,
+    .composer-file__progress {
+      top: auto;
+      position: static;
+      align-self: flex-start;
+      width: auto;
+    }
+
+    .composer-files__add {
+      min-height: 96px;
+    }
+  }
+}
