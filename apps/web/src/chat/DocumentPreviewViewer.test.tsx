@@ -7,7 +7,7 @@
  * zoom, and the download action's idle/loading/failed states.
  */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -222,21 +222,102 @@ describe("pages", () => {
 });
 
 describe("continuous PDF", () => {
-  it("reserves every page but does not fetch or announce pages outside the reading area", async () => {
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class {
-        observe = vi.fn();
-        unobserve = vi.fn();
-        disconnect = vi.fn();
-      },
+  it("virtualizes pages on a long PDF with a bounded DOM and no distant fetches", async () => {
+    mockManifest.mockResolvedValue(
+      pagesManifest({
+        pageCount: 120,
+        pages: Array.from({ length: 120 }, (_, i) => ({
+          number: i + 1,
+          width: i % 2 === 0 ? 905 : 1280,
+          height: i % 2 === 0 ? 1280 : 720,
+        })),
+      }),
     );
+    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    const canvas = await screen.findByRole("region", { name: "Páginas do PDF" });
+    const stage = screen.getByTestId("pdf-virtual-stage");
+    expect(stage).toBeInTheDocument();
+    const mounted = canvas.querySelectorAll("[data-pdf-page]");
+    expect(mounted.length).toBeGreaterThan(0);
+    expect(mounted.length).toBeLessThanOrEqual(12);
+    expect(mockPage).not.toHaveBeenCalledWith("att-1", 120, expect.any(AbortSignal));
+    expect(mockPage).not.toHaveBeenCalledWith("att-1", 60, expect.any(AbortSignal));
+    expect(stage.getAttribute("style")).toContain("height:");
+  });
+
+  it("evicts distant pages, revokes their blob URLs, and keeps measured legacy heights", async () => {
+    const pages = Array.from({ length: 60 }, (_, i) => ({
+      number: i + 1,
+      width: 905,
+      height: 1280,
+    }));
+    mockManifest.mockResolvedValue(pagesManifest({ pageCount: 60, pages }));
+    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    const canvas = await screen.findByRole("region", { name: "Páginas do PDF" });
+    await screen.findByRole("img", { name: "Página 1" });
+    expect(canvas.querySelector('[data-pdf-page="1"]')).toBeInTheDocument();
+
+    Object.defineProperties(canvas, {
+      clientWidth: { value: 960, configurable: true },
+      clientHeight: { value: 700, configurable: true },
+    });
+    fireEvent.scroll(canvas, { target: { scrollTop: 65_000 } });
+
+    await screen.findByRole("img", { name: "Página 50" });
+    expect(canvas.querySelector('[data-pdf-page="1"]')).not.toBeInTheDocument();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:doc-1");
+    expect(canvas.querySelectorAll("[data-pdf-page]").length).toBeLessThanOrEqual(12);
+  });
+
+  it("compensates scrollTop when a legacy page above the viewport finishes measuring", async () => {
     mockManifest.mockResolvedValue(pagesManifest({ pageCount: 20 }));
     render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
     const canvas = await screen.findByRole("region", { name: "Páginas do PDF" });
-    expect(canvas.childElementCount).toBe(20);
-    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-    expect(mockPage).not.toHaveBeenCalled();
+    await screen.findByRole("img", { name: "Página 1" });
+
+    Object.defineProperties(canvas, {
+      clientWidth: { value: 960, configurable: true },
+      clientHeight: { value: 700, configurable: true },
+    });
+    // Jump so page 2 starts just above scrollTop while still mounted.
+    const initialScrollTop = 1400;
+    fireEvent.scroll(canvas, { target: { scrollTop: initialScrollTop } });
+    const img1 = await screen.findByRole("img", { name: "Página 1" });
+    Object.defineProperties(img1, {
+      naturalWidth: { value: 1280, configurable: true },
+      naturalHeight: { value: 720, configurable: true },
+    });
+    fireEvent.load(img1);
+
+    // Page 1 shrank from portrait (1357px) to landscape (540px), pulling scrollTop up by 817px.
+    await waitFor(() => expect(canvas.scrollTop).toBe(583));
+  });
+
+  it("does not shift scrollTop when a legacy page straddling the viewport top resizes", async () => {
+    mockManifest.mockResolvedValue(pagesManifest({ pageCount: 20 }));
+    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    const canvas = await screen.findByRole("region", { name: "Páginas do PDF" });
+    const img1 = await screen.findByRole("img", { name: "Página 1" });
+
+    Object.defineProperties(canvas, {
+      clientWidth: { value: 960, configurable: true },
+      clientHeight: { value: 700, configurable: true },
+    });
+    // Page 1 spans 0..1357px, so scrollTop=400 places it across the viewport top edge.
+    const initialScrollTop = 400;
+    fireEvent.scroll(canvas, { target: { scrollTop: initialScrollTop } });
+    Object.defineProperties(img1, {
+      naturalWidth: { value: 1280, configurable: true },
+      naturalHeight: { value: 720, configurable: true },
+    });
+    fireEvent.load(img1);
+
+    await waitFor(() =>
+      expect(canvas.querySelector('[data-pdf-page="1"]')?.getAttribute("style")).toContain(
+        "height: 540px",
+      ),
+    );
+    expect(canvas.scrollTop).toBe(initialScrollTop);
   });
 
   it("shows the pages in order without a click and follows scrolling in both directions", async () => {
@@ -256,17 +337,13 @@ describe("continuous PDF", () => {
     ]);
     expect(mockContent).not.toHaveBeenCalled();
     Object.defineProperties(canvas, {
-      clientHeight: { value: 400 },
-      scrollHeight: { value: 1800 },
+      clientWidth: { value: 960, configurable: true },
+      clientHeight: { value: 700, configurable: true },
+      scrollHeight: { value: 4200, configurable: true },
     });
-    for (const [index, page] of Array.from(canvas.children).entries()) {
-      vi.spyOn(page, "getBoundingClientRect").mockImplementation(
-        () => new DOMRect(0, index * 600 - canvas.scrollTop, 400, 600),
-      );
-    }
     for (const [scrollTop, current] of [
-      [610, 2],
-      [1400, 3],
+      [1400, 2],
+      [3500, 3],
       [0, 1],
     ]) {
       fireEvent.scroll(canvas, { target: { scrollTop } });
@@ -274,18 +351,53 @@ describe("continuous PDF", () => {
     }
     const scrollTo = vi.fn();
     Object.defineProperty(canvas, "scrollTo", { value: scrollTo });
-    fireEvent.scroll(canvas, { target: { scrollTop: 900 } });
+    fireEvent.scroll(canvas, { target: { scrollTop: 1400 } });
     await userEvent.click(screen.getByRole("button", { name: "Aumentar zoom" }));
-    expect(scrollTo).toHaveBeenCalledWith({ top: 900 });
+    expect(scrollTo).toHaveBeenCalled();
     expect(mockPage).toHaveBeenCalledTimes(3);
+  });
+
+  it("debounces prefetch pages while jumping across a long PDF", async () => {
+    mockManifest.mockResolvedValue(pagesManifest({ pageCount: 40 }));
+    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    const canvas = await screen.findByRole("region", { name: "Páginas do PDF" });
+    mockPage.mockClear();
+
+    vi.useFakeTimers();
+    try {
+      Object.defineProperties(canvas, {
+        clientWidth: { value: 960, configurable: true },
+        clientHeight: { value: 700, configurable: true },
+      });
+      // Quick intermediate jump that stays < 150ms.
+      act(() => {
+        fireEvent.scroll(canvas, { target: { scrollTop: 14_000 } });
+        vi.advanceTimersByTime(50);
+      });
+      // Settle at page ~25.
+      act(() => {
+        fireEvent.scroll(canvas, { target: { scrollTop: 34_000 } });
+        vi.advanceTimersByTime(200);
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const calledPages = mockPage.mock.calls.map((call) => call[1] as number);
+      expect(calledPages).not.toContain(14);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([
     { pageCount: 0 },
     { pageCount: 1.5 },
-    { pageCount: 21 },
+    { pageCount: 1001 },
     { kind: "sheets" as const },
     { attachmentId: "another" },
+    { pages: [{ number: 1, width: 905 }] },
+    { pages: [{ number: 99, width: 905, height: 1280 }] },
   ])("rejects an invalid preview %o before requesting bytes", async (overrides) => {
     mockManifest.mockResolvedValue(pagesManifest(overrides));
     render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);

@@ -766,6 +766,8 @@ func (s *PGXAttachmentStore) GetAuthorized(
 		previewKeyWrapVersion  pgtype.Int2
 		previewPageCount       pgtype.Int2
 		previewContentType     pgtype.Text
+		previewWidth           pgtype.Int2
+		previewHeight          pgtype.Int2
 		previewLifecycleStatus pgtype.Text
 		previewExpiresAt       pgtype.Timestamptz
 		formatID               pgtype.Text
@@ -784,6 +786,7 @@ func (s *PGXAttachmentStore) GetAuthorized(
 		&previewKEKKeyID, &previewEnvelopeVersion, &previewKeyWrapVersion,
 		&previewPageCount, &previewContentType, &previewLifecycleStatus,
 		&previewExpiresAt, &formatID, &policyVersion, &contentDigest, &integrityRequired,
+		&previewWidth, &previewHeight,
 	)
 	if err != nil {
 		return service.StoredAttachment{}, fmt.Errorf("read authorized attachment: %w", err)
@@ -841,11 +844,57 @@ func (s *PGXAttachmentStore) GetAuthorized(
 		PreviewKeyWrapVersion:  int(previewKeyWrapVersion.Int16),
 		PreviewPageCount:       int(previewPageCount.Int16),
 		PreviewContentType:     previewContentType.String,
+		PreviewWidth:           int(previewWidth.Int16),
+		PreviewHeight:          int(previewHeight.Int16),
 		PreviewLifecycleStatus: domain.PreviewLifecycleStatus(previewLifecycleStatus.String),
 		PreviewExpiresAt:       previewExpiresAt.Time.UTC(),
 		FormatID:               formatID.String,
 		PolicyVersion:          int(policyVersion.Int32),
 	}, nil
+}
+
+// listPreviewPageDimensionsQuery returns persisted pixel dimensions for pages
+// 2..N of an already-authorized attachment (issue #1206).
+const listPreviewPageDimensionsQuery = `
+	SELECT page_number, width, height
+	  FROM files.attachment_preview_pages
+	 WHERE attachment_id = $1
+	   AND width IS NOT NULL
+	   AND height IS NOT NULL
+	 ORDER BY page_number`
+
+// ListPreviewPageDimensions returns persisted page dimensions for pages 2..N.
+// Authorization and scan-gate checks are performed by the caller beforehand.
+func (s *PGXAttachmentStore) ListPreviewPageDimensions(
+	ctx context.Context, attachmentID string,
+) ([]domain.PreviewManifestPage, error) {
+	if s == nil || s.pool == nil {
+		return nil, domain.ErrDependenciesUnavailable
+	}
+	rows, err := s.pool.Query(ctx, listPreviewPageDimensionsQuery, attachmentID)
+	if err != nil {
+		return nil, fmt.Errorf("list preview page dimensions: %w", err)
+	}
+	defer rows.Close()
+
+	var pages []domain.PreviewManifestPage
+	for rows.Next() {
+		var number, width, height pgtype.Int2
+		if err := rows.Scan(&number, &width, &height); err != nil {
+			return nil, fmt.Errorf("scan preview page dimensions: %w", err)
+		}
+		if number.Valid && width.Valid && height.Valid && width.Int16 > 0 && height.Int16 > 0 {
+			pages = append(pages, domain.PreviewManifestPage{
+				Number: int(number.Int16),
+				Width:  int(width.Int16),
+				Height: int(height.Int16),
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate preview page dimensions: %w", err)
+	}
+	return pages, nil
 }
 
 // getPreviewPageQuery reads one page beyond the first. Page one is never read
@@ -1219,7 +1268,8 @@ const authorizedAttachmentQuery = authsession.ActiveSessionCTE + `,
 		       a.preview_envelope_version, a.preview_dek_wrap_version,
 		       a.preview_page_count, a.preview_content_type,
 		       a.preview_lifecycle_status, a.preview_expires_at,
-		       a.format_id, a.format_policy_version, a.scan_content_sha256
+		       a.format_id, a.format_policy_version, a.scan_content_sha256,
+		       a.preview_width, a.preview_height
 		FROM files.attachments AS a
 		CROSS JOIN active_session AS active
 		WHERE a.id = $3
@@ -1296,6 +1346,7 @@ const authorizedAttachmentQuery = authsession.ActiveSessionCTE + `,
 		authorized.preview_expires_at,
 		authorized.format_id,
 		authorized.format_policy_version,
-        authorized.scan_content_sha256, COALESCE(files.scan_receipts_enabled(), true)
+        authorized.scan_content_sha256, COALESCE(files.scan_receipts_enabled(), true),
+        authorized.preview_width, authorized.preview_height
 	FROM (SELECT 1) AS single_row
 	LEFT JOIN authorized ON true`

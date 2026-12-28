@@ -119,5 +119,6 @@ O endpoint legado `GET /api/files/attachments/{attachmentID}/document-preview` (
 
 ## Impacto e rollback
 
-- Mudança exclusivamente de definição de contrato tipado e documentação; não altera rotas HTTP, banco de dados ou componentes de UI em produção.
-- Rollback imediato por reversão do PR/commit.
+- A migration aditiva `migrations/files/000028_attachment_preview_page_dimensions.{up,down}.sql` (issue `#1206`) adiciona `preview_width`/`preview_height` (em `files.attachments`) e `width`/`height` (em `files.attachment_preview_pages`), todas `SMALLINT` anuláveis com constraint de par positivo.
+- Compatibilidade blue/green: linhas legadas permanecem `NULL` e são omitidas na resposta; slots antigos ignoram as colunas novas.
+- Ordem de rollback: reverter os slots de `file-service` e `web` antes de executar a migration `000028` `down`.

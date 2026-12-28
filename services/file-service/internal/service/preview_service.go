@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/jpeg"
 	"io"
 	"log/slog"
 	"os"
@@ -183,6 +184,10 @@ type PreviewResult struct {
 	// content types across its own pages. domain.PreviewContentTypeJPEG for
 	// every renderer that predates this field.
 	ContentType string
+	// Width and Height are page one's rendered pixel dimensions when known
+	// (issue #1206). Zero means unknown/legacy and is stored as NULL.
+	Width  int
+	Height int
 }
 
 // PreviewPage is one page beyond the first, ready to be recorded in
@@ -201,6 +206,9 @@ type PreviewPage struct {
 	// GetPreviewPage reads a page in isolation, never alongside the result
 	// that produced it.
 	ContentType string
+	// Width and Height are this page's rendered pixel dimensions when known.
+	Width  int
+	Height int
 }
 
 // PreviewStore is the persistence half of preview generation.
@@ -547,6 +555,19 @@ type persistedPage struct {
 	size       int64
 	wrappedDEK []byte
 	kekKeyID   string
+	width      int
+	height     int
+}
+
+// jpegDimensions reads pixel dimensions from a JPEG header without decoding
+// pixel data (issue #1206). Returns (0, 0) on non-JPEG or invalid headers so
+// dimension extraction can never fail a valid preview publish.
+func jpegDimensions(data []byte) (int, int) {
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return 0, 0
+	}
+	return cfg.Width, cfg.Height
 }
 
 // persist encrypts every rendered page, stores each as its own object and
@@ -582,6 +603,9 @@ func (s *PreviewService) persist(
 			s.discardPersistedPages(ctx, job, append(pages, page))
 			return previewPersistSuperseded, err
 		}
+		if contentType == domain.PreviewContentTypeJPEG {
+			page.width, page.height = jpegDimensions(image)
+		}
 		pages = append(pages, page)
 	}
 
@@ -597,6 +621,8 @@ func (s *PreviewService) persist(
 			EnvelopeVersion: crypto.EnvelopeVersion,
 			KeyWrapVersion:  crypto.KeyWrapVersion,
 			ContentType:     contentType,
+			Width:           page.width,
+			Height:          page.height,
 		})
 	}
 
@@ -612,6 +638,8 @@ func (s *PreviewService) persist(
 		PageCount:       len(pages),
 		ExtraPages:      extra,
 		ContentType:     contentType,
+		Width:           first.width,
+		Height:          first.height,
 	})
 	if err != nil {
 		s.discardPersistedPages(ctx, job, pages)

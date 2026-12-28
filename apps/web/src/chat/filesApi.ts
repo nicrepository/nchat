@@ -21,7 +21,11 @@ import {
   parseAudioKind,
   type ChannelAttachment,
 } from "./chatTypes";
-import { parsePreviewManifest, type PreviewManifest } from "./previewManifest";
+import {
+  parsePreviewManifest,
+  type PreviewManifest,
+  type PreviewManifestPage,
+} from "./previewManifest";
 
 const FILES_BASE = import.meta.env.VITE_FILES_API_BASE_URL ?? "/api/files";
 
@@ -165,6 +169,7 @@ export interface DocumentPreviewManifest {
   kind: "pages" | "sheets";
   pageCount: number;
   labels: string[];
+  pages?: PreviewManifestPage[];
 }
 
 export async function fetchDocumentPreviewManifest(

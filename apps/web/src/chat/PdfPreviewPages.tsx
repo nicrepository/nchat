@@ -1,61 +1,123 @@
-import { useCallback, useContext, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { AttachmentViewerContent } from "./AttachmentViewerShell";
-import { fetchDocumentPreviewPage, type DocumentPreviewManifest } from "./filesApi";
-import { TimelineScrollRootContext, useLazyAttachment } from "./lazyAttachment";
+import { fetchDocumentPreviewPage } from "./filesApi";
+import { NEAR_DEBOUNCE_MS } from "./lazyAttachment";
+import {
+  tierForPdfPage,
+  type PdfPageDimension,
+  type PdfPageLayout,
+  type PdfRenderWindow,
+} from "./pdfPageLayout";
 import { useAttachmentBlobUrl, type AttachmentBlobOptions } from "./useAttachmentBlobUrl";
 
 interface Props {
+  attachmentId: string;
   canvas: HTMLElement;
-  manifest: DocumentPreviewManifest;
-  zoom: number;
+  layout: PdfPageLayout;
+  window: PdfRenderWindow;
+  onMeasurePage: (page: number, dimension: PdfPageDimension) => void;
 }
 
-export function PdfPreviewPages({ canvas, manifest, zoom }: Props) {
+/**
+ * Arms prefetch requests only after the render window stays settled for
+ * `NEAR_DEBOUNCE_MS`, so fast scrolling or End/Home jumps skip intermediate
+ * pages without starving visible pages (priority 0).
+ */
+function usePrefetchArmed(windowKey: string): boolean {
+  const [armedKey, setArmedKey] = useState(windowKey);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setArmedKey(windowKey), NEAR_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [windowKey]);
+  return armedKey === windowKey;
+}
+
+function gateForTier(
+  tier: "visible" | "prefetch" | "retained",
+  prefetchArmed: boolean,
+): AttachmentBlobOptions {
+  if (tier === "visible") return { active: true, priority: 0 };
+  if (tier === "prefetch") return { active: prefetchArmed, priority: 1 };
+  return { active: false, priority: 1 };
+}
+
+export function PdfPreviewPages({ attachmentId, canvas, layout, window, onMeasurePage }: Props) {
+  const prefetchKey = `${window.prefetchStart}-${window.prefetchEnd}`;
+  const prefetchArmed = usePrefetchArmed(prefetchKey);
+  const pages: number[] = [];
+  for (let page = window.keepStart; page <= window.keepEnd; page += 1) {
+    pages.push(page);
+  }
+
   return (
-    <TimelineScrollRootContext.Provider value={canvas}>
-      {Array.from({ length: manifest.pageCount }, (_, index) => (
-        <PdfPage key={index} attachmentId={manifest.attachmentId} page={index + 1} zoom={zoom} />
-      ))}
-    </TimelineScrollRootContext.Provider>
+    <div
+      className="document-preview__stage"
+      data-testid="pdf-virtual-stage"
+      style={{ width: layout.pageWidth, height: layout.totalHeight }}
+    >
+      {pages.map((page) => {
+        const index = page - 1;
+        const gate = gateForTier(tierForPdfPage(page, window), prefetchArmed);
+        return (
+          <PdfPage
+            key={page}
+            attachmentId={attachmentId}
+            canvas={canvas}
+            page={page}
+            top={layout.offsets[index]}
+            height={layout.heights[index]}
+            gate={gate}
+            onMeasurePage={onMeasurePage}
+          />
+        );
+      })}
+    </div>
   );
 }
 
 interface PageProps {
   attachmentId: string;
+  canvas: HTMLElement;
   page: number;
+  top: number;
+  height: number;
+  gate: AttachmentBlobOptions;
+  onMeasurePage: (page: number, dimension: PdfPageDimension) => void;
 }
 
-function PdfPage({ attachmentId, page, zoom }: PageProps & { zoom: number }) {
-  const canvas = useContext(TimelineScrollRootContext);
-  const { ref, gate } = useLazyAttachment();
+function PdfPage({ attachmentId, canvas, page, top, height, gate, onMeasurePage }: PageProps) {
   const [attempt, setAttempt] = useState(0);
   return (
     <div
-      ref={ref}
       className="document-preview__page"
-      style={{ width: `calc(min(100%, 960px) * ${zoom})` }}
+      data-pdf-page={page}
+      style={{ top, width: "100%", height }}
     >
       <PageImage
         key={attempt}
         attachmentId={attachmentId}
         page={page}
         gate={gate}
+        onMeasurePage={onMeasurePage}
         onRetry={() => {
-          canvas?.focus({ preventScroll: true });
-          setAttempt(attempt + 1);
+          canvas.focus({ preventScroll: true });
+          setAttempt((current) => current + 1);
         }}
       />
     </div>
   );
 }
 
-function PageImage({
-  attachmentId,
-  page,
-  gate,
-  onRetry,
-}: PageProps & { gate: AttachmentBlobOptions; onRetry: () => void }) {
+interface PageImageProps {
+  attachmentId: string;
+  page: number;
+  gate: AttachmentBlobOptions;
+  onMeasurePage: (page: number, dimension: PdfPageDimension) => void;
+  onRetry: () => void;
+}
+
+function PageImage({ attachmentId, page, gate, onMeasurePage, onRetry }: PageImageProps) {
   const fetchPage = useCallback(
     async (id: string, signal?: AbortSignal) => {
       const blob = await fetchDocumentPreviewPage(id, page, signal);
@@ -66,7 +128,9 @@ function PageImage({
   );
   const { url, failed, onLoadError } = useAttachmentBlobUrl(attachmentId, true, fetchPage, gate);
 
-  if (!gate.active && !url && !failed) return null;
+  if (!gate.active && !url && !failed) {
+    return <div className="document-preview__placeholder" aria-hidden="true" />;
+  }
 
   return (
     <AttachmentViewerContent
@@ -75,7 +139,19 @@ function PageImage({
       error={failed ? `Não foi possível carregar a página ${page}.` : null}
       onRetry={onRetry}
     >
-      {url && <img alt={`Página ${page}`} src={url} onError={onLoadError} />}
+      {url && (
+        <img
+          alt={`Página ${page}`}
+          src={url}
+          onError={onLoadError}
+          onLoad={(event) => {
+            const { naturalWidth, naturalHeight } = event.currentTarget;
+            if (naturalWidth > 0 && naturalHeight > 0) {
+              onMeasurePage(page, { width: naturalWidth, height: naturalHeight });
+            }
+          }}
+        />
+      )}
     </AttachmentViewerContent>
   );
 }
