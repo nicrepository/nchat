@@ -5,6 +5,7 @@ import {
   OTHER_USER_ID,
   OTHER_USER_NAME,
   createScenario,
+  dropWebSocket,
   emitConversationAvailable,
   emitMessageCreated,
   installMessagingMocks,
@@ -383,6 +384,97 @@ test.describe("read cursor (#1082)", () => {
     await expect(page.getByText("Mensagem não lida 29", { exact: true })).toBeInViewport();
     await page.waitForTimeout(1_000);
     expect(attempts.length).toBe(before);
+  });
+
+  // #1220: read with no network, for longer than every automatic retry lasts.
+  test("what was read offline is saved on reconnect, once and without scrolling again", async ({
+    page,
+    context,
+  }, testInfo) => {
+    const { targetId, scenario, lastId } = conversation(testInfo, "offline", 20, 30);
+    await page.clock.install();
+    await installMessagingMocks(page, scenario);
+    let offline = false;
+    let refused = 0;
+    // Mocked routes answer even offline, so the read write is failed here.
+    await page.route("**/api/chat/channels/*/read", async (route) => {
+      if (!offline) return route.fallback();
+      refused += 1;
+      return route.abort("internetdisconnected");
+    });
+    await page.goto(`/chat/channel/${targetId}`);
+    await landedOnBoundary(page);
+    await expect.poll(() => cursorWrites(scenario).length).toBeGreaterThan(0);
+    await expect.poll(() => sidebarUnread(page)).toBe(serverUnread(scenario, targetId));
+
+    offline = true;
+    await context.setOffline(true);
+    await dropWebSocket(page);
+    const before = cursorWrites(scenario).length;
+    const unread = await sidebarUnread(page);
+    await page.locator(LIST).evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect(page.getByText("Mensagem não lida 29", { exact: true })).toBeInViewport();
+    await expect.poll(() => refused).toBeGreaterThan(0);
+
+    // Ten minutes of outage: a handful of attempts, and nothing claimed as saved.
+    for (let minute = 0; minute < 10; minute++) {
+      await page.clock.fastForward(60_000);
+      await page.waitForTimeout(100);
+    }
+    expect(refused).toBeLessThanOrEqual(10);
+    const spent = refused;
+    await page.clock.fastForward(60_000);
+    await page.waitForTimeout(500);
+    expect(refused).toBe(spent);
+    expect(await sidebarUnread(page)).toBe(unread);
+
+    offline = false;
+    await context.setOffline(false);
+    await expect.poll(() => cursorWrites(scenario).slice(before)).toEqual([lastId]);
+    await expect.poll(() => sidebarUnread(page)).toBe(0);
+    await page.waitForTimeout(1_000);
+    expect(cursorWrites(scenario).slice(before)).toEqual([lastId]);
+  });
+
+  // #1220 (ADR-0006): the page is gone before the server was ever reached.
+  test("what could not be saved before a reload is saved after it, once and unopened", async ({
+    page,
+  }, testInfo) => {
+    const { targetId, scenario, lastId } = conversation(testInfo, "reload", 20, 30);
+    await installMessagingMocks(page, scenario);
+    let offline = false;
+    let refused = 0;
+    await page.route("**/api/chat/channels/*/read", async (route) => {
+      if (!offline) return route.fallback();
+      refused += 1;
+      return route.abort("internetdisconnected");
+    });
+    await page.goto(`/chat/channel/${targetId}`);
+    await landedOnBoundary(page);
+    await expect.poll(() => cursorWrites(scenario).length).toBeGreaterThan(0);
+    await expect.poll(() => sidebarUnread(page)).toBe(serverUnread(scenario, targetId));
+
+    offline = true;
+    const before = cursorWrites(scenario).length;
+    await page.locator(LIST).evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect(page.getByText("Mensagem não lida 29", { exact: true })).toBeInViewport();
+    await expect.poll(() => refused).toBeGreaterThan(0);
+    expect(cursorWrites(scenario)).toHaveLength(before);
+
+    // A new document on the chat's home: no timeline is open to read anything
+    // again, so only what the last page left behind can move the cursor.
+    await page.goto("about:blank");
+    offline = false;
+    await page.goto("/chat");
+    await expect.poll(() => cursorWrites(scenario).slice(before)).toEqual([lastId]);
+    await expect(page.locator(LIST)).toHaveCount(0);
+    await expect.poll(() => sidebarUnread(page)).toBe(0);
+    await page.waitForTimeout(1_000);
+    expect(cursorWrites(scenario).slice(before)).toEqual([lastId]);
   });
 
   test("a second tab reading further is what the first converges on", async ({

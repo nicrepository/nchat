@@ -1,3 +1,5 @@
+import { clearPendingReads } from "../chat/pendingReadPersistence";
+
 const ACCESS_TOKEN_KEY = "nchat_at";
 
 /**
@@ -144,6 +146,9 @@ export function setTokens(accessToken: string, change: AuthChange = "session"): 
     loggingOut = false;
     logoutNotice = null;
     lastSessionInstalledAt = Date.now();
+    // Reads one session left unsaved are never sent by the next, even the same
+    // user's (#1220). Here because the chat may not be mounted when it ends.
+    clearPendingReads();
   }
   notifyAuthChange(change);
 }
@@ -154,6 +159,7 @@ export function getAccessToken(): string | null {
 
 export function clearTokens(): void {
   sessionStorage.removeItem(ACCESS_TOKEN_KEY);
+  clearPendingReads();
   // Logout ends a session as surely as login starts one, so it advances the
   // generation too. Without this, logging out and back in as the same user
   // could land on the generation the first session already used.

@@ -423,7 +423,8 @@ The server is authoritative; the client keeps a projection in between.
   stands and only an explicit manual action marks the whole conversation read.
 - **Access.** Once a sidebar payload stops listing a conversation it listed
   before, no read write leaves for it, queued ones included, until a payload
-  lists it again (#1219). A `404` to a write asks for one sidebar refetch, which
+  lists it again (#1219). What was queued is dropped for good: access coming
+  back does not send it. A `404` to a write asks for one sidebar refetch, which
   tells lost access from a single message that is gone. This only saves
   requests: the server authorizes every write.
 - **Downgrade and upgrade.** A sidebar payload without `precise_read_cursor`
@@ -442,13 +443,37 @@ The server is authoritative; the client keeps a projection in between.
   one window after it settles — at most one write per window plus a round
   trip, never one per message, however fast the network. "Mark as read" is
   tracked separately from the cursor and invents no position: the count shows
-  zero until the server answers with the point it resolved. A failed write is
-  not retried; the next read writes again. A `429` is not an acknowledgement:
+  zero until the server answers with the point it resolved. A write refused for
+  good (`4xx`) is not retried; the next read writes again. A `429` is not an acknowledgement:
   the greatest position (or the "mark as read") is kept, and nothing is sent
   for the 60 s the server asked for. Then it is sent once by itself, so an idle
   reader's cursor is still saved; if that retry is refused too, only the next
   read, flush or page exit sends it — one automatic retry until a write
   succeeds, never a loop. A logout or account switch drops it.
+- **Transient failures (#1220).** No response, `408` or `5xx` keeps the greatest
+  position and sends it again after a jittered exponential backoff
+  (1 s doubling to 30 s), at most five times by itself; reading on raises the
+  position and never shortens the wait. After that it goes out on the next read
+  or tab hide, or on a reconnect: the socket resubscribing or the browser's
+  `online` asks for one sidebar refetch, and only its answer — with access,
+  epoch and capability — releases the position, once. Any write that comes due
+  before that answer waits for it and is checked again on the way out; if the
+  refetch fails, the position is kept and backs off like any other. A "mark as read" that
+  failed this way is not sent again: it may have landed, and later it would read
+  messages that arrived since.
+- **Across a reload (#1220, ADR-0006).** The greatest position not known to be
+  saved is mirrored to the tab's `sessionStorage` as it changes, one record for
+  the user and workspace: per conversation, the target, the message id and
+  timestamp, the `unread_epoch` and the backoff — no message content, no token.
+  It leaves the record when it is saved, refused for good or dropped. The next
+  page takes it back only from its first sidebar answer, and only for the same
+  `current_user_id` and workspace, a conversation still listed, a server with
+  `precise_read_cursor`, the same `unread_epoch` and a point past the server's;
+  the rest is erased. A `429` or transient window still running is waited out
+  first, and a position whose retries were spent gets one attempt per load. Any
+  end of the auth session erases the record, whatever page it happens on. A
+  "mark as read" is never stored. It does not outlive the tab: closing it inside
+  a backoff loses that position, and the messages show as unread again.
 - **Identity on refresh.** The refresh token is a cookie every tab shares, so
   a refresh can hand a tab another account's access token. After a refresh,
   writes wait until a sidebar fetch confirms the same `current_user_id`; a
@@ -475,6 +500,8 @@ The server is authoritative; the client keeps a projection in between.
   (`keepalive`). On `pagehide`, every pending write is sent as `keepalive` even
   beside one already in flight — safe because the server never moves a point
   backwards and the acknowledgement above drops whichever answer is older.
+  Neither gets past a backoff: that conversation is skipped and keeps its write,
+  for this page or, after a reload, the next.
   A `pagehide` with `persisted` (back/forward cache) does not end the writer;
   the matching `pageshow` refetches the sidebar. `sendBeacon` is not used: the
   endpoint needs the Authorization header.

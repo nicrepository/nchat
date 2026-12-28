@@ -22,6 +22,7 @@ import {
   setSidebarConversationPinned,
 } from "./chatApi";
 import type { WorkspaceAttachmentLimits } from "./chatApi";
+import { computeBackoffDelay } from "./chatSocket";
 import { normalizeChatTargetId } from "./chatTargetId";
 import {
   normalizeMessagePriority,
@@ -34,10 +35,13 @@ import {
   type DMConversation,
 } from "./chatTypes";
 import { laterActivity } from "./sidebarOrder";
-import type { ReadProgress } from "./readCursor";
+import { clearPendingReads, loadPendingReads, savePendingReads } from "./pendingReadPersistence";
+import { isReadThrough, readEpochOf, type ReadProgress } from "./readCursor";
 import {
   createReadCursorWriter,
+  readTargetFromKey,
   readTargetKey,
+  type PendingRead,
   type ReadCursorWriter,
   type ReadTarget,
   type ReadWriteOutcome,
@@ -532,13 +536,25 @@ function presentIncomingMessage(
 /**
  * #1082 (security review SR-002): how long the read cursor writer waits after
  * the server rate-limits a write — the server's own Retry-After for POST
- * …/read, a fixed 60s (UserRateLimiter). Every other failure is not a "not now".
+ * …/read, a fixed 60s (UserRateLimiter).
  */
 export const READ_RATE_LIMIT_BACKOFF_MS = 60_000;
 
 function readBackoffAfter(error: unknown): number | undefined {
   const limited = error instanceof ApiRequestError && error.status === 429;
   return limited ? READ_RATE_LIMIT_BACKOFF_MS : undefined;
+}
+
+/**
+ * #1220: how long before a read position is sent again after a failure that may
+ * answer differently in a moment — no response, a timeout, a server error — on
+ * the socket's own jittered schedule. A 4xx answers the same every time.
+ */
+function transientReadBackoffAfter(error: unknown, failures: number): number | undefined {
+  if (!(error instanceof ApiRequestError)) return undefined;
+  const { status } = error;
+  const transient = status === 0 || status === 408 || status >= 500;
+  return transient ? computeBackoffDelay(failures) : undefined;
 }
 
 // ── Hook ─────────────────────────────────────────────────────────────────────
@@ -619,14 +635,58 @@ function fetchSidebarForCurrentToken<T>(
 /**
  * Notes which conversations the server's newest sidebar still holds (#1219):
  * true while it lists one, false once it stopped. One it never listed is
- * absent — not evidence of anything, so it is not treated as lost.
+ * absent — not evidence of anything, so it is not treated as lost. What was
+ * waiting to be written there is dropped for good (#1220): access coming back
+ * does not bring it back.
  */
-function noteReadAccess(access: Map<string, boolean>, data: SidebarData) {
+function noteReadAccess(
+  access: Map<string, boolean>,
+  writer: ReadCursorWriter | null,
+  data: SidebarData,
+) {
   for (const key of access.keys()) access.set(key, false);
   for (const { id } of data.channels) {
     access.set(readTargetKey({ kind: "channel", targetId: id }), true);
   }
   for (const { id } of data.dms) access.set(readTargetKey({ kind: "dm", targetId: id }), true);
+  for (const [key, listed] of access) {
+    const target = listed ? undefined : readTargetFromKey(key);
+    if (target) writer?.cancelPending(target);
+  }
+}
+
+/**
+ * What this tab's previous page left unsaved and may still send (#1220), as the
+ * server's sidebar now stands: the same user and workspace, a conversation
+ * still listed, and a position the server takes, under the same epoch, and does
+ * not hold yet. A backoff stands even where its position does not, but never
+ * longer than the server ever asks for — the clock may have moved since.
+ */
+function restorableReads(data: SidebarData): PendingRead[] {
+  const listed = new Map<string, ConversationReadState | undefined>();
+  for (const { id, readState } of data.channels) {
+    listed.set(readTargetKey({ kind: "channel", targetId: id }), readState);
+  }
+  for (const { id, readState } of data.dms) {
+    listed.set(readTargetKey({ kind: "dm", targetId: id }), readState);
+  }
+  const latest = Date.now() + READ_RATE_LIMIT_BACKOFF_MS;
+  return loadPendingReads(identityOf(data))
+    .filter(({ target }) => listed.has(readTargetKey(target)))
+    .map((saved) => {
+      const state = listed.get(readTargetKey(saved.target));
+      const wanted =
+        data.preciseReadCursor &&
+        saved.position &&
+        saved.epoch === readEpochOf(state) &&
+        !isReadThrough(state?.readThrough, saved.position);
+      return {
+        ...saved,
+        position: wanted ? saved.position : null,
+        blockedUntil: Math.min(saved.blockedUntil, latest),
+        retryAt: Math.min(saved.retryAt, latest),
+      };
+    });
 }
 
 /** Synchronizes read-writer epochs from a fresh sidebar payload (#1316). */
@@ -687,6 +747,14 @@ export function useChatSidebar() {
   // #1219: which conversations this session may still advance a read cursor in
   // — see noteReadAccess. Synchronous for the same reason as the capability.
   const readAccessRef = useRef(new Map<string, boolean>());
+  // #1220: a reconnect was signalled, and no sidebar payload has landed since.
+  const reconnectedRef = useRef(false);
+  // The writes waiting for that payload: told true when it lands, false when
+  // the request for it failed.
+  const reconnectWaitersRef = useRef<((confirmed: boolean) => void)[]>([]);
+  const answerReconnectWaiters = useCallback((confirmed: boolean) => {
+    for (const answer of reconnectWaitersRef.current.splice(0)) answer(confirmed);
+  }, []);
   // #1082 (security review SR-001): the user (and workspace, #1124 CQ-13 —
   // identityOf) this session's read state was loaded for, and — after a
   // refresh rotation, until the server has said
@@ -701,6 +769,34 @@ export function useChatSidebar() {
   // The same doubt, for what renders (CQ-07): a screen holding the previous
   // identity's state keeps it off screen while this is true.
   const [confirmingIdentity, setConfirmingIdentity] = useState(false);
+
+  /**
+   * What a fresh sidebar payload means for the read writes. After a reconnect
+   * it is also the proof the writer waits for (#1220) — the server answered,
+   * and said who still has access, under which epoch and capability — so what
+   * the outage held back goes out here, never on the browser's word alone. The
+   * session's first payload, whichever request brought it, says whose session
+   * this is, and is what a position left by the previous page waits for.
+   */
+  const adoptReadContract = useCallback(
+    (data: SidebarData) => {
+      const writer = readWriterRef.current;
+      capabilityRef.current = data.preciseReadCursor ?? false;
+      markUnreadCapabilityRef.current = data.markUnread ?? false;
+      syncWriterEpochs(writer, data);
+      noteReadAccess(readAccessRef.current, writer, data);
+      if (!capabilityRef.current) writer?.dropPositions();
+      if (sessionUserRef.current === null) {
+        sessionUserRef.current = identityOf(data);
+        writer?.restore(restorableReads(data));
+      }
+      if (!reconnectedRef.current) return;
+      reconnectedRef.current = false;
+      writer?.resume();
+      answerReconnectWaiters(true);
+    },
+    [answerReconnectWaiters],
+  );
 
   const load = useCallback(() => {
     if (loadPromiseRef.current) return loadPromiseRef.current;
@@ -722,10 +818,7 @@ export function useChatSidebar() {
         const { currentUserId, workspaceId } = data;
         const persistedUnread =
           currentUserId && workspaceId ? loadPersistedUnread(currentUserId, workspaceId) : [];
-        capabilityRef.current = data.preciseReadCursor ?? false;
-        markUnreadCapabilityRef.current = data.markUnread ?? false;
-        syncWriterEpochs(readWriterRef.current, data);
-        noteReadAccess(readAccessRef.current, data);
+        adoptReadContract(data);
         sessionUserRef.current = identityOf(data);
         dispatch(loadedAction(data, persistedUnread, { startedAt, receivedAt: tick() }));
       },
@@ -737,7 +830,7 @@ export function useChatSidebar() {
       });
     loadPromiseRef.current = loading;
     return loading;
-  }, [tick]);
+  }, [tick, adoptReadContract]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -810,10 +903,7 @@ export function useChatSidebar() {
         current,
         (data) => {
           if (!current()) return;
-          capabilityRef.current = data.preciseReadCursor ?? false;
-          markUnreadCapabilityRef.current = data.markUnread ?? false;
-          syncWriterEpochs(readWriterRef.current, data);
-          noteReadAccess(readAccessRef.current, data);
+          adoptReadContract(data);
           // previous is always defined at this call site (refreshSidebar only
           // ever runs once the sidebar is already "ready"), so mergeUnread
           // never consults the persisted cache — never worth a localStorage
@@ -830,10 +920,31 @@ export function useChatSidebar() {
             return;
           }
           refreshInFlight.current = false;
+          answerReconnectWaiters(false);
         });
     };
     run();
-  }, [tick]);
+  }, [tick, adoptReadContract, answerReconnectWaiters]);
+
+  /** The network or the socket is back: ask the server, then resume (#1220). */
+  const recoverReads = useCallback(() => {
+    reconnectedRef.current = true;
+    refreshSidebar();
+  }, [refreshSidebar]);
+
+  /**
+   * Holds a write that came due — a retry's timer, a flush, new reading —
+   * between a reconnect and the sidebar payload that answers it (#1220): until
+   * then its access, capability and epoch are the ones from before the outage.
+   * No answer is a passing failure, so the writer keeps the position, backs off
+   * and, when it tries again, asks again here.
+   */
+  const reconnectConfirmed = useCallback(async () => {
+    const answered = new Promise<boolean>((resolve) => reconnectWaitersRef.current.push(resolve));
+    if (!refreshInFlight.current) refreshSidebar();
+    if (await answered) return;
+    throw new ApiRequestError(0, "reconnect_unconfirmed", "read cursor held: no sidebar yet");
+  }, [refreshSidebar]);
 
   // #1082: a row holding what it could not settle — an answer refused, or one
   // taken as a conservative upper bound — is reconciled by one refetch, whose
@@ -863,7 +974,8 @@ export function useChatSidebar() {
    * replaced by a login, a logout or an account switch, not disposed by an
    * unmount (CQ-16). It is asked at every point the write is about to go out,
    * after each wait included, so a write held across a session change is
-   * dropped instead of sent with the next session's token. It also says no once
+   * dropped instead of sent with the next session's token. It says no for a
+   * position the writer dropped meanwhile (#1220). It also says no once
    * the server's sidebar stopped listing the conversation (#1219): whatever was
    * read or queued there, access ended, so nothing more leaves for it.
    *
@@ -907,7 +1019,7 @@ export function useChatSidebar() {
       const confirmed = (): ReturnType<typeof send> => {
         if (!live()) return Promise.reject(new Error("read cursor dropped: no longer allowed"));
         const check = identityCheckRef.current;
-        if (!check) return send();
+        if (!check) return reconnectedRef.current ? reconnectConfirmed().then(confirmed) : send();
         return check.then((same) => {
           if (!same) throw new Error("read cursor dropped: the session changed");
           return confirmed();
@@ -922,7 +1034,7 @@ export function useChatSidebar() {
         return confirmed();
       });
     },
-    [tick, refreshSidebar],
+    [tick, refreshSidebar, reconnectConfirmed],
   );
 
   // #1082: the one writer of read cursors for this session. It outlives every
@@ -941,12 +1053,13 @@ export function useChatSidebar() {
     const start = () => {
       readWriterRef.current?.dispose();
       const writer: ReadCursorWriter = createReadCursorWriter(
-        (target, lastReadMessageId, options) =>
+        (target, lastReadMessageId, options, current) =>
           sendReadCursor(
             target,
             lastReadMessageId,
             options,
             () =>
+              current() &&
               readWriterRef.current === writer &&
               readAccessRef.current.get(readTargetKey(target)) !== false,
           ),
@@ -954,13 +1067,24 @@ export function useChatSidebar() {
           if (readWriterRef.current !== writer) return;
           dispatch({ type: "read_confirmed", target, outcome, receivedAt: tick() });
         },
-        { acceptsPositions: () => capabilityRef.current, backoffAfter: readBackoffAfter },
+        {
+          acceptsPositions: () => capabilityRef.current,
+          backoffAfter: readBackoffAfter,
+          transientBackoffAfter: transientReadBackoffAfter,
+          // Until the server says whose session this is, what the previous
+          // page left is not this one's to replace.
+          onPendingChange: (pending) => {
+            const owner = sessionUserRef.current;
+            if (owner !== null) savePendingReads(owner, pending);
+          },
+        },
       );
       readWriterRef.current = writer;
     };
     start();
     const changeSession = () => {
       sessionRef.current += 1;
+      clearPendingReads();
       capabilityRef.current = false;
       markUnreadCapabilityRef.current = false;
       readAccessRef.current.clear();
@@ -1043,7 +1167,7 @@ export function useChatSidebar() {
     // and recovery on the existing shared socket. Missed hints need a fresh read.
     onSubscribed: () => {
       invalidateOpenConversationDetails();
-      refreshSidebar();
+      recoverReads();
     },
     onSubscriptionError: (event) => {
       if (event.code !== "room_access_denied") return;
@@ -1147,13 +1271,18 @@ export function useChatSidebar() {
    */
   const reportReadProgress = useCallback((target: ReadTarget, progress: ReadProgress) => {
     dispatch({ type: "read_progress", target, progress });
-    if (capabilityRef.current) readWriterRef.current?.advance(target, progress.readThrough);
+    // Rows of a conversation whose access ended may still be on screen (#1219).
+    const listed = readAccessRef.current.get(readTargetKey(target)) !== false;
+    if (capabilityRef.current && listed) {
+      readWriterRef.current?.advance(target, progress.readThrough);
+    }
   }, []);
 
   // A cursor read moments before the tab is hidden or closed must not wait out
   // the debounce: the page may never run another timer. A page restored from
   // the back/forward cache has been frozen for an unknown time, so it asks the
-  // server again rather than trusting what it showed.
+  // server again rather than trusting what it showed. A network that comes back
+  // may find the socket still open, and so no reconnect to say it: `online` does.
   useEffect(() => {
     const onPageHide = () => readWriterRef.current?.flushOnUnload();
     const onPageShow = (event: PageTransitionEvent) => {
@@ -1164,13 +1293,15 @@ export function useChatSidebar() {
     };
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("online", recoverReads);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("online", recoverReads);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [refreshSidebar]);
+  }, [refreshSidebar, recoverReads]);
 
   /**
    * Marks a conversation read without opening it (issue #527).
