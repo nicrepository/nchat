@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { MeetingAccess, MeetingWhen } from "../redesign/MeetingPlan";
+import { useAppearance } from "../redesign/useAppearance";
 import { durationPresets, meetingInterval, startChoices } from "./meetingTime";
 import type { MeetingDraft, MeetingErrors } from "./meetingTypes";
 
@@ -34,18 +36,40 @@ function fieldA11y(name: keyof MeetingDraft, errors: MeetingErrors) {
   };
 }
 
-export default function MeetingFields({
-  draft,
-  errors,
-  change,
-  joinPolicyLocked = false,
-}: Readonly<{
+type MeetingFieldsProps = Readonly<{
   draft: MeetingDraft;
   errors: MeetingErrors;
   change: <K extends keyof MeetingDraft>(key: K, value: MeetingDraft[K]) => void;
   /** Shown, not editable: only the organizer changes who may join (#1058). */
   joinPolicyLocked?: boolean;
-}>) {
+  /** What the redesign puts between when it is and who may enter (#1386). */
+  children?: ReactNode;
+}>;
+
+export default function MeetingFields(props: MeetingFieldsProps) {
+  const { redesign } = useAppearance();
+  if (!redesign)
+    return (
+      <>
+        <CurrentMeetingFields {...props} />
+        {props.children}
+      </>
+    );
+  return (
+    <>
+      <MeetingWhen {...props} />
+      {props.children}
+      <MeetingAccess {...props} />
+    </>
+  );
+}
+
+function CurrentMeetingFields({
+  draft,
+  errors,
+  change,
+  joinPolicyLocked = false,
+}: MeetingFieldsProps) {
   const a11y = (key: keyof MeetingDraft) => fieldA11y(key, errors);
   let choices: ReturnType<typeof startChoices> = [];
   let endLabel = "";

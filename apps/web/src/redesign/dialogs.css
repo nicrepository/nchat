@@ -1,0 +1,1995 @@
+/*
+ * Forms and dialogs of the redesign (issue #1386): one pattern for all of them.
+ * What matters comes first, the common choice is one touch and what is rare is
+ * folded. Everything is glass over a veil: a dialog opens on top of the page.
+ */
+:root[data-ui="redesign"] {
+  /* ── The meeting dialogs ─────────────────────────────────────────────── */
+  .meeting-dialog {
+    --meeting-primary: var(--brand-violet);
+    --meeting-border: var(--border-hairline);
+    width: min(860px, calc(100% - 48px));
+    border-color: var(--overlay-edge);
+    border-radius: var(--radius-panel);
+    background: var(--overlay-glass);
+    backdrop-filter: blur(var(--overlay-blur));
+    box-shadow: var(--overlay-shadow);
+    color: var(--text-ink);
+    font-size: 13px;
+    line-height: 18px;
+    scrollbar-width: thin;
+  }
+
+  .meeting-dialog::backdrop {
+    background: var(--overlay-veil);
+    backdrop-filter: none;
+  }
+
+  .meeting-dialog.meeting-details {
+    width: min(520px, calc(100% - 48px));
+  }
+
+  .meeting-dialog header {
+    align-items: flex-start;
+    padding: 18px 22px 12px;
+  }
+
+  .meeting-dialog h2 {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+
+  .meeting-dialog h2:focus-visible {
+    outline: none;
+  }
+
+  .meeting-dialog header p,
+  .meeting-hint {
+    color: var(--text-on-glass);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .meeting-content {
+    padding: 0 22px 18px;
+  }
+
+  .meeting-dialog :is(label, legend, h3) {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+  }
+
+  .meeting-dialog legend {
+    padding: 0;
+  }
+
+  .meeting-dialog button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 16px;
+    border-color: var(--border-on-glass);
+    border-radius: var(--radius-control);
+    background: var(--overlay-control);
+    color: var(--text-ink);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .meeting-dialog button:not(:disabled):hover {
+    background: var(--surface-raised);
+  }
+
+  .meeting-dialog .meeting-primary {
+    border-color: transparent;
+    background: var(--brand-violet);
+    box-shadow: var(--relief-low);
+    color: var(--text-on-brand);
+  }
+
+  .meeting-dialog .meeting-primary:not(:disabled):hover {
+    background: var(--brand-hover);
+  }
+
+  .meeting-dialog .meeting-danger {
+    border-color: transparent;
+    background: var(--status-danger);
+    color: #fff;
+  }
+
+  .meeting-dialog .dialog-close {
+    flex: none;
+    width: 36px;
+    padding: 0;
+    border-color: transparent;
+    background: none;
+    color: var(--text-on-glass);
+  }
+
+  .dialog-close .material-symbols-outlined {
+    font-size: 20px;
+  }
+
+  .meeting-dialog :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  .meeting-dialog :is(input:not([type="checkbox"], [type="radio"]), textarea, select) {
+    min-height: 38px;
+    padding: 8px 12px;
+    border-color: var(--border-on-glass);
+    border-radius: var(--radius-control);
+    background: var(--overlay-control);
+    color: var(--text-ink);
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .meeting-dialog ::placeholder {
+    color: var(--text-on-glass);
+    opacity: 1;
+  }
+
+  .meeting-dialog option {
+    background: var(--surface-raised);
+    color: var(--text-ink);
+  }
+
+  .meeting-dialog [aria-invalid="true"] {
+    border-color: var(--status-danger-text);
+    box-shadow: 0 0 0 1px var(--status-danger-text);
+  }
+
+  .meeting-error {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    color: var(--status-danger-text);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 16px;
+  }
+
+  .meeting-error .material-symbols-outlined {
+    font-size: 16px;
+  }
+
+  .meeting-field {
+    margin-bottom: 0;
+  }
+
+  /* ── Scheduling: two columns, the people beside the rest ─────────────── */
+  .meeting-dialog form fieldset:has(> .meeting-plan + .meeting-participants) {
+    display: grid;
+    grid-template:
+      "when people" auto "access people" 1fr "error error" auto / minmax(0, 1.5fr)
+      minmax(0, 1fr);
+    gap: 18px 20px;
+  }
+
+  .meeting-plan {
+    display: grid;
+    align-content: start;
+    gap: 16px;
+    min-width: 0;
+  }
+
+  .meeting-participants ~ .meeting-error {
+    grid-area: error;
+  }
+
+  .meeting-plan + .meeting-plan {
+    margin-top: 16px;
+  }
+
+  .meeting-when {
+    display: grid;
+    gap: 8px;
+  }
+
+  .meeting-when__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 112px auto;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .meeting-when__end {
+    margin: 0;
+    min-width: 72px;
+    color: var(--text-on-glass);
+    text-align: right;
+  }
+
+  .meeting-when__end strong {
+    color: var(--text-ink);
+    font-weight: 600;
+  }
+
+  .meeting-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .meeting-dialog .meeting-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 32px;
+    padding: 0 13px;
+    border: 1px solid var(--border-on-glass);
+    border-radius: 999px;
+    background: var(--overlay-control);
+    color: var(--text-ink);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .meeting-chip input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: inherit;
+  }
+
+  .meeting-chip .material-symbols-outlined {
+    font-size: 16px;
+  }
+
+  .meeting-dialog .meeting-chip:is([aria-pressed="true"], :has(:checked)) {
+    border-color: transparent;
+    background: var(--brand-violet);
+    color: var(--text-on-brand);
+  }
+
+  .meeting-chip:has(:focus-visible) {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  .meeting-dialog legend {
+    margin-bottom: 8px;
+  }
+
+  .meeting-avatar {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    overflow: hidden;
+  }
+
+  .meeting-check small {
+    display: block;
+    color: var(--text-on-glass);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
+  }
+
+  .meeting-duration,
+  .meeting-policy {
+    display: grid;
+    gap: 8px;
+  }
+
+  .meeting-minutes {
+    display: grid;
+    grid-template-columns: auto 96px;
+    justify-content: start;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .meeting-timezone {
+    margin: 0;
+    color: var(--text-on-glass);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .meeting-dialog .meeting-link {
+    min-height: 24px;
+    padding: 0 4px;
+    border: 0;
+    background: none;
+    color: var(--text-brand);
+    font-size: 12px;
+  }
+
+  .meeting-dialog .meeting-link:hover {
+    background: none;
+    text-decoration: underline;
+  }
+
+  .meeting-dialog .meeting-link--add {
+    justify-self: start;
+    min-height: 32px;
+    font-size: 13px;
+  }
+
+  .meeting-link--add .material-symbols-outlined {
+    font-size: 18px;
+  }
+
+  .meeting-policy__choice {
+    display: grid;
+    grid-template: "icon title mark" "icon text mark" / 20px 1fr auto;
+    align-items: center;
+    gap: 0 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--border-hairline);
+    border-radius: 12px;
+    background: var(--overlay-control);
+    cursor: pointer;
+  }
+
+  .meeting-policy__choice .material-symbols-outlined {
+    grid-area: icon;
+    color: var(--text-on-glass);
+    font-size: 20px;
+  }
+
+  .meeting-policy__choice strong {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+  }
+
+  .meeting-policy__choice small {
+    grid-area: text;
+    color: var(--text-on-glass);
+    font-size: 12px;
+    font-weight: 400;
+  }
+
+  .meeting-dialog :is(input[type="radio"], .meeting-check input) {
+    accent-color: var(--brand-violet);
+  }
+
+  .meeting-policy__choice input {
+    grid-area: mark;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+  }
+
+  .meeting-policy__choice:has(:checked) {
+    border-color: var(--text-brand);
+    background: var(--surface-own);
+  }
+
+  .meeting-policy:disabled .meeting-policy__choice {
+    cursor: default;
+  }
+
+  .meeting-participants {
+    grid-area: people;
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    align-items: center;
+    gap: 10px;
+    padding: 14px;
+    border-radius: 14px;
+    background: var(--overlay-control);
+  }
+
+  .meeting-participants > * {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+
+  .meeting-participants > h3 {
+    flex: 1 0 auto;
+  }
+
+  .meeting-participants__count {
+    flex: none;
+    margin: 0;
+    color: var(--text-on-glass);
+    font-size: 12px;
+  }
+
+  /* The field says it: the label is still read. */
+  .meeting-participants > label[for="meeting-search"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .meeting-participants > #meeting-search {
+    order: -1;
+  }
+
+  .meeting-participants > :is(h3, .meeting-participants__count) {
+    order: -2;
+  }
+
+  .meeting-participants > .meeting-hint {
+    margin: 0;
+  }
+
+  .meeting-dialog .meeting-check {
+    min-height: 40px;
+    padding: 2px 6px;
+    border-radius: 10px;
+    font-size: 13px;
+    line-height: 18px;
+    cursor: pointer;
+  }
+
+  .meeting-check input {
+    order: 1;
+    width: 18px;
+    height: 18px;
+    margin: 0 0 0 auto;
+  }
+
+  .meeting-candidates .meeting-check:hover {
+    background: var(--surface-own);
+  }
+
+  .meeting-candidates {
+    max-height: 264px;
+    scrollbar-width: thin;
+  }
+
+  .meeting-candidates li,
+  .meeting-details__people li {
+    border: 0;
+  }
+
+  .meeting-check input[role="switch"] {
+    appearance: none;
+    position: relative;
+    width: 36px;
+    height: 20px;
+    border: 1px solid var(--border-on-glass);
+    border-radius: 999px;
+    background: var(--overlay-control);
+    transition: background 0.15s;
+  }
+
+  .meeting-check input[role="switch"]::before {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--text-on-glass);
+    transition: translate 0.15s;
+  }
+
+  .meeting-check input[role="switch"]:checked {
+    border-color: transparent;
+    background: var(--brand-violet);
+  }
+
+  .meeting-check input[role="switch"]:checked::before {
+    background: var(--text-on-brand);
+    translate: 16px 0;
+  }
+
+  .meeting-selected[data-paged="false"] > p {
+    display: none;
+  }
+
+  .meeting-selected ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .meeting-selected li {
+    gap: 2px;
+    padding-left: 10px;
+    border-radius: 999px;
+    background: var(--surface-own);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .meeting-selected li button {
+    min-height: 26px;
+    padding: 0 10px 0 6px;
+    border: 0;
+    background: none;
+    color: var(--text-brand);
+    font-size: 12px;
+  }
+
+  /* ── Footer: what was understood, then what to do ────────────────────── */
+  .meeting-dialog footer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 16px;
+    padding: 12px 22px max(12px, env(safe-area-inset-bottom));
+    border-color: var(--border-hairline);
+    background: var(--surface-raised);
+  }
+
+  .meeting-dialog footer > p {
+    margin: 0;
+  }
+
+  .meeting-summary {
+    font-weight: 600;
+  }
+
+  .meeting-dialog footer .meeting-actions {
+    grid-area: 1 / 2 / span 2;
+  }
+
+  .meeting-discard {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 16px;
+    border-color: var(--attention-text);
+    background: var(--attention-soft);
+  }
+
+  .meeting-discard p {
+    flex: 1 1 200px;
+    margin: 0;
+    font-weight: 600;
+  }
+
+  .meeting-content > [role="alert"]:not(.meeting-discard) {
+    margin: 0 0 14px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--status-danger-soft);
+    color: var(--status-danger-text);
+  }
+
+  .meeting-content > p[role="status"]:has(.material-symbols-outlined) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 8px;
+    padding: 12px;
+    border-radius: 12px;
+    background: var(--status-success-soft);
+    color: var(--status-online-text);
+    font-weight: 600;
+  }
+
+  .meeting-id {
+    color: var(--text-on-glass);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .meeting-done {
+    margin-left: auto;
+  }
+
+  /* ── Details ─────────────────────────────────────────────────────────── */
+  .meeting-details__notice {
+    color: var(--status-online-text);
+  }
+
+  .meeting-overview {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+    padding: 12px;
+    border-radius: 14px;
+    background: var(--overlay-control);
+  }
+
+  .meeting-overview p {
+    margin: 0;
+  }
+
+  .meeting-overview__day {
+    display: grid;
+    place-items: center;
+    align-content: center;
+    width: 58px;
+    height: 62px;
+    border-radius: 12px;
+    background: var(--surface-own);
+    color: var(--text-brand);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .meeting-overview__day strong {
+    color: var(--text-ink);
+    font-size: 26px;
+    line-height: 30px;
+  }
+
+  .meeting-overview__text p {
+    color: var(--text-on-glass);
+    font-size: 12px;
+    line-height: 17px;
+    overflow-wrap: anywhere;
+  }
+
+  .meeting-overview__text .meeting-card__when {
+    color: var(--text-ink);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 19px;
+  }
+
+  .meeting-details .meeting-card__status {
+    align-self: start;
+    padding: 3px 8px;
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .meeting-details .meeting-card__status .material-symbols-outlined {
+    font-size: 16px;
+  }
+
+  .meeting-details__facts {
+    gap: 4px 12px;
+    margin: 14px 0;
+    font-size: 12px;
+  }
+
+  .meeting-details__facts dt {
+    color: var(--text-on-glass);
+    font-size: 12px;
+  }
+
+  .meeting-details__people li {
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 6px 0;
+  }
+
+  .meeting-details__person {
+    display: grid;
+    flex: 1;
+    font-weight: 600;
+  }
+
+  .meeting-details__person small {
+    color: var(--text-on-glass);
+    font-size: 12px;
+    font-weight: 400;
+  }
+
+  .meeting-answer {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--text-on-glass);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .meeting-answer .material-symbols-outlined {
+    font-size: 16px;
+  }
+
+  .meeting-answer--accepted {
+    color: var(--status-online-text);
+  }
+
+  .meeting-answer--tentative {
+    color: var(--attention-text);
+  }
+
+  .meeting-answer--declined {
+    color: var(--status-danger-text);
+  }
+
+  .meeting-details .meeting-rsvp {
+    margin-bottom: 16px;
+  }
+
+  .meeting-dialog .meeting-rsvp__answer {
+    min-height: 32px;
+    border-radius: 999px;
+  }
+
+  .meeting-dialog .meeting-rsvp__answer[aria-pressed="true"] {
+    border-color: transparent;
+    background: var(--brand-violet);
+    color: var(--text-on-brand);
+  }
+
+  /* ── Every other dialog: one shell, one set of buttons ───────────────── */
+  :is(
+    .new-dm-dialog__backdrop,
+    .link-interstitial__backdrop,
+    .leave-conversation__backdrop,
+    .remove-member__backdrop,
+    .rename-channel__backdrop,
+    .add-members__backdrop,
+    .chat-forward-dialog__backdrop,
+    .chat-reference-dialog__backdrop,
+    .message-history__backdrop,
+    .avatar-dialog__backdrop,
+    .profile-edit__backdrop,
+    .revoke-session__backdrop,
+    .admin-users__modal-backdrop
+  ) {
+    background: var(--overlay-veil);
+    backdrop-filter: none;
+  }
+
+  .ownership-dialog::backdrop {
+    background: var(--overlay-veil);
+    backdrop-filter: none;
+  }
+
+  :is(
+    .new-dm-dialog,
+    .link-interstitial,
+    .leave-conversation,
+    .remove-member,
+    .rename-channel,
+    .add-members,
+    .chat-forward-dialog,
+    .chat-reference-dialog,
+    .message-history,
+    .avatar-dialog,
+    .profile-edit,
+    .revoke-session,
+    .admin-users__modal,
+    .ownership-dialog
+  ) {
+    border: 1px solid var(--overlay-edge);
+    border-radius: var(--radius-panel);
+    background: var(--overlay-glass);
+    backdrop-filter: blur(var(--overlay-blur));
+    box-shadow: var(--overlay-shadow);
+    color: var(--text-ink);
+    font-size: 13px;
+    line-height: 18px;
+    scrollbar-width: thin;
+  }
+
+  :is(
+      .new-dm-dialog,
+      .link-interstitial,
+      .leave-conversation,
+      .remove-member,
+      .rename-channel,
+      .add-members,
+      .chat-forward-dialog,
+      .chat-reference-dialog,
+      .message-history,
+      .avatar-dialog,
+      .profile-edit,
+      .revoke-session,
+      .admin-users__modal,
+      .ownership-dialog
+    )
+    :is(h2, h3) {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+
+  :is(
+      .new-dm-dialog,
+      .link-interstitial,
+      .leave-conversation,
+      .remove-member,
+      .rename-channel,
+      .add-members,
+      .chat-forward-dialog,
+      .chat-reference-dialog,
+      .message-history,
+      .avatar-dialog,
+      .profile-edit,
+      .revoke-session,
+      .admin-users__modal,
+      .ownership-dialog
+    )
+    :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  :is(
+      .new-dm-dialog,
+      .link-interstitial,
+      .leave-conversation,
+      .remove-member,
+      .rename-channel,
+      .add-members,
+      .chat-forward-dialog,
+      .chat-reference-dialog,
+      .message-history,
+      .avatar-dialog,
+      .profile-edit,
+      .revoke-session,
+      .admin-users__modal,
+      .ownership-dialog
+    )
+    :is(p, small, label, legend, dt, time) {
+    color: var(--text-on-glass);
+  }
+
+  :is(
+      .new-dm-dialog,
+      .link-interstitial,
+      .leave-conversation,
+      .remove-member,
+      .rename-channel,
+      .add-members,
+      .chat-forward-dialog,
+      .chat-reference-dialog,
+      .message-history,
+      .avatar-dialog,
+      .profile-edit,
+      .revoke-session,
+      .admin-users__modal,
+      .ownership-dialog
+    )
+    :is(label, legend) {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+  }
+
+  :is(
+      .new-dm-dialog,
+      .link-interstitial,
+      .leave-conversation,
+      .remove-member,
+      .rename-channel,
+      .add-members,
+      .chat-forward-dialog,
+      .chat-reference-dialog,
+      .message-history,
+      .avatar-dialog,
+      .profile-edit,
+      .revoke-session,
+      .admin-users__modal,
+      .ownership-dialog
+    )
+    :is(input:not([type="radio"], [type="checkbox"], [type="file"]), select, textarea) {
+    min-height: 38px;
+    border-color: var(--border-on-glass);
+    border-radius: var(--radius-control);
+    background: var(--overlay-control);
+    color: var(--text-ink);
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 20px;
+  }
+
+  :is(
+      .new-dm-dialog,
+      .link-interstitial,
+      .leave-conversation,
+      .remove-member,
+      .rename-channel,
+      .add-members,
+      .chat-forward-dialog,
+      .chat-reference-dialog,
+      .message-history,
+      .avatar-dialog,
+      .profile-edit,
+      .revoke-session,
+      .admin-users__modal,
+      .ownership-dialog
+    )
+    ::placeholder {
+    color: var(--text-on-glass);
+    opacity: 1;
+  }
+
+  :is(
+      .new-dm-dialog,
+      .link-interstitial,
+      .leave-conversation,
+      .remove-member,
+      .rename-channel,
+      .add-members,
+      .chat-forward-dialog,
+      .chat-reference-dialog,
+      .message-history,
+      .avatar-dialog,
+      .profile-edit,
+      .revoke-session,
+      .admin-users__modal,
+      .ownership-dialog
+    )
+    input:is([type="radio"], [type="checkbox"]) {
+    accent-color: var(--brand-violet);
+  }
+
+  :is(
+      .new-dm-dialog,
+      .link-interstitial,
+      .leave-conversation,
+      .remove-member,
+      .rename-channel,
+      .add-members,
+      .chat-forward-dialog,
+      .chat-reference-dialog,
+      .message-history,
+      .avatar-dialog,
+      .profile-edit,
+      .revoke-session,
+      .admin-users__modal,
+      .ownership-dialog
+    )
+    [aria-invalid="true"] {
+    border-color: var(--status-danger-text);
+    box-shadow: 0 0 0 1px var(--status-danger-text);
+  }
+
+  :is(
+    .leave-conversation__cancel,
+    .remove-member__cancel,
+    .rename-channel__cancel,
+    .add-members__cancel,
+    .chat-forward-dialog__cancel,
+    .avatar-dialog__btn,
+    .profile-edit__cancel,
+    .revoke-session__cancel,
+    .admin-users__modal-cancel,
+    .link-interstitial__cancel,
+    .new-dm-dialog__back,
+    .message-history__load-more,
+    .ownership-dialog__buttons button,
+    .ownership-dialog__secondary
+  ) {
+    min-height: 36px;
+    padding: 0 16px;
+    border: 1px solid var(--border-on-glass);
+    border-radius: var(--radius-control);
+    background: var(--overlay-control);
+    color: var(--text-ink);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  :is(
+      .leave-conversation__cancel,
+      .remove-member__cancel,
+      .rename-channel__cancel,
+      .add-members__cancel,
+      .chat-forward-dialog__cancel,
+      .avatar-dialog__btn,
+      .profile-edit__cancel,
+      .revoke-session__cancel,
+      .admin-users__modal-cancel,
+      .link-interstitial__cancel,
+      .new-dm-dialog__back,
+      .message-history__load-more
+    ):hover:not(:disabled) {
+    background: var(--surface-raised);
+  }
+
+  :is(
+    .rename-channel__submit,
+    .add-members__submit,
+    .chat-forward-dialog__confirm,
+    .avatar-dialog__btn--primary,
+    .profile-edit__submit,
+    .admin-users__modal-submit,
+    .link-interstitial__recheck,
+    .new-dm-dialog__submit,
+    .ownership-dialog__buttons .ownership-dialog__confirm
+  ) {
+    min-height: 36px;
+    padding: 0 16px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    background: var(--brand-violet);
+    box-shadow: var(--relief-low);
+    color: var(--text-on-brand);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  :is(
+      .rename-channel__submit,
+      .add-members__submit,
+      .chat-forward-dialog__confirm,
+      .avatar-dialog__btn--primary,
+      .profile-edit__submit,
+      .admin-users__modal-submit,
+      .link-interstitial__recheck,
+      .new-dm-dialog__submit
+    ):hover:not(:disabled) {
+    background: var(--brand-hover);
+    color: var(--text-on-brand);
+  }
+
+  :is(
+    .leave-conversation__confirm,
+    .remove-member__confirm,
+    .avatar-dialog__btn--destructive,
+    .revoke-session__confirm,
+    .ownership-dialog__buttons .ownership-dialog__confirm--danger
+  ) {
+    min-height: 36px;
+    padding: 0 16px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    background: var(--status-danger);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  :is(
+      .leave-conversation__confirm,
+      .remove-member__confirm,
+      .avatar-dialog__btn--destructive,
+      .revoke-session__confirm
+    ):hover:not(:disabled) {
+    background: var(--status-danger);
+    filter: brightness(0.92);
+  }
+
+  /* Says it is not ready without dropping below the text contrast. */
+  :is(
+    .rename-channel__submit,
+    .add-members__submit,
+    .chat-forward-dialog__confirm,
+    .avatar-dialog__btn--primary,
+    .profile-edit__submit,
+    .admin-users__modal-submit,
+    .link-interstitial__recheck,
+    .new-dm-dialog__submit,
+    .msg-priority__apply,
+    .ownership-dialog__confirm,
+    .meeting-primary,
+    .leave-conversation__confirm,
+    .remove-member__confirm,
+    .avatar-dialog__btn--destructive,
+    .revoke-session__confirm
+  ):disabled {
+    border-color: var(--border-on-glass);
+    background: none;
+    box-shadow: none;
+    color: var(--text-on-glass);
+    opacity: 1;
+  }
+
+  :is(
+    .new-dm-dialog__close,
+    .add-members__close,
+    .chat-forward-dialog header > button,
+    .chat-reference-dialog header > button,
+    .message-history__header button
+  ) {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--text-on-glass);
+  }
+
+  :is(
+      .new-dm-dialog__close,
+      .add-members__close,
+      .chat-forward-dialog header > button,
+      .chat-reference-dialog header > button,
+      .message-history__header button
+    ):hover:not(:disabled) {
+    background: var(--overlay-control);
+    color: var(--text-ink);
+  }
+
+  :is(
+      .new-dm-dialog__close,
+      .add-members__close,
+      .chat-forward-dialog header > button,
+      .chat-reference-dialog header > button,
+      .message-history__header button
+    )
+    .material-symbols-outlined {
+    font-size: 20px;
+  }
+
+  :is(
+    .leave-conversation__error,
+    .remove-member__error,
+    .rename-channel__error,
+    .add-members__error,
+    .chat-forward-dialog__error,
+    .avatar-dialog__error,
+    .profile-edit__error,
+    .revoke-session__error,
+    .admin-users__modal-error,
+    .new-dm-dialog__error,
+    .ownership-dialog .ownership-dialog__error
+  ) {
+    border: 0;
+    border-radius: 12px;
+    background: none;
+    color: var(--status-danger-text);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 16px;
+  }
+
+  :is(
+    .leave-conversation__error,
+    .remove-member__error,
+    .rename-channel__error,
+    .add-members__error,
+    .chat-forward-dialog__error,
+    .avatar-dialog__error,
+    .profile-edit__error,
+    .revoke-session__error,
+    .admin-users__modal-error,
+    .new-dm-dialog__error,
+    .ownership-dialog__error
+  )::before {
+    content: "error";
+    margin-right: 6px;
+    font-family: "Material Symbols Outlined";
+    font-size: 16px;
+    font-weight: 400;
+    line-height: 1;
+    vertical-align: -3px;
+  }
+
+  :is(.chat-forward-dialog, .chat-reference-dialog, .add-members__list, .new-dm-dialog__list)
+    li
+    button {
+    border: 0;
+    border-radius: var(--radius-control);
+    color: var(--text-ink);
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  :is(.chat-forward-dialog, .chat-reference-dialog, .add-members__list, .new-dm-dialog__list)
+    li
+    button:is(:hover, [aria-pressed="true"], [aria-selected="true"]) {
+    background: var(--surface-own);
+    color: var(--text-ink);
+  }
+
+  :is(.message-history__entry, .ownership-dialog__person, .ownership-dialog__successor) {
+    border: 1px solid var(--border-hairline);
+    border-radius: 12px;
+    background: var(--overlay-control);
+  }
+
+  .ownership-dialog :is(.ownership-picker__option, .ownership-dialog__roles label) {
+    border-color: var(--border-hairline);
+    border-radius: 12px;
+    background: var(--overlay-control);
+  }
+
+  .ownership-dialog__roles label:has(input:checked) {
+    border-color: var(--text-brand);
+    background: var(--surface-own);
+  }
+
+  .ownership-dialog__icon {
+    border-radius: 12px;
+    background: var(--surface-own);
+    color: var(--text-brand);
+  }
+
+  .ownership-dialog[data-action="leave"] .ownership-dialog__icon {
+    background: var(--status-danger-soft);
+    color: var(--status-danger-text);
+  }
+
+  :is(.ownership-dialog .ownership-dialog__consequence, .remove-member__subject) {
+    color: var(--text-ink);
+  }
+
+  /* ── New conversation ────────────────────────────────────────────────── */
+  .new-dm-dialog {
+    --new-dm-primary: var(--text-brand);
+    --new-dm-border: var(--border-hairline);
+    --new-dm-muted: var(--text-on-glass);
+  }
+
+  .add-members {
+    --add-members-primary: var(--text-brand);
+    --add-members-border: var(--border-hairline);
+    --add-members-muted: var(--text-on-glass);
+  }
+
+  :is(.new-dm-dialog__search-field, .add-members__search-field) .material-symbols-outlined {
+    color: var(--text-on-glass);
+  }
+
+  .add-members__chip {
+    background: var(--surface-own);
+    color: var(--text-ink);
+  }
+
+  /* ── When a message goes out ─────────────────────────────────────────── */
+  .scheduled-shell {
+    border: 1px solid var(--overlay-edge);
+    background: var(--overlay-glass);
+    backdrop-filter: blur(var(--overlay-blur));
+  }
+
+  .scheduled-shell--anchored {
+    border-radius: var(--radius-panel);
+    box-shadow: var(--overlay-shadow);
+  }
+
+  .scheduled-shell__backdrop:not(.scheduled-shell__backdrop--anchored) {
+    background: var(--overlay-veil);
+  }
+
+  .scheduled-shell__title {
+    font-size: 16px;
+  }
+
+  .schedule-picker__preset {
+    min-height: 44px;
+    border-radius: var(--radius-control);
+  }
+
+  .schedule-picker__day {
+    font-size: 13px;
+  }
+
+  .schedule-picker__time {
+    color: var(--text-brand);
+    font-size: 15px;
+  }
+
+  :is(.schedule-picker, .scheduled-panel) :is([class$="__date"], [class$="__zone"], label),
+  .scheduled-panel__subtitle {
+    color: var(--text-on-glass);
+  }
+
+  .schedule-picker__field input {
+    min-height: 38px;
+    border-color: var(--border-on-glass);
+    border-radius: var(--radius-control);
+    background: var(--overlay-control);
+  }
+
+  .scheduled-item__reschedule,
+  .scheduled-item__editor {
+    border-radius: 12px;
+    background: var(--overlay-control);
+  }
+
+  .schedule-btn:not(.schedule-btn--primary, .schedule-btn--danger, .schedule-btn--quiet-danger) {
+    border-color: var(--border-on-glass);
+    background: var(--overlay-control);
+  }
+
+  .schedule-btn--quiet-danger {
+    background: none;
+  }
+
+  .schedule-btn--primary:hover:not(:disabled) {
+    background: var(--brand-hover);
+    color: var(--text-on-brand);
+  }
+
+  .schedule-btn:disabled {
+    border-color: var(--border-on-glass);
+    background: none;
+    color: var(--text-on-glass);
+    opacity: 1;
+  }
+
+  .new-dm-dialog__header {
+    padding: 18px 20px 12px;
+  }
+
+  .new-dm-dialog__header p {
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .new-dm-dialog__mode {
+    gap: 4px;
+    margin: 0 20px 14px;
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--surface-inset);
+    box-shadow: var(--relief-inset);
+  }
+
+  :is(.new-dm-dialog__mode, .group-identity__mode) label {
+    position: relative;
+    border-color: transparent;
+    color: var(--text-ink);
+  }
+
+  .new-dm-dialog__mode label {
+    flex: 1;
+    justify-content: center;
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: 9px;
+    font-size: 13px;
+  }
+
+  .new-dm-dialog__mode .material-symbols-outlined {
+    font-size: 18px;
+  }
+
+  .new-dm-dialog__mode input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: inherit;
+  }
+
+  .new-dm-dialog__mode label:has(:focus-visible) {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  .new-dm-dialog__mode-option--on {
+    background: var(--surface-raised);
+    box-shadow: var(--relief-low);
+  }
+
+  .new-dm-dialog__mode .new-dm-dialog__mode-option--on {
+    color: var(--text-brand);
+  }
+
+  :is(.new-dm-dialog__search, .new-dm-dialog__identity) {
+    padding: 0 20px 14px;
+  }
+
+  .people-to {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 5px 12px;
+    border: 1px solid var(--border-on-glass);
+    border-radius: 12px;
+    background: var(--overlay-control);
+  }
+
+  .people-to:focus-within {
+    border-color: var(--focus-ring);
+    box-shadow: 0 0 0 1px var(--focus-ring);
+  }
+
+  .people-to > span {
+    color: var(--text-on-glass);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .people-to .new-dm-dialog__chips {
+    display: contents;
+  }
+
+  .new-dm-dialog .people-to input {
+    flex: 1 1 130px;
+    min-width: 0;
+    min-height: 32px;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+  }
+
+  .new-dm-dialog__chip {
+    min-height: 30px;
+    padding: 2px 4px 2px 10px;
+    background: var(--surface-own);
+    color: var(--text-ink);
+    font-size: 12px;
+  }
+
+  .new-dm-dialog__chip--fixed {
+    padding-right: 10px;
+  }
+
+  .new-dm-dialog__chip:has(.new-dm-dialog__avatar) {
+    padding-left: 3px;
+  }
+
+  .new-dm-dialog__chip .new-dm-dialog__avatar {
+    width: 24px;
+    height: 24px;
+  }
+
+  .new-dm-dialog__chip button:hover:not(:disabled) {
+    background: var(--overlay-control);
+  }
+
+  :is(.new-dm-dialog__search-field, .add-members__search-field) {
+    border-color: var(--border-on-glass);
+    border-radius: var(--radius-control);
+    background: var(--overlay-control);
+  }
+
+  :is(.new-dm-dialog, .add-members)
+    :is(.new-dm-dialog__search-field, .add-members__search-field)
+    input[type="search"] {
+    border: 0;
+    outline: 0;
+    background: none;
+  }
+
+  .people-group {
+    display: grid;
+    grid-template: "picture label" "picture input" "picker picker" / 52px minmax(0, 1fr);
+    gap: 4px 12px;
+    margin-top: 14px;
+  }
+
+  .people-group__picture {
+    grid-area: picture;
+    align-self: end;
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    padding: 0;
+    border: 1px solid var(--border-on-glass);
+    border-radius: 14px;
+    background: var(--overlay-control);
+    color: var(--text-ink);
+    cursor: pointer;
+  }
+
+  .people-group label {
+    margin: 0;
+  }
+
+  .new-dm-dialog input#new-dm-group-name {
+    height: auto;
+    border-color: var(--border-on-glass);
+    border-radius: var(--radius-control);
+    background: var(--overlay-control);
+    color: var(--text-ink);
+  }
+
+  .new-dm-dialog input#new-dm-group-name:focus {
+    border-color: var(--focus-ring);
+    box-shadow: 0 0 0 1px var(--focus-ring);
+  }
+
+  .people-group__picker {
+    grid-area: picker;
+    min-width: 0;
+  }
+
+  .people-group__picker .group-identity {
+    margin-top: 6px;
+  }
+
+  .people-group__picker .group-identity__preview {
+    display: none;
+  }
+
+  .group-identity__mode label {
+    border-color: var(--border-on-glass);
+  }
+
+  .group-identity__mode-option--on {
+    border-color: var(--text-brand);
+    background: var(--surface-own);
+  }
+
+  .new-dm-dialog__results {
+    min-height: 230px;
+    padding: 6px 12px 12px;
+    border: 0;
+    scrollbar-width: thin;
+  }
+
+  .new-dm-dialog__list button {
+    min-height: 44px;
+    padding: 5px 10px;
+  }
+
+  .new-dm-dialog__list button > .material-symbols-outlined {
+    margin-left: auto;
+    color: var(--text-brand);
+    font-size: 20px;
+  }
+
+  .new-dm-dialog__footer {
+    padding: 12px 20px max(12px, env(safe-area-inset-bottom));
+    background: var(--surface-raised);
+  }
+
+  /* Its flow scrolls as a whole; what finishes it stays in sight. */
+  form .new-dm-dialog__footer {
+    position: sticky;
+    bottom: 0;
+  }
+
+  .new-dm-dialog__footer-hint {
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .new-dm-dialog__panel > form .new-dm-dialog__results {
+    min-height: 0;
+  }
+
+  .new-dm-dialog__mode.channel-type {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .channel-type label {
+    display: grid;
+    grid-template-columns: 20px 1fr;
+    justify-content: start;
+    gap: 0 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-hairline);
+    border-radius: 12px;
+    background: var(--overlay-control);
+  }
+
+  .channel-type .material-symbols-outlined {
+    grid-row: span 2;
+  }
+
+  .channel-type small {
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
+  }
+
+  .channel-type .new-dm-dialog__mode-option--on {
+    border-color: var(--text-brand);
+    background: var(--surface-own);
+    box-shadow: none;
+  }
+
+  .new-dm-dialog__members legend {
+    margin: 0 20px 6px;
+  }
+
+  .new-dm-dialog__members > .new-dm-dialog__footer-hint {
+    margin: 0 20px 14px;
+  }
+
+  .dialog-folded {
+    margin: 8px 0 0;
+    color: var(--text-on-glass);
+    font-size: 12px;
+    line-height: 16px;
+    overflow-wrap: anywhere;
+  }
+
+  .dialog-link {
+    min-height: 24px;
+    padding: 0 4px;
+    border: 0;
+    background: none;
+    color: var(--text-brand);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .dialog-link:hover {
+    text-decoration: underline;
+  }
+
+  :is(.new-dm-dialog__submit, .meeting-dialog button) {
+    white-space: nowrap;
+  }
+
+  /* ── Integrations, inside the details of the conversation ────────────── */
+  :is(.chat-webhooks__form, .chat-webhooks__card, .chat-webhooks__toggle-field) {
+    border-radius: 12px;
+    background: var(--surface-raised);
+  }
+
+  .chat-webhooks__form {
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .chat-webhooks__indicator {
+    margin-top: 6px;
+    border-radius: var(--radius-control);
+  }
+
+  :is(.chat-webhooks__indicator .material-symbols-outlined, .chat-webhooks__badge) {
+    color: var(--text-brand);
+  }
+
+  .chat-webhooks__input {
+    min-height: 36px;
+    padding: 6px 12px;
+    border-color: var(--border-field);
+    border-radius: var(--radius-control);
+    font-size: 13px;
+  }
+
+  :is(.chat-webhooks__btn, .chat-webhooks__header-btn) {
+    min-height: 32px;
+    padding: 0 12px;
+    border-color: var(--border-field);
+    border-radius: var(--radius-control);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .chat-webhooks__btn--primary {
+    border-color: transparent;
+  }
+
+  .chat-webhooks__btn--danger,
+  .chat-webhooks__error,
+  .ownership-roster__leave {
+    color: var(--status-danger-text);
+  }
+
+  .chat-webhooks__confirm {
+    border-color: var(--status-danger-text);
+    border-radius: 12px;
+    background: var(--status-danger-soft);
+    color: var(--text-ink);
+  }
+
+  .chat-webhooks__status--ok {
+    color: var(--status-online-text);
+  }
+
+  .chat-webhooks__status--warn {
+    color: var(--attention-text);
+  }
+
+  :is(.chat-webhooks__status, .chat-webhooks__meta, .chat-webhooks__toggle-hint) {
+    font-size: 12px;
+  }
+
+  /* ── An unverified link ──────────────────────────────────────────────── */
+  .link-interstitial {
+    width: min(480px, 100%);
+    padding: 20px;
+  }
+
+  .link-notice__head {
+    display: flex;
+    gap: 14px;
+  }
+
+  .link-notice__head h2 {
+    margin: 0 0 4px;
+  }
+
+  .link-notice__head p,
+  .link-notice__target p {
+    margin: 0;
+  }
+
+  .link-notice__icon {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: var(--attention-soft);
+    color: var(--attention-text);
+    font-size: 22px;
+  }
+
+  .link-notice__target {
+    margin: 16px 0 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-hairline);
+    border-radius: 12px;
+    background: var(--overlay-control);
+    overflow-wrap: anywhere;
+  }
+
+  .link-notice__target span,
+  .link-notice__target p,
+  .link-notice__sender {
+    color: var(--text-on-glass);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .link-notice__target strong {
+    display: block;
+    margin: 2px 0;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+
+  .link-notice__sender {
+    margin: 0;
+  }
+
+  .link-interstitial__open {
+    margin-right: auto;
+    min-height: 36px;
+    padding: 0 4px;
+    border: 0;
+    background: none;
+    color: var(--text-brand);
+    font-size: 13px;
+  }
+
+  .link-interstitial__open:hover {
+    text-decoration: underline;
+  }
+
+  .link-interstitial__recheck {
+    justify-content: center;
+    margin: 0;
+    text-decoration: none;
+  }
+
+  /* The same three states where the link is, inside the message. */
+  :is(.rtr-link-pending__note, .rtr-link-blocked) {
+    padding: 1px 8px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 18px;
+  }
+
+  .rtr-link-pending__note {
+    background: var(--surface-inset);
+    color: var(--text-muted);
+  }
+
+  .rtr-link-blocked {
+    background: var(--status-danger-soft);
+    color: var(--status-danger-text);
+  }
+
+  .rtr-link--unverified .material-symbols-outlined {
+    color: var(--attention-text);
+  }
+
+  @media (max-width: 767.98px) {
+    .meeting-dialog:not(.meeting-details) {
+      width: 100%;
+      border: 0;
+      border-radius: 0;
+      background: var(--surface-base);
+      backdrop-filter: none;
+    }
+
+    .meeting-dialog.meeting-details {
+      width: 100%;
+      border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+    }
+
+    .meeting-dialog:not(.meeting-details) form {
+      min-height: calc(100dvh - 76px);
+    }
+
+    .meeting-dialog:not(.meeting-details) footer {
+      margin-top: auto;
+    }
+
+    .meeting-content,
+    .meeting-dialog header,
+    .meeting-dialog footer {
+      padding-inline: 14px;
+    }
+
+    .meeting-dialog form fieldset:has(> .meeting-plan + .meeting-participants) {
+      grid-template: "when" "people" "error" "access" / minmax(0, 1fr);
+    }
+
+    .meeting-participants {
+      padding: 0;
+      background: none;
+    }
+
+    .meeting-dialog :is(input:not([type="checkbox"], [type="radio"]), textarea, select) {
+      min-height: 44px;
+      font-size: 16px;
+    }
+
+    .meeting-dialog :is(button, .meeting-chip, .meeting-check, .meeting-rsvp__answer),
+    .meeting-dialog .meeting-link {
+      min-height: 44px;
+    }
+
+    .meeting-dialog .dialog-close {
+      width: 44px;
+    }
+
+    .meeting-dialog footer .meeting-hint {
+      display: none;
+    }
+
+    .meeting-dialog footer {
+      display: block;
+    }
+
+    .meeting-dialog footer .meeting-actions {
+      margin: 8px 0 0;
+    }
+
+    .meeting-dialog footer .meeting-actions > button {
+      flex: 1;
+    }
+
+    .meeting-overview {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .meeting-overview .meeting-card__status {
+      grid-column: 2;
+      justify-self: start;
+    }
+
+    :is(.new-dm-dialog__backdrop, .add-members__backdrop, .profile-edit__backdrop) {
+      padding: 0;
+    }
+
+    :is(.new-dm-dialog, .add-members, .profile-edit) {
+      width: 100%;
+      height: 100dvh;
+      max-height: none;
+      border: 0;
+      border-radius: 0;
+      background: var(--surface-base);
+      backdrop-filter: none;
+    }
+
+    .new-dm-dialog__results {
+      flex: 1;
+    }
+
+    :is(
+        .new-dm-dialog,
+        .link-interstitial,
+        .leave-conversation,
+        .remove-member,
+        .rename-channel,
+        .add-members,
+        .chat-forward-dialog,
+        .chat-reference-dialog,
+        .message-history,
+        .avatar-dialog,
+        .profile-edit,
+        .revoke-session,
+        .admin-users__modal,
+        .ownership-dialog
+      )
+      :is(input:not([type="radio"], [type="checkbox"], [type="file"]), select, textarea) {
+      min-height: 44px;
+      font-size: 16px;
+    }
+
+    :is(
+      .leave-conversation__cancel,
+      .remove-member__cancel,
+      .rename-channel__cancel,
+      .add-members__cancel,
+      .chat-forward-dialog__cancel,
+      .avatar-dialog__btn,
+      .profile-edit__cancel,
+      .revoke-session__cancel,
+      .admin-users__modal-cancel,
+      .link-interstitial__cancel,
+      .new-dm-dialog__back,
+      .message-history__load-more,
+      .rename-channel__submit,
+      .add-members__submit,
+      .chat-forward-dialog__confirm,
+      .avatar-dialog__btn--primary,
+      .profile-edit__submit,
+      .admin-users__modal-submit,
+      .link-interstitial__recheck,
+      .new-dm-dialog__submit,
+      .leave-conversation__confirm,
+      .remove-member__confirm,
+      .avatar-dialog__btn--destructive,
+      .revoke-session__confirm,
+      .ownership-dialog__buttons button,
+      .ownership-dialog__buttons .ownership-dialog__confirm.ownership-dialog__confirm,
+      .schedule-btn,
+      .schedule-picker__field input
+    ) {
+      min-height: 44px;
+    }
+
+    :is(
+      .new-dm-dialog__close,
+      .add-members__close,
+      .chat-forward-dialog header > button,
+      .chat-reference-dialog header > button,
+      .message-history__header button
+    ) {
+      width: 44px;
+      height: 44px;
+    }
+
+    :is(.new-dm-dialog__mode label, .new-dm-dialog__chip, .dialog-link) {
+      min-height: 44px;
+    }
+
+    .new-dm-dialog__chip button {
+      width: 40px;
+      height: 40px;
+    }
+
+    .profile-edit {
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      padding-bottom: 0;
+    }
+
+    .profile-edit form {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+    }
+
+    .profile-edit__actions {
+      position: sticky;
+      bottom: 0;
+      margin: auto -24px 0;
+      padding: 12px 24px max(12px, env(safe-area-inset-bottom));
+      background: var(--surface-raised);
+    }
+
+    .profile-edit__actions button {
+      flex: 1;
+    }
+
+    .link-interstitial__open {
+      justify-content: center;
+      margin: 0;
+    }
+
+    .link-interstitial__actions {
+      flex-direction: column-reverse;
+      align-items: stretch;
+    }
+
+    .link-interstitial__cancel {
+      justify-content: center;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .meeting-check input[role="switch"],
+    .meeting-check input[role="switch"]::before {
+      transition: none;
+    }
+  }
+}

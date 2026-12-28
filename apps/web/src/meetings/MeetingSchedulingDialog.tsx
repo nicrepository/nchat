@@ -10,19 +10,26 @@ import {
   type MeetingSnapshot,
 } from "./meetingSession";
 import { meetingPayload, validateMeeting, validateMeetingTime } from "./meetingTime";
-import type { MeetingDraft, MeetingErrors, MeetingOperation } from "./meetingTypes";
+import type { MeetingDraft, MeetingErrors, MeetingOperation, MeetingTarget } from "./meetingTypes";
 import { trapMeetingFocus } from "./meetingDialogFocus";
+import { useAppearance } from "../redesign/useAppearance";
+import { intervalText } from "../redesign/meetingWhen";
+import { DialogClose } from "../redesign/DialogClose";
 import "./MeetingSchedulingDialog.css";
 
 export default function MeetingSchedulingDialog({
   session,
   organizerId,
+  workspaceId = "",
   onClose,
 }: Readonly<{
   session: MeetingSession;
   organizerId: string;
+  /** What a person's generated picture is drawn from. */
+  workspaceId?: string;
   onClose: (discard: boolean) => void;
 }>) {
+  const { redesign } = useAppearance();
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const { draft, operation } = snapshot;
   const busy = meetingBusy(operation);
@@ -96,15 +103,21 @@ export default function MeetingSchedulingDialog({
           <h2 id="meeting-title-heading" ref={heading} tabIndex={-1}>
             Agendar reunião
           </h2>
-          <p id="meeting-context">{session.target.name}</p>
+          <p id="meeting-context">
+            {redesign && `${targetKind(session.target)} `}
+            {session.target.name}
+          </p>
         </div>
-        <button type="button" aria-label="Fechar agendamento" disabled={busy} onClick={close}>
-          Fechar
-        </button>
+        <DialogClose label="Fechar agendamento" disabled={busy} onClick={close} />
       </header>
       {operation.stage === "complete" ? (
         <div className="meeting-content">
           <p role="status">
+            {redesign && (
+              <span className="material-symbols-outlined" aria-hidden="true">
+                check_circle
+              </span>
+            )}
             {operation.replayed
               ? "Reunião já registrada, recuperada com segurança."
               : "Reunião criada com sucesso."}{" "}
@@ -115,8 +128,8 @@ export default function MeetingSchedulingDialog({
               Convite coletivo concluído. {operation.added} novo(s) participante(s) adicionado(s).
             </p>
           )}
-          <p>Identificador da reunião: {operation.meeting.id}</p>
-          <button type="button" onClick={() => finishClose(true)}>
+          <p className="meeting-id">Identificador da reunião: {operation.meeting.id}</p>
+          <button type="button" className="meeting-done" onClick={() => finishClose(true)}>
             Concluir
           </button>
         </div>
@@ -137,18 +150,20 @@ export default function MeetingSchedulingDialog({
             <OperationNotice operation={operation} />
             <fieldset disabled={locked} aria-busy={busy}>
               <legend className="meeting-sr-only">Dados do agendamento</legend>
-              <MeetingFields draft={draft} errors={errors} change={change} />
-              <MeetingParticipants
-                session={session}
-                organizerId={organizerId}
-                draft={draft}
-                locked={locked}
-              />
-              {errors.participants && (
-                <p id="meeting-participants-error" role="alert" className="meeting-error">
-                  {errors.participants}
-                </p>
-              )}
+              <MeetingFields draft={draft} errors={errors} change={change}>
+                <MeetingParticipants
+                  session={session}
+                  organizerId={organizerId}
+                  workspaceId={workspaceId}
+                  draft={draft}
+                  locked={locked}
+                />
+                {errors.participants && (
+                  <p id="meeting-participants-error" role="alert" className="meeting-error">
+                    {errors.participants}
+                  </p>
+                )}
+              </MeetingFields>
             </fieldset>
             {confirmDiscard && (
               <div
@@ -201,8 +216,11 @@ function MeetingActions({
   const busy = meetingBusy(operation);
   const locked = meetingLocked(operation);
   const dirty = meetingDirty(snapshot);
+  const { redesign } = useAppearance();
+  const when = redesign ? intervalText(snapshot.draft) : null;
   return (
     <footer>
+      {when && <p className="meeting-summary">{when.full}</p>}
       <p className="meeting-hint">
         {dirty
           ? "Rascunho com alterações. Fechar preserva os dados nesta sessão."
@@ -263,6 +281,11 @@ function submitLabel(operation: MeetingOperation): string {
   if (meetingBusy(operation)) return "Agendando…";
   if (operation.stage === "invite-error") return "Tentar convite coletivo novamente";
   return "Agendar reunião";
+}
+
+function targetKind(target: MeetingTarget): string {
+  if (target.kind === "channel") return "Canal";
+  return target.direct ? "Conversa com" : "Grupo";
 }
 
 const temporalFields: readonly (keyof MeetingDraft)[] = [

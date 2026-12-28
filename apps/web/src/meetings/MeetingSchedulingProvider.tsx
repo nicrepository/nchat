@@ -116,6 +116,7 @@ export default function MeetingSchedulingProvider({
           key={`${active.session.target.kind}:${active.session.target.id}`}
           session={active.session}
           organizerId={userId}
+          workspaceId={workspaceId}
           onClose={close}
         />
       )}

@@ -15,7 +15,7 @@ export default function MeetingSelection({
   const lastPage = Math.max(0, Math.ceil(participants.length / 50) - 1);
   const page = Math.min(requestedPage, lastPage);
   return (
-    <div className="meeting-selected">
+    <div className="meeting-selected" data-paged={lastPage > 0}>
       <p>
         {participants.length} selecionado(s) · Página {page + 1} de {lastPage + 1}
       </p>

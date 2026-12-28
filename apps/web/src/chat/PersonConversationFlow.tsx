@@ -1,25 +1,11 @@
 import { type Ref, useState } from "react";
 
-import { ApiRequestError } from "../lib/api";
 import { getOrCreateDirectDM, searchDMCandidates } from "./chatApi";
 import type { DMCandidate } from "./chatTypes";
+import { openErrorMessage } from "./newConversationErrors";
 import { CandidateIdentity, PeopleSearchField, PeopleSearchResults } from "./PeopleSearch";
 import { useMemberSearch } from "./useMemberPicker";
 import { useSingleSubmission } from "./useSingleSubmission";
-
-function openErrorMessage(error: unknown): string {
-  if (error instanceof ApiRequestError) {
-    if (error.status === 403 || error.status === 404) {
-      return "Esta pessoa não está disponível para mensagens.";
-    }
-    if (error.status === 409) return "A conversa mudou. Tente novamente.";
-    if (error.status === 429) {
-      return "Muitas solicitações em sequência. Aguarde um momento e tente novamente.";
-    }
-    if (error.status === 0) return "Sem conexão. Verifique sua rede e tente novamente.";
-  }
-  return "Não foi possível abrir a conversa. Tente novamente.";
-}
 
 interface PersonConversationFlowProps {
   currentUserId: string;
