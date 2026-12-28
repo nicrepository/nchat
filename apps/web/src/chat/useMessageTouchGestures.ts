@@ -46,6 +46,9 @@ const SWIPE_MAX_TRAVEL_PX = 96;
 /** Touches starting this close to the left edge belong to the OS/browser back gesture. */
 export const EDGE_GUARD_PX = 24;
 
+/** Where there is no hover to reveal a message's actions (see its CSS). */
+export const touchQuery = "(hover: none), (pointer: coarse)";
+
 /**
  * Where a press is not a message gesture. `[role=toolbar]` and
  * `[role=dialog]` are the menu and picker this gesture opens: pressing inside

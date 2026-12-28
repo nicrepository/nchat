@@ -7,6 +7,7 @@
  * own to live.
  */
 
+import { useAppearance } from "../redesign/useAppearance";
 import {
   lazy,
   Suspense,
@@ -26,6 +27,7 @@ import type { EmojiUsage } from "./emoji/emojiUsage";
 import { selectionHeaderClass } from "./message-area/timeline/useSelectionMode";
 import ReactionBadge from "./ReactionBadge";
 import MessageMoreActionsMenu from "./MessageMoreActionsMenu";
+import { touchQuery } from "./useMessageTouchGestures";
 import { useReactionPresence } from "./useReactionPresence";
 import {
   anchorIsVisible,
@@ -421,6 +423,52 @@ function placeBeside(
   element.style.left = `${left}px`;
   element.style.top = `${top}px`;
   element.style.visibility = "visible";
+  return true;
+}
+
+/**
+ * Whether the toolbar may rest on a line that leaves it no room. Under a finger
+ * the line itself is the target: only the menu a long press opened may, and only
+ * in a column wide enough to leave most of the line free — a phone keeps the
+ * sheet, and the hover toolbar stays closed.
+ */
+function mayRestOnLine(menu: HTMLElement, bounds: VisibleBounds, touchMode: boolean): boolean {
+  if (!window.matchMedia?.(touchQuery).matches) return true;
+  return touchMode && menu.getBoundingClientRect().width * 2 <= bounds.right - bounds.left;
+}
+
+/**
+ * The redesign's messages are lines on one side (issue #1384), so the room is
+ * always after the text. A text that takes the whole line leaves none, and its
+ * neighbours sit closer than the toolbar is tall: the toolbar then rests on the
+ * line's own top edge, at its end, where it meets the row it belongs to.
+ */
+function placeOnLine(
+  menu: HTMLElement,
+  anchor: HTMLElement,
+  bubble: DOMRect,
+  bounds: VisibleBounds,
+  mayCoverLine: boolean,
+): boolean {
+  const box = menu.getBoundingClientRect();
+  // Taller than one line of text, it also clears what is written above it
+  // (the edit history) and below it (the reactions).
+  const row = anchor.parentElement?.querySelectorAll(
+    ".chat-msg-area__msg-meta > :last-child, .chat-msg-area__reactions > :last-child",
+  );
+  const right = Math.max(
+    bubble.right,
+    ...Array.from(row ?? [], (element) => element.getBoundingClientRect().right),
+  );
+  const line = new DOMRect(bubble.left, bubble.top, right - bubble.left, bubble.height);
+  if (placeBeside(menu, line, box, false, toolbarGap, bounds)) return true;
+  if (!anchorIsVisible(bubble, bounds) || !mayCoverLine) return false;
+  const end = Math.min(bubble.right, bounds.right - viewportPadding);
+  const highest = bounds.top + viewportPadding;
+  const lowest = bounds.bottom - box.height - viewportPadding;
+  menu.style.left = `${Math.max(bounds.left + viewportPadding, end - box.width)}px`;
+  menu.style.top = `${Math.min(Math.max(highest, bubble.top - box.height + toolbarGap), lowest)}px`;
+  menu.style.visibility = "visible";
   return true;
 }
 
@@ -822,6 +870,7 @@ function useReactionPickerPlacement({
   onReactionMenuVisibleChange,
   touchMode,
 }: PlacementInput): Placement {
+  const { redesign } = useAppearance();
   const menuRef = useRef<HTMLDivElement>(null);
   const anchorRef = useRef<HTMLButtonElement>(null);
   const sheetRef = useRef(false);
@@ -860,7 +909,11 @@ function useReactionPickerPlacement({
     // The sheet is decided once per opening: measured again in its own
     // layout, the toolbar would flip between the two on every commit.
     const anchorable = !sheetRef.current && mayAnchor(menu, bounds, !!touchMode, pickerOpen);
-    if (anchorable && placeAnchored(menu, anchor, bubble, bounds, isMine)) return;
+    const place = () =>
+      redesign
+        ? placeOnLine(menu, anchor, bubble, bounds, mayRestOnLine(menu, bounds, !!touchMode))
+        : placeAnchored(menu, anchor, bubble, bounds, isMine);
+    if (anchorable && place()) return;
     if (!touchMode) {
       sheetRef.current = false;
       menu.classList.remove(sheetClass);
@@ -891,6 +944,7 @@ function useReactionPickerPlacement({
     messageId,
     pickerOpen,
     reactionMenuVisible,
+    redesign,
     touchMode,
   ]);
 

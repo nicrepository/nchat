@@ -1,0 +1,408 @@
+/* The sidebar and the shell around it, redesigned (issue #1384). Nothing here
+   applies without the switch: every rule is nested in [data-ui="redesign"]. */
+:root[data-ui="redesign"] {
+  .chat-app {
+    background: var(--surface-base);
+  }
+
+  /* From here up the sidebar is a column: a raised panel beside the page. */
+  @media (min-width: 1024px) {
+    .chat-app {
+      --chat-nav-w: 256px;
+      padding: 16px;
+    }
+
+    .chat-app > .chat-sidebar {
+      border-radius: var(--radius-panel);
+      box-shadow: var(--relief-panel);
+    }
+
+    .chat-app__main {
+      margin-left: 20px;
+    }
+  }
+
+  .chat-app__nav-bar {
+    border-bottom: 0;
+    background: var(--surface-base);
+  }
+
+  .chat-app__nav-toggle:hover,
+  .chat-app__nav-toggle[aria-expanded="true"] {
+    color: var(--text-brand);
+  }
+
+  .chat-app__nav-backdrop {
+    background: var(--overlay-veil);
+  }
+
+  .chat-sidebar {
+    --cs-sidebar-bg: var(--surface-base);
+    --cs-sidebar-hover: var(--surface-inset);
+    --cs-sidebar-active: var(--surface-inset);
+    --cs-sidebar-text: var(--text-ink);
+    --cs-sidebar-muted: var(--text-muted);
+    --cs-sidebar-divider: var(--border-hairline);
+    --cs-primary: var(--brand-violet);
+    --cs-primary-strong: var(--brand-hover);
+    --cs-primary-soft: var(--focus-ring);
+
+    padding: 16px 12px 12px;
+    border-right: 0;
+  }
+
+  .chat-sidebar__top {
+    gap: 8px;
+    padding-bottom: 14px;
+  }
+
+  .chat-sidebar__brand {
+    padding: 0;
+    border-radius: 6px;
+  }
+
+  .chat-sidebar__brand:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  .chat-sidebar__brand-title {
+    color: var(--text-ink);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+
+  .chat-sidebar__cta {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    margin: 0;
+    padding: 0;
+    border-radius: var(--radius-control);
+    box-shadow: var(--relief-brand);
+  }
+
+  .chat-sidebar__cta:active:not(:disabled) {
+    background: var(--brand-pressed);
+    box-shadow: none;
+  }
+
+  .chat-sidebar__search {
+    justify-content: flex-start;
+    gap: 8px;
+    width: 100%;
+    height: 34px;
+    margin-bottom: 8px;
+    padding: 0 6px 0 10px;
+    border: 1px solid var(--border-field);
+    border-radius: var(--radius-control);
+    background: var(--surface-inset);
+    box-shadow: var(--relief-inset);
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .chat-sidebar__search:hover {
+    background: var(--surface-inset);
+    color: var(--text-ink);
+  }
+
+  .chat-sidebar__search-label {
+    flex: 1;
+    text-align: left;
+  }
+
+  .chat-sidebar__search-keys {
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: var(--surface-raised);
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
+  }
+
+  /* A finger has no Ctrl key. */
+  @media (hover: none) {
+    .chat-sidebar__search-keys {
+      display: none;
+    }
+  }
+
+  .chat-sidebar__nav {
+    gap: 0;
+    padding: 0;
+  }
+
+  .chat-sidebar__section-list {
+    gap: 2px;
+  }
+
+  .chat-sidebar__section-label,
+  .chat-sidebar__category-header {
+    padding: 4px 10px;
+    font-size: 12px;
+    line-height: 16px;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  .chat-sidebar__section-label--mt {
+    margin-top: 14px;
+  }
+
+  .chat-sidebar__section-unread-count {
+    font-size: 12px;
+  }
+
+  .chat-sidebar__nav-item,
+  .chat-sidebar__dm-item,
+  .chat-sidebar__footer-item {
+    gap: 10px;
+    min-height: 32px;
+    padding: 4px 10px;
+    border-radius: var(--radius-control);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+  }
+
+  .chat-sidebar__nav-item:hover,
+  .chat-sidebar__footer-item:hover,
+  .chat-sidebar__user-settings:hover {
+    color: var(--text-ink);
+  }
+
+  /* The surface belongs to the whole row, with the actions at its end. */
+  .chat-sidebar__item-row {
+    border-radius: var(--radius-control);
+  }
+
+  .chat-sidebar__item-row:hover {
+    background: var(--surface-inset);
+  }
+
+  .chat-sidebar__item-row:has(
+    > :is(.chat-sidebar__nav-item--active, .chat-sidebar__dm-item--active)
+  ),
+  .chat-sidebar__footer-item--active {
+    background: var(--surface-inset);
+    box-shadow: var(--relief-inset);
+  }
+
+  .chat-sidebar__item-row > :is(.chat-sidebar__nav-item, .chat-sidebar__dm-item) {
+    background: none;
+  }
+
+  .chat-sidebar__nav-item--active,
+  .chat-sidebar__dm-item--active,
+  .chat-sidebar__footer-item--active,
+  .chat-sidebar__footer-item--active:hover {
+    color: var(--text-brand);
+    font-weight: 600;
+  }
+
+  .chat-sidebar__nav-item--active::before,
+  .chat-sidebar__footer-item--active::before {
+    content: none;
+  }
+
+  /* Room for the actions alone; a pinned row keeps room for its pin as well. */
+  .chat-sidebar__trailing {
+    min-width: 32px;
+    padding-right: 4px;
+  }
+
+  .chat-sidebar__item-row:has(.chat-sidebar__pinned) .chat-sidebar__trailing {
+    min-width: 54px;
+  }
+
+  .chat-sidebar__actions-trigger:hover,
+  .chat-sidebar__actions-trigger:focus-visible {
+    background: var(--surface-raised);
+  }
+
+  .chat-sidebar__nav-item--unread:not(.chat-sidebar__nav-item--active),
+  .chat-sidebar__dm-item--unread:not(.chat-sidebar__dm-item--active) {
+    color: var(--text-ink);
+    font-weight: 600;
+  }
+
+  .chat-sidebar__icon {
+    width: 18px;
+    height: 18px;
+    opacity: 1;
+  }
+
+  .chat-sidebar__user-settings .chat-sidebar__more-icon {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+  }
+
+  .chat-sidebar__chevron-icon {
+    opacity: 1;
+  }
+
+  .chat-sidebar__pinned {
+    color: var(--text-muted);
+    opacity: 1;
+  }
+
+  .chat-sidebar__draft-badge,
+  .chat-sidebar__nav-item--active .chat-sidebar__draft-badge,
+  .chat-sidebar__dm-item--active .chat-sidebar__draft-badge {
+    color: var(--attention-text);
+    font-size: 12px;
+  }
+
+  .chat-sidebar__unread-badge {
+    min-width: 20px;
+    padding: 0 6px;
+    color: var(--text-on-brand);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 18px;
+  }
+
+  .chat-sidebar__unread-badge--mention {
+    background: var(--attention-amber);
+    color: var(--attention-ink);
+  }
+
+  .chat-sidebar__unread-badge-mention-mark {
+    font-size: 12px;
+  }
+
+  .chat-sidebar__footer {
+    padding-top: 8px;
+    border-top: 0;
+  }
+
+  .chat-sidebar__notifications-icon-wrap {
+    position: static;
+    width: 18px;
+    height: 18px;
+  }
+
+  .chat-sidebar__notifications-badge {
+    inset: 50% 10px auto auto;
+    transform: translateY(-50%);
+    min-width: 20px;
+    height: 18px;
+    padding: 0 6px;
+    border: 0;
+    color: var(--text-on-brand);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .chat-sidebar__footer-item,
+  .chat-sidebar__user-row {
+    margin: 0;
+  }
+
+  .chat-sidebar__user-row {
+    margin-top: 8px;
+  }
+
+  .chat-sidebar__user {
+    padding: 4px 8px;
+    border-radius: var(--radius-control);
+  }
+
+  .chat-sidebar__user-identity {
+    gap: 0;
+  }
+
+  .chat-sidebar__user-name {
+    color: var(--text-ink);
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .chat-sidebar__user-presence {
+    gap: 5px;
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .chat-sidebar__user-settings {
+    border-radius: var(--radius-control);
+  }
+
+  .chat-sidebar__skeleton-label,
+  .chat-sidebar__skeleton-item,
+  .chat-sidebar__user-avatar-skeleton,
+  .chat-sidebar__user-name-skeleton {
+    background: var(--surface-inset);
+  }
+
+  .chat-sidebar__retry-btn {
+    border-color: var(--border-field);
+    background: transparent;
+    color: var(--text-brand);
+  }
+
+  .chat-sidebar__pin-error {
+    color: var(--status-danger-text);
+  }
+
+  /* On top of the page, and portalled out of the sidebar: glass. */
+  .chat-sidebar__actions-menu {
+    --cs-sidebar-hover: var(--overlay-control);
+
+    padding: 6px;
+    border-color: var(--overlay-edge);
+    border-radius: 14px;
+    background: var(--overlay-glass);
+    box-shadow: var(--overlay-shadow);
+    backdrop-filter: blur(var(--overlay-blur));
+    color: var(--text-ink);
+  }
+
+  .chat-sidebar__actions-item {
+    border-radius: var(--radius-control);
+  }
+
+  .chat-sidebar__actions-icon {
+    opacity: 1;
+  }
+
+  .chat-sidebar__actions-separator {
+    background: var(--border-on-glass);
+    opacity: 0.4;
+  }
+
+  .chat-sidebar__actions-item--destructive {
+    color: var(--status-danger-text);
+  }
+
+  .chat-sidebar__actions-item--destructive:hover,
+  .chat-sidebar__actions-item--destructive:focus-visible {
+    background: var(--status-danger-soft);
+  }
+
+  /* Touch: the drawer's rows are fingers wide, not pointers wide. */
+  @media (max-width: 1023.98px) {
+    .chat-sidebar__nav-item,
+    .chat-sidebar__dm-item,
+    .chat-sidebar__footer-item,
+    .chat-sidebar__search {
+      min-height: 44px;
+    }
+
+    .chat-sidebar__cta,
+    .chat-sidebar__user-settings {
+      width: 44px;
+      height: 44px;
+    }
+  }
+}

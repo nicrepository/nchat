@@ -22,9 +22,10 @@ import MessageToolbar from "./MessageToolbar";
 import { formatTime, senderLabel } from "./messageDisplay";
 import { presenceLabel, usePresence, type PresenceState } from "./presence";
 import { UserAvatar } from "./UserAvatar";
+import { useAppearance } from "../redesign/useAppearance";
 import type { MentionInteraction } from "./RichTextRenderer";
 import { useMessageEditing } from "./useMessageEditing";
-import { CONTROL_SELECTOR, useMessageTouchGestures } from "./useMessageTouchGestures";
+import { CONTROL_SELECTOR, touchQuery, useMessageTouchGestures } from "./useMessageTouchGestures";
 import { reactionMenuId } from "./message-area/timeline/useReactionMenu";
 import { anchorOutOfSight, selectionHeaderClass } from "./message-area/timeline/useSelectionMode";
 
@@ -143,10 +144,13 @@ function MessageMeta({
   senderPresence: PresenceState;
   onOpenHistory: () => void;
 }) {
+  const { redesign } = useAppearance();
   if (isGrouped && !message.isEdited) return null;
-  const showSender = !isGrouped && !isMine;
+  // Every message is on the same side in the redesign, so the reader's own are
+  // signed too (issue #1384). There is still no conversation with oneself.
+  const showSender = !isGrouped && (!isMine || redesign);
   const label = senderLabel(message);
-  const canOpenDM = showSender && Boolean(onOpenAuthorDM) && !message.isIntegration;
+  const canOpenDM = !isMine && showSender && Boolean(onOpenAuthorDM) && !message.isIntegration;
   return (
     <div className="chat-msg-area__msg-meta">
       {canOpenDM && onOpenAuthorDM && (
@@ -180,7 +184,7 @@ function MessageMeta({
           their state once per group rather than once per message — and says
           nothing at all when the server has not answered yet, since "unknown"
           is the absence of a state and not a fourth one. */}
-      {showSender && !message.isIntegration && senderPresence !== "unknown" && (
+      {!isMine && showSender && !message.isIntegration && senderPresence !== "unknown" && (
         <span className="sr-only" data-testid="chat-msg-sender-presence">
           {`Status: ${presenceLabel(senderPresence)}`}
         </span>
@@ -380,9 +384,6 @@ function useMessageGestures(props: MessageBubbleProps) {
     onSwipeReply: replyIfStillValid,
   });
 }
-
-/** Where there is no hover to reveal a message's actions (see its CSS). */
-const touchQuery = "(hover: none), (pointer: coarse)";
 
 /**
  * Watches a selected row and calls `onOut` once it is out of the timeline's
@@ -670,6 +671,7 @@ export default function MessageBubble(props: MessageBubbleProps) {
   const rowRef = useRef<HTMLDivElement | null>(null);
   const selection = useMessageSelection(props, rowRef);
   const menuId = reactionMenuId(message.id);
+  const { redesign } = useAppearance();
 
   return (
     <div
@@ -695,7 +697,7 @@ export default function MessageBubble(props: MessageBubbleProps) {
       onClick={selection.onClick}
       onKeyDown={selection.onKeyDown}
     >
-      {!isMine && (
+      {(!isMine || redesign) && (
         <MessageAvatar
           message={message}
           presence={senderPresence}
