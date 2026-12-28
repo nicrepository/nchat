@@ -1,3 +1,5 @@
+import { MeetingOverview } from "../redesign/MeetingOverview";
+import { useAppearance } from "../redesign/useAppearance";
 import { meetingCardPhase } from "./meetingCardModel";
 import { JOIN_POLICY_LABELS, meetingDurationText, rsvpSummaryText } from "./meetingDetailsModel";
 import MeetingDetailsRoster from "./MeetingDetailsRoster";
@@ -16,18 +18,26 @@ export default function MeetingDetailsSummary({
   conversationLabel,
 }: Readonly<{ meeting: MeetingSnapshot; conversationLabel: string }>) {
   const now = useMeetingCardNow(meeting);
+  const { redesign } = useAppearance();
+  const status = (
+    <MeetingCardStatus meeting={meeting} phase={meetingCardPhase(meeting, now)} now={now} />
+  );
   return (
     <>
-      <MeetingCardStatus meeting={meeting} phase={meetingCardPhase(meeting, now)} now={now} />
+      {redesign ? <MeetingOverview meeting={meeting} now={now} status={status} /> : status}
       <dl className="meeting-details__facts">
-        <dt>Quando</dt>
-        <dd>
-          <MeetingCardTime meeting={meeting} now={now} />
-        </dd>
-        <dt>Duração</dt>
-        <dd>{meetingDurationText(meeting)}</dd>
-        <dt>Organização</dt>
-        <dd>{meeting.organizer_name || "Pessoa organizadora indisponível"}</dd>
+        {!redesign && (
+          <>
+            <dt>Quando</dt>
+            <dd>
+              <MeetingCardTime meeting={meeting} now={now} />
+            </dd>
+            <dt>Duração</dt>
+            <dd>{meetingDurationText(meeting)}</dd>
+            <dt>Organização</dt>
+            <dd>{meeting.organizer_name || "Pessoa organizadora indisponível"}</dd>
+          </>
+        )}
         <dt>Conversa</dt>
         <dd>{conversationLabel}</dd>
         <dt>Quem pode entrar</dt>
