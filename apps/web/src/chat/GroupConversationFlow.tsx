@@ -1,35 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 
-import { ApiRequestError } from "../lib/api";
 import { createGroupDM, searchDMCandidates } from "./chatApi";
 import type { DMCandidate } from "./chatTypes";
 import { MAX_GROUP_MEMBERS, MIN_GROUP_MEMBERS, toggleGroupMember } from "./dmGroupForm";
 import { AUTOMATIC_IDENTITY, type GroupIdentity, persistedEmoji } from "./groupIdentity";
 import GroupIdentityStep from "./GroupIdentityStep";
+import { groupErrorMessage } from "./newConversationErrors";
 import { CandidateIdentity, PeopleSearchField, PeopleSearchResults } from "./PeopleSearch";
 import { useMemberSearch } from "./useMemberPicker";
 import { useSingleSubmission } from "./useSingleSubmission";
-
-/**
- * Group creation fails for reasons a 1:1 cannot have (an invalid participant
- * set, a rejected title), so it needs its own wording. Server detail is never
- * surfaced: the status code alone selects a generic message, and a participant
- * who is suspended, deleted, unknown or from another workspace all read the
- * same, because the server itself refuses to distinguish them.
- */
-function groupErrorMessage(error: unknown): string {
-  if (error instanceof ApiRequestError) {
-    if (error.status === 400) return "Revise as pessoas selecionadas e o nome do grupo.";
-    if (error.status === 403 || error.status === 404) {
-      return "Alguma pessoa selecionada não está disponível para conversar.";
-    }
-    if (error.status === 429) {
-      return "Muitas solicitações em sequência. Aguarde um momento e tente novamente.";
-    }
-    if (error.status === 0) return "Sem conexão. Verifique sua rede e tente novamente.";
-  }
-  return "Não foi possível criar o grupo. Tente novamente.";
-}
 
 interface GroupMemberChipsProps {
   members: DMCandidate[];

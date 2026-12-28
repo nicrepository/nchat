@@ -19,6 +19,7 @@ import "./MeetingDetailsDialog.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { DialogClose } from "../redesign/DialogClose";
 import MeetingCancelConfirm from "./MeetingCancelConfirm";
 import MeetingDetailsActions from "./MeetingDetailsActions";
 import MeetingDetailsSummary from "./MeetingDetailsSummary";
@@ -117,9 +118,7 @@ export default function MeetingDetailsDialog({
             {meeting?.title ?? "Reunião"}
           </h2>
         </div>
-        <button type="button" aria-label="Fechar detalhes da reunião" onClick={stepBack}>
-          Fechar
-        </button>
+        <DialogClose label="Fechar detalhes da reunião" onClick={stepBack} />
       </header>
       {meeting && editor.edit ? (
         <MeetingEditForm

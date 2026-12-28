@@ -16,6 +16,8 @@ import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "re
 import { createPortal } from "react-dom";
 
 import "./LinkInterstitialDialog.css";
+import { LinkNotice, type LinkNoticeState } from "../redesign/LinkNotice";
+import { useAppearance } from "../redesign/useAppearance";
 import type { LinkSafetyRecheck } from "./chatTypes";
 import type { MessageLink } from "./messageLinks";
 
@@ -33,6 +35,8 @@ export interface LinkInterstitialDialogProps {
    * rechecked, in which case the action is not offered.
    */
   onRecheck?: () => Promise<LinkSafetyRecheck | undefined>;
+  /** Who sent the link and when, for the reader to judge it by (redesign, #1386). */
+  sentBy?: { name: string; at: string };
 }
 
 function trapTab(event: KeyboardEvent<HTMLDivElement>, dialog: HTMLDivElement | null) {
@@ -49,12 +53,19 @@ function trapTab(event: KeyboardEvent<HTMLDivElement>, dialog: HTMLDivElement | 
   }
 }
 
+function noticeState(checking: boolean, asked: boolean): LinkNoticeState {
+  if (checking) return "checking";
+  return asked ? "unanswered" : "unverified";
+}
+
 export default function LinkInterstitialDialog({
   link,
   trigger,
   onClose,
   onRecheck,
+  sentBy,
 }: LinkInterstitialDialogProps) {
+  const { redesign } = useAppearance();
   const cancelRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const [checking, setChecking] = useState(false);
@@ -105,49 +116,64 @@ export default function LinkInterstitialDialog({
         onKeyDown={handleKeyDown}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <h2 id={titleId} className="link-interstitial__title">
-          <span className="material-symbols-outlined" aria-hidden="true">
-            warning
-          </span>
-          Não foi possível verificar este link
-        </h2>
-        <p className="link-interstitial__host" data-testid="chat-link-interstitial-host">
-          {link.hostname || link.url}
-        </p>
-        <p id={descriptionId} className="link-interstitial__description">
-          O serviço de segurança não conseguiu verificar este endereço agora. Abra apenas se confiar
-          em quem o enviou.
-        </p>
-        <p className="link-interstitial__url">{link.url}</p>
-        <div className="link-interstitial__actions">
-          {onRecheck && !recheckDone && (
-            <button
-              type="button"
-              className="link-interstitial__recheck"
-              disabled={checking}
-              onClick={() => void recheck()}
-            >
-              {checking ? "Verificando…" : "Verificar novamente"}
-            </button>
-          )}
-          <button
-            ref={cancelRef}
-            type="button"
-            className="link-interstitial__cancel"
-            onClick={onClose}
-          >
-            Cancelar
-          </button>
-          <a
-            className="link-interstitial__open"
-            href={link.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={onClose}
-          >
-            Abrir mesmo assim
-          </a>
-        </div>
+        {redesign ? (
+          <LinkNotice
+            titleId={titleId}
+            descriptionId={descriptionId}
+            link={link}
+            sentBy={sentBy}
+            state={noticeState(checking, recheckDone)}
+            cancelRef={cancelRef}
+            onClose={onClose}
+            onRecheck={onRecheck && !recheckDone ? () => void recheck() : undefined}
+          />
+        ) : (
+          <>
+            <h2 id={titleId} className="link-interstitial__title">
+              <span className="material-symbols-outlined" aria-hidden="true">
+                warning
+              </span>
+              Não foi possível verificar este link
+            </h2>
+            <p className="link-interstitial__host" data-testid="chat-link-interstitial-host">
+              {link.hostname || link.url}
+            </p>
+            <p id={descriptionId} className="link-interstitial__description">
+              O serviço de segurança não conseguiu verificar este endereço agora. Abra apenas se
+              confiar em quem o enviou.
+            </p>
+            <p className="link-interstitial__url">{link.url}</p>
+            <div className="link-interstitial__actions">
+              {onRecheck && !recheckDone && (
+                <button
+                  type="button"
+                  className="link-interstitial__recheck"
+                  disabled={checking}
+                  onClick={() => void recheck()}
+                >
+                  {checking ? "Verificando…" : "Verificar novamente"}
+                </button>
+              )}
+              <button
+                ref={cancelRef}
+                type="button"
+                className="link-interstitial__cancel"
+                onClick={onClose}
+              >
+                Cancelar
+              </button>
+              <a
+                className="link-interstitial__open"
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={onClose}
+              >
+                Abrir mesmo assim
+              </a>
+            </div>
+          </>
+        )}
       </div>
     </div>,
     document.body,
