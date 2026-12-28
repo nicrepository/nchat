@@ -4,6 +4,10 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import { registerNotificationServiceWorker } from "./notifications/serviceWorkerRegistration";
 import { startWebPushLifecycle } from "./notifications/webPushReconciler";
+import { startAppearance } from "./redesign/appearance";
+
+// Before render, so the first component already reads the stored look (issue #1383).
+startAppearance();
 
 // Registered before render and never from a component: the worker exists to
 // run when no page does. It resolves null on any browser that cannot have
