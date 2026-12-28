@@ -1,0 +1,941 @@
+/*
+ * The calls in the redesign (issue #1388). What rings over the conversation is
+ * glass; what holds the call itself is the stage, dark in both themes.
+ */
+:root[data-ui="redesign"] {
+  /* ── Ringing, and the call that is in another tab ───────────────────── */
+
+  .incoming-call,
+  .outgoing-call,
+  .global-call-indicator {
+    border: 1px solid var(--overlay-edge);
+    border-radius: var(--radius-panel);
+    background: var(--overlay-glass);
+    box-shadow: var(--overlay-shadow);
+    color: var(--text-ink);
+    backdrop-filter: blur(var(--overlay-blur));
+  }
+
+  .incoming-call,
+  .outgoing-call {
+    top: 72px;
+    right: 16px;
+    bottom: auto;
+    width: min(320px, calc(100vw - 32px));
+    padding: 20px;
+  }
+
+  .incoming-call__identity,
+  .outgoing-call__identity {
+    flex-direction: column;
+    gap: 12px;
+    text-align: center;
+  }
+
+  .incoming-call__identity > div:last-child,
+  .outgoing-call__identity > div:last-child {
+    gap: 2px;
+    justify-items: center;
+    max-width: 100%;
+  }
+
+  .incoming-call__avatar,
+  .outgoing-call__avatar {
+    width: 72px;
+    height: 72px;
+    background: var(--surface-inset);
+    outline: 2px solid var(--brand-violet);
+    outline-offset: 5px;
+  }
+
+  .incoming-call__name,
+  .outgoing-call__name {
+    max-width: 100%;
+    margin-top: 6px;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+
+  .incoming-call__identity span,
+  .outgoing-call__identity span,
+  .global-call-indicator span {
+    color: var(--text-on-glass);
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .incoming-call__identity .material-symbols-outlined,
+  .outgoing-call__identity .material-symbols-outlined {
+    margin-right: 6px;
+    font-size: 16px;
+    line-height: 18px;
+    vertical-align: bottom;
+  }
+
+  /* The avatar's initials keep their own colour. */
+  .incoming-call__avatar span,
+  .outgoing-call__avatar span {
+    color: inherit;
+    font-size: inherit;
+  }
+
+  .incoming-call__actions,
+  .outgoing-call__actions {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 16px;
+    font-size: 13px;
+  }
+
+  .incoming-call__actions > button,
+  .outgoing-call__actions > button {
+    flex: 1 1 0;
+  }
+
+  .incoming-call button,
+  .outgoing-call button,
+  .global-call-indicator button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: var(--radius-control);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+
+    .material-symbols-outlined {
+      font-size: 18px;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+  }
+
+  .incoming-call__accept,
+  .incoming-call__retry,
+  .global-call-indicator button {
+    background: var(--brand-violet);
+    box-shadow: var(--relief-brand);
+    color: var(--text-on-brand);
+
+    &:hover:not(:disabled) {
+      background: var(--brand-hover);
+    }
+  }
+
+  .incoming-call__reject,
+  .outgoing-call__cancel {
+    background: var(--status-danger);
+    color: #ffffff;
+
+    .material-symbols-outlined {
+      color: inherit;
+    }
+  }
+
+  .incoming-call__hint {
+    margin: 12px 0 0;
+    color: var(--text-on-glass);
+    font-size: 12px;
+    line-height: 16px;
+    text-align: center;
+  }
+
+  .global-call-indicator {
+    top: 72px;
+    right: 16px;
+    left: auto;
+    width: min(420px, calc(100vw - 32px));
+    padding: 10px 12px;
+    transform: none;
+  }
+
+  .global-call-indicator strong {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+  }
+
+  .global-call-indicator__pulse {
+    background: var(--status-online);
+  }
+
+  .call-global-error {
+    border: 1px solid var(--border-field);
+    border-radius: 12px;
+    background: var(--surface-raised);
+    box-shadow: var(--overlay-shadow);
+    color: var(--status-danger-text);
+  }
+
+  /* On a phone the card takes the width, never the whole screen: it only leaves
+     when the server says so, and without a network that would lock the app. */
+  @media (max-width: 600px) {
+    .incoming-call,
+    .outgoing-call {
+      top: calc(8px + env(safe-area-inset-top));
+      right: 8px;
+      left: 8px;
+      width: auto;
+    }
+
+    .incoming-call button,
+    .outgoing-call button {
+      min-height: 52px;
+      font-size: 15px;
+    }
+  }
+
+  /* ── The bar inside the conversation ─────────────────────────────────── */
+
+  .voicebanner {
+    margin: 8px 12px 0;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--surface-raised);
+    box-shadow: var(--relief-low);
+    color: var(--text-ink);
+  }
+
+  .voicebanner__open:focus-visible,
+  .voicebanner__btn:focus-visible,
+  .voicebanner__btn--end:focus-visible {
+    outline-color: var(--focus-ring);
+  }
+
+  .voicebanner__icon {
+    border-radius: 9px;
+    background: var(--surface-own);
+    color: var(--text-brand);
+  }
+
+  .voicebanner__title {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+  }
+
+  .voicebanner__meta {
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .voicebanner__dot {
+    background: var(--status-online);
+  }
+
+  .voicebanner__avatar {
+    border-color: var(--surface-raised);
+  }
+
+  .voicebanner__avatar--speaking {
+    box-shadow: 0 0 0 2px var(--brand-violet);
+  }
+
+  .voicebanner__avatar--overflow {
+    background: var(--surface-inset);
+    color: var(--text-ink);
+  }
+
+  .voicebanner__hint {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    margin-left: auto;
+    padding: 0 12px;
+    border: 1px solid var(--border-field);
+    border-radius: var(--radius-control);
+    font-size: 13px;
+    font-weight: 600;
+
+    .material-symbols-outlined {
+      font-size: 16px;
+    }
+  }
+
+  .voicebanner__open:hover .voicebanner__hint {
+    background: var(--surface-inset);
+  }
+
+  .voicebanner__btn {
+    min-height: 34px;
+    padding: 0 12px;
+    border: 1px solid var(--border-field);
+    border-radius: var(--radius-control);
+    background: var(--surface-raised);
+    color: var(--text-ink);
+    font-size: 13px;
+
+    &:hover:not(:disabled) {
+      background: var(--surface-inset);
+    }
+  }
+
+  /* Off: the icon is struck, the word changes and so does the ground. */
+  .voicebanner__btn[aria-pressed="false"] {
+    border-color: var(--text-ink);
+    background: var(--text-ink);
+    color: var(--surface-raised);
+  }
+
+  .voicebanner__btn--join {
+    border-color: transparent;
+    background: var(--brand-violet);
+    box-shadow: var(--relief-brand);
+    color: var(--text-on-brand);
+
+    &:hover:not(:disabled) {
+      background: var(--brand-hover);
+    }
+  }
+
+  .voicebanner__btn--end,
+  .voicebanner__btn--end:hover:not(:disabled) {
+    border-color: transparent;
+    background: var(--status-danger);
+    color: #ffffff;
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    .voicebanner__btn,
+    .voicebanner__hint {
+      min-height: 44px;
+    }
+  }
+
+  @media (max-width: 767px) {
+    .voicebanner {
+      flex-wrap: wrap;
+    }
+
+    .voicebanner__open {
+      flex: 1 1 100%;
+    }
+
+    .voicebanner__hint-text {
+      display: none;
+    }
+
+    .voicebanner__controls {
+      flex: 1 1 auto;
+      justify-content: flex-end;
+    }
+  }
+
+  /* ── The stage: call screen and floating window ──────────────────────── */
+
+  .dedicated-call,
+  .floating-call {
+    background: var(--stage-base);
+    color: var(--stage-ink);
+  }
+
+  .floating-call {
+    border-color: var(--stage-line);
+    border-radius: var(--radius-panel);
+    backdrop-filter: none;
+  }
+
+  .floating-call__handle strong,
+  .dedicated-call__header strong {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+  }
+
+  .floating-call__handle span[role="status"],
+  .dedicated-call__header-identity > div > span {
+    color: var(--stage-muted);
+    font-size: 12px;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .floating-call__handle button,
+  .dedicated-call__header button,
+  .floating-call__recovery button,
+  .floating-call__activate,
+  .dedicated-call--message button,
+  .call-notice button {
+    border: 0;
+    border-radius: var(--radius-control);
+    background: var(--stage-control);
+    color: var(--stage-ink);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--stage-line);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--stage-speaking);
+      outline-offset: 2px;
+    }
+  }
+
+  .floating-call__recovery button,
+  .floating-call__activate,
+  .dedicated-call--message button,
+  .call-notice button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0 14px;
+    white-space: nowrap;
+  }
+
+  .floating-call__activate {
+    display: flex;
+  }
+
+  .floating-call__activate,
+  .dedicated-call--message button,
+  .call-notice button {
+    background: #6d28d9;
+    color: #ffffff;
+
+    &:hover {
+      background: #5b21b6;
+    }
+  }
+
+  .dedicated-call__header .material-symbols-outlined,
+  .call-notice .material-symbols-outlined {
+    font-size: 18px;
+  }
+
+  .dedicated-call__header button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    min-height: 40px;
+    padding: 0 14px;
+  }
+
+  .floating-call__stage {
+    margin: 0 10px;
+    border-radius: 12px;
+    background: var(--stage-tile);
+  }
+
+  .floating-call__remote-participant {
+    border-radius: inherit;
+  }
+
+  .floating-call__local {
+    border-color: var(--stage-line);
+    border-radius: 10px;
+    background: var(--stage-control);
+  }
+
+  .floating-call__count,
+  .floating-call__speaker,
+  .floating-call__share,
+  .dedicated-call__name {
+    padding: 4px 8px;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--stage-base) 88%, transparent);
+    color: var(--stage-ink);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+  }
+
+  .dedicated-call {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .dedicated-call__header {
+    padding: 12px 16px;
+  }
+
+  .dedicated-call__grid,
+  .dedicated-call__screen-share-layout {
+    flex: 1;
+    min-height: 0;
+    padding: 4px 16px;
+  }
+
+  .dedicated-call__tile {
+    border: 1px solid var(--stage-line);
+    border-radius: 14px;
+    background: var(--stage-tile);
+  }
+
+  .dedicated-call__avatar {
+    width: 88px;
+    height: 88px;
+    font-size: 28px;
+  }
+
+  .dedicated-call__name {
+    right: 88px;
+    bottom: 10px;
+    left: 10px;
+    width: fit-content;
+    max-width: calc(100% - 98px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Four people are two rows of two, not a row of columns. */
+  @media (min-width: 481px) {
+    .dedicated-call__grid:has(> .dedicated-call__tile:nth-child(4):last-child) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  /* Whose microphone or camera is off is visible in every tile. */
+  .dedicated-call__participant-status {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    z-index: 3;
+    display: flex;
+    gap: 4px;
+  }
+
+  .dedicated-call__participant-status > span {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--stage-base) 88%, transparent);
+    color: var(--stage-ink);
+  }
+
+  .call-speaker-surface::after {
+    box-shadow: inset 0 0 0 3px var(--stage-speaking);
+  }
+
+  .call-speaker-indicator {
+    top: 10px;
+    right: 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    width: auto;
+    height: auto;
+    padding: 4px 8px;
+    border-radius: 7px;
+    background: var(--stage-speaking);
+    box-shadow: none;
+    color: var(--stage-base);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+
+    .material-symbols-outlined {
+      font-size: 16px;
+    }
+  }
+
+  .dedicated-call__participant-sidebar .dedicated-call__avatar {
+    width: 56px;
+    height: 56px;
+    font-size: 18px;
+  }
+
+  .dedicated-call__participant-sidebar .dedicated-call__name {
+    right: auto;
+    max-width: calc(100% - 116px);
+  }
+
+  .dedicated-call footer {
+    display: flex;
+    justify-content: center;
+    padding: 8px 12px calc(12px + env(safe-area-inset-bottom));
+    background: none;
+    backdrop-filter: none;
+  }
+
+  .dedicated-call .call-presentation__controls {
+    gap: 12px;
+    padding: 10px 14px;
+    border: 1px solid var(--stage-line);
+    border-radius: var(--radius-panel);
+    background: var(--stage-tile);
+  }
+
+  /* The button is the icon and its name; the ground under the icon is what
+     says on, off or end. */
+  .call-presentation__control {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    min-width: 64px;
+    height: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    background: none;
+    color: var(--stage-ink);
+
+    > .material-symbols-outlined {
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: var(--stage-control);
+      font-size: 20px;
+    }
+
+    &:hover:not(:disabled) {
+      background: none;
+
+      > .material-symbols-outlined {
+        background: var(--stage-line);
+      }
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--stage-speaking);
+      outline-offset: 2px;
+    }
+  }
+
+  .call-presentation__caption {
+    font: 500 12px/16px var(--font-sans, inherit);
+    white-space: nowrap;
+  }
+
+  .call-presentation__control[aria-pressed="false"],
+  .call-presentation__control[aria-pressed="false"]:hover:not(:disabled) {
+    background: none;
+    color: var(--stage-ink);
+  }
+
+  .call-presentation__control--off > .material-symbols-outlined,
+  .call-presentation__control--off:hover:not(:disabled) > .material-symbols-outlined {
+    background: var(--stage-on);
+    color: var(--stage-base);
+  }
+
+  .call-presentation__control[aria-expanded="true"] > .material-symbols-outlined,
+  .call-presentation__control[aria-expanded="true"]:hover:not(:disabled)
+    > .material-symbols-outlined,
+  .call-presentation__control--sharing > .material-symbols-outlined,
+  .call-presentation__control--sharing:hover:not(:disabled) > .material-symbols-outlined {
+    background: var(--stage-speaking);
+    color: var(--stage-base);
+  }
+
+  .call-presentation__control--danger > .material-symbols-outlined,
+  .call-presentation__control--danger:hover:not(:disabled) > .material-symbols-outlined {
+    width: 60px;
+    border-radius: 22px;
+    background: var(--stage-danger);
+    color: #ffffff;
+  }
+
+  .floating-call .call-presentation__controls {
+    gap: 6px;
+    padding: 10px;
+  }
+
+  .floating-call .call-presentation__control {
+    min-width: 44px;
+  }
+
+  .floating-call .call-presentation__caption {
+    display: none;
+  }
+
+  .floating-call__recovery {
+    flex-wrap: wrap;
+    padding: 0 12px 12px;
+    color: var(--stage-warn);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  @media (max-width: 480px) {
+    .dedicated-call__header,
+    .dedicated-call__grid,
+    .dedicated-call__screen-share-layout {
+      padding-inline: 12px;
+    }
+
+    .dedicated-call__grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .dedicated-call__grid .dedicated-call__tile {
+      min-height: 11rem;
+    }
+
+    /* Two people get the width each; from three on, two columns. */
+    .dedicated-call__grid .dedicated-call__tile:first-child:nth-last-child(-n + 2),
+    .dedicated-call__grid
+      .dedicated-call__tile:first-child:nth-last-child(-n + 2)
+      ~ .dedicated-call__tile {
+      grid-column: 1 / -1;
+    }
+
+    /* Narrow tiles: the state goes up, and the name has the whole foot. */
+    .dedicated-call__participant-status,
+    .dedicated-call__participant-sidebar .dedicated-call__participant-status {
+      top: 10px;
+      right: auto;
+      bottom: auto;
+      left: 10px;
+    }
+
+    .dedicated-call__name,
+    .dedicated-call__participant-sidebar .dedicated-call__name {
+      max-width: calc(100% - 20px);
+    }
+
+    .dedicated-call__grid .dedicated-call__name {
+      right: 10px;
+    }
+
+    .dedicated-call__participant-sidebar .dedicated-call__participant {
+      width: 12rem;
+    }
+
+    .dedicated-call__participant-sidebar .dedicated-call__avatar {
+      width: 40px;
+      height: 40px;
+      font-size: 14px;
+    }
+
+    .dedicated-call .call-presentation__controls {
+      gap: 4px;
+      padding-inline: 4px;
+    }
+
+    .call-presentation__control {
+      min-width: 48px;
+    }
+
+    .call-presentation__caption {
+      font-size: 11px;
+    }
+
+    .floating-call .call-presentation__control {
+      min-width: 44px;
+    }
+  }
+
+  /* ── What the call is doing ──────────────────────────────────────────── */
+
+  .call-notice {
+    display: grid;
+    justify-items: center;
+    padding-inline: 16px;
+  }
+
+  .call-notice__progress {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+
+    &:not(:empty) {
+      margin-bottom: 8px;
+      padding: 8px 14px;
+      border-radius: var(--radius-control);
+      background: var(--stage-control);
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 18px;
+    }
+
+    .material-symbols-outlined {
+      color: var(--stage-warn);
+    }
+  }
+
+  .call-notice__failure {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    margin-bottom: 8px;
+    padding: 12px 16px;
+    border: 1px solid var(--stage-line);
+    border-radius: 14px;
+    background: var(--stage-tile);
+
+    > .material-symbols-outlined {
+      color: var(--stage-warn);
+      font-size: 24px;
+    }
+
+    > div {
+      flex: 1 1 200px;
+    }
+
+    strong {
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 18px;
+    }
+
+    p {
+      margin: 0;
+      color: var(--stage-muted);
+      font-size: 13px;
+      line-height: 18px;
+    }
+  }
+
+  .dedicated-call--message {
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 24px;
+    text-align: center;
+  }
+
+  .dedicated-call--message p {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+
+  .dedicated-call--message p[role="alert"]::before {
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    margin: 0 auto 16px;
+    border-radius: 50%;
+    background: var(--stage-control);
+    color: var(--stage-warn);
+    content: "warning" / "";
+    font: 400 28px/1 "Material Symbols Outlined";
+    font-feature-settings: "liga";
+  }
+
+  /* ── Audio and video settings ────────────────────────────────────────── */
+
+  .call-device-menu__panel {
+    width: 288px;
+    gap: 12px;
+    padding: 14px;
+    border: 1px solid var(--stage-line);
+    border-radius: 14px;
+    background: var(--stage-base);
+    color: var(--stage-ink);
+  }
+
+  .call-device-menu__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+
+    h2 {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 18px;
+    }
+
+    button {
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      border: 0;
+      border-radius: 9px;
+      background: none;
+      color: inherit;
+      cursor: pointer;
+
+      &:hover {
+        background: var(--stage-control);
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--stage-speaking);
+      }
+    }
+
+    .material-symbols-outlined {
+      font-size: 18px;
+    }
+  }
+
+  .call-device-menu__field {
+    gap: 6px;
+    color: var(--stage-muted);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+  }
+
+  .call-device-menu__field select {
+    min-height: 40px;
+    padding: 0 10px;
+    border: 1px solid var(--stage-muted);
+    border-radius: var(--radius-control);
+    background: var(--stage-control);
+    color: var(--stage-ink);
+    font-size: 13px;
+    font-weight: 400;
+
+    option {
+      background: var(--stage-base);
+      color: var(--stage-ink);
+    }
+
+    &:focus-visible {
+      outline-color: var(--stage-speaking);
+    }
+  }
+
+  .call-device-menu__unsupported,
+  .call-device-menu__status {
+    color: var(--stage-muted);
+  }
+
+  .call-device-menu__status:empty {
+    display: block;
+    min-height: 0;
+    margin-top: -12px;
+  }
+
+  .call-device-menu__error {
+    color: var(--stage-warn);
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    .dedicated-call__header button,
+    .floating-call__handle button,
+    .floating-call__activate,
+    .floating-call__recovery button,
+    .call-notice button,
+    .call-device-menu__field select,
+    .call-device-menu__head button {
+      min-width: 44px;
+      min-height: 44px;
+    }
+  }
+}

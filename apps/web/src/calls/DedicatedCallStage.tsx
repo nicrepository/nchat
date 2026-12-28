@@ -2,6 +2,9 @@ import type { RefCallback } from "react";
 
 import { avatarColorFor } from "../chat/messageDisplay";
 import { UserAvatar } from "../chat/UserAvatar";
+import { CallNotice, type CallStageStatus } from "../redesign/CallNotice";
+import { useAppearance } from "../redesign/useAppearance";
+import { useElapsedLabel } from "./callBarTiming";
 import CallControls, { type CallControlProps } from "./CallControls";
 import "./CallPresentation.css";
 
@@ -29,14 +32,20 @@ interface RemoteDirectTileProps {
 }
 
 function SpeakerIndicator({ active, name }: { active: boolean; name: string }) {
+  const { redesign } = useAppearance();
   if (!active) return null;
   return (
     <span className="call-speaker-indicator" role="img" aria-label={`${name} está falando`}>
       <span className="material-symbols-outlined" aria-hidden="true">
-        mic
+        {redesign ? "graphic_eq" : "mic"}
       </span>
+      {redesign && <span className="call-speaker-indicator__text">falando</span>}
     </span>
   );
+}
+
+function Elapsed({ startedAt }: { startedAt: string }) {
+  return <>, {useElapsedLabel(startedAt)}</>;
 }
 
 function ParticipantMediaStatus({
@@ -153,10 +162,18 @@ export default function DedicatedCallStage({
   activeSpeakerId,
   resourceCall = false,
   remoteScreenShareParticipantId,
+  startedAt,
+  error,
+  onRetry,
 }: {
   title: string;
   workspaceId?: string;
-  status: "connecting" | "connected" | "reconnecting" | "failed";
+  status: CallStageStatus;
+  /** When the call began; the redesign's header counts from it. */
+  startedAt?: string;
+  /** Why the media failed, already in words for the reader. */
+  error?: string | null;
+  onRetry?: () => unknown;
   participantCount: number;
   participants: DedicatedParticipant[];
   controls: CallControlProps;
@@ -226,6 +243,7 @@ export default function DedicatedCallStage({
   /** Canonical identity of the selected remote screen sharer. */
   remoteScreenShareParticipantId?: string;
 }) {
+  const { redesign } = useAppearance();
   const localActive = activeSpeakerId != null && localParticipantId === activeSpeakerId;
   const hasActiveScreenShare = localScreenShareActive || bindScreenShare != null;
   const hasSidebarParticipantSource = resourceCall || remoteDirect != null;
@@ -345,17 +363,26 @@ export default function DedicatedCallStage({
           )}
           <div>
             <strong>{title}</strong>
-            <span role="status">
-              {status === "reconnecting" ? "Reconectando" : `${participantCount} participantes`}
-            </span>
+            {redesign ? (
+              <span>
+                {participantCount} participante{participantCount === 1 ? "" : "s"}
+                {startedAt && status !== "failed" && <Elapsed startedAt={startedAt} />}
+              </span>
+            ) : (
+              <span role="status">
+                {status === "reconnecting" ? "Reconectando" : `${participantCount} participantes`}
+              </span>
+            )}
           </div>
         </div>
         <button type="button" aria-label="Minimizar para janela flutuante" onClick={onMinimize}>
           <span className="material-symbols-outlined" aria-hidden="true">
             picture_in_picture_alt
           </span>
+          {redesign && "Minimizar"}
         </button>
       </header>
+      {redesign && <CallNotice status={status} error={error} onRetry={onRetry} />}
       {screenShareLayoutActive ? (
         <section
           className="dedicated-call__screen-share-layout"
