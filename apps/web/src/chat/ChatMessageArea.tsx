@@ -34,6 +34,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useLocation, useNavigate } from "react-router";
 
 import "./ChatMessageArea.css";
+import "../redesign/conversation.css";
 import type { Message } from "./chatTypes";
 import type { MessagePriorityIntent } from "./messagePriority";
 import type { MentionType } from "./richTextMarkers";
