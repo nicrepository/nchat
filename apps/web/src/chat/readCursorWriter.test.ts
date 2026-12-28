@@ -4,8 +4,11 @@ import type { ConversationReadState } from "./chatApi";
 import {
   createReadCursorWriter,
   READ_CURSOR_DEBOUNCE_MS,
+  READ_TRANSIENT_RETRIES,
   readTargetFromKey,
   readTargetKey,
+  type PendingRead,
+  type ReadCursorWriter,
   type ReadTarget,
 } from "./readCursorWriter";
 
@@ -707,7 +710,12 @@ describe("createReadCursorWriter — unreadEpoch (#1316)", () => {
     writer.advance(A, at(3));
     await elapse();
     expect(calls).toHaveLength(1);
-    expect(send).toHaveBeenCalledWith(A, "m3", { keepalive: false, unreadEpoch: 2 });
+    expect(send).toHaveBeenCalledWith(
+      A,
+      "m3",
+      { keepalive: false, unreadEpoch: 2 },
+      expect.any(Function),
+    );
   });
 
   it("ignores stale ack from an older epoch and adopts a newer epoch from the server", async () => {
@@ -729,6 +737,520 @@ describe("createReadCursorWriter — unreadEpoch (#1316)", () => {
       request: at(4),
       ok: true,
       state: { ...answer(1, 3), unreadEpoch: 2 },
+    });
+  });
+});
+
+// #1220: a write that failed for a passing reason keeps its position, and is
+// retried a bounded number of times, ever further apart, until a reconnect.
+describe("createReadCursorWriter — transient failures (#1220)", () => {
+  const RATE_LIMIT = 60_000;
+  const limited = new Error("rate limited");
+  const offline = new Error("offline");
+  /** 1s, 2s, 4s… — the hook's own schedule without its jitter. */
+  const wait = (failures: number) => 1000 * 2 ** failures;
+
+  function flakyWriter() {
+    const { send, calls } = controlledSend();
+    const capability = { current: true };
+    const writer = createReadCursorWriter(send, vi.fn(), {
+      acceptsPositions: () => capability.current,
+      backoffAfter: (error) => (error === limited ? RATE_LIMIT : undefined),
+      transientBackoffAfter: (error, failures) => (error === offline ? wait(failures) : undefined),
+    });
+    return { writer, send, calls, capability };
+  }
+
+  /** Fails every write as it goes out, until nothing more goes out by itself. */
+  async function exhaust(calls: Call[]) {
+    for (let n = 0; n <= READ_TRANSIENT_RETRIES; n++) {
+      calls[n].reject(offline);
+      await elapse(wait(n));
+    }
+    expect(calls).toHaveLength(READ_TRANSIENT_RETRIES + 1);
+  }
+
+  it("keeps the failed position and sends it again by itself after the backoff", async () => {
+    const { writer, calls } = flakyWriter();
+    writer.advance(A, at(3));
+    await elapse();
+    calls[0].reject(offline);
+    await elapse(wait(0) - 1);
+    expect(ids(calls)).toEqual(["m3"]);
+    await elapse(1);
+    expect(ids(calls)).toEqual(["m3", "m3"]);
+    calls[1].resolve(answer(3));
+    await elapse(10 * RATE_LIMIT);
+    expect(ids(calls)).toEqual(["m3", "m3"]);
+  });
+
+  it("sends only the greatest position after the backoff, which reading does not shorten", async () => {
+    const { writer, calls } = flakyWriter();
+    writer.advance(A, at(3));
+    await elapse();
+    writer.advance(A, at(4));
+    calls[0].reject(offline);
+    await elapse(0);
+    for (const n of [5, 6, 7]) {
+      writer.advance(A, at(n));
+      await elapse(300);
+    }
+    expect(ids(calls)).toEqual(["m3"]);
+    await elapse(100);
+    expect(ids(calls)).toEqual(["m3", "m7"]);
+  });
+
+  it("stops by itself after its retries, then follows only the reader, one write per backoff", async () => {
+    const { writer, calls } = flakyWriter();
+    writer.advance(A, at(1));
+    await elapse();
+    await exhaust(calls);
+    await elapse(10 * RATE_LIMIT);
+    const spent = calls.length;
+    expect(calls).toHaveLength(READ_TRANSIENT_RETRIES + 1);
+
+    writer.advance(A, at(2));
+    await elapse();
+    calls[spent].reject(offline);
+    await elapse(0);
+    writer.advance(A, at(3));
+    await elapse(wait(spent) - 1);
+    expect(calls).toHaveLength(spent + 1);
+    await elapse(1);
+    expect(calls.at(-1)?.id).toBe("m3");
+  });
+
+  it("starts the backoff over after a write succeeds", async () => {
+    const { writer, calls } = flakyWriter();
+    writer.advance(A, at(1));
+    await elapse();
+    calls[0].reject(offline);
+    await elapse(wait(0));
+    calls[1].reject(offline);
+    await elapse(wait(1));
+    calls[2].resolve(answer(1));
+    await elapse(0);
+    writer.advance(A, at(2));
+    await elapse();
+    calls[3].reject(offline);
+    await elapse(wait(0));
+    expect(ids(calls)).toEqual(["m1", "m1", "m1", "m2", "m2"]);
+  });
+
+  it("does not resend a mark-all that failed ambiguously, but keeps the cursor beside it", async () => {
+    const { writer, calls } = flakyWriter();
+    writer.markAll(A);
+    await elapse();
+    writer.advance(A, at(9));
+    calls[0].reject(offline);
+    await elapse(10 * RATE_LIMIT);
+    expect(ids(calls)).toEqual([undefined, "m9"]);
+  });
+
+  // Held back, it would mark read whatever arrives in the meantime.
+  it("sends an explicit mark-all at once, not after a position's backoff", async () => {
+    const { writer, calls } = flakyWriter();
+    writer.advance(A, at(3));
+    await elapse();
+    calls[0].reject(offline);
+    await elapse(0);
+    writer.markAll(A);
+    await elapse();
+    expect(ids(calls)).toEqual(["m3", undefined]);
+  });
+
+  describe("resume, on reconnect", () => {
+    it("sends the greatest held position once, however many signals arrive", async () => {
+      const { writer, calls } = flakyWriter();
+      writer.advance(A, at(3));
+      await elapse();
+      await exhaust(calls);
+      await elapse(RATE_LIMIT);
+      const spent = calls.length;
+      writer.resume();
+      writer.resume();
+      await elapse();
+      writer.resume();
+      await elapse(RATE_LIMIT);
+      expect(calls.slice(spent).map((call) => call.id)).toEqual(["m3"]);
+    });
+
+    it("waits out the backoff still running", async () => {
+      const { writer, calls } = flakyWriter();
+      writer.advance(A, at(3));
+      await elapse();
+      calls[0].reject(limited);
+      await elapse(0);
+      writer.resume();
+      await elapse(RATE_LIMIT - 1);
+      expect(ids(calls)).toEqual(["m3"]);
+      await elapse(1);
+      expect(ids(calls)).toEqual(["m3", "m3"]);
+    });
+
+    it("retries a last attempt that fails only after the reconnect", async () => {
+      const { writer, calls } = flakyWriter();
+      writer.advance(A, at(3));
+      await elapse();
+      for (let n = 0; n < READ_TRANSIENT_RETRIES; n++) {
+        calls[n].reject(offline);
+        await elapse(wait(n));
+      }
+      writer.resume();
+      calls[READ_TRANSIENT_RETRIES].reject(offline);
+      await elapse(wait(0));
+      expect(calls).toHaveLength(READ_TRANSIENT_RETRIES + 2);
+    });
+
+    it("does not replay a refused mark-all", async () => {
+      const { writer, calls } = flakyWriter();
+      writer.markAll(A);
+      await elapse();
+      calls[0].reject(limited);
+      await elapse(RATE_LIMIT);
+      calls[1].reject(limited);
+      await elapse(RATE_LIMIT);
+      writer.resume();
+      await elapse(RATE_LIMIT);
+      expect(ids(calls)).toEqual([undefined, undefined]);
+    });
+
+    it("sends nothing when nothing is owed, or once disposed", async () => {
+      const { writer, calls } = flakyWriter();
+      writer.advance(A, at(3));
+      await elapse();
+      await exhaust(calls);
+      const spent = calls.length;
+      writer.dispose();
+      writer.resume();
+      await elapse(RATE_LIMIT);
+      expect(calls).toHaveLength(spent);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
+  describe("the page going away", () => {
+    it.each([
+      ["a rate limit", limited, RATE_LIMIT],
+      ["a transient failure", offline, wait(0)],
+    ])("does not get past the backoff of %s, and still sends after it", async (_n, error, ms) => {
+      const { writer, calls } = flakyWriter();
+      writer.advance(A, at(3));
+      await elapse();
+      calls[0].reject(error);
+      await elapse(0);
+      writer.flush();
+      writer.flushOnUnload();
+      await elapse(ms - 1);
+      expect(ids(calls)).toEqual(["m3"]);
+      await elapse(1);
+      expect(ids(calls)).toEqual(["m3", "m3"]);
+    });
+
+    it("retries the terminal write that failed, if the page lives on", async () => {
+      const { writer, calls } = flakyWriter();
+      writer.advance(A, at(3));
+      writer.flushOnUnload();
+      await elapse(0);
+      calls[0].reject(offline);
+      await elapse(wait(0));
+      expect(ids(calls)).toEqual(["m3", "m3"]);
+    });
+  });
+
+  describe("a write that fails after its position was dropped", () => {
+    it.each([
+      ["a cancel", offline, (w: ReadCursorWriter) => w.cancelPending(A)],
+      ["a cancel, rate-limited", limited, (w: ReadCursorWriter) => w.cancelPending(A)],
+      ["a newer unread epoch", offline, (w: ReadCursorWriter) => w.syncEpoch(A, 1, at(1))],
+    ])("stays dropped after %s", async (_name, error, drop) => {
+      const { writer, calls } = flakyWriter();
+      writer.advance(A, at(5));
+      await elapse();
+      drop(writer);
+      calls[0].reject(error);
+      await elapse(0);
+      writer.resume();
+      writer.flushOnUnload();
+      await elapse(2 * RATE_LIMIT);
+      expect(ids(calls)).toEqual(["m5"]);
+    });
+
+    it("does not come back with the capability", async () => {
+      const { writer, calls, capability } = flakyWriter();
+      writer.advance(A, at(5));
+      await elapse();
+      writer.advance(B, at(2));
+      capability.current = false;
+      writer.dropPositions();
+      calls[0].reject(offline);
+      await elapse(0);
+      capability.current = true;
+      writer.resume();
+      await elapse(RATE_LIMIT);
+      expect(ids(calls)).toEqual(["m5"]);
+    });
+  });
+
+  it("keeps one conversation's backoff out of another's writes", async () => {
+    const { writer, calls } = flakyWriter();
+    writer.advance(A, at(3));
+    await elapse();
+    calls[0].reject(offline);
+    await elapse(0);
+    writer.advance(B, at(2));
+    await elapse();
+    expect(calls.map(({ target, id }) => [target, id])).toEqual([
+      [A, "m3"],
+      [B, "m2"],
+    ]);
+  });
+});
+
+describe("createReadCursorWriter — what outlives the page (#1220)", () => {
+  const limited = new Error("rate limited");
+  const offline = new Error("offline");
+
+  function mirroredWriter() {
+    const { send, calls } = controlledSend();
+    const mirror: { current: PendingRead[] } = { current: [] };
+    const capability = { current: true };
+    const writer = createReadCursorWriter(send, vi.fn(), {
+      acceptsPositions: () => capability.current,
+      backoffAfter: (error) => (error === limited ? 60_000 : undefined),
+      transientBackoffAfter: (error, failures) =>
+        error === offline ? 1000 * 2 ** failures : undefined,
+      onPendingChange: (pending) => {
+        mirror.current = pending;
+      },
+    });
+    const kept = () => mirror.current.map(({ position }) => position?.id ?? null);
+    return { writer, calls, mirror, kept, capability };
+  }
+
+  const saved = (over: Partial<PendingRead> = {}): PendingRead => ({
+    target: A,
+    position: at(3),
+    epoch: 0,
+    blockedUntil: 0,
+    retryAt: 0,
+    failures: 0,
+    retried: false,
+    ...over,
+  });
+
+  it("holds the greatest position from the moment it is read until the server has it", async () => {
+    const { writer, calls, kept } = mirroredWriter();
+    writer.advance(A, at(3));
+    writer.advance(A, at(5));
+    writer.advance(A, at(4));
+    expect(kept()).toEqual(["m5"]);
+    await elapse();
+    expect(kept()).toEqual(["m5"]);
+    calls[0].resolve(answer(5));
+    await elapse(0);
+    expect(kept()).toEqual([]);
+  });
+
+  it("keeps what is read during a write that lands", async () => {
+    const { writer, calls, kept } = mirroredWriter();
+    writer.advance(A, at(3));
+    await elapse();
+    writer.advance(A, at(4));
+    calls[0].resolve(answer(3));
+    await elapse(0);
+    expect(kept()).toEqual(["m4"]);
+  });
+
+  it("keeps the last write of a page going away until it is answered", async () => {
+    const { writer, calls, kept } = mirroredWriter();
+    writer.advance(A, at(3));
+    writer.flushOnUnload();
+    await elapse(0);
+    expect(ids(calls)).toEqual(["m3"]);
+    expect(kept()).toEqual(["m3"]);
+    calls[0].resolve(answer(3));
+    await elapse(0);
+    expect(kept()).toEqual([]);
+  });
+
+  it("keeps a failed position with its backoff", async () => {
+    const { writer, calls, mirror } = mirroredWriter();
+    writer.advance(A, at(3));
+    writer.advance(B, at(2));
+    await elapse();
+    const now = Date.now();
+    calls[0].reject(offline);
+    calls[1].reject(limited);
+    await elapse(0);
+    expect(mirror.current).toEqual([
+      saved({ retryAt: now + 1000, failures: 1 }),
+      saved({ target: B, position: at(2), blockedUntil: now + 60_000, retried: true }),
+    ]);
+  });
+
+  it.each([
+    ["a refusal for good", async ({ calls }) => calls[0].reject(new Error("404"))],
+    ["a manual mark-as-unread", async ({ writer }) => writer.cancelPending(A)],
+    ["a newer epoch", async ({ writer }) => writer.syncEpoch(A, 1, at(1))],
+    [
+      "a newer epoch in an answer",
+      async ({ calls }) => calls[0].resolve({ ...answer(1), unreadEpoch: 1 }),
+    ],
+    ["the capability going away", async ({ writer }) => writer.dropPositions()],
+  ] satisfies [string, (w: ReturnType<typeof mirroredWriter>) => Promise<void>][])(
+    "forgets it after %s",
+    async (_name, invalidate) => {
+      const setup = mirroredWriter();
+      setup.writer.advance(A, at(3));
+      await elapse();
+      expect(setup.kept()).toEqual(["m3"]);
+      await invalidate(setup);
+      await elapse(0);
+      expect(setup.kept()).toEqual([]);
+    },
+  );
+
+  it("does not take back a dropped position when its write then fails", async () => {
+    const { writer, calls, kept } = mirroredWriter();
+    writer.advance(A, at(3));
+    await elapse();
+    writer.cancelPending(A);
+    calls[0].reject(offline);
+    await elapse(0);
+    expect(kept()).toEqual([]);
+  });
+
+  it("forgets a position the server no longer takes when its turn comes", async () => {
+    const { writer, calls, kept, capability } = mirroredWriter();
+    writer.advance(A, at(3));
+    capability.current = false;
+    await elapse();
+    expect(calls).toEqual([]);
+    expect(kept()).toEqual([]);
+  });
+
+  it.each([
+    ["transient", offline],
+    ["rate limited", limited],
+  ])("a %s failure after the capability came back revives nothing", async (_name, error) => {
+    const { writer, calls, kept, capability } = mirroredWriter();
+    writer.advance(A, at(3));
+    await elapse();
+    capability.current = false;
+    writer.dropPositions();
+    capability.current = true;
+    calls[0].reject(error);
+    await elapse(0);
+    expect(kept()).toEqual([]);
+    writer.resume();
+    writer.flush();
+    await elapse(600_000);
+    expect(ids(calls)).toEqual(["m3"]);
+  });
+
+  it("dropping positions leaves a mark-all alone, queued or refused for now", async () => {
+    const { writer, calls } = mirroredWriter();
+    writer.markAll(A);
+    await elapse();
+    writer.markAll(B);
+    writer.dropPositions();
+    calls[0].reject(limited);
+    await elapse();
+    expect(calls.map(({ target, id }) => [target, id])).toEqual([
+      [A, undefined],
+      [B, undefined],
+    ]);
+    await elapse(60_000);
+    expect(calls.map(({ target }) => target)).toEqual([A, B, A]);
+  });
+
+  it("never holds a mark-all, only the backoff it met", async () => {
+    const { writer, calls, mirror } = mirroredWriter();
+    writer.markAll(A);
+    expect(mirror.current).toEqual([]);
+    await elapse();
+    calls[0].reject(limited);
+    await elapse(0);
+    expect(mirror.current).toMatchObject([{ target: A, position: null, retried: true }]);
+  });
+
+  it("says nothing once disposed: what the page leaves behind stays", async () => {
+    const { writer, calls, kept } = mirroredWriter();
+    writer.advance(A, at(3));
+    await elapse();
+    writer.dispose();
+    calls[0].reject(new Error("404"));
+    await elapse(0);
+    expect(kept()).toEqual(["m3"]);
+  });
+
+  describe("restored", () => {
+    it("sends the position once", async () => {
+      const { writer, calls, kept } = mirroredWriter();
+      writer.restore([saved()]);
+      expect(kept()).toEqual(["m3"]);
+      await elapse();
+      expect(ids(calls)).toEqual(["m3"]);
+      calls[0].resolve(answer(3));
+      await elapse(600_000);
+      expect(ids(calls)).toEqual(["m3"]);
+      expect(kept()).toEqual([]);
+    });
+
+    it.each(["retryAt", "blockedUntil"] as const)("waits out %s first", async (window) => {
+      const { writer, calls } = mirroredWriter();
+      writer.restore([saved({ [window]: Date.now() + 20_000 })]);
+      writer.advance(A, at(4));
+      writer.flush();
+      writer.flushOnUnload();
+      await elapse(19_999);
+      expect(calls).toEqual([]);
+      await elapse(1);
+      expect(ids(calls)).toEqual(["m4"]);
+    });
+
+    it("keeps new reading inside a window that held no position", async () => {
+      const { writer, calls } = mirroredWriter();
+      writer.restore([saved({ position: null, blockedUntil: Date.now() + 20_000 })]);
+      await elapse(10_000);
+      writer.advance(A, at(4));
+      await elapse(9_999);
+      expect(calls).toEqual([]);
+      await elapse(1);
+      expect(ids(calls)).toEqual(["m4"]);
+    });
+
+    it.each([
+      ["transient", offline, { failures: READ_TRANSIENT_RETRIES }],
+      ["rate limited", limited, { retried: true }],
+    ])(
+      "gives a spent %s position one attempt per reload, not a new loop",
+      async (_n, error, over) => {
+        const { writer, calls } = mirroredWriter();
+        writer.restore([saved(over)]);
+        await elapse();
+        calls[0].reject(error);
+        await elapse(3_600_000);
+        expect(ids(calls)).toEqual(["m3"]);
+      },
+    );
+
+    it("takes only the fields it knows, whatever else the record carries", async () => {
+      const { writer, calls } = mirroredWriter();
+      const tampered = { inFlight: "all", markAllPending: true, held: true, acknowledged: at(9) };
+      writer.restore([{ ...saved(), ...tampered }]);
+      await elapse(600_000);
+      expect(ids(calls)).toEqual(["m3"]);
+    });
+
+    it("is dropped when the entry is already under another epoch", async () => {
+      const { writer, calls, kept } = mirroredWriter();
+      writer.syncEpoch(A, 2, at(1));
+      writer.restore([saved({ epoch: 1 })]);
+      await elapse(600_000);
+      expect(calls).toEqual([]);
+      expect(kept()).toEqual([]);
     });
   });
 });

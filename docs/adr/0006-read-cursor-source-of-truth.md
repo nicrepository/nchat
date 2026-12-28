@@ -136,7 +136,7 @@ pode ser uma segunda fonte independente.
 | #1217 storage atômico         | **Existe** (`markReadQuery`)                   | Cursor por seq em modo sombra, horário do último avanço, `404` na revogação concorrente (§6.2.1) |
 | #1218 API                     | **Existe** (`POST …/read`)                     | Reusar. Origem da escrita (exposição ou mark-all) e capability, se D-1 exigir (#1364, §7)        |
 | #1219 detecção na viewport    | **Existe** (`readVisibility`, `useReadCursor`) | Cobertura de linhas puladas, saltos e deep links, conforme D-1 (§7)                              |
-| #1220 coalescer/retry/offline | **Existe** em grande parte                     | Falta persistir a posição pendente entre reloads (hoje se perde)                                 |
+| #1220 coalescer/retry/offline | **Existe** em grande parte                     | Entregue: retry, reconnect e posição pendente entre reloads da mesma aba (§14.2)                 |
 | #1221 unread/FIRST_UNREAD     | **Existe**                                     | Ordem e paginação (§6, D-9), boundary pela fronteira + predicado de elegibilidade (§9.2)         |
 | #1222 realtime                | **Inexistente**                                | §10                                                                                              |
 | #1223 multi-tab/reconnect     | Parcial: converge só por refetch/reload        | §10                                                                                              |
@@ -1028,7 +1028,11 @@ Registrados aqui, sem alterar issues remotas:
    deep link e troca de conversa). O avanço continua cumulativo: não declara
    exposição individual e segue cobrindo as lacunas do §7.3. Contiguidade e
    linhas puladas continuam pendentes de D-1 (#1364).
-5. **#1220:** persistir a maior posição pendente entre reloads/offline.
+5. **#1220:** entregues retry transitório com backoff, recuperação no reconnect e
+   a maior posição pendente mantida entre reloads da mesma aba (`sessionStorage`,
+   por usuário e workspace). Ela só é reenviada depois que a sidebar confirma
+   identidade, acesso, capability e `unread_epoch`. Não sobrevive ao fechamento
+   da aba nem ao fim da sessão, e mark-all não é persistido.
 6. **#1221:** predicado definitivo de unread por seq e D-8 (integralmente,
    §14.3.3; limites do seeding e do recuo manual no §14.3.2),
    incluindo seeding explícito de `read_seq` sem fabricar evidência de

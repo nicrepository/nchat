@@ -22,9 +22,18 @@
  * observed meanwhile is kept and sent after it, measured against the point the
  * server answered with.
  *
- * A failed write is not retried: nothing is acknowledged, so the next advance
- * goes out, and the sidebar's next refetch reconciles with the server either
- * way. The server is the last line of monotonicity — this only saves it work.
+ * A write the server refuses for good is not retried: nothing is acknowledged,
+ * so the next advance goes out, and the sidebar's next refetch reconciles with
+ * the server either way. The server is the last line of monotonicity — this
+ * only saves it work.
+ *
+ * A write that failed for a passing reason — no network, a server error — keeps
+ * its position, the greatest pending (#1220). It goes out again by itself a
+ * bounded number of times, ever further apart; new reading raises the position
+ * but never shortens the wait. Once those are spent it waits for the reader's
+ * next trigger or for `resume`, the owner's word that the server is back. A
+ * mark-all is not kept: it may have landed, and sent again later it would read
+ * messages that arrived since.
  *
  * A write the server refuses for now (rate limited) is different: the position
  * is kept — the greatest pending — and nothing is sent for that conversation
@@ -37,6 +46,10 @@
  * One writer serves one session — one user in one workspace. Its owner
  * disposes it when that identity ends; nothing pending survives into the next
  * session, and a write still in flight finishes without effect.
+ *
+ * The writer itself only remembers. What a page still owed when it went away
+ * is told to the owner as it changes (`onPendingChange`) and taken back with
+ * `restore` (#1220); whether any of it may still be sent is the owner's to say.
  *
  * Whether the server takes explicit positions at all can change while a write
  * waits — a rollback reaches an open tab as a refetch. So it is asked when the
@@ -56,10 +69,15 @@ export interface ReadTarget {
 /** Short enough to feel immediate in the sidebar, long enough to absorb a scroll. */
 export const READ_CURSOR_DEBOUNCE_MS = 400;
 
+/** How many times a transient failure is retried with nobody asking (#1220). */
+export const READ_TRANSIENT_RETRIES = 5;
+
 export type ReadWriteSender<S extends ConversationReadState = ConversationReadState> = (
   target: ReadTarget,
   lastReadMessageId: string | undefined,
   options: { keepalive: boolean; unreadEpoch?: number },
+  /** Whether this write still stands; for a sender that waits before sending. */
+  current: () => boolean,
 ) => Promise<S | undefined>;
 
 /**
@@ -84,12 +102,37 @@ export interface ReadCursorWriterOptions {
    * for every other failure.
    */
   backoffAfter?: (error: unknown) => number | undefined;
+  /**
+   * How long (ms) to wait before sending a position again, when the failure is
+   * a passing one; `failures` counts those before it since the last success.
+   * Undefined for a failure that would only repeat itself.
+   */
+  transientBackoffAfter?: (error: unknown, failures: number) => number | undefined;
+  /** Everything a later page would need to carry on, each time it changes. */
+  onPendingChange?: (pending: PendingRead[]) => void;
+}
+
+/** What one conversation still owes the server, or must wait for (#1220). */
+export interface PendingRead {
+  target: ReadTarget;
+  /** The greatest position not known to be saved; null when only a backoff stands. */
+  position: ReadPosition | null;
+  epoch: number;
+  blockedUntil: number;
+  retryAt: number;
+  failures: number;
+  retried: boolean;
 }
 
 interface Entry {
   target: ReadTarget;
   /** The greatest explicit position waiting to be sent. */
   pending: ReadPosition | null;
+  /**
+   * The greatest position the server is not known to hold: what is pending, or
+   * on the wire. Null again once it is saved, refused for good or dropped.
+   */
+  unsaved: ReadPosition | null;
   /** A mark-all waiting to be sent. */
   markAllPending: boolean;
   /** The request on the wire: a position, "all", or nothing. */
@@ -103,9 +146,17 @@ interface Entry {
   timer: ReturnType<typeof setTimeout> | null;
   /** Until when (epoch ms) the server asked for no more writes here. */
   blockedUntil: number;
+  /** Until when (epoch ms) a transient failure holds this entry back. */
+  retryAt: number;
+  /** Transient failures since the last success or reconnect. */
+  failures: number;
+  /** Moves when pending work is dropped, so a late failure cannot requeue it. */
+  revision: number;
+  /** The same for positions alone, which can be dropped beside a mark-all. */
+  positionRevision: number;
   /** The manual mark-as-unread epoch this entry writes under (issue #1316). */
   epoch: number;
-  /** A refused write is pending, and waits for the reader's next trigger. */
+  /** A failed write is pending, and waits for the next trigger or `resume`. */
   held: boolean;
   /** The automatic retry after a refusal is spent until a write succeeds. */
   retried: boolean;
@@ -127,6 +178,19 @@ export interface ReadCursorWriter {
     unreadEpoch: number,
     readThrough: TimelinePosition | null,
   ) => void;
+  /** The server stopped taking positions: forgets every one still waiting. */
+  dropPositions: () => void;
+  /**
+   * The server is reachable again (#1220): positions that ran out of retries
+   * go out once more, still no sooner than their backoff allows. Calling it
+   * twice sends nothing twice. A refused mark-all is left to the reader.
+   */
+  resume: () => void;
+  /**
+   * Takes back what an earlier page left (#1220), each position to be sent once
+   * its backoff passes. One of another epoch than the entry's is ignored.
+   */
+  restore: (saved: readonly PendingRead[]) => void;
   /**
    * Sends every debounced write now, as keepalive, still one in flight per
    * conversation — for a tab going to the background, which may never return.
@@ -138,7 +202,8 @@ export interface ReadCursorWriter {
    * "one in flight", safe because the server never moves a cursor backwards
    * whatever order the two arrive in. Their answers are acknowledged like any
    * other, so if the page lives on (back/forward cache) nothing older than what
-   * they brought is ever taken. The writer stays usable.
+   * they brought is ever taken. The writer stays usable. A conversation still
+   * inside a backoff is skipped, and keeps what it has for after it.
    */
   flushOnUnload: () => void;
   /** Ends the session: timers cancelled, pending dropped, late answers ignored. */
@@ -169,15 +234,54 @@ function newEntry(target: ReadTarget): Entry {
   return {
     target,
     pending: null,
+    unsaved: null,
     markAllPending: false,
     inFlight: null,
     acknowledged: null,
     timer: null,
     blockedUntil: 0,
+    retryAt: 0,
+    failures: 0,
+    revision: 0,
+    positionRevision: 0,
     epoch: 0,
     held: false,
     retried: false,
   };
+}
+
+/** Drops the entry's positions for good, on the wire included; not a mark-all. */
+function discardPositions(entry: Entry) {
+  entry.pending = null;
+  entry.unsaved = null;
+  entry.positionRevision += 1;
+}
+
+/** Drops everything this entry has waiting, for good. */
+function discard(entry: Entry) {
+  if (entry.timer !== null) clearTimeout(entry.timer);
+  entry.timer = null;
+  discardPositions(entry);
+  entry.markAllPending = false;
+  entry.held = false;
+  entry.revision += 1;
+}
+
+/** How much longer (ms) this entry may send nothing; not positive when free. */
+function backoffLeft(entry: Entry): number {
+  return Math.max(entry.blockedUntil, entry.retryAt) - Date.now();
+}
+
+/** Forgets the positions `point` covers: they are not worth a request. */
+function dropCovered(entry: Entry, point: TimelinePosition) {
+  if (entry.pending && !isAhead(entry.pending, point)) entry.pending = null;
+  if (entry.unsaved && !isAhead(entry.unsaved, point)) entry.unsaved = null;
+}
+
+/** What a later page would need of this entry. */
+function toPendingRead(entry: Entry): PendingRead {
+  const { target, unsaved, epoch, blockedUntil, retryAt, failures, retried } = entry;
+  return { target, position: unsaved, epoch, blockedUntil, retryAt, failures, retried };
 }
 
 /**
@@ -191,7 +295,9 @@ function takeNext(entry: Entry, acceptsPositions: () => boolean): ReadPosition |
   }
   const next = entry.pending;
   entry.pending = null;
-  return next && acceptsPositions() ? next : null;
+  if (next && acceptsPositions()) return next;
+  if (next) entry.unsaved = null;
+  return null;
 }
 
 export function createReadCursorWriter<S extends ConversationReadState = ConversationReadState>(
@@ -202,85 +308,140 @@ export function createReadCursorWriter<S extends ConversationReadState = Convers
     debounceMs = READ_CURSOR_DEBOUNCE_MS,
     acceptsPositions = () => true,
     backoffAfter = () => undefined,
+    transientBackoffAfter = () => undefined,
+    onPendingChange = () => {},
   }: ReadCursorWriterOptions = {},
 ): ReadCursorWriter {
   const entries = new Map<string, Entry>();
   let disposed = false;
 
+  /** Tells the owner what is still owed. A disposed writer has no say. */
+  const changed = () => {
+    if (disposed) return;
+    const owed = [...entries.values()].filter((e) => e.unsaved !== null || backoffLeft(e) > 0);
+    onPendingChange(owed.map(toPendingRead));
+  };
+
   const request = (entry: Entry, through: ReadPosition | "all", keepalive: boolean) => {
     const requestEpoch = entry.epoch;
+    const revisionNow = () => (through === "all" ? entry.revision : entry.positionRevision);
+    const revision = revisionNow();
+    const current = () => !disposed && revisionNow() === revision;
     // Started from a resolved promise so that a `send` throwing synchronously
     // becomes a rejection like any other: a write always settles exactly once.
     return Promise.resolve()
       .then(() => {
         if (disposed) return undefined;
-        return send(entry.target, through === "all" ? undefined : through.id, {
-          keepalive,
-          unreadEpoch: requestEpoch,
-        });
+        const options = { keepalive, unreadEpoch: requestEpoch };
+        return send(entry.target, through === "all" ? undefined : through.id, options, current);
       })
       .then(
-        (state) => acknowledge(entry, through, state),
+        (state) => {
+          if (disposed) return;
+          if (current()) settle(entry, through);
+          const fresh = acknowledge(entry, state);
+          changed();
+          onSettled(entry.target, { request: through, ok: true, state: fresh });
+        },
         (error: unknown) => {
           if (disposed) return;
           // Not acknowledged: a later advance is free to try again.
-          const backoff = backoffAfter(error);
-          if (backoff !== undefined && entry.epoch === requestEpoch) hold(entry, through, backoff);
+          if (current()) {
+            hold(entry, through, error);
+            settle(entry, through);
+          }
+          changed();
           onSettled(entry.target, { request: through, ok: false });
         },
       );
+  };
+
+  /** A write ended: its position is owed no more, unless it was queued again. */
+  const settle = (entry: Entry, through: ReadPosition | "all") => {
+    if (through !== "all" && entry.pending !== through) {
+      if (entry.unsaved && !isAhead(entry.unsaved, through)) entry.unsaved = null;
+    }
+  };
+
+  const hold = (entry: Entry, through: ReadPosition | "all", error: unknown) => {
+    const backoff = backoffAfter(error);
+    if (backoff !== undefined) holdRefused(entry, through, backoff);
+    else holdFailed(entry, through, transientBackoffAfter(error, entry.failures));
+  };
+
+  const requeue = (entry: Entry, position: ReadPosition) => {
+    if (acceptsPositions() && isAhead(position, entry.pending, entry.acknowledged)) {
+      entry.pending = position;
+      if (isAhead(position, entry.unsaved)) entry.unsaved = position;
+    }
   };
 
   /**
    * A write refused for now: kept, and nothing more sent until the window
    * passes — then once by itself, unless that once was already this.
    */
-  const hold = (entry: Entry, through: ReadPosition | "all", backoffMs: number) => {
+  const holdRefused = (entry: Entry, through: ReadPosition | "all", backoffMs: number) => {
     entry.blockedUntil = Date.now() + backoffMs;
     entry.held = entry.retried;
     entry.retried = true;
     if (through === "all") entry.markAllPending = true;
-    else if (isAhead(through, entry.pending, entry.acknowledged)) entry.pending = through;
+    else requeue(entry, through);
   };
 
-  const acknowledge = (entry: Entry, through: ReadPosition | "all", state: S | undefined) => {
-    if (disposed) return;
+  /** A transient failure: the position is kept, a mark-all is not (#1220). */
+  const holdFailed = (
+    entry: Entry,
+    through: ReadPosition | "all",
+    backoffMs: number | undefined,
+  ) => {
+    if (backoffMs === undefined) return;
+    entry.retryAt = Date.now() + backoffMs;
+    // A mark-all asked for meanwhile has not been tried yet: it still goes out.
+    entry.held = entry.failures >= READ_TRANSIENT_RETRIES && !entry.markAllPending;
+    entry.failures += 1;
+    if (through !== "all") requeue(entry, through);
+  };
+
+  /** Takes a write's answer in; returns it when it says something new. */
+  const acknowledge = (entry: Entry, state: S | undefined): S | undefined => {
     entry.retried = false;
+    entry.failures = 0;
+    entry.retryAt = 0;
     const stateEpoch = readEpochOf(state);
-    let fresh: S | undefined;
     if (state && stateEpoch > entry.epoch) {
+      discard(entry);
       entry.epoch = stateEpoch;
       entry.acknowledged = state.readThrough;
-      entry.pending = null;
-      entry.markAllPending = false;
-      fresh = state;
-    } else if (state && stateEpoch < entry.epoch) {
-      fresh = undefined;
-    } else {
-      fresh = state && !isBehind(state.readThrough, entry.acknowledged) ? state : undefined;
-      if (fresh?.readThrough) entry.acknowledged = fresh.readThrough;
-      // A pending position the server already holds is not worth a request.
-      if (entry.pending && !isAhead(entry.pending, entry.acknowledged)) entry.pending = null;
+      return state;
     }
-    onSettled(entry.target, { request: through, ok: true, state: fresh });
+    if (state && stateEpoch < entry.epoch) return undefined;
+    const fresh = state && !isBehind(state.readThrough, entry.acknowledged) ? state : undefined;
+    if (fresh?.readThrough) entry.acknowledged = fresh.readThrough;
+    if (entry.acknowledged) dropCovered(entry, entry.acknowledged);
+    return fresh;
   };
 
   const write = (entry: Entry, keepalive = false) => {
     entry.timer = null;
     if (disposed || entry.inFlight !== null) return;
     const through = takeNext(entry, acceptsPositions);
-    if (through === null) return;
+    if (through === null) return changed();
     entry.inFlight = through;
     void request(entry, through, keepalive).finally(() => {
       entry.inFlight = null;
-      if (!entry.held && (entry.pending !== null || entry.markAllPending)) schedule(entry);
+      scheduleOwed(entry);
     });
   };
 
-  /** A write for this entry, one window from now — or once the server's window passes. */
+  /** Sees to whatever a settled write left waiting. */
+  const scheduleOwed = (entry: Entry) => {
+    if (!entry.held && (entry.pending !== null || entry.markAllPending)) schedule(entry);
+  };
+
+  /** A write for this entry, one window from now — or once its backoff passes. */
   const schedule = (entry: Entry) => {
     if (!disposed && entry.inFlight === null && entry.timer === null) {
-      const delay = Math.max(debounceMs, entry.blockedUntil - Date.now());
+      const delay = Math.max(debounceMs, backoffLeft(entry));
       entry.timer = setTimeout(() => write(entry), delay);
     }
   };
@@ -306,39 +467,70 @@ export function createReadCursorWriter<S extends ConversationReadState = Convers
       const entry = entryFor(target);
       if (!isAhead(position, entry.pending, entry.inFlight, entry.acknowledged)) return;
       entry.pending = position;
+      if (isAhead(position, entry.unsaved)) entry.unsaved = position;
       trigger(entry);
+      changed();
     },
     markAll: (target) => {
       if (disposed) return;
       const entry = entryFor(target);
       entry.markAllPending = true;
+      // Said now, about now: waiting out a position's failed retries would read
+      // whatever arrives meanwhile. The server's own rate limit still stands.
+      if (entry.retryAt > Date.now()) {
+        entry.retryAt = 0;
+        if (entry.timer !== null) clearTimeout(entry.timer);
+        entry.timer = null;
+      }
       trigger(entry);
+      changed();
     },
     cancelPending: (target) => {
       const entry = entries.get(readTargetKey(target));
       if (!entry) return;
-      if (entry.timer !== null) clearTimeout(entry.timer);
-      entry.timer = null;
-      entry.pending = null;
-      entry.markAllPending = false;
-      entry.held = false;
+      discard(entry);
+      changed();
     },
     syncEpoch: (target, unreadEpoch, readThrough) => {
       if (disposed) return;
       const entry = entryFor(target);
       if (unreadEpoch <= entry.epoch) return;
-      if (entry.timer !== null) clearTimeout(entry.timer);
-      entry.timer = null;
-      entry.pending = null;
-      entry.markAllPending = false;
-      entry.held = false;
+      discard(entry);
       entry.epoch = unreadEpoch;
       entry.acknowledged = readThrough;
+      changed();
+    },
+    dropPositions: () => {
+      for (const entry of entries.values()) discardPositions(entry);
+      changed();
+    },
+    resume: () => {
+      for (const entry of entries.values()) {
+        // The attempt still out may be the last one, sent before the reconnect.
+        if (entry.held || entry.inFlight !== null) entry.failures = 0;
+        if (!entry.held || entry.markAllPending) continue;
+        entry.held = false;
+        scheduleOwed(entry);
+      }
+      changed();
+    },
+    restore: (saved) => {
+      if (disposed) return;
+      for (const read of saved) {
+        const entry = entryFor(read.target);
+        entry.blockedUntil = read.blockedUntil;
+        entry.retryAt = read.retryAt;
+        entry.failures = read.failures;
+        entry.retried = read.retried;
+        if (read.position && read.epoch === entry.epoch) requeue(entry, read.position);
+        scheduleOwed(entry);
+      }
+      changed();
     },
     flush: () => {
       for (const entry of entries.values()) {
         const waiting = entry.timer !== null || entry.held;
-        if (!waiting || Date.now() < entry.blockedUntil) continue;
+        if (!waiting || backoffLeft(entry) > 0) continue;
         if (entry.timer !== null) clearTimeout(entry.timer);
         entry.held = false;
         write(entry, true);
@@ -347,6 +539,7 @@ export function createReadCursorWriter<S extends ConversationReadState = Convers
     flushOnUnload: () => {
       if (disposed) return;
       for (const entry of entries.values()) {
+        if (backoffLeft(entry) > 0) continue;
         if (entry.timer !== null) clearTimeout(entry.timer);
         entry.timer = null;
         // Mark-all first, then the explicit cursor: the server keeps the
@@ -356,9 +549,10 @@ export function createReadCursorWriter<S extends ConversationReadState = Convers
           through !== null;
           through = takeNext(entry, acceptsPositions)
         ) {
-          void request(entry, through, true);
+          void request(entry, through, true).finally(() => scheduleOwed(entry));
         }
       }
+      changed();
     },
     dispose: () => {
       disposed = true;

@@ -15,7 +15,7 @@ import { SOUND_COOLDOWN_MS } from "./notificationBurst";
 import { parseInstant } from "./instant";
 import { savePersistedUnread } from "./sidebarUnreadPersistence";
 import type { WSMessageCreatedEvent, WSNotificationPolicy } from "./useChatWebSocket";
-import { READ_CURSOR_DEBOUNCE_MS } from "./readCursorWriter";
+import { READ_CURSOR_DEBOUNCE_MS, READ_TRANSIENT_RETRIES } from "./readCursorWriter";
 import { READ_RATE_LIMIT_BACKOFF_MS, useChatSidebar, type SidebarState } from "./useChatSidebar";
 
 const {
@@ -58,6 +58,7 @@ const {
     onConversationUnread: null as (() => void) | null,
     onConversationUpdated: null as (() => void) | null,
     onConversationEvent: null as (() => void) | null,
+    onSubscribed: null as (() => void) | null,
   },
 }));
 
@@ -92,18 +93,21 @@ vi.mock("./useChatWebSocket", () => ({
       onConversationUnread,
       onConversationUpdated,
       onConversationEvent,
+      onSubscribed,
     }: {
       onMessageCreated: (event: WSMessageCreatedEvent) => void;
       onConversationAvailable?: () => void;
       onConversationUnread?: () => void;
       onConversationUpdated?: () => void;
       onConversationEvent?: () => void;
+      onSubscribed?: () => void;
     }) => {
       websocket.onMessageCreated = onMessageCreated;
       websocket.onConversationAvailable = onConversationAvailable ?? null;
       websocket.onConversationUnread = onConversationUnread ?? null;
       websocket.onConversationUpdated = onConversationUpdated ?? null;
       websocket.onConversationEvent = onConversationEvent ?? null;
+      websocket.onSubscribed = onSubscribed ?? null;
       return { toggleReaction: vi.fn() };
     },
   ),
@@ -5027,6 +5031,397 @@ describe("useChatSidebar — read cursor (#1082)", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  // #1220: what a passing failure held back goes out once the server is back.
+  describe("recovery after a transient failure", () => {
+    const offline = new ApiRequestError(0, "network_error", "Network error");
+    /** Past every automatic retry and its backoff. */
+    const OUTAGE_MS = 10 * 60_000;
+    const written = () => mockMarkConversationRead.mock.calls.map((call) => call[2]);
+
+    /** Reads m-3 and m-4 through an outage that outlasts every automatic retry. */
+    async function readThroughOutage(result: { current: ReturnType<typeof useChatSidebar> }) {
+      mockMarkConversationRead.mockRejectedValue(offline);
+      act(() => result.current.reportReadProgress(channelBTarget, progress(3)));
+      await elapse();
+      act(() => result.current.reportReadProgress(channelBTarget, progress(4)));
+      await elapse(OUTAGE_MS);
+      // Bounded, and the count still waits for the server.
+      expect(written().length).toBeLessThanOrEqual(READ_TRANSIENT_RETRIES + 1);
+      expect(rowB(result.current.state).unreadCount).toBe(5);
+      mockMarkConversationRead.mockReset();
+      answersOutOfFive();
+    }
+
+    beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+    afterEach(() => vi.useRealTimers());
+
+    it.each([0, 408, 500, 503])("retries a %i by itself", async (status) => {
+      answersOutOfFive();
+      mockMarkConversationRead.mockRejectedValueOnce(new ApiRequestError(status, "x", ""));
+      const { result } = await ready();
+      act(() => result.current.reportReadProgress(channelBTarget, progress(3)));
+      await elapse(READ_CURSOR_DEBOUNCE_MS + 2_000);
+      expect(written()).toEqual(["m-3", "m-3"]);
+      expect(rowB(result.current.state).unreadCount).toBe(2);
+    });
+
+    it.each([400, 401, 403, 404])("never resends a %i, reconnect included", async (status) => {
+      const { result } = await ready();
+      mockMarkConversationRead.mockRejectedValue(new ApiRequestError(status, "x", ""));
+      act(() => result.current.reportReadProgress(channelBTarget, progress(3)));
+      await elapse();
+      const sent = written().length;
+      await act(async () => websocket.onSubscribed?.());
+      await elapse(OUTAGE_MS);
+      expect(written()).toHaveLength(sent);
+    });
+
+    it("sends the greatest position once on reconnect, without another read", async () => {
+      const { result } = await ready();
+      await readThroughOutage(result);
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        websocket.onSubscribed?.();
+        websocket.onSubscribed?.();
+      });
+      await elapse(OUTAGE_MS);
+      expect(written()).toEqual(["m-4"]);
+      expect(rowB(result.current.state).unreadCount).toBe(1);
+    });
+
+    it("waits for the server's sidebar, not for the browser's word that it is online", async () => {
+      const { result } = await ready();
+      await readThroughOutage(result);
+      mockFetchSidebarData.mockRejectedValueOnce(offline);
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      await elapse(OUTAGE_MS);
+      expect(written()).toEqual([]);
+      // The next payload that does arrive is the proof it was waiting for.
+      await act(async () => websocket.onConversationAvailable?.());
+      await elapse();
+      expect(written()).toEqual(["m-4"]);
+    });
+
+    it("sends nothing on a reconnect that finds access gone, nor when access returns", async () => {
+      const { result } = await ready();
+      await readThroughOutage(result);
+      const full = sidebar(readState(5, 0));
+      mockFetchSidebarData.mockResolvedValue({
+        ...full,
+        channels: full.channels.filter(({ id }) => id !== channelB),
+      });
+      await act(async () => websocket.onSubscribed?.());
+      // The timeline may still be on screen, and still report.
+      act(() => result.current.reportReadProgress(channelBTarget, progress(5)));
+      mockFetchSidebarData.mockResolvedValue(full);
+      await act(async () => websocket.onSubscribed?.());
+      await elapse(OUTAGE_MS);
+      expect(written()).toEqual([]);
+    });
+
+    it("sends nothing after a reconnect without the capability, nor once it is back", async () => {
+      const { result } = await ready();
+      await readThroughOutage(result);
+      mockFetchSidebarData.mockResolvedValue(legacySidebar(5));
+      await act(async () => websocket.onSubscribed?.());
+      mockFetchSidebarData.mockResolvedValue(sidebar(readState(5, 0)));
+      await act(async () => websocket.onSubscribed?.());
+      await elapse(OUTAGE_MS);
+      expect(written()).toEqual([]);
+    });
+
+    it("sends nothing a newer unread epoch overtook", async () => {
+      const { result } = await ready();
+      await readThroughOutage(result);
+      mockFetchSidebarData.mockResolvedValue(
+        sidebar({ ...readState(5, 0), unreadEpoch: 1 } as ReturnType<typeof readState>),
+      );
+      await act(async () => websocket.onSubscribed?.());
+      await elapse(OUTAGE_MS);
+      expect(written()).toEqual([]);
+    });
+
+    // The refetch a reconnect starts is what says the position may still go.
+    describe("while the reconnect's refetch is still out", () => {
+      /** m-3 failed once and is about to be retried; the refetch is held. */
+      async function reconnecting() {
+        const { result } = await ready();
+        mockMarkConversationRead.mockRejectedValueOnce(offline);
+        act(() => result.current.reportReadProgress(channelBTarget, progress(3)));
+        await elapse();
+        expect(written()).toEqual(["m-3"]);
+        mockMarkConversationRead.mockReset();
+        answersOutOfFive();
+        const refetch = deferredValue<ReturnType<typeof sidebar>>();
+        mockFetchSidebarData.mockReturnValueOnce(refetch.promise);
+        await act(async () => {
+          window.dispatchEvent(new Event("online"));
+        });
+        return { result, refetch };
+      }
+
+      it("holds the retry whose timer fires, and sends it once confirmed", async () => {
+        const { refetch } = await reconnecting();
+        await elapse(5_000);
+        expect(written()).toEqual([]);
+        await act(async () => refetch.resolve(sidebar(readState(5, 0))));
+        await elapse(OUTAGE_MS);
+        expect(written()).toEqual(["m-3"]);
+      });
+
+      it("holds new reading, a hidden tab's flush and the page's last write", async () => {
+        const { result, refetch } = await reconnecting();
+        await elapse(5_000);
+        act(() => result.current.reportReadProgress(channelBTarget, progress(4)));
+        const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("pagehide"));
+        hidden.mockRestore();
+        await elapse(5_000);
+        expect(written()).toEqual([]);
+        await act(async () => refetch.resolve(sidebar(readState(5, 0))));
+        await elapse(OUTAGE_MS);
+        expect(written().at(-1)).toBe("m-4");
+      });
+
+      it.each([
+        [
+          "access gone",
+          () => {
+            const full = sidebar(readState(5, 0));
+            return { ...full, channels: full.channels.filter(({ id }) => id !== channelB) };
+          },
+        ],
+        ["the capability gone", () => legacySidebar(5)],
+        ["a newer unread epoch", () => sidebar({ ...readState(5, 0), unreadEpoch: 1 } as never)],
+      ])("drops the held retry when the answer is %s", async (_name, answer) => {
+        const { refetch } = await reconnecting();
+        await elapse(5_000);
+        await act(async () => refetch.resolve(answer()));
+        await elapse(OUTAGE_MS);
+        await act(async () => websocket.onSubscribed?.());
+        await elapse(OUTAGE_MS);
+        expect(written()).toEqual([]);
+      });
+
+      it.each([
+        ["the network", offline],
+        ["an unconfirmed session", new Error("Não foi possível confirmar a sessão.")],
+      ])("keeps it when the refetch fails on %s, and asks again by itself", async (_n, error) => {
+        const { refetch } = await reconnecting();
+        await elapse(5_000);
+        await act(async () => refetch.reject(error));
+        expect(written()).toEqual([]);
+        expect(sessionStorage.getItem("nchat.chat.pending-reads.v1")).toContain("m-3");
+        await elapse(OUTAGE_MS);
+        expect(written()).toEqual(["m-3"]);
+      });
+
+      it("holds a mark-all too, and sends it once even without the capability", async () => {
+        const { result, refetch } = await reconnecting();
+        act(() => result.current.markRead(channelBTarget));
+        await elapse(5_000);
+        expect(written()).toEqual([]);
+        await act(async () => refetch.resolve(legacySidebar(5)));
+        await elapse(OUTAGE_MS);
+        expect(written()).toEqual([undefined]);
+      });
+
+      it("asks a bounded number of times while the sidebar keeps failing", async () => {
+        const { refetch } = await reconnecting();
+        await elapse(5_000);
+        mockFetchSidebarData.mockRejectedValue(offline);
+        const before = mockFetchSidebarData.mock.calls.length;
+        await act(async () => refetch.reject(offline));
+        await elapse(6 * OUTAGE_MS);
+        expect(written()).toEqual([]);
+        expect(mockFetchSidebarData.mock.calls.length - before).toBeLessThanOrEqual(
+          READ_TRANSIENT_RETRIES,
+        );
+      });
+    });
+
+    it("sends nothing of a session that ended during the outage", async () => {
+      const { result } = await ready();
+      await readThroughOutage(result);
+      mockFetchSidebarData.mockResolvedValue(sidebar(readState(7, 0), {}, "user-b"));
+      await act(async () => setTokens("session-b"));
+      await act(async () => websocket.onSubscribed?.());
+      await elapse(OUTAGE_MS);
+      expect(written()).toEqual([]);
+    });
+  });
+
+  // #1220 (ADR-0006): what was read and not saved yet outlives a reload.
+  describe("a pending position across a reload", () => {
+    const offline = new ApiRequestError(0, "network_error", "Network error");
+    const LONG_MS = 10 * 60_000;
+    const written = () => mockMarkConversationRead.mock.calls.map((call) => call[2]);
+    const stored = () => sessionStorage.getItem("nchat.chat.pending-reads.v1");
+    type Hook = Awaited<ReturnType<typeof ready>>;
+
+    /** The page goes away: module memory aside, only storage reaches the next. */
+    function leave(hook: Hook) {
+      window.dispatchEvent(new Event("pagehide"));
+      hook.unmount();
+    }
+
+    /** Reads m-4 with the server unreachable, then leaves the page. */
+    async function readOfflineAndLeave(error = offline) {
+      mockMarkConversationRead.mockRejectedValue(error);
+      const hook = await ready();
+      act(() => hook.result.current.reportReadProgress(channelBTarget, progress(3)));
+      act(() => hook.result.current.reportReadProgress(channelBTarget, progress(4)));
+      await elapse();
+      leave(hook);
+      await elapse(0);
+      expect(stored()).toContain("m-4");
+      mockMarkConversationRead.mockReset();
+      answersOutOfFive();
+    }
+
+    beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+    afterEach(() => vi.useRealTimers());
+
+    it("goes out once on the next load, without reading again, and leaves storage", async () => {
+      await readOfflineAndLeave();
+      const { result } = await ready("/chat");
+      await elapse(LONG_MS);
+      expect(written()).toEqual(["m-4"]);
+      expect(rowB(result.current.state).unreadCount).toBe(1);
+      expect(stored()).toBeNull();
+    });
+
+    it("covers a reload before the debounce ran, whose last write never landed", async () => {
+      mockMarkConversationRead.mockRejectedValue(offline);
+      const hook = await ready();
+      act(() => hook.result.current.reportReadProgress(channelBTarget, progress(4)));
+      leave(hook);
+      await elapse(0);
+      mockMarkConversationRead.mockReset();
+      answersOutOfFive();
+      await ready("/chat");
+      await elapse(LONG_MS);
+      expect(written()).toEqual(["m-4"]);
+    });
+
+    it("waits out the server's rate limit across the reload", async () => {
+      await readOfflineAndLeave(new ApiRequestError(429, "rate_limited", ""));
+      await ready("/chat");
+      await elapse(55_000);
+      expect(written()).toEqual([]);
+      await elapse(5_000);
+      expect(written()).toEqual(["m-4"]);
+    });
+
+    it("does not trust a window further out than the server ever asks for", async () => {
+      await readOfflineAndLeave();
+      const record = JSON.parse(stored()!) as { reads: { blockedUntil: number }[] };
+      record.reads[0].blockedUntil = Date.now() + 1000 * LONG_MS;
+      sessionStorage.setItem("nchat.chat.pending-reads.v1", JSON.stringify(record));
+      await ready("/chat");
+      await elapse(60_000);
+      expect(written()).toEqual(["m-4"]);
+    });
+
+    it("sends nothing until the server's sidebar answers, then recovers by itself", async () => {
+      await readOfflineAndLeave();
+      mockFetchSidebarData.mockRejectedValueOnce(offline);
+      const { result } = renderHook(() => useChatSidebar(), { wrapper: wrapper("/chat") });
+      await waitFor(() => expect(result.current.state.status).toBe("error"));
+      await elapse(LONG_MS);
+      expect(written()).toEqual([]);
+      expect(stored()).toContain("m-4");
+
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      await elapse(LONG_MS);
+      expect(written()).toEqual(["m-4"]);
+      expect(stored()).toBeNull();
+    });
+
+    const withoutB = () => {
+      const full = sidebar(readState(5, 0));
+      return { ...full, channels: full.channels.filter(({ id }) => id !== channelB) };
+    };
+    it.each([
+      ["another user", () => sidebar(readState(5, 0), {}, "user-b")],
+      ["another workspace", () => ({ ...sidebar(readState(5, 0)), workspaceId: "workspace-2" })],
+      ["access gone", withoutB],
+      ["the capability gone", () => legacySidebar(5)],
+      ["a newer unread epoch", () => sidebar({ ...readState(5, 0), unreadEpoch: 1 } as never)],
+      ["a server already further on", () => sidebar(readState(1, 4))],
+    ])("is dropped for good by %s", async (_name, answer) => {
+      await readOfflineAndLeave();
+      mockFetchSidebarData.mockResolvedValue(answer());
+      const { unmount } = await ready("/chat");
+      await elapse(LONG_MS);
+      expect(stored() ?? "").not.toContain("m-4");
+      unmount();
+
+      // Things going back to how they were does not bring it back.
+      mockFetchSidebarData.mockResolvedValue(sidebar(readState(5, 0)));
+      await ready("/chat");
+      await elapse(LONG_MS);
+      expect(written()).toEqual([]);
+    });
+
+    it.each([
+      ["a logout and a login of the same user", () => clearTokens()],
+      ["a session installed over this one", () => {}],
+    ])("does not survive %s with no chat open", async (_name, end) => {
+      await readOfflineAndLeave();
+      end();
+      setTokens("session-a-again");
+      await ready("/chat");
+      await elapse(LONG_MS);
+      expect(written()).toEqual([]);
+    });
+
+    it("is dropped when a refresh hands this tab another account's token", async () => {
+      mockMarkConversationRead.mockRejectedValue(offline);
+      const { result } = await ready();
+      act(() => result.current.reportReadProgress(channelBTarget, progress(4)));
+      await elapse();
+      expect(stored()).toContain("m-4");
+      mockFetchSidebarData.mockResolvedValue(sidebar(readState(5, 0), {}, "user-b"));
+      await act(async () => setTokens("session-b-via-cookie", "refresh"));
+      await elapse(0);
+      expect(stored()).toBeNull();
+    });
+
+    it("checks a rotation after an offline start against the identity it recovered", async () => {
+      mockFetchSidebarData.mockRejectedValueOnce(offline);
+      const { result } = renderHook(() => useChatSidebar(), { wrapper: wrapper("/chat") });
+      await waitFor(() => expect(result.current.state.status).toBe("error"));
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      await waitFor(() => expect(result.current.state.status).toBe("ready"));
+      act(() => result.current.reportReadProgress(channelBTarget, progress(4)));
+      mockFetchSidebarData.mockResolvedValue(sidebar(readState(5, 0), {}, "user-b"));
+      await act(async () => setTokens("session-b-via-cookie", "refresh"));
+      await elapse(LONG_MS);
+      expect(written()).toEqual([]);
+    });
+
+    it("never replays a mark-all", async () => {
+      mockMarkConversationRead.mockRejectedValue(offline);
+      const hook = await ready();
+      act(() => hook.result.current.markRead(channelBTarget));
+      await elapse();
+      leave(hook);
+      mockMarkConversationRead.mockReset();
+      answersOutOfFive();
+      await ready("/chat");
+      await elapse(LONG_MS);
+      expect(written()).toEqual([]);
     });
   });
 
