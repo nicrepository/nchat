@@ -8626,6 +8626,98 @@ describe("ChatMessageArea — #492 scroll navigation & read-state", () => {
     expect(reportReadProgress).not.toHaveBeenCalled();
   });
 
+  // #1219: what is after the linked message stays unread until it is seen too.
+  it("reads nothing past a deep-linked old message while unread ones wait below", async () => {
+    attended();
+    const reportReadProgress = readProgressSpy();
+    mockFetchChannelMessages.mockResolvedValue(
+      messagePage([fromOther(1), fromOther(2), fromOther(3), fromOther(4), fromOther(5)]),
+    );
+    renderWithContext("geral?message=m1", {
+      currentUserId: "me-123",
+      workspaceId: "workspace-1",
+      channels: [{ id: "geral", name: "Geral", type: "public", canWrite: true, unreadCount: 2 }],
+      reportReadProgress,
+    });
+    await screen.findByText("Mensagem 1");
+
+    // m4 and m5 are the unread ones: mounted, below the fold.
+    layOutRows({ m1: [100, 140], m2: [200, 240], m4: [420, 460], m5: [480, 520] });
+    fireEvent.scroll(screen.getByRole("log"));
+
+    expect(reportReadProgress).not.toHaveBeenCalled();
+  });
+
+  // #1219: a callback of the timeline that was left reads nothing, for either
+  // conversation.
+  it("ignores the previous timeline's scroll and focus after a conversation switch", async () => {
+    attended();
+    const reportReadProgress = readProgressSpy();
+    mockFetchChannelMessages.mockImplementation((id: string) =>
+      Promise.resolve(
+        messagePage(
+          id === "geral"
+            ? [fromOther(1), fromOther(2), fromOther(3)]
+            : [fromOther(7), fromOther(8), fromOther(9)],
+        ),
+      ),
+    );
+    const channel = (id: string) => ({
+      id,
+      name: id,
+      type: "public" as const,
+      canWrite: true,
+      unreadCount: 2,
+    });
+    const ctx = {
+      currentUserId: "me-123",
+      workspaceId: "workspace-1",
+      channels: [channel("geral"), channel("outro")],
+      dms: [],
+      reportReadProgress,
+    };
+    function Switchable() {
+      const navigate = useNavigate();
+      return (
+        <>
+          <button onClick={() => navigate("/chat/channel/outro")}>Trocar</button>
+          <ParentWithContext ctx={ctx} />
+        </>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={["/chat/channel/geral"]}>
+        <Routes>
+          <Route path="/chat" element={<Switchable />}>
+            <Route path="channel/:id" element={<ChatMessageArea kind="channel" />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Mensagem 2");
+    const previousList = screen.getByRole("log");
+
+    fireEvent.click(screen.getByRole("button", { name: "Trocar" }));
+    await screen.findByText("Mensagem 8");
+
+    // m3 would be exposed in the old timeline; m8 is in the new one.
+    layOutRows({ m3: [100, 140], m8: [420, 460] });
+    fireEvent.scroll(previousList);
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(reportReadProgress).not.toHaveBeenCalled();
+
+    layOutRows({ m3: [100, 140], m8: [200, 240] });
+    fireEvent.scroll(screen.getByRole("log"));
+    expect(reportReadProgress.mock.calls).toEqual([
+      [
+        { kind: "channel", targetId: "outro" },
+        { readThrough: expect.objectContaining({ id: "m8" }) },
+      ],
+    ]);
+  });
+
   it("advances to a deep-linked newer message only once it is actually seen", async () => {
     attended();
     const reportReadProgress = readProgressSpy();

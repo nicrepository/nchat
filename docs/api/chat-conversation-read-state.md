@@ -421,6 +421,11 @@ The server is authoritative; the client keeps a projection in between.
   that downgrade: nothing is acknowledged or retried, and the sidebar is
   fetched again. Against a server without the capability, the server count
   stands and only an explicit manual action marks the whole conversation read.
+- **Access.** Once a sidebar payload stops listing a conversation it listed
+  before, no read write leaves for it, queued ones included, until a payload
+  lists it again (#1219). A `404` to a write asks for one sidebar refetch, which
+  tells lost access from a single message that is gone. This only saves
+  requests: the server authorizes every write.
 - **Downgrade and upgrade.** A sidebar payload without `precise_read_cursor`
   replaces the row's precise state wholesale: its `unread_count` becomes the
   count, and no earlier snapshot, local read or pending "mark as read" is
