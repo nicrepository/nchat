@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from "react";
 import { Navigate, Route, Routes } from "react-router";
 
 import "./App.css";
+import "./redesign/pages.css";
 import AdminUsersPage from "./admin/AdminUsersPage";
 import AcceptInvitePage from "./auth/AcceptInvitePage";
 import ForgotPasswordPage from "./auth/ForgotPasswordPage";

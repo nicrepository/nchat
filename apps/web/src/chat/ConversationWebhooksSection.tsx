@@ -359,7 +359,7 @@ function WebhookCardMeta({
       )}
       {hook.nextRetryAt && (
         <span className="chat-webhooks__meta">
-          Próximo retry: {new Date(hook.nextRetryAt).toLocaleString()}
+          Próximo retry: {new Date(hook.nextRetryAt).toLocaleString("pt-BR")}
         </span>
       )}
       {testResult && (
