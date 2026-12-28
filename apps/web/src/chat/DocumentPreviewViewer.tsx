@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { shouldIgnoreShortcutTarget } from "../commands/shortcutManager";
 import AttachmentViewerShell from "./AttachmentViewerShell";
+import { DocumentViewerRail } from "./DocumentViewerRail";
 import { PdfPreviewPages } from "./PdfPreviewPages";
 import { normalizeAttachmentMime } from "./attachmentKinds";
 import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
 import type { ChannelAttachment } from "./chatTypes";
+import {
+  capturePdfScrollAnchor,
+  clampDocumentZoom,
+  resolveEffectiveDocumentZoom,
+  restorePdfScrollTop,
+  stepDocumentZoomIn,
+  stepDocumentZoomOut,
+  type DocumentZoomState,
+  type PdfScrollAnchor,
+} from "./documentZoom";
 import {
   fetchDocumentPreviewManifest,
   fetchDocumentPreviewPage,
@@ -38,6 +50,39 @@ interface CanvasMetrics {
 
 const EMPTY_METRICS: CanvasMetrics = { contentWidth: 0, viewportHeight: 0, paddingTop: 0 };
 const EMPTY_DIMENSION_MAP: ReadonlyMap<number, PdfPageDimension> = new Map();
+const INITIAL_ZOOM_STATE: DocumentZoomState = { mode: "fit-width", customZoom: 1 };
+
+function useDocumentZoomShortcuts(
+  onZoomIn: () => void,
+  onZoomOut: () => void,
+  onReset: () => void,
+) {
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        shouldIgnoreShortcutTarget(event.target)
+      ) {
+        return;
+      }
+      if (event.key === "+" || event.key === "=") {
+        event.preventDefault();
+        onZoomIn();
+      } else if (event.key === "-" || event.key === "_") {
+        event.preventDefault();
+        onZoomOut();
+      } else if (event.key === "0") {
+        event.preventDefault();
+        onReset();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onReset, onZoomIn, onZoomOut]);
+}
 
 function readCanvasMetrics(canvas: HTMLDivElement): CanvasMetrics {
   const style = getComputedStyle(canvas);
@@ -82,13 +127,13 @@ export default function DocumentPreviewViewer({ attachment, context, onClose }: 
     canvasRef.current = el;
     setCanvas(el);
   }, []);
-  const [zoom, setZoom] = useState(1);
+  const [zoomState, setZoomState] = useState<DocumentZoomState>(INITIAL_ZOOM_STATE);
   const [scrollTop, setScrollTop] = useState(0);
   const [measuredState, setMeasuredState] = useState<{
     attachmentId: string;
     map: ReadonlyMap<number, PdfPageDimension>;
   }>(() => ({ attachmentId: attachment.id, map: new Map() }));
-  const readingPosition = useRef(0);
+  const pendingZoomAnchor = useRef<PdfScrollAnchor | null>(null);
   const pendingScrollDelta = useRef(0);
   const { manifest, page, setPage, pageUrl, sheet, ready, failed, retryLoad } = useDocumentPreview(
     attachment,
@@ -113,34 +158,94 @@ export default function DocumentPreviewViewer({ attachment, context, onClose }: 
     return merged;
   }, [manifestDimensions, measuredDimensions]);
 
-  const pageWidth = computePdfPageWidth(metrics.contentWidth, zoom);
+  const effectiveViewport =
+    metrics.viewportHeight > 0 ? metrics.viewportHeight : (canvas?.clientHeight ?? 0);
+  const dominantDimension = dimensions.get(page);
+  const effectiveZoom = isPdf
+    ? resolveEffectiveDocumentZoom(
+        zoomState,
+        metrics.contentWidth,
+        effectiveViewport,
+        metrics.paddingTop,
+        dominantDimension,
+      )
+    : zoomState.customZoom;
+  const pageWidth = computePdfPageWidth(metrics.contentWidth, effectiveZoom);
   const layout = useMemo(
     () => buildPdfPageLayout(isPdf && manifest ? manifest.pageCount : 0, pageWidth, dimensions),
     [isPdf, manifest, pageWidth, dimensions],
   );
-  const effectiveViewport =
-    metrics.viewportHeight > 0 ? metrics.viewportHeight : (canvas?.clientHeight ?? 0);
   const renderWindow = useMemo(
     () => computePdfRenderWindow(scrollTop, effectiveViewport, metrics.paddingTop, layout),
     [scrollTop, effectiveViewport, metrics.paddingTop, layout],
   );
 
-  function changeZoom(next: number) {
-    if (canvas?.scrollHeight) readingPosition.current = canvas.scrollTop / canvas.scrollHeight;
-    setZoom(next);
+  const captureZoomAnchor = useCallback(
+    (forcePageTop = false) => {
+      if (!isPdf || !canvasRef.current) return;
+      if (forcePageTop) {
+        pendingZoomAnchor.current = { page, pageProgress: 0 };
+        return;
+      }
+      pendingZoomAnchor.current = capturePdfScrollAnchor(
+        canvasRef.current.scrollTop,
+        metrics.paddingTop,
+        layout,
+        page,
+      );
+    },
+    [isPdf, layout, metrics.paddingTop, page],
+  );
+
+  const handleZoomIn = useCallback(() => {
+    captureZoomAnchor();
+    setZoomState((current) => {
+      const base = isPdf ? effectiveZoom : current.customZoom;
+      return { mode: "custom", customZoom: stepDocumentZoomIn(base) };
+    });
+  }, [captureZoomAnchor, effectiveZoom, isPdf]);
+
+  const handleZoomOut = useCallback(() => {
+    captureZoomAnchor();
+    setZoomState((current) => {
+      const base = isPdf ? effectiveZoom : current.customZoom;
+      return { mode: "custom", customZoom: stepDocumentZoomOut(base) };
+    });
+  }, [captureZoomAnchor, effectiveZoom, isPdf]);
+
+  const handleSelectFitWidth = useCallback(() => {
+    captureZoomAnchor();
+    setZoomState({ mode: "fit-width", customZoom: 1 });
+  }, [captureZoomAnchor]);
+
+  const handleSelectFitPage = useCallback(() => {
+    captureZoomAnchor(true);
+    setZoomState({ mode: "fit-page", customZoom: 1 });
+  }, [captureZoomAnchor]);
+
+  const handleSelectZoomPreset = useCallback(
+    (next: number) => {
+      captureZoomAnchor();
+      setZoomState({ mode: "custom", customZoom: clampDocumentZoom(next) });
+    },
+    [captureZoomAnchor],
+  );
+
+  useDocumentZoomShortcuts(handleZoomIn, handleZoomOut, handleSelectFitWidth);
+
+  function setToolbarZoom(next: number) {
+    setZoomState({ mode: "custom", customZoom: next });
   }
 
   useLayoutEffect(() => {
-    if (canvas && readingPosition.current > 0) {
-      const targetHeight = Math.max(
-        canvas.scrollHeight,
-        layout.totalHeight + metrics.paddingTop * 2,
-      );
-      const nextTop = readingPosition.current * targetHeight;
-      canvas.scrollTo?.({ top: nextTop });
-      readingPosition.current = 0;
-    }
-  }, [canvas, zoom, layout.totalHeight, metrics.paddingTop]);
+    const el = canvasRef.current;
+    const anchor = pendingZoomAnchor.current;
+    if (!el || !anchor) return;
+    const nextTop = restorePdfScrollTop(anchor, metrics.paddingTop, effectiveViewport, layout);
+    el.scrollTop = nextTop;
+    el.scrollTo?.({ top: nextTop });
+    pendingZoomAnchor.current = null;
+  }, [effectiveViewport, layout, metrics.paddingTop]);
 
   useLayoutEffect(() => {
     const el = canvasRef.current;
@@ -196,13 +301,15 @@ export default function DocumentPreviewViewer({ attachment, context, onClose }: 
       context={context}
       onClose={onClose}
       toolbar={
-        <DocumentToolbar
-          manifest={manifest}
-          page={page}
-          onPage={goToPage}
-          zoom={zoom}
-          setZoom={changeZoom}
-        />
+        isPdf && manifest ? undefined : (
+          <DocumentToolbar
+            manifest={manifest}
+            page={page}
+            onPage={goToPage}
+            zoom={zoomState.customZoom}
+            setZoom={setToolbarZoom}
+          />
+        )
       }
       loading={!failed && !ready}
       loadingLabel="Carregando documento…"
@@ -210,29 +317,45 @@ export default function DocumentPreviewViewer({ attachment, context, onClose }: 
       onRetry={retryLoad}
     >
       {isPdf && manifest ? (
-        <div
-          className="document-preview__canvas document-preview__pdf"
-          ref={handleCanvasRef}
-          role="region"
-          aria-label="Páginas do PDF"
-          tabIndex={0}
-          onScroll={(event) => {
-            const el = event.currentTarget;
-            const viewHeight =
-              metrics.viewportHeight > 0 ? metrics.viewportHeight : el.clientHeight;
-            setScrollTop(el.scrollTop);
-            setPage(findDominantPdfPage(el.scrollTop, viewHeight, metrics.paddingTop, layout));
-          }}
-        >
-          {canvas && (
-            <PdfPreviewPages
-              attachmentId={manifest.attachmentId}
-              canvas={canvas}
-              layout={layout}
-              window={renderWindow}
-              onMeasurePage={handleMeasurePage}
-            />
-          )}
+        <div className="document-preview__pdf-shell">
+          <DocumentViewerRail
+            page={page}
+            pageCount={manifest.pageCount}
+            effectiveZoom={effectiveZoom}
+            zoomMode={zoomState.mode}
+            onGoToPage={goToPage}
+            onZoomIn={handleZoomIn}
+            onZoomOut={handleZoomOut}
+            onSelectFitWidth={handleSelectFitWidth}
+            onSelectFitPage={handleSelectFitPage}
+            onSelectZoomPreset={handleSelectZoomPreset}
+          />
+          <div
+            className="document-preview__canvas document-preview__pdf"
+            ref={handleCanvasRef}
+            role="region"
+            aria-label="Páginas do PDF"
+            tabIndex={0}
+            onScroll={(event) => {
+              const el = event.currentTarget;
+              const viewHeight =
+                metrics.viewportHeight > 0 ? metrics.viewportHeight : el.clientHeight;
+              setScrollTop(el.scrollTop);
+              setPage((current) =>
+                findDominantPdfPage(el.scrollTop, viewHeight, metrics.paddingTop, layout, current),
+              );
+            }}
+          >
+            {canvas && (
+              <PdfPreviewPages
+                attachmentId={manifest.attachmentId}
+                canvas={canvas}
+                layout={layout}
+                window={renderWindow}
+                onMeasurePage={handleMeasurePage}
+              />
+            )}
+          </div>
         </div>
       ) : (
         <div className="document-preview__canvas">
@@ -240,10 +363,10 @@ export default function DocumentPreviewViewer({ attachment, context, onClose }: 
             <img
               src={pageUrl}
               alt={manifest?.labels[page - 1] ?? `Página ${page}`}
-              style={{ width: `${zoom * 100}%` }}
+              style={{ width: `${zoomState.customZoom * 100}%` }}
             />
           )}
-          {sheet && <DocumentSheet sheet={sheet} zoom={zoom} />}
+          {sheet && <DocumentSheet sheet={sheet} zoom={zoomState.customZoom} />}
         </div>
       )}
     </AttachmentViewerShell>
