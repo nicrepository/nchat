@@ -59,9 +59,30 @@
   }
 }
 
+.document-preview__pdf-shell {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+}
+
 .document-preview__pdf {
   overscroll-behavior: contain;
   scroll-padding-block: var(--document-padding);
+}
+
+@media (min-width: 721px) {
+  .document-preview__pdf {
+    padding-inline: max(var(--document-padding), 76px);
+  }
+}
+
+@media (max-width: 720px) {
+  .document-preview__pdf {
+    padding-bottom: 76px;
+  }
 }
 
 .document-preview__pdf:focus-visible {

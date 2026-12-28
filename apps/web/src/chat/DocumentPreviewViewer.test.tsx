@@ -440,6 +440,99 @@ describe("continuous PDF", () => {
     expect(signal.aborted).toBe(true);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:doc-1");
   });
+
+  it("jumps directly via the rail popover, rejects invalid values, and keeps viewer open on Escape", async () => {
+    const user = userEvent.setup();
+    mockManifest.mockResolvedValue(pagesManifest({ pageCount: 12 }));
+    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    const canvas = await screen.findByRole("region", { name: "Páginas do PDF" });
+    const scrollTo = vi.fn();
+    Object.defineProperty(canvas, "scrollTo", { value: scrollTo });
+
+    const counterButton = screen.getByRole("button", { name: "Página 1 de 12. Ir para página" });
+    await user.click(counterButton);
+    const input = screen.getByRole("textbox", { name: "Ir para página" });
+    expect(input).toHaveFocus();
+
+    mockPage.mockClear();
+    await user.clear(input);
+    await user.type(input, "99");
+    await user.click(screen.getByRole("button", { name: "Ir" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Digite um número entre 1 e 12.");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(mockPage).not.toHaveBeenCalled();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("textbox", { name: "Ir para página" })).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(counterButton).toHaveFocus();
+
+    await user.click(counterButton);
+    const reopened = screen.getByRole("textbox", { name: "Ir para página" });
+    await user.clear(reopened);
+    await user.type(reopened, "10{Enter}");
+    expect(scrollTo).toHaveBeenCalled();
+    expect(screen.getByText("Página 10 de 12")).toBeInTheDocument();
+  });
+
+  it("supports zoom presets, keyboard shortcuts, and ignores shortcuts inside jump input", async () => {
+    const user = userEvent.setup();
+    mockManifest.mockResolvedValue(pagesManifest({ pageCount: 10 }));
+    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    const canvas = await screen.findByRole("region", { name: "Páginas do PDF" });
+    Object.defineProperties(canvas, {
+      clientWidth: { value: 1128, configurable: true },
+      clientHeight: { value: 640, configurable: true },
+    });
+
+    const zoomTrigger = screen.getByRole("button", { name: /Opções de zoom/ });
+    await user.click(zoomTrigger);
+    expect(screen.getByRole("menuitemradio", { name: /Ajustar à largura/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu", { name: "Opções de zoom" })).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(zoomTrigger).toHaveFocus();
+
+    await user.click(zoomTrigger);
+    await user.click(screen.getByRole("menuitemradio", { name: "150%" }));
+    expect(screen.getByRole("button", { name: "Opções de zoom (150%)" })).toBeInTheDocument();
+
+    await user.keyboard("0");
+    expect(screen.getByRole("button", { name: "Opções de zoom (100%)" })).toBeInTheDocument();
+
+    await user.keyboard("+");
+    expect(screen.getByRole("button", { name: "Opções de zoom (125%)" })).toBeInTheDocument();
+
+    await user.keyboard("-");
+    expect(screen.getByRole("button", { name: "Opções de zoom (100%)" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Página 1 de 10. Ir para página" }));
+    const input = screen.getByRole("textbox", { name: "Ir para página" });
+    await user.type(input, "+");
+    expect(screen.getByRole("button", { name: "Opções de zoom (100%)" })).toBeInTheDocument();
+  });
+
+  it("closes open rail popover when clicking outside and supports fit-page preset", async () => {
+    const user = userEvent.setup();
+    mockManifest.mockResolvedValue(pagesManifest({ pageCount: 6 }));
+    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    await screen.findByRole("region", { name: "Páginas do PDF" });
+
+    const zoomTrigger = screen.getByRole("button", { name: /Opções de zoom/ });
+    await user.click(zoomTrigger);
+    expect(screen.getByRole("menu", { name: "Opções de zoom" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("dialog"));
+    expect(screen.queryByRole("menu", { name: "Opções de zoom" })).not.toBeInTheDocument();
+
+    await user.click(zoomTrigger);
+    await user.click(screen.getByRole("menuitemradio", { name: "Ajustar à página" }));
+    expect(zoomTrigger).toHaveAttribute("aria-label", expect.stringMatching(/^Opções de zoom/));
+  });
 });
 
 describe("sheets", () => {
