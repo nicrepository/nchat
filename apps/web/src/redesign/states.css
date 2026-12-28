@@ -1,0 +1,122 @@
+/* Empty, loading and failed places of the redesign (epic #1382). Only the
+   redesign draws these components, so nothing here is nested in its switch. */
+.state-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 420px;
+  margin: 15vh auto 0;
+  padding: 16px;
+  text-align: center;
+}
+
+.state-notice__icon {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  margin-bottom: 10px;
+  border-radius: 50%;
+  background: var(--surface-inset);
+  box-shadow: var(--relief-inset);
+  color: var(--text-brand);
+  font-size: 28px;
+}
+
+.state-notice__title {
+  color: var(--text-ink);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.state-notice__text {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.state-notice__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  margin-top: 10px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--brand-violet);
+  box-shadow: var(--relief-brand);
+  color: var(--text-on-brand);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.state-notice__action:hover {
+  background: var(--brand-hover);
+}
+
+.state-notice__action:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.state-notice__action .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.loading-rows {
+  display: grid;
+  gap: 22px;
+  padding: 16px 12px;
+}
+
+.loading-rows__label {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.loading-rows__row {
+  display: grid;
+  grid-template-columns: 34px 1fr;
+  gap: 8px 12px;
+}
+
+.loading-rows__row > * {
+  border-radius: 6px;
+  background: var(--surface-inset);
+  animation: loading-rows-pulse 1.6s ease-in-out infinite;
+}
+
+.loading-rows__row > i {
+  grid-row: span 2;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+
+.loading-rows__row > b {
+  width: 130px;
+  height: 11px;
+}
+
+.loading-rows__row > b:last-child {
+  width: min(420px, 85%);
+}
+
+@keyframes loading-rows-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-rows__row > * {
+    animation: none;
+  }
+}
