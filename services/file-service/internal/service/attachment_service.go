@@ -205,6 +205,10 @@ type StoredAttachment struct {
 	// preview. Meaningless unless PreviewStatus is ready, exactly like the
 	// fields above it.
 	PreviewContentType string
+	// PreviewWidth and PreviewHeight are page one's rendered pixel dimensions
+	// when persisted (issue #1206); zero means unknown/legacy.
+	PreviewWidth  int
+	PreviewHeight int
 
 	// PreviewLifecycleStatus, PreviewExpiresAt, FormatID and PolicyVersion
 	// feed the unified PreviewManifest retention and capability contract

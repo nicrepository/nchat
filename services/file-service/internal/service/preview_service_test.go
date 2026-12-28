@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"strings"
 	"sync"
@@ -638,6 +640,59 @@ func TestProcessDuePersistsEveryRenderedPageAndRecordsThePageCount(t *testing.T)
 	if got := f.objects.count(); got != 4 {
 		t.Fatalf("stored objects = %d, want 4 (1 attachment + 3 pages)", got)
 	}
+}
+
+func encodeTestJPEG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 70}); err != nil {
+		t.Fatalf("encode jpeg: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestProcessDueExtractsJPEGDimensionsAndSkipsSheets(t *testing.T) {
+	t.Run("jpeg pages", func(t *testing.T) {
+		f := newPreviewFixture(t)
+		f.renderer.pages = [][]byte{
+			encodeTestJPEG(t, 90, 128),
+			encodeTestJPEG(t, 128, 72),
+		}
+		job := f.storeAttachment(t, []byte("pdf bytes"), "application/pdf")
+		f.store.enqueue(job)
+
+		if _, err := f.service.ProcessDue(context.Background()); err != nil {
+			t.Fatalf("process: %v", err)
+		}
+		ready, _ := f.store.recorded()
+		if len(ready) != 1 {
+			t.Fatalf("ready = %d, want 1", len(ready))
+		}
+		res := ready[0]
+		if res.Width != 90 || res.Height != 128 {
+			t.Fatalf("page 1 dims = %dx%d, want 90x128", res.Width, res.Height)
+		}
+		if len(res.ExtraPages) != 1 || res.ExtraPages[0].Width != 128 || res.ExtraPages[0].Height != 72 {
+			t.Fatalf("page 2 dims = %+v, want 128x72", res.ExtraPages)
+		}
+	})
+
+	t.Run("sheet leaves dimensions zero", func(t *testing.T) {
+		f := newPreviewFixture(t)
+		f.renderer.pages = [][]byte{[]byte(`{"columns":["A"],"rows":[["1"]]}`)}
+		f.renderer.contentType = domain.PreviewContentTypeSheet
+		job := f.storeAttachment(t, []byte("a\n1\n"), "text/csv")
+		f.store.enqueue(job)
+
+		if _, err := f.service.ProcessDue(context.Background()); err != nil {
+			t.Fatalf("process: %v", err)
+		}
+		ready, _ := f.store.recorded()
+		if len(ready) != 1 || ready[0].Width != 0 || ready[0].Height != 0 {
+			t.Fatalf("sheet dims must stay zero: %+v", ready)
+		}
+	})
 }
 
 // A publish that loses the race — the row was claimed by a newer attempt, or

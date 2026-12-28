@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import AttachmentViewerShell from "./AttachmentViewerShell";
 import { PdfPreviewPages } from "./PdfPreviewPages";
@@ -12,6 +12,16 @@ import {
   type DocumentPreviewManifest,
   type DocumentPreviewSheet,
 } from "./filesApi";
+import {
+  MAX_PDF_PREVIEW_PAGES,
+  buildPdfPageLayout,
+  computePdfPageHeight,
+  computePdfPageWidth,
+  computePdfRenderWindow,
+  findDominantPdfPage,
+  parsePdfPageDimensions,
+  type PdfPageDimension,
+} from "./pdfPageLayout";
 import "./DocumentPreviewViewer.css";
 
 interface Props {
@@ -20,14 +30,99 @@ interface Props {
   onClose: () => void;
 }
 
+interface CanvasMetrics {
+  contentWidth: number;
+  viewportHeight: number;
+  paddingTop: number;
+}
+
+const EMPTY_METRICS: CanvasMetrics = { contentWidth: 0, viewportHeight: 0, paddingTop: 0 };
+const EMPTY_DIMENSION_MAP: ReadonlyMap<number, PdfPageDimension> = new Map();
+
+function readCanvasMetrics(canvas: HTMLDivElement): CanvasMetrics {
+  const style = getComputedStyle(canvas);
+  const paddingLeft = Number.parseFloat(style.paddingLeft) || 0;
+  const paddingRight = Number.parseFloat(style.paddingRight) || 0;
+  const paddingTop = Number.parseFloat(style.paddingTop) || 0;
+  return {
+    contentWidth: Math.max(0, canvas.clientWidth - paddingLeft - paddingRight),
+    viewportHeight: Math.max(0, canvas.clientHeight),
+    paddingTop,
+  };
+}
+
+function useCanvasMetrics(canvas: HTMLDivElement | null): CanvasMetrics {
+  const [metrics, setMetrics] = useState<CanvasMetrics>(EMPTY_METRICS);
+  useEffect(() => {
+    if (!canvas) return;
+    const update = () => {
+      const next = readCanvasMetrics(canvas);
+      setMetrics((current) =>
+        current.contentWidth === next.contentWidth &&
+        current.viewportHeight === next.viewportHeight &&
+        current.paddingTop === next.paddingTop
+          ? current
+          : next,
+      );
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [canvas]);
+  return metrics;
+}
+
 export default function DocumentPreviewViewer({ attachment, context, onClose }: Props) {
   const isPdf = normalizeAttachmentMime(attachment.contentType) === "application/pdf";
   const [canvas, setCanvas] = useState<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const handleCanvasRef = useCallback((el: HTMLDivElement | null) => {
+    canvasRef.current = el;
+    setCanvas(el);
+  }, []);
   const [zoom, setZoom] = useState(1);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [measuredState, setMeasuredState] = useState<{
+    attachmentId: string;
+    map: ReadonlyMap<number, PdfPageDimension>;
+  }>(() => ({ attachmentId: attachment.id, map: new Map() }));
   const readingPosition = useRef(0);
+  const pendingScrollDelta = useRef(0);
   const { manifest, page, setPage, pageUrl, sheet, ready, failed, retryLoad } = useDocumentPreview(
     attachment,
     isPdf,
+  );
+
+  const metrics = useCanvasMetrics(canvas);
+  const manifestDimensions = useMemo(() => {
+    if (!isPdf || !manifest) return new Map<number, PdfPageDimension>();
+    return parsePdfPageDimensions(manifest.pages, manifest.pageCount) ?? new Map();
+  }, [isPdf, manifest]);
+
+  const measuredDimensions =
+    measuredState.attachmentId === attachment.id ? measuredState.map : EMPTY_DIMENSION_MAP;
+
+  const dimensions = useMemo(() => {
+    if (measuredDimensions.size === 0) return manifestDimensions;
+    const merged = new Map(manifestDimensions);
+    for (const [pageNumber, dim] of measuredDimensions) {
+      if (!merged.has(pageNumber)) merged.set(pageNumber, dim);
+    }
+    return merged;
+  }, [manifestDimensions, measuredDimensions]);
+
+  const pageWidth = computePdfPageWidth(metrics.contentWidth, zoom);
+  const layout = useMemo(
+    () => buildPdfPageLayout(isPdf && manifest ? manifest.pageCount : 0, pageWidth, dimensions),
+    [isPdf, manifest, pageWidth, dimensions],
+  );
+  const effectiveViewport =
+    metrics.viewportHeight > 0 ? metrics.viewportHeight : (canvas?.clientHeight ?? 0);
+  const renderWindow = useMemo(
+    () => computePdfRenderWindow(scrollTop, effectiveViewport, metrics.paddingTop, layout),
+    [scrollTop, effectiveViewport, metrics.paddingTop, layout],
   );
 
   function changeZoom(next: number) {
@@ -37,13 +132,59 @@ export default function DocumentPreviewViewer({ attachment, context, onClose }: 
 
   useLayoutEffect(() => {
     if (canvas && readingPosition.current > 0) {
-      canvas.scrollTo({ top: readingPosition.current * canvas.scrollHeight });
+      const targetHeight = Math.max(
+        canvas.scrollHeight,
+        layout.totalHeight + metrics.paddingTop * 2,
+      );
+      const nextTop = readingPosition.current * targetHeight;
+      canvas.scrollTo?.({ top: nextTop });
+      readingPosition.current = 0;
     }
-  }, [canvas, zoom]);
+  }, [canvas, zoom, layout.totalHeight, metrics.paddingTop]);
+
+  useLayoutEffect(() => {
+    const el = canvasRef.current;
+    if (!el || pendingScrollDelta.current === 0) return;
+    const delta = pendingScrollDelta.current;
+    pendingScrollDelta.current = 0;
+    el.scrollTop = Math.max(0, el.scrollTop + delta);
+  }, [layout]);
+
+  const handleMeasurePage = useCallback(
+    (pageNumber: number, dimension: PdfPageDimension) => {
+      if (manifestDimensions.has(pageNumber)) return;
+      const prev = measuredDimensions.get(pageNumber);
+      if (prev && prev.width === dimension.width && prev.height === dimension.height) return;
+      const oldHeight = computePdfPageHeight(pageWidth, prev);
+      const newHeight = computePdfPageHeight(pageWidth, dimension);
+      const pageTop = metrics.paddingTop + (layout.offsets[pageNumber - 1] ?? 0);
+      if (canvas && newHeight !== oldHeight && pageTop + oldHeight <= canvas.scrollTop) {
+        pendingScrollDelta.current += newHeight - oldHeight;
+      }
+      setMeasuredState((current) => {
+        const base = current.attachmentId === attachment.id ? current.map : new Map();
+        const next = new Map(base);
+        next.set(pageNumber, dimension);
+        return { attachmentId: attachment.id, map: next };
+      });
+    },
+    [
+      attachment.id,
+      canvas,
+      layout.offsets,
+      manifestDimensions,
+      measuredDimensions,
+      metrics.paddingTop,
+      pageWidth,
+    ],
+  );
 
   function goToPage(next: number) {
     setPage(next);
-    canvas?.children[next - 1].scrollIntoView?.({ block: "start", inline: "nearest" });
+    if (!canvas || !isPdf) return;
+    const targetTop = next <= 1 ? 0 : metrics.paddingTop + (layout.offsets[next - 1] ?? 0);
+    canvas.scrollTo?.({ top: targetTop });
+    setScrollTop(targetTop);
   }
 
   return (
@@ -71,13 +212,27 @@ export default function DocumentPreviewViewer({ attachment, context, onClose }: 
       {isPdf && manifest ? (
         <div
           className="document-preview__canvas document-preview__pdf"
-          ref={setCanvas}
+          ref={handleCanvasRef}
           role="region"
           aria-label="Páginas do PDF"
           tabIndex={0}
-          onScroll={(event) => setPage(visiblePdfPage(event.currentTarget))}
+          onScroll={(event) => {
+            const el = event.currentTarget;
+            const viewHeight =
+              metrics.viewportHeight > 0 ? metrics.viewportHeight : el.clientHeight;
+            setScrollTop(el.scrollTop);
+            setPage(findDominantPdfPage(el.scrollTop, viewHeight, metrics.paddingTop, layout));
+          }}
         >
-          {canvas && <PdfPreviewPages canvas={canvas} manifest={manifest} zoom={zoom} />}
+          {canvas && (
+            <PdfPreviewPages
+              attachmentId={manifest.attachmentId}
+              canvas={canvas}
+              layout={layout}
+              window={renderWindow}
+              onMeasurePage={handleMeasurePage}
+            />
+          )}
         </div>
       ) : (
         <div className="document-preview__canvas">
@@ -95,28 +250,17 @@ export default function DocumentPreviewViewer({ attachment, context, onClose }: 
   );
 }
 
-// Mirrors file-service's MaxPreviewPDFPages. The count describes the preview only.
-const MAX_PDF_PREVIEW_PAGES = 20;
-
 function isValidPdfPreview(manifest: DocumentPreviewManifest, id: string) {
-  return (
-    manifest.attachmentId === id &&
-    manifest.kind === "pages" &&
-    Number.isInteger(manifest.pageCount) &&
-    manifest.pageCount > 0 &&
-    manifest.pageCount <= MAX_PDF_PREVIEW_PAGES
-  );
-}
-
-function visiblePdfPage(canvas: HTMLElement): number {
-  if (canvas.scrollTop <= 0) return 1;
-  if (canvas.scrollTop + canvas.clientHeight >= canvas.scrollHeight - 1)
-    return canvas.childElementCount;
-  const guide = canvas.getBoundingClientRect().top + canvas.clientHeight / 4;
-  const index = Array.from(canvas.children).findIndex(
-    (page) => page.getBoundingClientRect().bottom > guide,
-  );
-  return index < 0 ? canvas.childElementCount : index + 1;
+  if (
+    manifest.attachmentId !== id ||
+    manifest.kind !== "pages" ||
+    !Number.isInteger(manifest.pageCount) ||
+    manifest.pageCount <= 0 ||
+    manifest.pageCount > MAX_PDF_PREVIEW_PAGES
+  ) {
+    return false;
+  }
+  return parsePdfPageDimensions(manifest.pages, manifest.pageCount) !== null;
 }
 
 function useDocumentPreview(attachment: ChannelAttachment, isPdf: boolean) {

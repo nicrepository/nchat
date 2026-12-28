@@ -684,10 +684,16 @@ A interface carrega páginas próximas da área visível e permite repetir a
 leitura de uma página que falhou. Ao fechar, cancela as requisições pendentes
 e libera as URLs locais.
 
-O contador indica o total **da prévia**, limitado às primeiras 20 páginas
-(`MaxPreviewPDFPages`). O manifesto atual não informa a orientação nem as
-dimensões de cada página. A área reservada se ajusta à proporção real quando
-a imagem carrega. O download autorizado continua disponível separadamente.
+O contador indica o total **da prévia**, limitado no servidor às primeiras 20
+páginas (`MaxPreviewPDFPages`). O manifesto `/document-preview` inclui
+opcionalmente `pages: [{ number, width, height }]` (issue `#1206`, migration
+`000028`) com as dimensões em pixels persistidas de cada página JPEG. O
+visualizador virtualiza a lista com placeholders de dimensões estáveis, janela
+delimitada de montagem e retenção, prefetch com debounce (`NEAR_DEBOUNCE_MS`),
+cancelamento de requisições ao sair da janela e liberação (`revokeObjectURL`)
+de páginas distantes. Em prévias legadas sem dimensões no banco, o cliente usa
+proporção A4 padrão e compensa `scrollTop` ao medir páginas acima do viewport.
+O download autorizado continua disponível separadamente.
 
 ### Navegação entre imagens da mensagem (#1204)
 

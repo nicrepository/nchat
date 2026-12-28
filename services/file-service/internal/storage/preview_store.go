@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -265,6 +266,8 @@ const markPreviewReadyQuery = `
 		       preview_dek_wrap_version = $7,
 		       preview_page_count = $9,
 		       preview_content_type = $17,
+		       preview_width = $19,
+		       preview_height = $20,
 		       preview_next_attempt_at = NULL,
 		       updated_at = now()
 		 WHERE id = $1
@@ -282,16 +285,26 @@ const markPreviewReadyQuery = `
 	inserted AS (
 		INSERT INTO files.attachment_preview_pages
 			(attachment_id, page_number, object_id, size_bytes,
-			 wrapped_dek, kek_key_id, envelope_version, dek_wrap_version, content_type)
+			 wrapped_dek, kek_key_id, envelope_version, dek_wrap_version, content_type,
+			 width, height)
 		SELECT u.id, p.page_number, p.object_id, p.size_bytes,
-		       p.wrapped_dek, p.kek_key_id, p.envelope_version, p.dek_wrap_version, p.content_type
+		       p.wrapped_dek, p.kek_key_id, p.envelope_version, p.dek_wrap_version, p.content_type,
+		       p.width, p.height
 		  FROM updated AS u
 		  CROSS JOIN unnest(
 		      $10::smallint[], $11::uuid[], $12::bigint[],
-		      $13::bytea[], $14::text[], $15::smallint[], $16::smallint[], $18::text[]
-		  ) AS p(page_number, object_id, size_bytes, wrapped_dek, kek_key_id, envelope_version, dek_wrap_version, content_type)
+		      $13::bytea[], $14::text[], $15::smallint[], $16::smallint[], $18::text[],
+		      $21::smallint[], $22::smallint[]
+		  ) AS p(page_number, object_id, size_bytes, wrapped_dek, kek_key_id, envelope_version, dek_wrap_version, content_type, width, height)
 	)
 	SELECT count(*) FROM updated`
+
+func nullableDimensionPair(w, h int) (pgtype.Int2, pgtype.Int2) {
+	if w <= 0 || h <= 0 || w > math.MaxInt16 || h > math.MaxInt16 {
+		return pgtype.Int2{}, pgtype.Int2{}
+	}
+	return pgtype.Int2{Int16: int16(w), Valid: true}, pgtype.Int2{Int16: int16(h), Valid: true}
+}
 
 func (s *PGXPreviewStore) MarkPreviewReady(
 	ctx context.Context, result service.PreviewResult,
@@ -331,6 +344,8 @@ func (s *PGXPreviewStore) MarkPreviewReady(
 	envelopeVersions := make([]int16, len(result.ExtraPages))
 	keyWrapVersions := make([]int16, len(result.ExtraPages))
 	contentTypes := make([]string, len(result.ExtraPages))
+	widths := make([]pgtype.Int2, len(result.ExtraPages))
+	heights := make([]pgtype.Int2, len(result.ExtraPages))
 	for i, page := range result.ExtraPages {
 		pageNumbers[i] = int16(page.PageNumber) //nolint:gosec // G115: bounded by MaxPreviewPDFPages.
 		objectIDs[i] = page.ObjectID
@@ -344,7 +359,9 @@ func (s *PGXPreviewStore) MarkPreviewReady(
 			pageContentType = domain.PreviewContentTypeJPEG
 		}
 		contentTypes[i] = pageContentType
+		widths[i], heights[i] = nullableDimensionPair(page.Width, page.Height)
 	}
+	previewWidth, previewHeight := nullableDimensionPair(result.Width, result.Height)
 
 	var count int
 	err := s.pool.QueryRow(ctx, markPreviewReadyQuery,
@@ -354,6 +371,7 @@ func (s *PGXPreviewStore) MarkPreviewReady(
 		result.ClaimAttempt, pageCount,
 		pageNumbers, objectIDs, sizes, wrappedDEKs, kekKeyIDs, envelopeVersions, keyWrapVersions,
 		contentType, contentTypes,
+		previewWidth, previewHeight, widths, heights,
 	).Scan(&count)
 	if err != nil {
 		return false, fmt.Errorf("mark preview ready: %w", err)

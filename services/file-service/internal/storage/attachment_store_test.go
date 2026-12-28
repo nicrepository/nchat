@@ -503,6 +503,8 @@ func authorizedAttachmentRow(status domain.Status) []any {
 		text("pdf"),
 		pgtype.Int4{Int32: 1, Valid: true},
 		[]byte(nil), false,
+		pgtype.Int2{Int16: 905, Valid: true},
+		pgtype.Int2{Int16: 1280, Valid: true},
 	}
 }
 
@@ -564,6 +566,9 @@ func TestGetAuthorizedReturnsTheStoredAttachment(t *testing.T) {
 		record.FormatID != "pdf" ||
 		record.PolicyVersion != 1 {
 		t.Fatalf("unexpected preview lifecycle/policy metadata: %+v", record)
+	}
+	if record.PreviewWidth != 905 || record.PreviewHeight != 1280 {
+		t.Fatalf("unexpected preview dimensions: %dx%d", record.PreviewWidth, record.PreviewHeight)
 	}
 }
 
