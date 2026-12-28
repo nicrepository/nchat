@@ -1023,7 +1023,11 @@ Registrados aqui, sem alterar issues remotas:
    `message_seq` pelo id autorizado já existe desde a #1217, então escrita por
    sequência enviada pelo cliente **não** é pendência. Origem da escrita e
    capability (D-1) passaram à #1364 (§14.3.3).
-4. **#1219:** contiguidade, saltos, deep links e linhas puladas (D-1).
+4. **#1219:** entregue só o que não depende de D-1: escritas interrompidas
+   quando o acesso termina e testes da detecção existente (overscan, prepend,
+   deep link e troca de conversa). O avanço continua cumulativo: não declara
+   exposição individual e segue cobrindo as lacunas do §7.3. Contiguidade e
+   linhas puladas continuam pendentes de D-1 (#1364).
 5. **#1220:** persistir a maior posição pendente entre reloads/offline.
 6. **#1221:** predicado definitivo de unread por seq e D-8 (integralmente,
    §14.3.3; limites do seeding e do recuo manual no §14.3.2),

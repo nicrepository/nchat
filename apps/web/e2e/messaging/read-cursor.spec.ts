@@ -329,6 +329,62 @@ test.describe("read cursor (#1082)", () => {
     expect(await sidebarUnread(page)).toBe(0);
   });
 
+  // #1219: a deep link shows one place in the history; the rest stays unread.
+  test("a deep link into read history leaves the unread below it unread", async ({
+    page,
+  }, testInfo) => {
+    // Short enough not to be virtualized: under the dev server's StrictMode a
+    // virtualized timeline opened on a link does not travel to it.
+    const { targetId, scenario, lastId } = conversation(testInfo, "deeplink", 20, 30);
+    await installMessagingMocks(page, scenario);
+    await page.goto(`/chat/channel/${targetId}?message=${targetId}-read-5`);
+    await expect(page.getByText("Mensagem lida 5", { exact: true })).toBeInViewport();
+    const toEnd = page.getByRole("button", {
+      name: "Ir para o final da conversa, 30 novas mensagens",
+    });
+    await expect(toEnd).toBeVisible();
+
+    // Long enough for a write to have left, had anything been read.
+    await page.waitForTimeout(1_000);
+    expect(cursorWrites(scenario)).toEqual([]);
+    expect(await sidebarUnread(page)).toBe(30);
+
+    // Going there is what reads it.
+    await toEnd.click();
+    await expect.poll(() => cursorWrites(scenario).at(-1)).toBe(lastId);
+  });
+
+  // #1219: the timeline may still be on screen when access ends.
+  test("nothing more is written once access to the conversation is lost", async ({
+    page,
+  }, testInfo) => {
+    const { targetId, scenario } = conversation(testInfo, "revoked", 20, 30);
+    const attempts: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith(`/${targetId}/read`)) attempts.push(request.url());
+    });
+    await installMessagingMocks(page, scenario);
+    await page.goto(`/chat/channel/${targetId}`);
+    await landedOnBoundary(page);
+    await expect.poll(() => cursorWrites(scenario).length).toBeGreaterThan(0);
+    await expect.poll(() => sidebarUnread(page)).toBe(serverUnread(scenario, targetId));
+
+    // The server stops listing it, and the next refetch says so.
+    const row = page.getByTestId("chat-sidebar").getByText("Leitura", { exact: true });
+    await expect(row).toBeVisible();
+    scenario.sidebarChannels = scenario.sidebarChannels.filter(({ id }) => id !== targetId);
+    await emitConversationAvailable(page, { kind: "channel", targetId });
+    await expect(row).toBeHidden();
+    const before = attempts.length;
+
+    await page.locator(LIST).evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect(page.getByText("Mensagem não lida 29", { exact: true })).toBeInViewport();
+    await page.waitForTimeout(1_000);
+    expect(attempts.length).toBe(before);
+  });
+
   test("a second tab reading further is what the first converges on", async ({
     context,
   }, testInfo) => {
