@@ -57,6 +57,10 @@ import { scheduleDisabledReason } from "../scheduled/scheduleDisabledReason";
 import { formatFileSize } from "./conversationDetailsDisplay";
 import { senderLabel } from "./messageDisplay";
 import RichTextRenderer from "./RichTextRenderer";
+import { uploadPercent, uploadStateLabel } from "./uploadDisplay";
+import { ComposerFiles } from "../redesign/ComposerFiles";
+import { useAppearance } from "../redesign/useAppearance";
+import "../redesign/composer.css";
 import { NAV_DRAWER_QUERY } from "./useNavDrawer";
 import { useMediaQuery } from "./useMediaQuery";
 
@@ -79,15 +83,6 @@ function IconSend() {
       <polygon points="22 2 15 22 11 13 2 9 22 2" />
     </svg>
   );
-}
-
-/**
- * Whole percent sent, floored so the label never reads 100% before the last
- * byte has left. `total` is always positive here: apiUpload drops any report
- * without a computable length.
- */
-function uploadPercent({ loaded, total }: UploadProgress): number {
-  return Math.min(100, Math.floor((loaded / total) * 100));
 }
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -265,16 +260,6 @@ function ComposerReplyQuote({
       </ComposerButton>
     </div>
   );
-}
-
-/** What one queued file is doing, in the reader's words. */
-function uploadStateLabel(item: AttachmentUploadItem): string {
-  if (item.status === "queued") return "Aguardando envio";
-  if (item.status === "uploading") {
-    return `Enviando arquivo…${item.progress ? ` ${uploadPercent(item.progress)}%` : ""}`;
-  }
-  if (item.status === "success") return "Pronto para enviar";
-  return item.error ?? "";
 }
 
 function ComposerUploadItem({
@@ -716,6 +701,46 @@ function ComposerPrioritySummary({
   );
 }
 
+/** Where one thumb reaches a single button at the end of the row. */
+const phoneQuery = "(max-width: 767.98px)";
+
+/**
+ * On a phone, in the redesign, the last button is one (issue #1385): the
+ * microphone while there is nothing to send, Enviar as soon as there is — and
+ * while a recording could not start, so the place is never a dead microphone.
+ */
+function useVoiceInPlaceOfSend(
+  editor: Editor | null,
+  voice: ComposerVoiceOptions | null,
+  canSend: boolean,
+) {
+  const { redesign } = useAppearance();
+  const phone = useMediaQuery(phoneQuery);
+  const empty = useEditorState({ editor, selector: () => editor?.isEmpty ?? true });
+  return {
+    swap: redesign && phone,
+    speaks: Boolean(voice && !voice.disabled && empty && !canSend),
+  };
+}
+
+function ComposerVoiceButton({ disabled, hint, onStart }: ComposerVoiceOptions) {
+  return (
+    <ComposerButton
+      type="button"
+      className="composer-toolbar__btn chat-msg-area__voice-start"
+      aria-label="Gravar mensagem de voz"
+      hint={hint}
+      disabled={disabled}
+      data-testid="chat-composer-record-btn"
+      onClick={onStart}
+    >
+      <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 18 }}>
+        mic
+      </span>
+    </ComposerButton>
+  );
+}
+
 /** The row under the editor: formatting, emoji, attachment, voice, send. */
 function ComposerBar({
   editor,
@@ -758,6 +783,7 @@ function ComposerBar({
     editor,
     selector: () => editor && enterSubmits(editor),
   });
+  const { swap, speaks } = useVoiceInPlaceOfSend(editor, voice, canSend);
   return (
     <div className="chat-msg-area__composer-bar">
       <ComposerToolbar
@@ -770,21 +796,7 @@ function ComposerBar({
         onPriorityChange={onPriorityChange}
       />
       {attach && <ComposerAttachButton {...attach} />}
-      {voice && (
-        <ComposerButton
-          type="button"
-          className="composer-toolbar__btn"
-          aria-label="Gravar mensagem de voz"
-          hint={voice.hint}
-          disabled={voice.disabled}
-          data-testid="chat-composer-record-btn"
-          onClick={voice.onStart}
-        >
-          <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 18 }}>
-            mic
-          </span>
-        </ComposerButton>
-      )}
+      {voice && !swap && <ComposerVoiceButton {...voice} />}
       {canSchedule && (
         <ComposerScheduleButton
           disabled={disabled}
@@ -792,22 +804,26 @@ function ComposerBar({
           onPick={onSchedulePick}
         />
       )}
-      <ComposerButton
-        type="button"
-        className="chat-msg-area__send-btn"
-        disabled={!canSend}
-        aria-label="Enviar mensagem"
-        hint={
-          disabled ? undefined : canSend ? (enterSends ? "Enter" : undefined) : sendDisabledReason
-        }
-        onClick={() => {
-          editor?.view.dom.focus({ preventScroll: true });
-          void onSend();
-        }}
-        data-testid="chat-send-btn"
-      >
-        <IconSend />
-      </ComposerButton>
+      {voice && swap && speaks ? (
+        <ComposerVoiceButton {...voice} />
+      ) : (
+        <ComposerButton
+          type="button"
+          className="chat-msg-area__send-btn"
+          disabled={!canSend}
+          aria-label="Enviar mensagem"
+          hint={
+            disabled ? undefined : canSend ? (enterSends ? "Enter" : undefined) : sendDisabledReason
+          }
+          onClick={() => {
+            editor?.view.dom.focus({ preventScroll: true });
+            void onSend();
+          }}
+          data-testid="chat-send-btn"
+        >
+          <IconSend />
+        </ComposerButton>
+      )}
     </div>
   );
 }
@@ -986,6 +1002,7 @@ export default function ChatComposer({
   const hadContextRef = useRef(false);
   const initialFocusOwnerRef = useRef(document.activeElement);
   const initialFocusHandledRef = useRef(false);
+  const { redesign } = useAppearance();
   const suppressInitialFocus = useMediaQuery(`${NAV_DRAWER_QUERY}, (pointer: coarse)`);
   // A picker left hanging over a sent message is noise. Closing on a confirmed
   // send is the only case the toolbar cannot see for itself; a change of
@@ -1274,6 +1291,8 @@ export default function ChatComposer({
   }, [disabled, editor, referencePreview.status, replyPreview]);
 
   const sendable = canSend && locks.sendable;
+  const attach = attachOptions(attachEnabled, upload, drop);
+  const fitsAnother = attachEnabled && upload.items.length < (attachmentLimits?.maxFiles ?? 1);
   // Issue #1367: a picked time turns the next send into a schedule, and only that one.
   const pickScheduleTime = (at: Date) => {
     scheduleAtRef.current = at;
@@ -1313,16 +1332,23 @@ export default function ChatComposer({
               intent={priority}
               onRemove={() => setPriority(standardPriorityIntent)}
             />
+            {redesign && (
+              <ComposerFiles
+                upload={upload}
+                dragActive={drop.active}
+                onAdd={fitsAnother ? () => drop.inputRef.current?.click() : undefined}
+              />
+            )}
             <ComposerEditor editor={editor} placeholder={placeholder} error={inputError} />
             {/* No target, no items and no drag to report: the panel draws nothing. */}
-            <ComposerUploadPanel upload={upload} dragActive={drop.active} />
+            {!redesign && <ComposerUploadPanel upload={upload} dragActive={drop.active} />}
             <ComposerBar
               editor={editor}
               disabled={locks.bar}
               emoji={emoji}
               pickerOpen={emojiPickerOpen}
               onPickerOpenChange={setEmojiPickerOpen}
-              attach={attachOptions(attachEnabled, upload, drop)}
+              attach={attach}
               voice={voiceOptions(
                 Boolean(uploadTarget),
                 recorder.supported,

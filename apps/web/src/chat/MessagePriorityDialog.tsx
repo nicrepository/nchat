@@ -37,6 +37,7 @@ import { createPortal } from "react-dom";
 import "./MessagePriorityDialog.css";
 import { placeAgainstAnchor, viewportPadding } from "./emoji/useAnchoredPicker";
 import { useMediaQuery } from "./useMediaQuery";
+import { useAppearance } from "../redesign/useAppearance";
 import type { MessagePriority } from "./chatTypes";
 import {
   allowsAttentionOptions,
@@ -46,6 +47,7 @@ import {
 } from "./messagePriority";
 
 const titleId = "composer-priority-title";
+const acknowledgementHintId = "composer-priority-acknowledgement-hint";
 const persistentHintId = "composer-priority-persistent-hint";
 
 /**
@@ -202,6 +204,29 @@ function trapTab(event: KeyboardEvent<HTMLDivElement>, panel: HTMLDivElement | n
   }
 }
 
+const priorityMeanings: Record<MessagePriority, { icon: string; text: string }> = {
+  standard: { icon: "chat_bubble", text: "Sem destaque" },
+  important: { icon: "arrow_upward", text: "Chama atenção na conversa" },
+  urgent: { icon: "priority_high", text: "Pode pedir confirmação" },
+};
+
+const meaningId = (priority: MessagePriority) => `composer-priority-meaning-${priority}`;
+
+/** What choosing it does, in the redesign: described, so the choice keeps its name. */
+function PriorityMeaning({ priority }: { priority: MessagePriority }) {
+  const { icon, text } = priorityMeanings[priority];
+  return (
+    <>
+      <span className="material-symbols-outlined msg-priority__icon" aria-hidden="true">
+        {icon}
+      </span>
+      <small id={meaningId(priority)} className="msg-priority__meaning">
+        {text}
+      </small>
+    </>
+  );
+}
+
 /**
  * The two options Urgente unlocks.
  *
@@ -218,17 +243,24 @@ function UrgentOptions({
   draft: MessagePriorityIntent;
   onChange: (patch: Partial<MessagePriorityIntent>) => void;
 }) {
+  const { redesign } = useAppearance();
   return (
     <div className="msg-priority__options">
       <label className="msg-priority__option">
         <input
           type="checkbox"
           checked={draft.acknowledgementRequired}
+          aria-describedby={redesign ? acknowledgementHintId : undefined}
           data-testid="priority-acknowledgement"
           onChange={(event) => onChange({ acknowledgementRequired: event.target.checked })}
         />
         <span>Solicitar confirmação</span>
       </label>
+      {redesign && (
+        <p id={acknowledgementHintId} className="msg-priority__hint">
+          cada pessoa confirma o recebimento
+        </p>
+      )}
       <label className="msg-priority__option">
         <input
           type="checkbox"
@@ -263,6 +295,7 @@ export default function MessagePriorityDialog({
   onApply,
 }: MessagePriorityDialogProps) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const { redesign } = useAppearance();
   const compact = useMediaQuery(sheetQuery);
   const anchored = useAnchoredPlacement(compact, anchorRef, panelRef);
   const [draft, setDraft] = useState(() => normalizePriorityIntent(intent));
@@ -309,7 +342,10 @@ export default function MessagePriorityDialog({
               Prioridade da mensagem
             </legend>
             {orderedPriorities.map((priority) => (
-              <label key={priority} className="msg-priority__choice">
+              <label
+                key={priority}
+                className={`msg-priority__choice msg-priority__choice--${priority}`}
+              >
                 <input
                   type="radio"
                   name="composer-priority"
@@ -320,9 +356,12 @@ export default function MessagePriorityDialog({
                   // group already answers move from there.
                   autoFocus={draft.priority === priority}
                   data-testid={`priority-option-${priority}`}
+                  aria-label={redesign ? priorityLabels[priority] : undefined}
+                  aria-describedby={redesign ? meaningId(priority) : undefined}
                   onChange={() => patchDraft({ priority })}
                 />
                 <span>{priorityLabels[priority]}</span>
+                {redesign && <PriorityMeaning priority={priority} />}
               </label>
             ))}
           </fieldset>
