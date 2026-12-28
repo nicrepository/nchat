@@ -73,7 +73,9 @@ export function useReactionMenu(conversationKey = ""): ReactionMenuState {
   const [touchMessageId, setTouchMessageId] = useState<string | null>(null);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
   const [scope, setScope] = useState(conversationKey);
-  const hoverCloseTimerRef = useRef<number | null>(null);
+  // One per message: one message losing the focus must not call off the close
+  // another is waiting for (issue #1384), which left that menu open for good.
+  const closeTimersRef = useRef(new Map<string, number>());
   // React's "adjust state when a prop changes": reset during render, once.
   if (scope !== conversationKey) {
     setScope(conversationKey);
@@ -83,10 +85,9 @@ export function useReactionMenu(conversationKey = ""): ReactionMenuState {
     setSelectedMessageId(null);
   }
 
-  const clearCloseTimer = useCallback(() => {
-    if (hoverCloseTimerRef.current === null) return;
-    window.clearTimeout(hoverCloseTimerRef.current);
-    hoverCloseTimerRef.current = null;
+  const clearCloseTimer = useCallback((messageId: string) => {
+    window.clearTimeout(closeTimersRef.current.get(messageId));
+    closeTimersRef.current.delete(messageId);
   }, []);
 
   // Closing is only ever for the message asking: a message whose toolbar
@@ -105,23 +106,24 @@ export function useReactionMenu(conversationKey = ""): ReactionMenuState {
       // uncovers took the menu and focus from the reader. That menu ends on its
       // own terms — a press outside, Escape, an action.
       if (touchMessageId && touchMessageId !== messageId) return;
-      clearCloseTimer();
+      clearCloseTimer(messageId);
       if (visible) {
         setHoveredMessageId(messageId);
         return;
       }
-      hoverCloseTimerRef.current = window.setTimeout(() => {
+      const timer = window.setTimeout(() => {
         setHoveredMessageId((current) => ownOrKeep(current, messageId));
         setTouchMessageId((current) => ownOrKeep(current, messageId));
-        hoverCloseTimerRef.current = null;
+        closeTimersRef.current.delete(messageId);
       }, reactionMenuLeaveDelayMs);
+      closeTimersRef.current.set(messageId, timer);
     },
     [clearCloseTimer, openPickerMessageId, touchMessageId],
   );
 
   const onReactionMenuLongPress = useCallback(
     (messageId: string) => {
-      clearCloseTimer();
+      clearCloseTimer(messageId);
       setHoveredMessageId(messageId);
       setTouchMessageId(messageId);
       // The message a long press acted on is the selected one (issue #1238).
@@ -144,9 +146,8 @@ export function useReactionMenu(conversationKey = ""): ReactionMenuState {
   }, []);
 
   useEffect(() => {
-    return () => {
-      if (hoverCloseTimerRef.current !== null) window.clearTimeout(hoverCloseTimerRef.current);
-    };
+    const timers = closeTimersRef.current;
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, []);
 
   return {

@@ -148,6 +148,31 @@ describe("long press", () => {
     expect(options.onLongPress).toHaveBeenCalledTimes(1);
   });
 
+  it("makes no click of the release, which would land on the menu opened under it", () => {
+    setup();
+    down();
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
+    // fireEvent answers false when the event's default was prevented.
+    expect(fireEvent.touchEnd(text())).toBe(false);
+    // Only that release: the next tap is a tap again.
+    expect(fireEvent.touchEnd(text())).toBe(true);
+  });
+
+  it("leaves the release of a plain tap to the browser", () => {
+    setup();
+    down();
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS - 50));
+    expect(fireEvent.touchEnd(text())).toBe(true);
+  });
+
+  it("forgets the release when the browser takes the touch over", () => {
+    setup();
+    down();
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
+    fireEvent.touchCancel(text());
+    expect(fireEvent.touchEnd(text())).toBe(true);
+  });
+
   it("is a tap, and nothing, when the finger lifts first", () => {
     const { options } = setup();
     down();

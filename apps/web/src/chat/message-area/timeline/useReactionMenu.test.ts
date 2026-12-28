@@ -164,4 +164,32 @@ describe("useReactionMenu selection (issue #1238)", () => {
     expect(result.current.hoveredMessageId).toBeNull();
     expect(result.current.openPickerMessageId).toBeNull();
   });
+
+  // Issue #1384: with one timer for all of them, the message losing the focus
+  // called off the close of the one being hovered, and its menu never closed.
+  it("closes a message's menu even when another message closes after it", () => {
+    const { result } = renderHook(() => useReactionMenu());
+    act(() => result.current.onReactionMenuVisibleChange("a", true));
+    act(() => result.current.onReactionMenuVisibleChange("a", false));
+    act(() => result.current.onReactionMenuVisibleChange("b", false));
+    act(() => vi.runAllTimers());
+    expect(result.current.hoveredMessageId).toBeNull();
+  });
+
+  it("keeps the menu when the pointer comes back to it in time", () => {
+    const { result } = renderHook(() => useReactionMenu());
+    act(() => result.current.onReactionMenuVisibleChange("a", true));
+    act(() => result.current.onReactionMenuVisibleChange("a", false));
+    act(() => result.current.onReactionMenuVisibleChange("a", true));
+    act(() => vi.runAllTimers());
+    expect(result.current.hoveredMessageId).toBe("a");
+  });
+
+  it("leaves no timer behind on unmount", () => {
+    const { result, unmount } = renderHook(() => useReactionMenu());
+    act(() => result.current.onReactionMenuVisibleChange("a", false));
+    act(() => result.current.onReactionMenuVisibleChange("b", false));
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
