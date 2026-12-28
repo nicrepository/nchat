@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type Ref,
   type RefObject,
 } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
@@ -14,6 +15,8 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { useMeetingScheduling } from "../meetings/meetingContext";
 
 import "./ChatSidebar.css";
+import "../redesign/sidebar.css";
+import { useAppearance } from "../redesign/useAppearance";
 import ChannelIcon from "./ChannelIcon";
 import { channelAccessibleName } from "./channelIdentity";
 import { useSelfProfile } from "../profile/selfProfile";
@@ -1025,6 +1028,101 @@ function SidebarUser({ workspaceId }: { workspaceId: string }) {
   );
 }
 
+const searchShortcut = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘ K" : "Ctrl K";
+
+interface SidebarTopProps {
+  searchButtonRef?: Ref<HTMLButtonElement>;
+  onOpenSearch?: () => void;
+  newConversationButtonRef: Ref<HTMLButtonElement>;
+  newConversationDisabled: boolean;
+  onNewConversation: () => void;
+}
+
+/**
+ * The global actions at the top: the brand, the search and "Nova conversa".
+ *
+ * The search button is the brand's sibling, never nested inside its link, and
+ * runs the shell's single "search.open" command — the same one Ctrl/Cmd+K runs
+ * (issue #550).
+ *
+ * "Nova conversa" is the sidebar's single creation entry point: the dialog
+ * behind it is where Pessoa/Grupo/Canal is chosen. Unavailable until the
+ * sidebar is ready because the dialog needs the current user id to exclude the
+ * actor from the search — never because of a role, which the server alone
+ * evaluates and which channel creation does not consider at all.
+ *
+ * The redesign (issue #1384) changes the order of the two and which of them is
+ * spelled out, so it is a different markup rather than a restyle: reordering
+ * with CSS would leave the tab order behind.
+ */
+function SidebarTop({
+  searchButtonRef,
+  onOpenSearch,
+  newConversationButtonRef,
+  newConversationDisabled,
+  onNewConversation,
+}: SidebarTopProps) {
+  const { redesign } = useAppearance();
+  const search = (
+    <button
+      type="button"
+      className="chat-sidebar__search"
+      aria-label="Buscar no NChat"
+      ref={searchButtonRef}
+      title="Buscar"
+      onClick={onOpenSearch}
+    >
+      <IconSearch />
+      {redesign && (
+        <>
+          <span className="chat-sidebar__search-label">Buscar</span>
+          <kbd className="chat-sidebar__search-keys">{searchShortcut}</kbd>
+        </>
+      )}
+    </button>
+  );
+  const newConversation = (
+    <button
+      ref={newConversationButtonRef}
+      type="button"
+      className="chat-sidebar__cta"
+      aria-haspopup="dialog"
+      aria-label={redesign ? "Nova conversa" : undefined}
+      title={redesign ? "Nova conversa" : undefined}
+      disabled={newConversationDisabled}
+      onClick={onNewConversation}
+    >
+      <IconAdd />
+      {!redesign && "Nova conversa"}
+    </button>
+  );
+  return (
+    <>
+      <div className="chat-sidebar__top">
+        <Link
+          to="/chat"
+          className="chat-sidebar__brand"
+          aria-label={redesign ? "Nchat" : "Nchat — Workspace Nic-Labs"}
+        >
+          <img
+            src="/assets/icononly_transparent.png"
+            alt=""
+            width={30}
+            height={34}
+            className="chat-sidebar__brand-img"
+          />
+          <div className="chat-sidebar__brand-copy">
+            <p className="chat-sidebar__brand-title">Nchat</p>
+            {!redesign && <p className="chat-sidebar__brand-sub">Workspace Nic-Labs</p>}
+          </div>
+        </Link>
+        {redesign ? newConversation : search}
+      </div>
+      {redesign ? search : newConversation}
+    </>
+  );
+}
+
 // ── Main sidebar ──────────────────────────────────────────────────────────────
 
 interface ChatSidebarProps {
@@ -1427,54 +1525,13 @@ export default function ChatSidebar({
         data-testid="chat-sidebar"
         data-compact={compact ? "true" : undefined}
       >
-        {/* ── Top: brand + global search (issue #550) ──
-          Global actions live at the top. The search button is the brand's
-          sibling, never nested inside its link, and runs the shell's single
-          "search.open" command — the same one Ctrl/Cmd+K runs. */}
-        <div className="chat-sidebar__top">
-          <Link to="/chat" className="chat-sidebar__brand" aria-label="Nchat — Workspace Nic-Labs">
-            <img
-              src="/assets/icononly_transparent.png"
-              alt=""
-              width={30}
-              height={34}
-              className="chat-sidebar__brand-img"
-            />
-            <div className="chat-sidebar__brand-copy">
-              <p className="chat-sidebar__brand-title">Nchat</p>
-              <p className="chat-sidebar__brand-sub">Workspace Nic-Labs</p>
-            </div>
-          </Link>
-          <button
-            type="button"
-            className="chat-sidebar__search"
-            aria-label="Buscar no NChat"
-            ref={searchButtonRef}
-            title="Buscar"
-            onClick={onOpenSearch}
-          >
-            <IconSearch />
-          </button>
-        </div>
-
-        {/* ── New conversation CTA ──
-          The sidebar's single creation entry point: the dialog behind it is
-          where Pessoa/Grupo/Canal is chosen. The accessible name is the visible
-          text, so it does not depend on a tooltip. Unavailable until the sidebar
-          is ready because the dialog needs the current user id to exclude the
-          actor from the search — never because of a role, which the server alone
-          evaluates and which channel creation does not consider at all. */}
-        <button
-          ref={newConversationButtonRef}
-          type="button"
-          className="chat-sidebar__cta"
-          aria-haspopup="dialog"
-          disabled={state.status !== "ready"}
-          onClick={() => setNewConversationOpen(true)}
-        >
-          <IconAdd />
-          Nova conversa
-        </button>
+        <SidebarTop
+          searchButtonRef={searchButtonRef}
+          onOpenSearch={onOpenSearch}
+          newConversationButtonRef={newConversationButtonRef}
+          newConversationDisabled={state.status !== "ready"}
+          onNewConversation={() => setNewConversationOpen(true)}
+        />
 
         {/* ── Nav ──
           Three product categories, three sections. Channels come from their own

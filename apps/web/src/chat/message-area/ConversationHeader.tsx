@@ -21,7 +21,9 @@ import { avatarColorFor } from "../messageDisplay";
 import { usePresenceDetail, type PresenceState } from "../presence";
 import { describePresence } from "../presenceDescription";
 import { presenceNeedsClock, usePresenceClock } from "../usePresenceClock";
+import PresenceDot from "../PresenceDot";
 import { UserAvatar } from "../UserAvatar";
+import { useAppearance } from "../../redesign/useAppearance";
 import type { ConversationDetailsPanelState } from "../useConversationDetailsPanel";
 import ChannelIcon from "../ChannelIcon";
 import GroupAvatar from "../GroupAvatar";
@@ -166,6 +168,21 @@ function ResourceCallAction({ state }: { state: ResourceCallHeaderState }) {
   );
 }
 
+/**
+ * The redesign's second line under the name (issue #1384): what kind of
+ * conversation this is, or how the other person is. Draws nothing without it.
+ */
+function HeaderTitle({ title, subtitle }: { title: React.ReactNode; subtitle: React.ReactNode }) {
+  const { redesign } = useAppearance();
+  if (!redesign) return title;
+  return (
+    <div className="chat-msg-area__header-identity">
+      {title}
+      {subtitle}
+    </div>
+  );
+}
+
 interface HeaderChannelProps {
   name: string;
   /** Issue #1024: from the sidebar payload the server already authorised. */
@@ -191,12 +208,21 @@ export function HeaderChannel({
         <ChannelIcon isPrivate={isPrivate} />
       </span>
       {/* The lock is decorative, so the heading says "privado" in words. */}
-      <h1
-        className="chat-msg-area__header-title"
-        aria-label={name ? channelAccessibleName(name, isPrivate) : undefined}
-      >
-        {name}
-      </h1>
+      <HeaderTitle
+        title={
+          <h1
+            className="chat-msg-area__header-title"
+            aria-label={name ? channelAccessibleName(name, isPrivate) : undefined}
+          >
+            {name}
+          </h1>
+        }
+        subtitle={
+          <p className="chat-msg-area__header-subtitle" aria-hidden="true">
+            {isPrivate ? "Canal privado" : "Canal público"}
+          </p>
+        }
+      />
       {resourceCall && <ResourceCallAction state={resourceCall} />}
       {detailsToggle}
     </header>
@@ -307,6 +333,19 @@ export function HeaderDM({
   const detail = usePresenceDetail(counterpart?.userId, presenceTarget);
   const presence = detail.state;
   const now = usePresenceClock(presenceNeedsClock(presence));
+  const { redesign } = useAppearance();
+  // The header states the status in words as well: this is the surface a reader
+  // is looking at while writing to this person, so "Ausente" being discoverable
+  // without hovering a 9px dot is the point.
+  const status = presence !== "unknown" && (
+    <span
+      className={`chat-msg-area__header-presence chat-msg-area__header-presence--${presence}`}
+      data-testid="chat-msg-header-presence"
+    >
+      {redesign && <PresenceDot state={presence} inline />}
+      {describePresence(detail, now)}
+    </span>
+  );
 
   return (
     <header className="chat-msg-area__header" data-testid="chat-msg-header">
@@ -318,18 +357,17 @@ export function HeaderDM({
         presence={presence}
         workspaceId={workspaceId}
       />
-      <h1 className="chat-msg-area__header-title">{name}</h1>
-      {/* The header states the status in words as well: this is the surface a
-          reader is looking at while writing to this person, so "Ausente" being
-          discoverable without hovering a 9px dot is the point. */}
-      {presence !== "unknown" && (
-        <span
-          className={`chat-msg-area__header-presence chat-msg-area__header-presence--${presence}`}
-          data-testid="chat-msg-header-presence"
-        >
-          {describePresence(detail, now)}
-        </span>
-      )}
+      <HeaderTitle
+        title={<h1 className="chat-msg-area__header-title">{name}</h1>}
+        subtitle={
+          conversation?.type === "group" ? (
+            <p className="chat-msg-area__header-subtitle">Grupo</p>
+          ) : (
+            status
+          )
+        }
+      />
+      {!redesign && status}
       {counterpart && onStartCall && (
         <DirectCallActions
           onAudio={() => onStartCall(counterpart.userId, "audio")}

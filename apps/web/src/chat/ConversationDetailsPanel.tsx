@@ -53,6 +53,7 @@ import {
 } from "react";
 
 import "./ConversationDetailsPanel.css";
+import "../redesign/conversation.css";
 import AddMembersDialog from "./AddMembersDialog";
 import ConversationWebhooksSection from "./ConversationWebhooksSection";
 import { fetchChannelMembers } from "./chatApi";
