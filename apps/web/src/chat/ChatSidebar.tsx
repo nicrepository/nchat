@@ -955,6 +955,24 @@ function ChannelsByCategory({
   );
 }
 
+// ── Footer ───────────────────────────────────────────────────────────────────
+
+function FavoritesLink({ current }: { current: boolean }) {
+  const { redesign } = useAppearance();
+  const active = redesign && current ? " chat-sidebar__footer-item--active" : "";
+  return (
+    <Link
+      to="/chat/favorites"
+      className={`chat-sidebar__footer-item${active}`}
+      aria-label="Meus favoritos"
+      aria-current={current ? "page" : undefined}
+    >
+      <IconStar />
+      <span>Favoritos</span>
+    </Link>
+  );
+}
+
 // ── Footer user block ─────────────────────────────────────────────────────────
 
 /**
@@ -1619,14 +1637,7 @@ export default function ChatSidebar({
 
         {/* ── Footer ── */}
         <div className="chat-sidebar__footer">
-          <Link
-            to="/chat/favorites"
-            className="chat-sidebar__footer-item"
-            aria-label="Meus favoritos"
-          >
-            <IconStar />
-            <span>Favoritos</span>
-          </Link>
+          <FavoritesLink current={location.pathname === "/chat/favorites"} />
           <SidebarNotificationsItem
             userId={readyUserId ?? ""}
             workspaceId={state.status === "ready" ? state.workspaceId : ""}
