@@ -242,6 +242,55 @@ func TestMarkPreviewReadyPersistsTheSheetContentType(t *testing.T) {
 	}
 }
 
+func TestMarkPreviewReadyPersistsDimensionsAndNullsInvalidPairs(t *testing.T) {
+	pool := &fakePool{queryRow: func(string, ...any) pgx.Row {
+		return valueRow{values: []any{1}}
+	}}
+	result := previewResult()
+	result.PageCount = 3
+	result.Width = 905
+	result.Height = 1280
+	result.ExtraPages = []service.PreviewPage{
+		{
+			PageNumber: 2, ObjectID: testPreviewObject, Size: 512,
+			WrappedDEK: []byte{1}, KEKKeyID: testKEKKeyID, EnvelopeVersion: 1, KeyWrapVersion: 2,
+			Width: 1280, Height: 720,
+		},
+		{
+			PageNumber: 3, ObjectID: testPreviewObject, Size: 512,
+			WrappedDEK: []byte{2}, KEKKeyID: testKEKKeyID, EnvelopeVersion: 1, KeyWrapVersion: 2,
+			Width: 500, Height: 0, // incomplete pair must be stored as NULL
+		},
+	}
+
+	recorded, err := storage.NewPGXPreviewStore(pool).MarkPreviewReady(context.Background(), result)
+	if err != nil || !recorded {
+		t.Fatalf("recorded = %v, err = %v", recorded, err)
+	}
+	for _, fragment := range []string{
+		"preview_width = $19",
+		"preview_height = $20",
+		"$21::smallint[], $22::smallint[]",
+	} {
+		if !strings.Contains(pool.lastSQL, fragment) {
+			t.Fatalf("query missing %q:\n%s", fragment, pool.lastSQL)
+		}
+	}
+	w1, ok1 := pool.lastArgs[18].(pgtype.Int2)
+	h1, ok2 := pool.lastArgs[19].(pgtype.Int2)
+	if !ok1 || !ok2 || !w1.Valid || !h1.Valid || w1.Int16 != 905 || h1.Int16 != 1280 {
+		t.Fatalf("unexpected page 1 dims: %#v x %#v", pool.lastArgs[18], pool.lastArgs[19])
+	}
+	ws := pool.lastArgs[20].([]pgtype.Int2)
+	hs := pool.lastArgs[21].([]pgtype.Int2)
+	if len(ws) != 2 || !ws[0].Valid || ws[0].Int16 != 1280 || !hs[0].Valid || hs[0].Int16 != 720 {
+		t.Fatalf("unexpected page 2 dims: %#v x %#v", ws[0], hs[0])
+	}
+	if ws[1].Valid || hs[1].Valid {
+		t.Fatalf("incomplete page 3 pair must be NULL: %#v x %#v", ws[1], hs[1])
+	}
+}
+
 // A caller that predates the content-type field (ContentType left at its zero
 // value) must still record a valid, closed-enum value — the true historical
 // one, image/jpeg — never an empty string the CHECK constraint would refuse.

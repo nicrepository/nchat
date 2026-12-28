@@ -9,6 +9,58 @@ import (
 	"github.com/nicrepository/nchat/services/file-service/internal/filepolicy"
 )
 
+// previewPageDimensionReader is optionally implemented by attachment stores
+// that persist per-page preview pixel dimensions (issue #1206).
+type previewPageDimensionReader interface {
+	ListPreviewPageDimensions(ctx context.Context, attachmentID string) ([]domain.PreviewManifestPage, error)
+}
+
+// DocumentPreviewInfo carries the bounded metadata served by /document-preview,
+// including optional per-page dimensions for stable PDF virtualization (#1206).
+type DocumentPreviewInfo struct {
+	AttachmentID string
+	ContentType  string
+	PageCount    int
+	Pages        []domain.PreviewManifestPage
+}
+
+// DocumentPreviewManifest returns navigation metadata and known page dimensions
+// for an authorized, malware-cleared, ready preview in one authorized lookup.
+func (s *AttachmentService) DocumentPreviewManifest(
+	ctx context.Context, input AttachmentAuthInput,
+) (DocumentPreviewInfo, error) {
+	if !s.Ready() {
+		return DocumentPreviewInfo{}, domain.ErrDependenciesUnavailable
+	}
+	record, err := s.downloadableAttachment(ctx, input)
+	if err != nil {
+		return DocumentPreviewInfo{}, err
+	}
+	if record.PreviewStatus != domain.PreviewStatusReady {
+		return DocumentPreviewInfo{}, domain.ErrPreviewUnavailable
+	}
+	pageCount := record.PreviewPageCount
+	if pageCount < 1 {
+		pageCount = 1
+	}
+	var pages []domain.PreviewManifestPage
+	if record.PreviewContentType != domain.PreviewContentTypeSheet {
+		dims, err := s.previewPageDimensions(ctx, record)
+		if err != nil {
+			return DocumentPreviewInfo{}, err
+		}
+		if len(dims) > 0 {
+			pages = dims
+		}
+	}
+	return DocumentPreviewInfo{
+		AttachmentID: record.ID,
+		ContentType:  record.PreviewContentType,
+		PageCount:    pageCount,
+		Pages:        pages,
+	}, nil
+}
+
 // PreviewManifest builds the unified v1 preview manifest for an authorized,
 // malware-cleared attachment, evaluating scan state, capability taxonomy, and
 // preview retention/expiration on the server.
@@ -23,10 +75,63 @@ func (s *AttachmentService) PreviewManifest(
 		return domain.PreviewManifest{}, err
 	}
 	manifest := buildPreviewManifest(record, time.Now().UTC())
+	if manifest.PreviewStatus == domain.PreviewLifecycleAvailable && manifest.PreviewKind == domain.PreviewKindDocument {
+		dims, err := s.previewPageDimensions(ctx, record)
+		if err != nil {
+			return domain.PreviewManifest{}, err
+		}
+		applyManifestPageDimensions(&manifest, dims)
+	}
 	if err := manifest.Validate(); err != nil {
 		return domain.PreviewManifest{}, err
 	}
 	return manifest, nil
+}
+
+func (s *AttachmentService) previewPageDimensions(
+	ctx context.Context, record StoredAttachment,
+) ([]domain.PreviewManifestPage, error) {
+	var pages []domain.PreviewManifestPage
+	if record.PreviewWidth > 0 && record.PreviewHeight > 0 {
+		pages = append(pages, domain.PreviewManifestPage{
+			Number: 1,
+			Width:  record.PreviewWidth,
+			Height: record.PreviewHeight,
+		})
+	}
+	if record.PreviewPageCount <= 1 {
+		return pages, nil
+	}
+	reader, ok := s.store.(previewPageDimensionReader)
+	if !ok {
+		return pages, nil
+	}
+	extra, err := reader.ListPreviewPageDimensions(ctx, record.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, page := range extra {
+		if page.Number >= 2 && page.Number <= record.PreviewPageCount && page.Width > 0 && page.Height > 0 {
+			pages = append(pages, page)
+		}
+	}
+	return pages, nil
+}
+
+func applyManifestPageDimensions(manifest *domain.PreviewManifest, dims []domain.PreviewManifestPage) {
+	if len(dims) == 0 || len(manifest.Pages) == 0 {
+		return
+	}
+	byNumber := make(map[int]domain.PreviewManifestPage, len(dims))
+	for _, d := range dims {
+		byNumber[d.Number] = d
+	}
+	for i := range manifest.Pages {
+		if d, ok := byNumber[manifest.Pages[i].Number]; ok {
+			manifest.Pages[i].Width = d.Width
+			manifest.Pages[i].Height = d.Height
+		}
+	}
 }
 
 func buildPreviewManifest(record StoredAttachment, now time.Time) domain.PreviewManifest {
@@ -110,6 +215,10 @@ func populateManifestDetails(manifest *domain.PreviewManifest, record StoredAtta
 		manifest.PageCount = pageCount
 		manifest.Pages = pages
 	case domain.PreviewKindImage:
+		if record.PreviewWidth > 0 && record.PreviewHeight > 0 {
+			manifest.Width = record.PreviewWidth
+			manifest.Height = record.PreviewHeight
+		}
 		manifest.Variants = []domain.PreviewVariant{
 			domain.PreviewVariantThumbnail,
 			domain.PreviewVariantTimeline,

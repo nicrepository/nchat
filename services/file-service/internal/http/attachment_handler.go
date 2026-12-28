@@ -785,11 +785,42 @@ func (h *AttachmentHandler) GetPreviewManifest(w http.ResponseWriter, r *http.Re
 	httputil.WriteJSON(w, http.StatusOK, manifest)
 }
 
+type documentPreviewProvider interface {
+	DocumentPreviewManifest(ctx context.Context, input service.AttachmentAuthInput) (service.DocumentPreviewInfo, error)
+}
+
 type documentPreviewManifest struct {
-	AttachmentID string   `json:"attachmentId"`
-	Kind         string   `json:"kind"`
-	PageCount    int      `json:"pageCount"`
-	Labels       []string `json:"labels"`
+	AttachmentID string                       `json:"attachmentId"`
+	Kind         string                       `json:"kind"`
+	PageCount    int                          `json:"pageCount"`
+	Labels       []string                     `json:"labels"`
+	Pages        []domain.PreviewManifestPage `json:"pages,omitempty"`
+}
+
+func buildDocumentPreviewManifest(info service.DocumentPreviewInfo) documentPreviewManifest {
+	pageCount := info.PageCount
+	if pageCount < 1 {
+		pageCount = 1
+	}
+	if info.ContentType == domain.PreviewContentTypeSheet {
+		return documentPreviewManifest{
+			AttachmentID: info.AttachmentID,
+			Kind:         "sheets",
+			PageCount:    pageCount,
+			Labels:       []string{"Planilha"},
+		}
+	}
+	labels := make([]string, pageCount)
+	for i := range labels {
+		labels[i] = fmt.Sprintf("Página %d", i+1)
+	}
+	return documentPreviewManifest{
+		AttachmentID: info.AttachmentID,
+		Kind:         "pages",
+		PageCount:    pageCount,
+		Labels:       labels,
+		Pages:        info.Pages,
+	}
 }
 
 // GetDocumentPreviewManifest exposes only bounded navigation metadata. It
@@ -811,43 +842,43 @@ func (h *AttachmentHandler) GetDocumentPreviewManifest(w http.ResponseWriter, r 
 		writeAttachmentError(w, domain.ErrUnauthorized)
 		return
 	}
-	view, err := h.useCases.Metadata(r.Context(), service.AttachmentAuthInput{
-		AttachmentID: r.PathValue("attachmentID"), UserID: principal.UserID, SessionID: principal.SessionID,
-	})
-	if err != nil {
-		writeAttachmentError(w, err)
-		return
+	input := service.AttachmentAuthInput{
+		AttachmentID: r.PathValue("attachmentID"),
+		UserID:       principal.UserID,
+		SessionID:    principal.SessionID,
 	}
-	if view.Status != string(domain.StatusClean) {
-		writeAttachmentError(w, domain.ErrNotDownloadable)
-		return
-	}
-	if view.PreviewStatus != string(domain.PreviewStatusReady) {
-		writeAttachmentError(w, domain.ErrPreviewUnavailable)
-		return
-	}
-	pageCount := view.PreviewPageCount
-	if pageCount < 1 {
-		// Defensive only: the schema defaults preview_page_count to 1 and
-		// never allows it below that for a ready preview.
-		pageCount = 1
-	}
-	kind := "pages"
-	labels := make([]string, pageCount)
-	if view.PreviewContentType == domain.PreviewContentTypeSheet {
-		kind = "sheets"
-		labels = []string{"Planilha"}
+	var info service.DocumentPreviewInfo
+	if provider, ok := h.useCases.(documentPreviewProvider); ok {
+		var err error
+		info, err = provider.DocumentPreviewManifest(r.Context(), input)
+		if err != nil {
+			writeAttachmentError(w, err)
+			return
+		}
 	} else {
-		for i := range labels {
-			labels[i] = fmt.Sprintf("Página %d", i+1)
+		view, err := h.useCases.Metadata(r.Context(), input)
+		if err != nil {
+			writeAttachmentError(w, err)
+			return
+		}
+		if view.Status != string(domain.StatusClean) {
+			writeAttachmentError(w, domain.ErrNotDownloadable)
+			return
+		}
+		if view.PreviewStatus != string(domain.PreviewStatusReady) {
+			writeAttachmentError(w, domain.ErrPreviewUnavailable)
+			return
+		}
+		info = service.DocumentPreviewInfo{
+			AttachmentID: view.ID,
+			ContentType:  view.PreviewContentType,
+			PageCount:    view.PreviewPageCount,
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, no-store")
-	httputil.WriteJSON(w, http.StatusOK, documentPreviewManifest{
-		AttachmentID: view.ID, Kind: kind, PageCount: pageCount, Labels: labels,
-	})
+	httputil.WriteJSON(w, http.StatusOK, buildDocumentPreviewManifest(info))
 }
 
 // GetDocumentPreviewPage serves one page of a document preview. Page one is
