@@ -140,4 +140,26 @@ describe("dominant page and render window", () => {
     expect(window.keepStart).toBe(1);
     expect(window.keepEnd).toBe(2);
   });
+
+  it("applies hysteresis near page boundaries and switches when clearly dominant", () => {
+    const uniformDims = new Map([
+      [1, { width: 800, height: 800 }],
+      [2, { width: 800, height: 800 }],
+      [3, { width: 800, height: 800 }],
+    ]);
+    const uniform = buildPdfPageLayout(3, 800, uniformDims, 16);
+    // Boundary midpoint between page 1 (0..800) and page 2 (816..1616) inside a 600px viewport.
+    const midpointScroll = 20 + 808 - 300;
+    // Slight nudge past midpoint stays on page 1 due to hysteresis.
+    expect(findDominantPdfPage(midpointScroll + 10, 600, 20, uniform, 1)).toBe(1);
+    // Scrolling further so page 2 clearly dominates switches to page 2.
+    expect(findDominantPdfPage(midpointScroll + 60, 600, 20, uniform, 1)).toBe(2);
+    // When currentPage is no longer visible, switch immediately without hysteresis.
+    expect(findDominantPdfPage(20 + uniform.offsets[2], 600, 20, uniform, 1)).toBe(3);
+  });
+
+  it("falls back to first visible page when viewport height is zero", () => {
+    const page3Top = 20 + layout.offsets[2];
+    expect(findDominantPdfPage(page3Top, 0, 20, layout, 1)).toBe(3);
+  });
 });

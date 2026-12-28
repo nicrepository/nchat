@@ -141,22 +141,77 @@ function findFirstPageEndingAfter(targetY: number, layout: PdfPageLayout): numbe
   return low;
 }
 
+function visibleOverlap(
+  offset: number,
+  height: number,
+  viewTop: number,
+  viewBottom: number,
+): number {
+  return Math.max(0, Math.min(offset + height, viewBottom) - Math.max(offset, viewTop));
+}
+
+function pickMostVisiblePage(
+  firstIdx: number,
+  viewTop: number,
+  viewBottom: number,
+  layout: PdfPageLayout,
+): { index: number; overlap: number } {
+  let bestIndex = firstIdx;
+  let bestOverlap = -1;
+  const count = layout.heights.length;
+
+  for (let i = firstIdx; i < count && layout.offsets[i] < viewBottom; i += 1) {
+    const overlap = visibleOverlap(layout.offsets[i], layout.heights[i], viewTop, viewBottom);
+    if (overlap > bestOverlap) {
+      bestIndex = i;
+      bestOverlap = overlap;
+    }
+  }
+  return { index: bestIndex, overlap: Math.max(0, bestOverlap) };
+}
+
 /**
  * Returns the 1-based dominant page for the current scroll offset using O(log N)
- * lookup against precomputed page positions.
+ * lookup plus visible-overlap comparison with hysteresis so the indicator stays
+ * stable near page boundaries.
  */
 export function findDominantPdfPage(
   scrollTop: number,
   viewportHeight: number,
   paddingTop: number,
   layout: PdfPageLayout,
+  currentPage?: number,
 ): number {
   const count = layout.heights.length;
   if (count <= 1 || scrollTop <= 0) return 1;
   const maxScroll = Math.max(0, paddingTop + layout.totalHeight - viewportHeight);
   if (viewportHeight > 0 && scrollTop >= maxScroll - 1) return count;
-  const guide = Math.max(0, scrollTop + viewportHeight / 4 - paddingTop);
-  return findFirstPageEndingAfter(guide, layout) + 1;
+
+  const viewTop = Math.max(0, scrollTop - paddingTop);
+  if (viewportHeight <= 0) return findFirstPageEndingAfter(viewTop, layout) + 1;
+
+  const viewBottom = viewTop + viewportHeight;
+  const firstIdx = findFirstPageEndingAfter(viewTop, layout);
+  const best = pickMostVisiblePage(firstIdx, viewTop, viewBottom, layout);
+
+  if (
+    currentPage !== undefined &&
+    currentPage >= 1 &&
+    currentPage <= count &&
+    currentPage - 1 !== best.index
+  ) {
+    const currentIdx = currentPage - 1;
+    const currentOverlap = visibleOverlap(
+      layout.offsets[currentIdx],
+      layout.heights[currentIdx],
+      viewTop,
+      viewBottom,
+    );
+    const margin = Math.min(48, viewportHeight * 0.15, layout.heights[best.index] * 0.25);
+    if (currentOverlap > 0 && best.overlap < currentOverlap + margin) return currentPage;
+  }
+
+  return best.index + 1;
 }
 
 export function computePdfRenderWindow(
