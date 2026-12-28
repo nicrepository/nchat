@@ -11,6 +11,7 @@ import {
 import { getSessionGeneration, isAuthenticated, onAuthChange } from "../lib/authSession";
 
 import "./AdminUsersPage.css";
+import { useAppearance } from "../redesign/useAppearance";
 import AdminShell from "./AdminShell";
 import {
   type AdminErrorKind,
@@ -56,28 +57,28 @@ interface StatusBadgeProps {
   status: string;
 }
 
+const STATUS_LOOK = new Map([
+  ["active", { tone: "success", label: "Ativo", icon: "check" }],
+  ["suspended", { tone: "danger", label: "Suspenso", icon: "block" }],
+]);
+
 function StatusBadge({ status }: StatusBadgeProps) {
-  const s = status.toLowerCase();
-  if (s === "active") {
-    return (
-      <span className="admin-users__badge admin-users__badge--success">
-        <span className="admin-users__status-dot admin-users__status-dot--success" />
-        Ativo
-      </span>
-    );
-  }
-  if (s === "suspended") {
-    return (
-      <span className="admin-users__badge admin-users__badge--danger">
-        <span className="admin-users__status-dot admin-users__status-dot--danger" />
-        Suspenso
-      </span>
-    );
-  }
+  const { redesign } = useAppearance();
+  const { tone, label, icon } = STATUS_LOOK.get(status.toLowerCase()) ?? {
+    tone: "neutral",
+    label: status,
+    icon: "help",
+  };
   return (
-    <span className="admin-users__badge admin-users__badge--neutral">
-      <span className="admin-users__status-dot admin-users__status-dot--neutral" />
-      {status}
+    <span className={`admin-users__badge admin-users__badge--${tone}`}>
+      {redesign ? (
+        <span className="material-symbols-outlined" aria-hidden="true">
+          {icon}
+        </span>
+      ) : (
+        <span className={`admin-users__status-dot admin-users__status-dot--${tone}`} />
+      )}
+      {label}
     </span>
   );
 }
