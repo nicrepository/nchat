@@ -497,7 +497,13 @@ function ContextProvider({ ctx }: { ctx: ChatOutletContext }) {
   return <Outlet context={ctx} />;
 }
 
-function renderChannel(options: { unreadCount?: number; entry?: string } = {}) {
+interface OpenOptions {
+  unreadCount?: number;
+  entry?: string;
+  reportReadProgress?: ChatOutletContext["reportReadProgress"];
+}
+
+function renderChannel(options: OpenOptions = {}) {
   const ctx: ChatOutletContext = {
     currentUserId: CURRENT_USER,
     channels: [
@@ -510,6 +516,7 @@ function renderChannel(options: { unreadCount?: number; entry?: string } = {}) {
       },
     ],
     dms: [],
+    reportReadProgress: options.reportReadProgress,
   } as unknown as ChatOutletContext;
   return render(
     <MemoryRouter initialEntries={[options.entry ?? "/chat/channel/geral"]}>
@@ -624,13 +631,91 @@ async function settleLayout() {
   });
 }
 
-async function openVirtualizedChannel(options: { unreadCount?: number; entry?: string } = {}) {
+async function openVirtualizedChannel(options: OpenOptions = {}) {
   const result = renderChannel(options);
   await screen.findByTestId("chat-virtual-canvas");
   await waitFor(() => expect(scrollport.mountedBubbles()).toBeGreaterThan(0));
   await settleLayout();
   return result;
 }
+
+// ── What the read cursor takes from a virtual window (#1219) ─────────────────
+
+describe("reading a virtualized timeline", { timeout: 30_000 }, () => {
+  const report = vi.fn<NonNullable<ChatOutletContext["reportReadProgress"]>>();
+
+  beforeEach(() => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  });
+  afterEach(() => {
+    vi.mocked(document.hasFocus).mockRestore();
+  });
+
+  const readThrough = () =>
+    report.mock.calls.map(([, progress]) => messageOrdinal(progress.readThrough.id));
+
+  /** Mounted messages by ordinal, and whether any part is inside the scrollport. */
+  const mounted = () =>
+    [...document.querySelectorAll<HTMLElement>("[data-message-id]")].map((element) => {
+      const box = element.getBoundingClientRect();
+      return {
+        ordinal: messageOrdinal(element.dataset.messageId!),
+        onScreen: box.top < VIEWPORT_PX && box.bottom > 0,
+      };
+    });
+  const lastOnScreen = () =>
+    Math.max(...mounted().flatMap(({ ordinal, onScreen }) => (onScreen ? [ordinal] : [])));
+  const lastMounted = () => Math.max(...mounted().map(({ ordinal }) => ordinal));
+
+  it("opens on the first unread without reading the overscan or the tail", async () => {
+    mockFetchChannelMessages.mockResolvedValue({ messages: history(), nextCursor: "" });
+    await openVirtualizedChannel({
+      unreadCount: HISTORY_SIZE - 5,
+      reportReadProgress: report,
+    });
+    await settleUntil(() => expect(report).toHaveBeenCalled());
+
+    // Rows are mounted past the fold, and none of them was read.
+    expect(lastMounted()).toBeGreaterThan(lastOnScreen());
+    expect(Math.max(...readThrough())).toBeLessThanOrEqual(lastOnScreen());
+    expect(lastOnScreen()).toBeLessThan(HISTORY_SIZE - 1);
+  });
+
+  it("reads nothing past the screen when an older page is prepended", async () => {
+    mockFetchChannelMessages
+      .mockResolvedValueOnce({ messages: history(), nextCursor: "older" })
+      .mockResolvedValueOnce({ messages: history(20, -20), nextCursor: "" });
+    await openVirtualizedChannel({
+      unreadCount: 30,
+      reportReadProgress: report,
+    });
+    await settleUntil(() => expect(report).toHaveBeenCalled());
+    const before = Math.max(...readThrough());
+    expect(before).toBeLessThan(HISTORY_SIZE - 1);
+    expect(mockFetchChannelMessages).toHaveBeenCalledTimes(1);
+
+    scrollport.scrollTo(0);
+    await waitFor(() => expect(mockFetchChannelMessages).toHaveBeenCalledTimes(2));
+    await settleUntil(() => expect(scrollport.top()).toBeGreaterThan(0));
+    await settleLayout();
+
+    expect(Math.max(...readThrough())).toBe(before);
+  });
+
+  it("reads nothing for a deep link into read history, however rows are recycled", async () => {
+    mockFetchChannelMessages.mockResolvedValue({ messages: history(), nextCursor: "" });
+    await openVirtualizedChannel({
+      unreadCount: 10,
+      entry: "/chat/channel/geral?message=m-3",
+      reportReadProgress: report,
+    });
+    await settleUntil(() => expect(offsetOfMessage("m-3")).not.toBeNull());
+    await settleLayout();
+
+    expect(lastOnScreen()).toBeLessThan(HISTORY_SIZE - 10);
+    expect(report).not.toHaveBeenCalled();
+  });
+});
 
 // ── The matrix ────────────────────────────────────────────────────────────────
 

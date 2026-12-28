@@ -37,6 +37,7 @@ import { laterActivity } from "./sidebarOrder";
 import type { ReadProgress } from "./readCursor";
 import {
   createReadCursorWriter,
+  readTargetKey,
   type ReadCursorWriter,
   type ReadTarget,
   type ReadWriteOutcome,
@@ -615,6 +616,19 @@ function fetchSidebarForCurrentToken<T>(
   );
 }
 
+/**
+ * Notes which conversations the server's newest sidebar still holds (#1219):
+ * true while it lists one, false once it stopped. One it never listed is
+ * absent — not evidence of anything, so it is not treated as lost.
+ */
+function noteReadAccess(access: Map<string, boolean>, data: SidebarData) {
+  for (const key of access.keys()) access.set(key, false);
+  for (const { id } of data.channels) {
+    access.set(readTargetKey({ kind: "channel", targetId: id }), true);
+  }
+  for (const { id } of data.dms) access.set(readTargetKey({ kind: "dm", targetId: id }), true);
+}
+
 /** Synchronizes read-writer epochs from a fresh sidebar payload (#1316). */
 function syncWriterEpochs(writer: ReadCursorWriter | null, data: SidebarData) {
   if (!writer) return;
@@ -670,6 +684,9 @@ export function useChatSidebar() {
   // server that is there now, not the one the last render saw.
   const capabilityRef = useRef(false);
   const markUnreadCapabilityRef = useRef(false);
+  // #1219: which conversations this session may still advance a read cursor in
+  // — see noteReadAccess. Synchronous for the same reason as the capability.
+  const readAccessRef = useRef(new Map<string, boolean>());
   // #1082 (security review SR-001): the user (and workspace, #1124 CQ-13 —
   // identityOf) this session's read state was loaded for, and — after a
   // refresh rotation, until the server has said
@@ -708,6 +725,7 @@ export function useChatSidebar() {
         capabilityRef.current = data.preciseReadCursor ?? false;
         markUnreadCapabilityRef.current = data.markUnread ?? false;
         syncWriterEpochs(readWriterRef.current, data);
+        noteReadAccess(readAccessRef.current, data);
         sessionUserRef.current = identityOf(data);
         dispatch(loadedAction(data, persistedUnread, { startedAt, receivedAt: tick() }));
       },
@@ -795,6 +813,7 @@ export function useChatSidebar() {
           capabilityRef.current = data.preciseReadCursor ?? false;
           markUnreadCapabilityRef.current = data.markUnread ?? false;
           syncWriterEpochs(readWriterRef.current, data);
+          noteReadAccess(readAccessRef.current, data);
           // previous is always defined at this call site (refreshSidebar only
           // ever runs once the sidebar is already "ready"), so mergeUnread
           // never consults the persisted cache — never worth a localStorage
@@ -844,7 +863,12 @@ export function useChatSidebar() {
    * replaced by a login, a logout or an account switch, not disposed by an
    * unmount (CQ-16). It is asked at every point the write is about to go out,
    * after each wait included, so a write held across a session change is
-   * dropped instead of sent with the next session's token.
+   * dropped instead of sent with the next session's token. It also says no once
+   * the server's sidebar stopped listing the conversation (#1219): whatever was
+   * read or queued there, access ended, so nothing more leaves for it.
+   *
+   * A 404 is the server saying "no access now" — or that the one message is
+   * gone, which it does not tell apart — so the sidebar is asked which it was.
    */
   const sendReadCursor = useCallback(
     (
@@ -864,6 +888,8 @@ export function useChatSidebar() {
           (state) => state && { ...state, startedAt },
           (error: unknown) => {
             const refused = error instanceof ApiRequestError && error.status === 400;
+            const missing = error instanceof ApiRequestError && error.status === 404;
+            if (missing && session === sessionRef.current) refreshSidebar();
             if (refused && session === sessionRef.current) {
               if (lastReadMessageId) capabilityRef.current = false;
               if (sendEpoch !== undefined) markUnreadCapabilityRef.current = false;
@@ -879,7 +905,7 @@ export function useChatSidebar() {
       // A check that settled for one token is asked again on the way out: a
       // rotation may have started another one before this continuation ran.
       const confirmed = (): ReturnType<typeof send> => {
-        if (!live()) return Promise.reject(new Error("read cursor dropped: the session ended"));
+        if (!live()) return Promise.reject(new Error("read cursor dropped: no longer allowed"));
         const check = identityCheckRef.current;
         if (!check) return send();
         return check.then((same) => {
@@ -920,7 +946,9 @@ export function useChatSidebar() {
             target,
             lastReadMessageId,
             options,
-            () => readWriterRef.current === writer,
+            () =>
+              readWriterRef.current === writer &&
+              readAccessRef.current.get(readTargetKey(target)) !== false,
           ),
         (target, outcome) => {
           if (readWriterRef.current !== writer) return;
@@ -935,6 +963,7 @@ export function useChatSidebar() {
       sessionRef.current += 1;
       capabilityRef.current = false;
       markUnreadCapabilityRef.current = false;
+      readAccessRef.current.clear();
       sessionUserRef.current = null;
       identityCheckRef.current = null;
       setConfirmingIdentity(false);

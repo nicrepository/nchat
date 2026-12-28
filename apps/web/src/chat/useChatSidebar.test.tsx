@@ -4932,6 +4932,104 @@ describe("useChatSidebar — read cursor (#1082)", () => {
     }
   });
 
+  // #1219: losing access ends the reading, whatever was already seen or queued.
+  describe("access lost to the open conversation", () => {
+    const withoutB = () => {
+      const data = sidebar(readState(0, 5));
+      return { ...data, channels: data.channels.filter(({ id }) => id !== channelB) };
+    };
+
+    async function refetch(data: ReturnType<typeof sidebar>) {
+      mockFetchSidebarData.mockResolvedValue(data);
+      await act(async () => {
+        websocket.onConversationAvailable?.();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    }
+
+    it("drops the queued cursor and every later one once the sidebar stops listing it", async () => {
+      const { result } = await ready();
+      vi.useFakeTimers();
+      try {
+        act(() => result.current.reportReadProgress(channelBTarget, progress(2)));
+        await refetch(withoutB());
+        await elapse(READ_CURSOR_DEBOUNCE_MS * 2);
+        act(() => result.current.reportReadProgress(channelBTarget, progress(3)));
+        await elapse(READ_CURSOR_DEBOUNCE_MS * 2);
+        act(() => window.dispatchEvent(new Event("pagehide")));
+        await elapse();
+        expect(mockMarkConversationRead).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("leaves the other conversations' cursors alone", async () => {
+      const { result } = await ready();
+      vi.useFakeTimers();
+      try {
+        await refetch(withoutB());
+        act(() =>
+          result.current.reportReadProgress({ kind: "channel", targetId: channelA }, progress(2)),
+        );
+        act(() => result.current.reportReadProgress({ kind: "dm", targetId: dmC }, progress(2)));
+        await elapse();
+        expect(mockMarkConversationRead.mock.calls.map((call) => call[1])).toEqual([channelA, dmC]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("asks the sidebar on a 404, and writes nothing more when access is gone", async () => {
+      mockMarkConversationRead.mockRejectedValueOnce(new ApiRequestError(404, "not_found", ""));
+      const { result } = await ready();
+      mockFetchSidebarData.mockResolvedValue(withoutB());
+      vi.useFakeTimers();
+      try {
+        act(() => result.current.reportReadProgress(channelBTarget, progress(2)));
+        await elapse();
+        expect(mockMarkConversationRead).toHaveBeenCalledTimes(1);
+        expect(mockFetchSidebarData).toHaveBeenCalledTimes(2);
+
+        act(() => result.current.reportReadProgress(channelBTarget, progress(3)));
+        await elapse(READ_CURSOR_DEBOUNCE_MS * 2);
+        expect(mockMarkConversationRead).toHaveBeenCalledTimes(1);
+        expect(mockFetchSidebarData).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps reading after a 404 for one message when the conversation is still listed", async () => {
+      mockMarkConversationRead.mockRejectedValueOnce(new ApiRequestError(404, "not_found", ""));
+      const { result } = await ready();
+      vi.useFakeTimers();
+      try {
+        act(() => result.current.reportReadProgress(channelBTarget, progress(2)));
+        await elapse();
+        act(() => result.current.reportReadProgress(channelBTarget, progress(3)));
+        await elapse();
+        expect(mockMarkConversationRead.mock.calls.map((call) => call[2])).toEqual(["m-2", "m-3"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("reads again once access is back", async () => {
+      const { result } = await ready();
+      vi.useFakeTimers();
+      try {
+        await refetch(withoutB());
+        await refetch(sidebar(readState(5, 0)));
+        act(() => result.current.reportReadProgress(channelBTarget, progress(2)));
+        await elapse();
+        expect(mockMarkConversationRead).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   // HIGH 4 (G): read state belongs to the session that produced it.
   it("shows account B's own count after a switch from A on the same channel id", async () => {
     mockFetchSidebarData.mockResolvedValue(sidebar(readState(2, 3)));
