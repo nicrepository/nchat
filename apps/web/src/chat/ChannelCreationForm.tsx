@@ -11,6 +11,8 @@ import {
   validateChannelForm,
   type ChannelFormType,
 } from "./channelForm";
+import { Folded } from "../redesign/Folded";
+import { useAppearance } from "../redesign/useAppearance";
 import { PrivateChannelMembersField } from "./PrivateChannelMembersField";
 import { useChannelCreation } from "./useChannelCreation";
 import { useMemberPicker } from "./useMemberPicker";
@@ -123,6 +125,30 @@ function ChannelNameFields({
   onNameChange,
   onSlugChange,
 }: ChannelNameFieldsProps) {
+  const { redesign } = useAppearance();
+  const slugField = (
+    <>
+      <label className="new-dm-dialog__group-name" htmlFor="new-channel-slug">
+        Identificador
+      </label>
+      <div className="new-dm-dialog__search-field">
+        <input
+          id="new-channel-slug"
+          type="text"
+          autoComplete="off"
+          maxLength={MAX_CHANNEL_SLUG_LENGTH}
+          placeholder="infraestrutura"
+          aria-describedby="new-channel-slug-hint"
+          value={slug}
+          disabled={disabled}
+          onChange={(event) => onSlugChange(event.target.value)}
+        />
+      </div>
+      <p id="new-channel-slug-hint" className="new-dm-dialog__footer-hint">
+        Letras minúsculas, números e hifens internos. Aparece como #{slug || "canal"}.
+      </p>
+    </>
+  );
   return (
     <>
       <label htmlFor="new-channel-name">Nome do canal</label>
@@ -153,26 +179,69 @@ function ChannelNameFields({
         </p>
       )}
 
-      <label className="new-dm-dialog__group-name" htmlFor="new-channel-slug">
-        Identificador
-      </label>
-      <div className="new-dm-dialog__search-field">
-        <input
-          id="new-channel-slug"
-          type="text"
-          autoComplete="off"
-          maxLength={MAX_CHANNEL_SLUG_LENGTH}
-          placeholder="infraestrutura"
-          aria-describedby="new-channel-slug-hint"
-          value={slug}
-          disabled={disabled}
-          onChange={(event) => onSlugChange(event.target.value)}
-        />
-      </div>
-      <p id="new-channel-slug-hint" className="new-dm-dialog__footer-hint">
-        Letras minúsculas, números e hifens internos. Aparece como #{slug || "canal"}.
-      </p>
+      {redesign ? (
+        <Folded
+          text={`Endereço: #${slug || "canal"}`}
+          action="Alterar endereço do canal"
+          needed={displayName.trim() !== "" && slug === ""}
+        >
+          {slugField}
+        </Folded>
+      ) : (
+        slugField
+      )}
     </>
+  );
+}
+
+const channelTypes: readonly {
+  value: ChannelFormType;
+  label: string;
+  icon: string;
+  text: string;
+}[] = [
+  { value: "public", label: "Público", icon: "tag", text: "Todos encontram e entram" },
+  { value: "private", label: "Privado", icon: "lock", text: "Só quem você adicionar" },
+];
+
+function ChannelTypeChoice({
+  type,
+  disabled,
+  onChange,
+}: {
+  type: ChannelFormType;
+  disabled: boolean;
+  onChange: (type: ChannelFormType) => void;
+}) {
+  const { redesign } = useAppearance();
+  return (
+    <fieldset className={`new-dm-dialog__mode${redesign ? " channel-type" : ""}`}>
+      <legend>Tipo de canal</legend>
+      {channelTypes.map(({ value, label, icon, text }) => (
+        <label
+          key={value}
+          className={type === value ? "new-dm-dialog__mode-option--on" : undefined}
+        >
+          <input
+            type="radio"
+            name="new-channel-type"
+            value={value}
+            checked={type === value}
+            disabled={disabled}
+            aria-label={redesign ? label : undefined}
+            aria-describedby={redesign ? `new-channel-type-${value}` : undefined}
+            onChange={() => onChange(value)}
+          />
+          {redesign && (
+            <span className="material-symbols-outlined" aria-hidden="true">
+              {icon}
+            </span>
+          )}
+          {label}
+          {redesign && <small id={`new-channel-type-${value}`}>{text}</small>}
+        </label>
+      ))}
+    </fieldset>
   );
 }
 
@@ -247,6 +316,7 @@ export default function ChannelCreationForm({
   onCreated,
   onPendingChange,
 }: ChannelCreationFormProps) {
+  const { redesign } = useAppearance();
   const [displayName, setDisplayName] = useState("");
   const [selectedCategoryId, setSelectedCategoryId] = useState("");
   const [newCategoryName, setNewCategoryName] = useState("");
@@ -319,38 +389,39 @@ export default function ChannelCreationForm({
     });
   }
 
+  const typeChoice = (
+    <ChannelTypeChoice
+      type={type}
+      disabled={pending}
+      onChange={(value) => {
+        setType(value);
+        setError("");
+      }}
+    />
+  );
+  const categoryField = (
+    <ChannelCategoryField
+      categories={categories}
+      selectedCategoryId={selectedCategoryId}
+      newCategoryName={newCategoryName}
+      disabled={pending}
+      onSelect={(value) => {
+        setSelectedCategoryId(value);
+        setError("");
+      }}
+      onNewCategoryNameChange={(value) => {
+        setNewCategoryName(value);
+        setError("");
+      }}
+    />
+  );
+
   return (
     // A real <form> is what makes Enter submit from any field. The submit button
     // is the form's, so the keyboard and the mouse take the exact same path
     // through handleSubmit → submit(), including every guard.
     <form onSubmit={handleSubmit}>
-      <fieldset className="new-dm-dialog__mode">
-        <legend>Tipo de canal</legend>
-        {(
-          [
-            ["public", "Público"],
-            ["private", "Privado"],
-          ] as const
-        ).map(([value, label]) => (
-          <label
-            key={value}
-            className={type === value ? "new-dm-dialog__mode-option--on" : undefined}
-          >
-            <input
-              type="radio"
-              name="new-channel-type"
-              value={value}
-              checked={type === value}
-              disabled={pending}
-              onChange={() => {
-                setType(value);
-                setError("");
-              }}
-            />
-            {label}
-          </label>
-        ))}
-      </fieldset>
+      {!redesign && typeChoice}
 
       <div className="new-dm-dialog__search">
         <ChannelNameFields
@@ -369,21 +440,10 @@ export default function ChannelCreationForm({
           }}
         />
 
-        <ChannelCategoryField
-          categories={categories}
-          selectedCategoryId={selectedCategoryId}
-          newCategoryName={newCategoryName}
-          disabled={pending}
-          onSelect={(value) => {
-            setSelectedCategoryId(value);
-            setError("");
-          }}
-          onNewCategoryNameChange={(value) => {
-            setNewCategoryName(value);
-            setError("");
-          }}
-        />
+        {!redesign && categoryField}
       </div>
+
+      {redesign && typeChoice}
 
       {type === "private" && (
         <PrivateChannelMembersField
@@ -392,6 +452,14 @@ export default function ChannelCreationForm({
           disabled={pending}
           onEdit={() => setError("")}
         />
+      )}
+
+      {redesign && (
+        <div className="new-dm-dialog__search">
+          <Folded text="Categoria: Geral" action="Alterar categoria">
+            {categoryField}
+          </Folded>
+        </div>
       )}
 
       {error && (

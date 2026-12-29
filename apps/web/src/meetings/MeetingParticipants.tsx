@@ -1,4 +1,6 @@
 import MeetingSelection from "./MeetingSelection";
+import { UserAvatar } from "../chat/UserAvatar";
+import { useAppearance } from "../redesign/useAppearance";
 import type { MeetingSession } from "./meetingSession";
 import type { Candidate, MeetingDraft } from "./meetingTypes";
 import { useMeetingCandidates } from "./useMeetingCandidates";
@@ -6,14 +8,17 @@ import { useMeetingCandidates } from "./useMeetingCandidates";
 export default function MeetingParticipants({
   session,
   organizerId,
+  workspaceId,
   draft,
   locked,
 }: Readonly<{
   session: MeetingSession;
   organizerId: string;
+  workspaceId: string;
   draft: MeetingDraft;
   locked: boolean;
 }>) {
+  const { redesign } = useAppearance();
   const picker = useMeetingCandidates(session, organizerId, !locked);
   function toggle(person: Candidate) {
     const current = session.getSnapshot();
@@ -23,6 +28,11 @@ export default function MeetingParticipants({
       : [...selected, person];
     session.update({ seeded: true, draft: { ...current.draft, participants } });
   }
+  // The list below already marks who was chosen; only the others need repeating.
+  const listed = picker.page.status === "ready" ? picker.page.items : [];
+  const unseen = draft.participants.filter(
+    (person) => !listed.some((item) => item.user_id === person.user_id),
+  );
   return (
     <section
       id="meeting-participants"
@@ -32,10 +42,16 @@ export default function MeetingParticipants({
       className="meeting-participants"
     >
       <h3 id="meeting-participants-heading">Participantes</h3>
+      {redesign && (
+        <p className="meeting-participants__count" role="status">
+          {chosenText(draft.participants.length)}
+        </p>
+      )}
       {!session.target.direct && (
-        <label className="meeting-check">
+        <label className="meeting-check meeting-check--all">
           <input
             type="checkbox"
+            role={redesign ? "switch" : undefined}
             checked={draft.inviteAll}
             disabled={locked}
             onChange={(e) =>
@@ -44,7 +60,14 @@ export default function MeetingParticipants({
               })
             }
           />
-          Convidar todos os membros elegíveis
+          {redesign ? (
+            <span>
+              Convidar {session.target.kind === "channel" ? "todo o canal" : "todo o grupo"}
+              <small>Inclui quem pode participar</small>
+            </span>
+          ) : (
+            "Convidar todos os membros elegíveis"
+          )}
         </label>
       )}
       {draft.inviteAll && (
@@ -60,19 +83,30 @@ export default function MeetingParticipants({
         maxLength={100}
         value={picker.query}
         disabled={locked}
+        placeholder={redesign ? "Buscar pelo início do nome" : undefined}
         onChange={(e) => picker.search(e.target.value)}
       />
-      {draft.participants.length > 0 && (
-        <MeetingSelection participants={draft.participants} locked={locked} toggle={toggle} />
+      {(redesign ? unseen.length : draft.participants.length) > 0 && (
+        <MeetingSelection
+          participants={redesign ? unseen : draft.participants}
+          locked={locked}
+          toggle={toggle}
+        />
       )}
       <CandidateResults
         picker={picker}
         participants={draft.participants}
         toggle={toggle}
         locked={locked}
+        workspaceId={redesign ? workspaceId : undefined}
       />
     </section>
   );
+}
+
+function chosenText(count: number): string {
+  if (count === 0) return "Ninguém escolhido";
+  return count === 1 ? "1 escolhido" : `${count} escolhidos`;
 }
 
 function CandidateResults({
@@ -80,11 +114,14 @@ function CandidateResults({
   participants,
   toggle,
   locked,
+  workspaceId,
 }: Readonly<{
   picker: ReturnType<typeof useMeetingCandidates>;
   participants: Candidate[];
   toggle: (person: Candidate) => void;
   locked: boolean;
+  /** Present in the redesign, where each person has a picture. */
+  workspaceId?: string;
 }>) {
   return (
     <div aria-live="polite">
@@ -114,6 +151,15 @@ function CandidateResults({
                     checked={participants.some((p) => p.user_id === person.user_id)}
                     onChange={() => toggle(person)}
                   />
+                  {workspaceId !== undefined && (
+                    <span className="meeting-avatar">
+                      <UserAvatar
+                        userId={person.user_id}
+                        workspaceId={workspaceId}
+                        displayName={person.display_name}
+                      />
+                    </span>
+                  )}
                   {person.display_name}
                 </label>
               </li>

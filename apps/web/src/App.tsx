@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from "react";
 import { Navigate, Route, Routes } from "react-router";
 
 import "./App.css";
+import "./redesign/dialogs.css";
 import AdminUsersPage from "./admin/AdminUsersPage";
 import AcceptInvitePage from "./auth/AcceptInvitePage";
 import ForgotPasswordPage from "./auth/ForgotPasswordPage";
@@ -15,9 +16,12 @@ import ResetPasswordPage from "./auth/ResetPasswordPage";
 import AppShell from "./chat/AppShell";
 import ChatPlaceholder from "./chat/ChatPlaceholder";
 import ChatShell from "./chat/ChatShell";
+import "./redesign/pages.css";
 import MeetingLinkPage from "./meetings/MeetingLinkPage";
 import { DocumentRouter } from "./lib/DocumentRouter";
 import ProfileSettingsShell from "./profile/ProfileSettingsShell";
+import "./redesign/calls.css";
+import "./redesign/viewers.css";
 
 const AdminAntiSpamPage = lazy(() => import("./admin/AdminAntiSpamPage"));
 const AdminUploadLimitPage = lazy(() => import("./admin/AdminUploadLimitPage"));

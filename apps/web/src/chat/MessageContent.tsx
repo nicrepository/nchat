@@ -650,6 +650,7 @@ export default function MessageContent(props: MessageContentProps) {
           trigger={unverified.trigger}
           onClose={unverified.close}
           onRecheck={recheck}
+          sentBy={{ name: senderLabel(message, "Usuário"), at: message.createdAt }}
         />
       )}
       {/* RF-32. Below the body, so an attachment sent with text reads as part of

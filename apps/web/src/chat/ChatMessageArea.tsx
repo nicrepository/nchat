@@ -61,6 +61,7 @@ import ConversationHeader from "./message-area/ConversationHeader";
 import { useBackButton } from "./conversationBack";
 import ConversationCallBars from "./message-area/ConversationCallBars";
 import ConversationNotices from "./message-area/ConversationNotices";
+import { ConnectionNotice } from "../redesign/ConnectionNotice";
 import { AccessDeniedState } from "./message-area/ConversationStates";
 import PinnedBar from "./message-area/PinnedBar";
 import ConversationDialogs from "./message-area/dialogs/ConversationDialogs";
@@ -687,6 +688,8 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
           backRef={back.ref}
           selection={selection}
         />
+
+        <ConnectionNotice />
 
         <ConversationCallBars
           resourceCall={resourceCall.barProps}

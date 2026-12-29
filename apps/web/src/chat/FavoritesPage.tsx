@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Link, useOutletContext } from "react-router";
 
-import { fetchFavorites, unfavoriteMessage } from "./chatApi";
+import { favoriteMessage, fetchFavorites, unfavoriteMessage } from "./chatApi";
 import type { FavoriteItem } from "./chatTypes";
 import RichTextRenderer from "./RichTextRenderer";
 import SessionPending from "./SessionPending";
@@ -25,6 +25,9 @@ import type { ChatOutletContext } from "./ChatShell";
 import { BackButton } from "./message-area/ConversationHeader";
 import { useSessionPresentation } from "./useSessionPresentation";
 import PaginationRecovery from "./PaginationRecovery";
+import { FavoriteList, RemovedNotice } from "../redesign/FavoriteList";
+import { LoadingRows, StateNotice } from "../redesign/StateNotice";
+import { useAppearance } from "../redesign/useAppearance";
 import "./ChatMessageArea.css";
 
 type Status = "loading" | "ready" | "error";
@@ -83,6 +86,7 @@ async function readFavoritePages(cursor: string | undefined, depth: number, sign
 export default function FavoritesPage() {
   const session = useSessionOwner();
   const goBack = useOutletContext<ChatOutletContext | null>()?.goBack;
+  const { redesign } = useAppearance();
   const rootRef = useRef<HTMLDivElement>(null);
   return (
     <div ref={rootRef} tabIndex={-1} className="chat-favorites" data-testid="chat-favorites">
@@ -90,7 +94,9 @@ export default function FavoritesPage() {
         {goBack && <BackButton onBack={goBack} />}
         <div>
           <h1 className="chat-favorites__title">Meus favoritos</h1>
-          <p className="chat-favorites__sub">Visíveis apenas para você.</p>
+          <p className="chat-favorites__sub">
+            {redesign ? "Mensagens que você guardou. Só você vê." : "Visíveis apenas para você."}
+          </p>
         </div>
       </header>
       {session.owner !== null ? (
@@ -103,6 +109,127 @@ export default function FavoritesPage() {
         <SessionPending session={session} className="chat-favorites__status" />
       )}
     </div>
+  );
+}
+
+/** The place while it loads, when it failed and when nothing was kept. */
+function FavoritesStatus({
+  status,
+  empty,
+  onRetry,
+}: {
+  status: Status;
+  empty: boolean;
+  onRetry: () => void;
+}) {
+  const { redesign } = useAppearance();
+  if (status === "loading")
+    return redesign ? (
+      <LoadingRows label="Carregando favoritos…" />
+    ) : (
+      <div className="chat-favorites__status" role="status">
+        Carregando favoritos…
+      </div>
+    );
+  if (status === "error")
+    return redesign ? (
+      <StateNotice
+        icon="error"
+        title="Não foi possível carregar seus favoritos"
+        alert
+        action={
+          <button
+            type="button"
+            data-reading-recovery="true"
+            className="state-notice__action"
+            onClick={onRetry}
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">
+              refresh
+            </span>
+            Tentar novamente
+          </button>
+        }
+      >
+        Verifique sua conexão e tente de novo.
+      </StateNotice>
+    ) : (
+      <div className="chat-favorites__status" role="alert">
+        Não foi possível carregar seus favoritos.{" "}
+        <button
+          type="button"
+          data-reading-recovery="true"
+          className="chat-favorites__link-btn"
+          onClick={onRetry}
+        >
+          Tentar novamente
+        </button>
+      </div>
+    );
+  if (!empty) return null;
+  return redesign ? (
+    <StateNotice icon="star" title="Nenhum favorito ainda" testId="chat-favorites-empty">
+      Use a estrela de uma mensagem para guardá-la aqui. Só você vê.
+    </StateNotice>
+  ) : (
+    <div className="chat-favorites__status" data-testid="chat-favorites-empty">
+      Nenhuma mensagem favoritada ainda. Use a estrela no menu da mensagem para salvar.
+    </div>
+  );
+}
+
+function FavoriteItems({
+  items,
+  onRemove,
+}: {
+  items: FavoriteItem[];
+  onRemove: (item: FavoriteItem) => void;
+}) {
+  const { redesign } = useAppearance();
+  const conversations = useOutletContext<ChatOutletContext | null>();
+  if (redesign)
+    return <FavoriteList items={items} conversations={conversations ?? {}} onRemove={onRemove} />;
+  return (
+    <ul className="chat-favorites__list" aria-label="Mensagens favoritas">
+      {items.map((item) => {
+        const link = sourceLink(item);
+        return (
+          <li key={item.message.id} className="chat-favorites__item" data-testid="favorite-item">
+            <div className="chat-favorites__item-meta">
+              <span className="chat-favorites__sender">
+                {item.message.senderDisplayName || item.message.senderEmail || "Usuário"}
+              </span>
+              <span className="chat-favorites__time">{formatDateTime(item.message.createdAt)}</span>
+            </div>
+            <div className="chat-favorites__body">
+              {item.message.isRemoved ? (
+                <em>Mensagem removida.</em>
+              ) : (
+                <RichTextRenderer
+                  text={item.message.bodyText}
+                  bodyFormat={item.message.bodyFormat}
+                />
+              )}
+            </div>
+            <div className="chat-favorites__actions">
+              {link && (
+                <Link to={link.to} className="chat-favorites__link-btn">
+                  {link.label}
+                </Link>
+              )}
+              <button
+                type="button"
+                className="chat-favorites__link-btn"
+                aria-label="Remover dos favoritos"
+                onClick={() => onRemove(item)}
+              >
+                Remover
+              </button>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -268,25 +395,59 @@ function FavoritesList({
     [state.status, state.nextCursor, state.pages, state.restorePages, abandonReading],
   );
 
-  const removeFavorite = useCallback((messageId: string) => {
-    unfavoriteMessage(messageId).then(
-      () => {
-        if (!mountedRef.current) return;
-        removedRef.current.add(messageId);
-        setState((s) => ({
-          ...s,
-          items: s.items.filter((item) => item.message.id !== messageId),
-        }));
-      },
-      () => {
-        if (!mountedRef.current) return;
-        setState((s) => ({
-          ...s,
-          actionError: "Não foi possível remover o favorito. Tente novamente.",
-        }));
-      },
-    );
+  const { redesign } = useAppearance();
+  const [removed, setRemoved] = useState<FavoriteItem | null>(null);
+  const [undoing, setUndoing] = useState(false);
+  const fail = useCallback((actionError: string) => {
+    if (mountedRef.current) setState((s) => ({ ...s, actionError }));
   }, []);
+
+  const removeFavorite = useCallback(
+    (item: FavoriteItem) => {
+      unfavoriteMessage(item.message.id).then(
+        () => {
+          if (!mountedRef.current) return;
+          removedRef.current.add(item.message.id);
+          setRemoved(item);
+          setState((s) => ({
+            ...s,
+            actionError: redesign ? null : s.actionError,
+            items: s.items.filter(({ message }) => message.id !== item.message.id),
+          }));
+        },
+        () => fail("Não foi possível remover o favorito. Tente novamente."),
+      );
+    },
+    [redesign, fail],
+  );
+
+  /** Keeps it again. The server dates it now, so it comes back as the newest. */
+  const undoRemoval = useCallback(
+    (item: FavoriteItem) => {
+      setUndoing(true);
+      favoriteMessage(item.message.id)
+        .then(
+          () => {
+            if (!mountedRef.current) return;
+            const again = { ...item, favoritedAt: new Date().toISOString() };
+            removedRef.current.delete(item.message.id);
+            // Another one may have been removed meanwhile: that notice stays.
+            setRemoved((current) => (current === item ? null : current));
+            setState((s) => ({
+              ...s,
+              actionError: null,
+              items: [again, ...s.items.filter(({ message }) => message.id !== item.message.id)],
+            }));
+            rootRef.current?.focus();
+          },
+          () => fail("Não foi possível desfazer. Tente novamente."),
+        )
+        .finally(() => {
+          if (mountedRef.current) setUndoing(false);
+        });
+    },
+    [fail, rootRef],
+  );
 
   if (!session.settled)
     return <SessionPending session={session} className="chat-favorites__status" />;
@@ -303,79 +464,10 @@ function FavoritesList({
           focusFallbackRef={rootRef}
         />
       )}
-      {state.status === "loading" && (
-        <div className="chat-favorites__status" role="status">
-          Carregando favoritos…
-        </div>
-      )}
-
-      {state.status === "error" && (
-        <div className="chat-favorites__status" role="alert">
-          Não foi possível carregar seus favoritos.{" "}
-          <button
-            type="button"
-            data-reading-recovery="true"
-            className="chat-favorites__link-btn"
-            onClick={retry}
-          >
-            Tentar novamente
-          </button>
-        </div>
-      )}
-
-      {state.status === "ready" && state.items.length === 0 && (
-        <div className="chat-favorites__status" data-testid="chat-favorites-empty">
-          Nenhuma mensagem favoritada ainda. Use a estrela no menu da mensagem para salvar.
-        </div>
-      )}
+      <FavoritesStatus status={state.status} empty={state.items.length === 0} onRetry={retry} />
 
       {state.status === "ready" && state.items.length > 0 && (
-        <ul className="chat-favorites__list" aria-label="Mensagens favoritas">
-          {state.items.map((item) => {
-            const link = sourceLink(item);
-            return (
-              <li
-                key={item.message.id}
-                className="chat-favorites__item"
-                data-testid="favorite-item"
-              >
-                <div className="chat-favorites__item-meta">
-                  <span className="chat-favorites__sender">
-                    {item.message.senderDisplayName || item.message.senderEmail || "Usuário"}
-                  </span>
-                  <span className="chat-favorites__time">
-                    {formatDateTime(item.message.createdAt)}
-                  </span>
-                </div>
-                <div className="chat-favorites__body">
-                  {item.message.isRemoved ? (
-                    <em>Mensagem removida.</em>
-                  ) : (
-                    <RichTextRenderer
-                      text={item.message.bodyText}
-                      bodyFormat={item.message.bodyFormat}
-                    />
-                  )}
-                </div>
-                <div className="chat-favorites__actions">
-                  {link && (
-                    <Link to={link.to} className="chat-favorites__link-btn">
-                      {link.label}
-                    </Link>
-                  )}
-                  <button
-                    type="button"
-                    className="chat-favorites__link-btn"
-                    aria-label="Remover dos favoritos"
-                    onClick={() => removeFavorite(item.message.id)}
-                  >
-                    Remover
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+        <FavoriteItems items={state.items} onRemove={removeFavorite} />
       )}
       {state.status === "ready" && state.nextCursor && (
         <button
@@ -393,6 +485,9 @@ function FavoritesList({
         <div className="chat-favorites__status" role="alert">
           {state.actionError}
         </div>
+      )}
+      {redesign && state.status === "ready" && removed && (
+        <RemovedNotice item={removed} busy={undoing} onUndo={() => undoRemoval(removed)} />
       )}
     </>
   );

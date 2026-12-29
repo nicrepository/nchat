@@ -5,6 +5,8 @@ import ChannelCreationForm from "./ChannelCreationForm";
 import type { ChannelCategory } from "./chatTypes";
 import GroupConversationFlow from "./GroupConversationFlow";
 import PersonConversationFlow from "./PersonConversationFlow";
+import { PeopleFlow } from "../redesign/PeopleFlow";
+import { useAppearance } from "../redesign/useAppearance";
 
 /**
  * The three things "Nova conversa" can start (BUG #393). Channel creation lives
@@ -32,6 +34,12 @@ const MODES = [
   },
 ] as const satisfies readonly { value: ConversationMode; label: string; description: string }[];
 
+/** In the redesign Pessoa and Grupo are one: how many people decides (issue #1386). */
+const REDESIGN_MODES: readonly { value: ConversationMode; label: string; icon: string }[] = [
+  { value: "direct", label: "Pessoas", icon: "group" },
+  { value: "channel", label: "Canal", icon: "tag" },
+];
+
 const FOCUSABLE = "button:not(:disabled), input:not(:disabled)";
 
 interface NewConversationDialogProps {
@@ -55,10 +63,14 @@ interface ConversationModeChoiceProps {
  * form on the way.
  */
 function ConversationModeChoice({ mode, disabled, onChange }: ConversationModeChoiceProps) {
+  const { redesign } = useAppearance();
+  const options: readonly { value: ConversationMode; label: string; icon?: string }[] = redesign
+    ? REDESIGN_MODES
+    : MODES;
   return (
     <fieldset className="new-dm-dialog__mode">
       <legend>Tipo de conversa</legend>
-      {MODES.map(({ value, label }) => (
+      {options.map(({ value, label, icon }) => (
         <label
           key={value}
           className={mode === value ? "new-dm-dialog__mode-option--on" : undefined}
@@ -71,6 +83,11 @@ function ConversationModeChoice({ mode, disabled, onChange }: ConversationModeCh
             disabled={disabled}
             onChange={() => onChange(value)}
           />
+          {icon && (
+            <span className="material-symbols-outlined" aria-hidden="true">
+              {icon}
+            </span>
+          )}
           {label}
         </label>
       ))}
@@ -113,6 +130,7 @@ export default function NewConversationDialog({
   const [busy, setBusy] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const { redesign } = useAppearance();
   const description = MODES.find((option) => option.value === mode)?.description;
 
   useEffect(() => {
@@ -171,7 +189,11 @@ export default function NewConversationDialog({
         <header className="new-dm-dialog__header">
           <div>
             <h2 id="new-dm-title">Nova conversa</h2>
-            <p id="new-dm-description">{description}</p>
+            <p id="new-dm-description">
+              {redesign && mode === "direct"
+                ? "Uma pessoa abre a conversa; duas ou mais criam um grupo."
+                : description}
+            </p>
           </div>
           <button
             type="button"
@@ -188,7 +210,19 @@ export default function NewConversationDialog({
 
         <ConversationModeChoice mode={mode} disabled={busy} onChange={setMode} />
 
-        {mode === "direct" && (
+        {redesign && (
+          <KeptAlivePanel active={mode === "direct"}>
+            <PeopleFlow
+              active={mode === "direct"}
+              currentUserId={currentUserId}
+              workspaceId={workspaceId}
+              inputRef={searchInputRef}
+              onOpened={onOpened}
+              onPendingChange={setBusy}
+            />
+          </KeptAlivePanel>
+        )}
+        {!redesign && mode === "direct" && (
           <div className="new-dm-dialog__panel">
             <PersonConversationFlow
               currentUserId={currentUserId}

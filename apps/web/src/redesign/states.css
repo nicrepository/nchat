@@ -1,0 +1,368 @@
+/* Empty, loading and failed places of the redesign (epic #1382). Only the
+   redesign draws these components, so nothing here is nested in its switch. */
+.state-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 420px;
+  margin: 15vh auto 0;
+  padding: 16px;
+  text-align: center;
+}
+
+.state-notice__icon {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  margin-bottom: 10px;
+  border-radius: 50%;
+  background: var(--surface-inset);
+  box-shadow: var(--relief-inset);
+  color: var(--text-brand);
+  font-size: 28px;
+}
+
+.state-notice__title {
+  color: var(--text-ink);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.state-notice__text {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.state-notice__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  margin-top: 10px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--brand-violet);
+  box-shadow: var(--relief-brand);
+  color: var(--text-on-brand);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.state-notice__action:hover {
+  background: var(--brand-hover);
+}
+
+.state-notice__action:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.state-notice__action:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.state-notice__action .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.loading-rows {
+  display: grid;
+  gap: 22px;
+  padding: 16px 12px;
+}
+
+.loading-rows__label {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.loading-rows__row {
+  display: grid;
+  grid-template-columns: 34px 1fr;
+  gap: 8px 12px;
+}
+
+.loading-rows__row > * {
+  border-radius: 6px;
+  background: var(--surface-inset);
+  animation: loading-rows-pulse 1.6s ease-in-out infinite;
+}
+
+.loading-rows__row > i {
+  grid-row: span 2;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+
+.loading-rows__row > b {
+  width: 130px;
+  height: 11px;
+}
+
+.loading-rows__row > b:last-child {
+  width: min(420px, 85%);
+}
+
+@keyframes loading-rows-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-rows__row > * {
+    animation: none;
+  }
+}
+
+/* ── The connection strip (issue #1389) ───────────────────────────────────── */
+
+.connection-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  outline: none;
+}
+
+.connection-notice[data-issue] {
+  margin: 4px 16px 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--attention-soft);
+  color: var(--attention-text);
+}
+
+.connection-notice p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.connection-notice .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.connection-notice button {
+  flex: none;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid currentcolor;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.connection-notice button:focus-visible,
+.connection-notice:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1023.98px) {
+  .connection-notice button {
+    min-height: 44px;
+  }
+}
+
+/* ── First stop of the Tab order ──────────────────────────────────────────── */
+
+.skip-link {
+  position: absolute;
+  top: calc(8px + env(safe-area-inset-top));
+  left: 50%;
+  z-index: 60;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  box-shadow: var(--relief-panel);
+  color: var(--text-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  transform: translate(-50%, -300%);
+}
+
+.skip-link:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  transform: translate(-50%, 0);
+}
+
+/* ── The states the current screens already have, in the redesign's shape ──── */
+
+:root[data-ui="redesign"] {
+  .chat-app__main:focus {
+    outline: none;
+  }
+
+  .chat-app__main:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+
+  /* The strip already says it, and this one would sit on the send button. */
+  &:has(.connection-notice[data-issue]) .call-global-error {
+    display: none;
+  }
+
+  .global-search__empty {
+    padding-top: 12vh;
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .chat-msg-area__empty-icon,
+  .chat-msg-area__error-icon,
+  .chat-msg-area__denied-icon,
+  .notifications-center__empty-icon {
+    display: grid;
+    place-items: center;
+    width: 72px;
+    height: 72px;
+    margin: 0 auto 16px;
+    border-radius: 50%;
+    background: var(--surface-inset);
+    box-shadow: var(--relief-inset);
+    color: var(--text-brand);
+    font-size: 28px;
+  }
+
+  /* Before the conversation knows its state there is nothing above to hold the
+     composer down, and it would be seen jumping from the top. */
+  .chat-msg-area__composer {
+    margin-top: auto;
+  }
+
+  .chat-msg-area__error {
+    gap: 0;
+  }
+
+  .chat-msg-area__empty-title,
+  .chat-msg-area__error > .chat-msg-area__error-icon + .chat-msg-area__error-msg,
+  .notifications-center__empty-title,
+  .global-search__empty-title {
+    margin: 0 0 6px;
+    color: var(--text-ink);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+
+  .chat-msg-area__empty-title:focus {
+    outline: none;
+  }
+
+  .chat-msg-area__empty-sub,
+  .chat-msg-area__error-msg,
+  .notifications-center__empty-desc {
+    max-width: 420px;
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .chat-msg-area__retry-btn,
+  .notifications-center__retry-btn {
+    min-height: 40px;
+    margin-top: 14px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: var(--brand-violet);
+    box-shadow: var(--relief-brand);
+    color: var(--text-on-brand);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .chat-msg-area__retry-btn:hover,
+  .notifications-center__retry-btn:hover {
+    background: var(--brand-hover);
+  }
+
+  /* Messages arrive from the end of the conversation, and so does their shape. */
+  .chat-msg-area__loading {
+    justify-content: flex-end;
+    gap: 22px;
+  }
+
+  .chat-msg-area__skel-row {
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .chat-msg-area__skel-avatar {
+    width: 34px;
+    height: 34px;
+  }
+
+  .chat-msg-area__skel-row::before {
+    content: "";
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: var(--surface-inset);
+  }
+
+  .chat-msg-area__skel-row:has(> .chat-msg-area__skel-avatar)::before {
+    content: none;
+  }
+
+  .chat-msg-area__skel-bubble {
+    height: 12px;
+    margin-top: 11px;
+    border-radius: 6px;
+  }
+
+  .chat-sidebar__skeleton-item {
+    height: 12px;
+    margin: 0 28px 22px 40px;
+    border-radius: 6px;
+  }
+
+  .chat-sidebar__skeleton-item:nth-child(even) {
+    margin-right: 72px;
+  }
+
+  .chat-sidebar__error {
+    align-items: flex-start;
+  }
+
+  .chat-sidebar__retry-btn {
+    min-height: 36px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chat-msg-area__skel-avatar,
+    .chat-msg-area__skel-bubble,
+    .chat-sidebar__skeleton-label,
+    .chat-sidebar__skeleton-item {
+      animation: none;
+    }
+  }
+}

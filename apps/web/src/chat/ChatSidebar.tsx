@@ -955,6 +955,24 @@ function ChannelsByCategory({
   );
 }
 
+// ── Footer ───────────────────────────────────────────────────────────────────
+
+function FavoritesLink({ current }: { current: boolean }) {
+  const { redesign } = useAppearance();
+  const active = redesign && current ? " chat-sidebar__footer-item--active" : "";
+  return (
+    <Link
+      to="/chat/favorites"
+      className={`chat-sidebar__footer-item${active}`}
+      aria-label="Meus favoritos"
+      aria-current={current ? "page" : undefined}
+    >
+      <IconStar />
+      <span>Favoritos</span>
+    </Link>
+  );
+}
+
 // ── Footer user block ─────────────────────────────────────────────────────────
 
 /**
@@ -1161,6 +1179,10 @@ interface ChatSidebarProps {
   /** The shell-owned search action, shared by the sidebar button and shortcut command. */
   onOpenSearch?: () => void;
   searchButtonRef?: RefObject<HTMLButtonElement | null>;
+  /** The shell's hold on "Nova conversa", for the empty home (issue #1389). */
+  newConversationButtonRef?: RefObject<HTMLButtonElement | null>;
+  /** Who asked for it from outside the sidebar: the focus goes back there. */
+  conversationOpenerRef?: RefObject<HTMLElement | null>;
   /** Publishes this sidebar's visual-row selection flow to the command layer. */
   onNavigateRelativeChange?: (navigate: (direction: -1 | 1) => void) => void;
   /**
@@ -1206,6 +1228,8 @@ export default function ChatSidebar({
   onOpenDetails,
   onOpenSearch,
   searchButtonRef,
+  newConversationButtonRef: sharedNewConversationButtonRef,
+  conversationOpenerRef,
   onNavigateRelativeChange,
   draftSummaries = EMPTY_DRAFT_SUMMARIES,
   compact = false,
@@ -1237,7 +1261,8 @@ export default function ChatSidebar({
       state.status === "ready" ? state.workspaceId : undefined,
     );
 
-  const newConversationButtonRef = useRef<HTMLButtonElement>(null);
+  const ownNewConversationButtonRef = useRef<HTMLButtonElement>(null);
+  const newConversationButtonRef = sharedNewConversationButtonRef ?? ownNewConversationButtonRef;
   const restoreFocusRef = useRef(false);
   // One line for every row action that can fail without a dialog of its own:
   // pinning and muting. Two separate states would let a stale pin error sit
@@ -1262,10 +1287,12 @@ export default function ChatSidebar({
 
   useEffect(() => {
     if (!newConversationOpen && state.status === "ready" && restoreFocusRef.current) {
-      newConversationButtonRef.current?.focus();
+      const opener = conversationOpenerRef?.current;
+      (opener?.isConnected ? opener : newConversationButtonRef.current)?.focus();
+      if (conversationOpenerRef) conversationOpenerRef.current = null;
       restoreFocusRef.current = false;
     }
-  }, [newConversationOpen, state.status]);
+  }, [newConversationOpen, newConversationButtonRef, conversationOpenerRef, state.status]);
 
   const { activeChannelId, activeDMId } = selectionFromPath(location.pathname);
 
@@ -1619,14 +1646,7 @@ export default function ChatSidebar({
 
         {/* ── Footer ── */}
         <div className="chat-sidebar__footer">
-          <Link
-            to="/chat/favorites"
-            className="chat-sidebar__footer-item"
-            aria-label="Meus favoritos"
-          >
-            <IconStar />
-            <span>Favoritos</span>
-          </Link>
+          <FavoritesLink current={location.pathname === "/chat/favorites"} />
           <SidebarNotificationsItem
             userId={readyUserId ?? ""}
             workspaceId={state.status === "ready" ? state.workspaceId : ""}

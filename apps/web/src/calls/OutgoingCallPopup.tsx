@@ -1,4 +1,5 @@
 import { UserAvatar } from "../chat/UserAvatar";
+import { RedesignIcon } from "../redesign/RedesignIcon";
 import "./CallPresentation.css";
 
 interface OutgoingCallPopupProps {
@@ -42,7 +43,10 @@ export default function OutgoingCallPopup({
         </div>
         <div>
           <strong className="outgoing-call__name">{name}</strong>
-          <span>{callType === "video" ? "Chamada de vídeo" : "Chamada de voz"}</span>
+          <span>
+            <RedesignIcon name={callType === "video" ? "videocam" : "call"} />
+            {callType === "video" ? "Chamada de vídeo" : "Chamada de voz"}
+          </span>
           {/* role="status" carries its own implicit polite live region — the
               single element that actually needs to be announced, never the
               whole interactive card (which would repeat name/type on every
@@ -58,6 +62,7 @@ export default function OutgoingCallPopup({
           aria-label={`Cancelar chamada para ${name}`}
           onClick={onCancel}
         >
+          <RedesignIcon name="call_end" />
           Cancelar
         </button>
       </div>

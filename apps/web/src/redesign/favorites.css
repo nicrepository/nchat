@@ -1,0 +1,318 @@
+/* Favorites with the redesign on (issue #1387). */
+:root[data-ui="redesign"] {
+  .chat-favorites {
+    gap: 14px;
+    padding: 20px 24px 24px;
+    background: var(--surface-base);
+  }
+
+  .chat-favorites > * {
+    flex: none;
+    width: 100%;
+    max-width: 760px;
+    margin-inline: auto;
+  }
+
+  .chat-favorites__title {
+    color: var(--text-ink);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+
+  .chat-favorites__sub {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .chat-favorites > .state-notice {
+    max-width: 420px;
+    margin-top: 15vh;
+  }
+
+  .favorite-group > h2 {
+    margin: 0 0 8px;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+  }
+
+  .favorite-group > ul {
+    margin: 0;
+    padding: 6px;
+    border-radius: var(--radius-panel);
+    background: var(--surface-base);
+    box-shadow: var(--relief-panel);
+    list-style: none;
+  }
+
+  .favorite-row {
+    display: grid;
+    grid-template:
+      "avatar head actions origin" auto "avatar content content content" auto / 34px minmax(0, 1fr)
+      auto auto;
+    column-gap: 12px;
+    row-gap: 2px;
+    padding: 10px 12px;
+    border-radius: 14px;
+  }
+
+  .favorite-row__avatar {
+    grid-area: avatar;
+    width: 34px;
+    height: 34px;
+  }
+
+  .favorite-row__head {
+    display: flex;
+    grid-area: head;
+    gap: 8px;
+    align-items: baseline;
+    min-width: 0;
+    line-height: 20px;
+  }
+
+  .favorite-row__sender {
+    overflow: hidden;
+    color: var(--text-ink);
+    font-size: 13px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .favorite-row__time,
+  .favorite-row__origin {
+    flex: none;
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 20px;
+  }
+
+  .favorite-row__origin {
+    display: flex;
+    grid-area: origin;
+    gap: 4px;
+    align-items: center;
+    max-width: 200px;
+  }
+
+  .favorite-row__origin > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .favorite-row .material-symbols-outlined {
+    flex: none;
+    font-size: 16px;
+  }
+
+  .favorite-row__content {
+    grid-area: content;
+    min-width: 0;
+    color: var(--text-ink);
+    font-size: 14px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+  }
+
+  .favorite-row__note {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+
+  .favorite-row__actions {
+    display: flex;
+    grid-area: actions;
+    gap: 14px;
+    align-items: center;
+  }
+
+  .favorite-row__action {
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--text-brand);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 20px;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .favorite-row__action:hover {
+    text-decoration: underline;
+  }
+
+  .favorite-row__action:focus-visible,
+  .favorite-removed button:focus-visible,
+  .chat-favorites__load-more:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 3px;
+  }
+
+  /* With a mouse the actions wait for the row; the space is theirs, so
+     nothing moves. A finger or a narrow screen always sees them, below. */
+  @media (hover: hover) and (min-width: 768px) {
+    .favorite-row:hover,
+    .favorite-row:focus-within {
+      background: var(--surface-raised);
+    }
+
+    .favorite-row:not(:hover, :focus-within) .favorite-row__actions {
+      opacity: 0;
+    }
+  }
+
+  @media (hover: none), (max-width: 767px) {
+    .favorite-row {
+      grid-template: "avatar head" auto "avatar content" auto "avatar origin" auto "avatar actions" auto / 34px minmax(
+          0,
+          1fr
+        );
+    }
+
+    .favorite-row__origin {
+      max-width: none;
+    }
+
+    .favorite-row__actions {
+      gap: 18px;
+    }
+
+    .favorite-row__action {
+      min-height: 44px;
+    }
+  }
+
+  @media (max-width: 767px) {
+    .chat-favorites {
+      padding: 16px 14px;
+    }
+
+    .favorite-row {
+      padding: 10px 8px 2px;
+    }
+
+    .favorite-row__content {
+      font-size: 15px;
+      line-height: 21px;
+    }
+  }
+
+  .favorite-row__files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 6px 0 2px;
+    padding: 0;
+    list-style: none;
+  }
+
+  .favorite-file {
+    display: grid;
+    grid-template-columns: 40px minmax(0, auto);
+    column-gap: 10px;
+    align-items: center;
+    max-width: 280px;
+    padding: 6px 12px 6px 8px;
+    border: 1px solid var(--border-hairline);
+    border-radius: 12px;
+    background: var(--surface-raised);
+  }
+
+  .favorite-file__picture {
+    display: grid;
+    grid-row: span 2;
+    place-items: center;
+    width: 40px;
+    height: 44px;
+    overflow: hidden;
+    border-radius: 6px;
+    background: var(--surface-inset);
+    color: var(--text-brand);
+  }
+
+  .favorite-file__picture img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .favorite-file__name {
+    align-self: end;
+    overflow: hidden;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .favorite-file__meta {
+    align-self: start;
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .chat-favorites__load-more {
+    width: auto;
+    min-height: 40px;
+    border: 1px solid var(--border-field);
+    border-radius: var(--radius-control);
+    background: var(--surface-raised);
+    color: var(--text-ink);
+    font-weight: 600;
+  }
+
+  .chat-favorites > .favorite-removed {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    width: max-content;
+    max-width: 100%;
+    margin-top: auto;
+    padding: 0 16px;
+    border: 1px solid var(--overlay-edge);
+    border-radius: 12px;
+    background: var(--overlay-glass);
+    box-shadow: var(--overlay-shadow);
+    color: var(--text-ink);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 44px;
+    backdrop-filter: blur(var(--overlay-blur));
+  }
+
+  .favorite-removed:focus {
+    outline: none;
+  }
+
+  .favorite-removed button {
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--text-brand);
+    font: inherit;
+    cursor: pointer;
+  }
+}
