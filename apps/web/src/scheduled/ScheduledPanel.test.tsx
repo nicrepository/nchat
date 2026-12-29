@@ -12,7 +12,18 @@ vi.mock("../chat/useAttachmentPreview", async (importOriginal) => ({
 }));
 
 const update = vi.fn();
-beforeEach(() => update.mockReset().mockResolvedValue(true));
+const cancel = vi.fn();
+const sendNow = vi.fn();
+beforeEach(() => {
+  for (const action of [update, cancel, sendNow]) action.mockReset().mockResolvedValue(true);
+});
+
+// The rich editor has its own tests; here it is a button that saves.
+vi.mock("./ScheduledEditor", () => ({
+  ScheduledEditor: ({ onSave }: { onSave: (body: string, format: string) => void }) => (
+    <button onClick={() => onSave("Novo texto", "v3")}>Salvar</button>
+  ),
+}));
 
 const file = (id: string, filename: string): ChannelAttachment => ({
   id,
@@ -55,8 +66,8 @@ function show(change: Partial<ScheduledMessage>) {
         clearError: vi.fn(),
         schedule: vi.fn(),
         update,
-        cancel: vi.fn(),
-        sendNow: vi.fn(),
+        cancel,
+        sendNow,
       }}
     />,
   );
@@ -108,6 +119,36 @@ describe("what a scheduled message carries", () => {
   });
 });
 
+describe("what its author does with it", () => {
+  it("saves a new text at the same time", async () => {
+    const row = show({});
+    fireEvent.click(row.getByTestId("scheduled-edit"));
+    fireEvent.click(row.getByRole("button", { name: "Salvar" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith("s1", {
+        bodyText: "Novo texto",
+        bodyFormat: "v3",
+        priority: "standard",
+        sendAt: base.sendAt,
+      }),
+    );
+  });
+
+  it("sends it now", async () => {
+    const row = show({});
+    fireEvent.click(row.getByRole("button", { name: "Enviar agora" }));
+    await waitFor(() => expect(sendNow).toHaveBeenCalledWith("s1"));
+  });
+
+  it("deletes it only after a confirmation", async () => {
+    const row = show({});
+    fireEvent.click(row.getByTestId("scheduled-delete"));
+    expect(cancel).not.toHaveBeenCalled();
+    fireEvent.click(row.getByRole("button", { name: /^Excluir/ }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith("s1"));
+  });
+});
+
 describe("a message that failed", () => {
   const failed = { status: "failed" as const, sendAt: new Date(Date.now() - 3600_000) };
   const tomorrow = () => fireEvent.click(screen.getByTestId("schedule-preset-tomorrow"));
@@ -124,6 +165,21 @@ describe("a message that failed", () => {
     const [, change] = update.mock.lastCall!;
     expect(change.removeReference).toBe(true);
     expect(change.sendAt.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("keeps the new text until the new time is chosen", async () => {
+    const row = show({ ...failed, failureReason: "blocked_link" });
+    fireEvent.click(row.getByTestId("scheduled-edit"));
+    fireEvent.click(row.getByRole("button", { name: "Salvar" }));
+    expect(await row.findByText("Novo texto")).toBeInTheDocument();
+    expect(update).not.toHaveBeenCalled();
+    tomorrow();
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        "s1",
+        expect.objectContaining({ bodyText: "Novo texto" }),
+      ),
+    );
   });
 
   it("counts the files that are gone and takes them off together", async () => {
