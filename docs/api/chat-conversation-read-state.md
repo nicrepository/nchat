@@ -64,10 +64,11 @@ unread in either direction.
 
 `GET /api/chat/sidebar` includes, on every channel and DM row:
 
-| Field          | Type                 | Meaning                                                                    |
-| -------------- | -------------------- | -------------------------------------------------------------------------- |
-| `unread_count` | non-negative integer | Active messages from other users neither claim covers                      |
-| `read_through` | object or `null`     | The read point `unread_count` is counted from; `null` when never read here |
+| Field                  | Type                 | Meaning                                                                    |
+| ---------------------- | -------------------- | -------------------------------------------------------------------------- |
+| `unread_count`         | non-negative integer | Active messages from other users neither claim covers                      |
+| `unread_mention_count` | non-negative integer | How many of those mention the reader (#1393)                               |
+| `read_through`         | object or `null`     | The read point `unread_count` is counted from; `null` when never read here |
 
 and, once at the top level, `"precise_read_cursor": true` — the capability that
 says this server takes message positions (below), and `"mark_unread": true` —
@@ -77,6 +78,16 @@ the capability that says this server implements `POST …/unread` and
 Every row and read-state response also carries `unread_epoch` (non-negative
 integer, default `0`). `unread_count` is capped at `100` on the server (rendered
 as `99+` in the web client) so rewinding a large conversation stays bounded.
+
+`unread_mention_count` (#1393) travels wherever `unread_count` does, is counted
+from the same point and has the same cap. A mention is a `mention` row of the
+reader's own in `chat.notification_outbox`, so what counts is what notified:
+individual mentions, `@all` in a group and webhook mentions. A message withheld
+by a link scan counts once it is published; one removed, and one in a
+conversation the reader can no longer see, does not. A retention job on that
+table must keep the rows of unread messages, or the count drops. A server that
+predates the field omits it, and the web client then keeps the single badge
+with the `@` it remembers locally. A client that predates it ignores it.
 
 `read_through` is `{ "created_at": "<RFC 3339>", "message_id": "<uuid>" | null }`:
 the later of the two claims — the cursor as a message position, or, when the
@@ -167,6 +178,7 @@ write — including a call that moved nothing:
 {
   "data": {
     "unread_count": 2,
+    "unread_mention_count": 1,
     "read_through": { "created_at": "2026-07-15T10:03:00.123456Z", "message_id": "…" },
     "unread_epoch": 0,
     "read_seq": "1547",
@@ -345,7 +357,7 @@ here, not approved as a product decision (ADR-0006 §14.4):
 Missing conversation, unauthorized access, and a message outside it or not
 visible to the caller all answer the same non-enumerating `404`. Malformed JSON,
 unknown fields, or invalid UUIDs answer `400`. Success answers `200 OK` with the
-`{ "data": { "unread_count", "read_through", "unread_epoch" } }` part of the
+`{ "data": { "unread_count", "unread_mention_count", "read_through", "unread_epoch" } }` part of the
 answer to a read (`unread_count` capped at `100`; [known
 limit](#web-client) for the first unread message). It carries no `read_seq`: this
 write neither moves nor reads the shadow claim.

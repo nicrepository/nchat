@@ -239,6 +239,9 @@ func TestChannelCategoryHandler_List_DistinguishesTheVirtualGroup(t *testing.T) 
 	if channel["can_rename"] != true {
 		t.Fatalf("can_rename = %v, want the service's own answer to survive the projection", channel["can_rename"])
 	}
+	if _, present := channel["unread_mention_count"]; present {
+		t.Fatalf("category channel must not claim a mention count: %v", channel)
+	}
 	if _, present := channel["unread_count"]; present {
 		t.Fatalf("category projection must not publish a non-authoritative unread count: %v", channel)
 	}

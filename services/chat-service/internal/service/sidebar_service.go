@@ -42,6 +42,8 @@ type SidebarChannel struct {
 	LastMessageAt *time.Time
 	PinnedAt      *time.Time
 	UnreadCount   int
+	// UnreadMentionCount is how many of those mention the viewer (issue #1393).
+	UnreadMentionCount int
 	// ReadThrough is the point UnreadCount is counted from (issue #1082). Nil
 	// when the viewer has never read here.
 	ReadThrough *domain.ReadThrough
@@ -558,14 +560,15 @@ func projectSidebarChannel(access storage.VisibleChannelAccess, member domain.Wo
 		CanWrite: domain.CanWriteChannel(&member, access.ChannelMember, access.Channel),
 		// The same predicate ChannelService.UpdateChannel enforces. The grouped
 		// category listing calls the identical function.
-		CanRename:         domain.CanRenameChannel(&member, access.Channel),
-		Muted:             notifPref.Muted,
-		NotificationLevel: notificationLevelOr(notifPref.Level),
-		LastMessageAt:     access.LastMessageAt,
-		PinnedAt:          pinnedPtr,
-		UnreadCount:       readState.UnreadCount,
-		ReadThrough:       readState.ReadThrough,
-		UnreadEpoch:       readState.UnreadEpoch,
+		CanRename:          domain.CanRenameChannel(&member, access.Channel),
+		Muted:              notifPref.Muted,
+		NotificationLevel:  notificationLevelOr(notifPref.Level),
+		LastMessageAt:      access.LastMessageAt,
+		PinnedAt:           pinnedPtr,
+		UnreadCount:        readState.UnreadCount,
+		UnreadMentionCount: readState.UnreadMentionCount,
+		ReadThrough:        readState.ReadThrough,
+		UnreadEpoch:        readState.UnreadEpoch,
 	}
 }
 
@@ -579,6 +582,7 @@ func decorateSidebarDMs(dms []domain.DMConversationWithParticipantIDs, decoratio
 		}
 		readState := decorations.readStates[storage.ConversationReadTargetDM+"\x00"+dms[i].ID]
 		dms[i].UnreadCount = readState.UnreadCount
+		dms[i].UnreadMentionCount = readState.UnreadMentionCount
 		dms[i].ReadThrough = readState.ReadThrough
 		dms[i].UnreadEpoch = readState.UnreadEpoch
 		notifPref := decorations.notifPrefs[storage.NotificationPrefTargetDM+"\x00"+dms[i].ID]

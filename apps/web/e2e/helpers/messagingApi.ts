@@ -39,6 +39,8 @@ interface ReadStateFixture {
   unread_count: number;
   read_through: ReadPositionFixture;
   unread_epoch?: number;
+  /** Issue #1393: absent while the scenario plays a server that does not count them. */
+  unread_mention_count?: number;
 }
 
 interface SidebarChannelFixture extends SidebarActivityFixture {
@@ -312,6 +314,8 @@ export interface MessagingScenario {
   readCursors: Map<string, number>;
   /** Issue #1316: manual mark-as-unread epoch per "kind:targetId". */
   unreadEpochs: Map<string, number>;
+  /** Issue #1393: the server counts the mentions among the unread. */
+  countsMentions?: boolean;
   /** Issue #1316: optional status override for POST .../unread. */
   markUnreadStatus?: number;
   forwardedByIdempotencyKey: Map<
@@ -2523,7 +2527,7 @@ async function installSidebarMocks(page: Page, scenario: MessagingScenario) {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ data: readStateAt(messages, prevCursor, nextEpoch) }),
+      body: JSON.stringify({ data: readStateAt(scenario, messages, prevCursor, nextEpoch) }),
     });
   };
   await page.route("**/api/chat/channels/*/unread", markConversationUnread);
@@ -2794,12 +2798,24 @@ function positionOf(message: RawMessage | undefined): ReadPositionFixture {
 }
 
 /** The read state a cursor at `cursor` (an index into `messages`) leaves. */
-function readStateAt(messages: RawMessage[], cursor: number, epoch = 0): ReadStateFixture {
+function readStateAt(
+  scenario: MessagingScenario,
+  messages: RawMessage[],
+  cursor: number,
+  epoch = 0,
+): ReadStateFixture {
+  const unread = messages
+    .slice(cursor + 1)
+    .filter((message) => message.status === "active" && message.sender_id !== CURRENT_USER_ID);
   return {
-    unread_count: messages
-      .slice(cursor + 1)
-      .filter((message) => message.status === "active" && message.sender_id !== CURRENT_USER_ID)
-      .length,
+    unread_count: unread.length,
+    ...(scenario.countsMentions
+      ? {
+          unread_mention_count: unread.filter((message) =>
+            message.body_text.includes(`(mention:user:${CURRENT_USER_ID})`),
+          ).length,
+        }
+      : {}),
     read_through: cursor >= 0 ? positionOf(messages[cursor]) : null,
     unread_epoch: epoch,
   };
@@ -2840,7 +2856,10 @@ function withReadState<T extends SidebarChannelFixture | SidebarDMFixture>(
   const cursor = scenario.readCursors.get(key);
   if (cursor === undefined) return row;
   const epoch = scenario.unreadEpochs.get(key) ?? 0;
-  return { ...row, ...readStateAt(scenario.messagesByTarget.get(key) ?? [], cursor, epoch) };
+  return {
+    ...row,
+    ...readStateAt(scenario, scenario.messagesByTarget.get(key) ?? [], cursor, epoch),
+  };
 }
 
 /**
@@ -2863,7 +2882,7 @@ function advanceReadCursor(
   if (lastReadMessageId && index < 0) return undefined;
   const cursor = Math.max(scenario.readCursors.get(key) ?? -1, index);
   scenario.readCursors.set(key, cursor);
-  return readStateAt(messages, cursor, scenario.unreadEpochs.get(key) ?? 0);
+  return readStateAt(scenario, messages, cursor, scenario.unreadEpochs.get(key) ?? 0);
 }
 
 /** The general channel is structural; the mocks refuse it exactly as SQL does. */
