@@ -98,6 +98,11 @@
     margin-left: auto;
   }
 
+  /* On a phone Enviar can wrap alone, away from the margin that pushes it. */
+  .chat-msg-area__composer-bar {
+    justify-content: flex-end;
+  }
+
   .chat-msg-area__send-btn,
   .chat-msg-area__voice-start:last-child {
     width: 34px;

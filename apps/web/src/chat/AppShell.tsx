@@ -46,6 +46,7 @@ import {
 } from "../notifications/notificationSound";
 import SoundUnlockNotice from "../notifications/SoundUnlockNotice";
 import { createCommandRegistry } from "../commands/commandRegistry";
+import { useAppearance } from "../redesign/useAppearance";
 import KeyboardShortcutsDialog from "../commands/KeyboardShortcutsDialog";
 import { useShortcutManager } from "../commands/useShortcutManager";
 import { WhatsNewHost } from "../whatsNew/WhatsNewHost";
@@ -314,6 +315,8 @@ export type AppShellOutletContext = ReturnType<typeof useChatSidebar> & {
    * opens and the sidebar that says which conversations are still this user's.
    */
   goBack: () => boolean;
+  /** Opens "Nova conversa", as the sidebar's own button does (issue #1389). */
+  startConversation?: (opener: HTMLElement) => void;
 };
 
 /**
@@ -377,7 +380,19 @@ function mainAriaLabel(pathname: string): string {
   return "Área de mensagens";
 }
 
+/**
+ * Focuses a landmark for the skip link only. A permanent tabindex would let any
+ * tap on plain text move the focus there, which ends a message selection.
+ */
+function focusOnce(landmark: HTMLElement | null) {
+  if (!landmark) return;
+  landmark.tabIndex = -1;
+  landmark.addEventListener("blur", () => landmark.removeAttribute("tabindex"), { once: true });
+  landmark.focus();
+}
+
 export default function AppShell() {
+  const { redesign } = useAppearance();
   useRootScrollLock();
   const sidebar = useChatSidebar();
   // Scoped by the authenticated user, not by workspace — the web client has
@@ -510,6 +525,15 @@ export default function AppShell() {
   } = useNavDrawer(pathname, loginEntry || reloadEntry);
   const navToggleRef = useRef<HTMLButtonElement>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
+  const newConversationButtonRef = useRef<HTMLButtonElement>(null);
+  // The sidebar owns the dialog and when it may open; the empty home only
+  // presses the same button (issue #1389).
+  const conversationOpenerRef = useRef<HTMLElement>(null);
+  const startConversation = useCallback((opener: HTMLElement) => {
+    conversationOpenerRef.current = opener;
+    newConversationButtonRef.current?.click();
+  }, []);
+  const mainRef = useRef<HTMLElement>(null);
   const restoreMeetingFocus = useCallback(
     (opener: HTMLElement | null) => {
       // A closing drawer remains CSS-visible during its transition. Its state
@@ -647,6 +671,15 @@ export default function AppShell() {
             data-details-open={dataFlag(openDetailsTarget !== null)}
             onKeyDown={handleShellKeyDown}
           >
+            {redesign && !navModal && (
+              <button
+                type="button"
+                className="skip-link"
+                onClick={() => focusOnce(mainRef.current)}
+              >
+                {pathname.startsWith("/chat/") ? "Ir para a conversa" : "Ir para o conteúdo"}
+              </button>
+            )}
             {/* The toggle keeps focus through open and close alike, so closing from
           here needs no focus restoration of its own — unlike the backdrop, the
           Escape key and the row menu below, which all hand it back. */}
@@ -664,6 +697,8 @@ export default function AppShell() {
               onOpenDetails={openSidebarDetails}
               onOpenSearch={() => commandRegistry.execute("search.open")}
               searchButtonRef={searchButtonRef}
+              newConversationButtonRef={newConversationButtonRef}
+              conversationOpenerRef={conversationOpenerRef}
               onNavigateRelativeChange={setSidebarNavigation}
               draftSummaries={drafts.summaries}
             />
@@ -681,8 +716,13 @@ export default function AppShell() {
                 data-testid="chat-nav-backdrop"
               />
             )}
-            <main className="chat-app__main" aria-label={mainAriaLabel(pathname)} inert={navModal}>
-              <Outlet context={{ ...sidebar, drafts, directMessage, goBack }} />
+            <main
+              ref={mainRef}
+              className="chat-app__main"
+              aria-label={mainAriaLabel(pathname)}
+              inert={navModal}
+            >
+              <Outlet context={{ ...sidebar, drafts, directMessage, goBack, startConversation }} />
             </main>
             <SidebarDetailsPanel
               target={openDetailsTarget}

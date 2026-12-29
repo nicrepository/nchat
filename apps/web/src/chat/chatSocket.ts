@@ -205,6 +205,38 @@ export function getChatSocketStatus(): ChatSocketStatus {
   return status;
 }
 
+/** Watches the status without joining the connection: it never opens or holds one. */
+export function subscribeToChatSocketStatus(
+  onStatus: (status: ChatSocketStatus) => void,
+): () => void {
+  const listener: ChatSocketListener = { onStatus };
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+/** True after a close that trying again cannot help (issue #1389). */
+export function isChatSocketRefused(): boolean {
+  return nonRetryable;
+}
+
+/**
+ * Connects now instead of waiting out the backoff, on an explicit signal: the
+ * network coming back, or a person asking (issue #1389). `connect` does nothing
+ * while a socket exists, so repeating it never opens a second one.
+ *
+ * It must never pull the connection out of a non-retryable failure: that
+ * recovery is reserved for an explicit new session (handleAuthChange) or a
+ * fresh acquireChatSocket call, both of which call connect() directly and are
+ * not guarded here. A give-up after retryable failures is different (issue
+ * #947), and either signal clears it.
+ */
+export function reconnectChatSocketNow(): void {
+  if (refCount === 0 || nonRetryable) return;
+  consecutiveFailures = 0;
+  clearReconnectTimer();
+  connect();
+}
+
 function clearReconnectTimer(): void {
   if (reconnectTimer === null) return;
   window.clearTimeout(reconnectTimer);
@@ -414,19 +446,7 @@ function noteSubscriptionAcknowledgement(data: Record<string, unknown>): void {
 
 function ensureOnlineListener(): void {
   if (onlineListener) return;
-  onlineListener = () => {
-    // Implicit trigger only: back online must never pull the connection out
-    // of a non-retryable failure on its own — that recovery is reserved for
-    // an explicit new session (handleAuthChange) or a fresh acquireChatSocket
-    // call, both of which call connect() directly and are not guarded here.
-    // A give-up after retryable failures is different (issue #947): the network
-    // coming back is exactly the news it was waiting for.
-    if (refCount === 0 || nonRetryable) return;
-    // Back online is an explicit signal, so it also clears a bounded give-up.
-    consecutiveFailures = 0;
-    clearReconnectTimer();
-    connect();
-  };
+  onlineListener = reconnectChatSocketNow;
   window.addEventListener("online", onlineListener);
 }
 
