@@ -46,10 +46,14 @@ import {
 } from "../notifications/notificationSound";
 import SoundUnlockNotice from "../notifications/SoundUnlockNotice";
 import { createCommandRegistry } from "../commands/commandRegistry";
+import { PhoneTabs } from "../redesign/PhoneTabs";
+import { useBackClosesOverlay, usePhone } from "../redesign/phone";
 import { useAppearance } from "../redesign/useAppearance";
 import KeyboardShortcutsDialog from "../commands/KeyboardShortcutsDialog";
 import { useShortcutManager } from "../commands/useShortcutManager";
 import { WhatsNewHost } from "../whatsNew/WhatsNewHost";
+// Last, so a phone has the final word over the parts it docks.
+import "../redesign/phone.css";
 
 /**
  * Resolves a row menu's target to the details panel's own vocabulary.
@@ -216,12 +220,12 @@ function ChatNavBar({
 }: Readonly<{
   open: boolean;
   onToggle: () => void;
-  toggleRef: React.RefObject<HTMLButtonElement | null>;
+  toggleRef: React.RefObject<HTMLElement | null>;
 }>) {
   return (
     <div className="chat-app__nav-bar">
       <button
-        ref={toggleRef}
+        ref={toggleRef as React.RefObject<HTMLButtonElement | null>}
         type="button"
         className="chat-app__nav-toggle"
         aria-controls={chatNavigationId}
@@ -393,6 +397,8 @@ function focusOnce(landmark: HTMLElement | null) {
 
 export default function AppShell() {
   const { redesign } = useAppearance();
+  const phone = usePhone();
+  useBackClosesOverlay(phone);
   useRootScrollLock();
   const sidebar = useChatSidebar();
   // Scoped by the authenticated user, not by workspace — the web client has
@@ -522,8 +528,13 @@ export default function AppShell() {
     toggle: toggleNav,
     show: showNav,
     close: setNavClosed,
-  } = useNavDrawer(pathname, loginEntry || reloadEntry);
-  const navToggleRef = useRef<HTMLButtonElement>(null);
+  } = useNavDrawer(
+    pathname,
+    loginEntry || reloadEntry,
+    // On a phone the home *is* the list (issue #1390), unless a row's details cover it.
+    phone && pathname === "/chat" && openDetailsTarget === null,
+  );
+  const navToggleRef = useRef<HTMLElement>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const newConversationButtonRef = useRef<HTMLButtonElement>(null);
   // The sidebar owns the dialog and when it may open; the empty home only
@@ -552,21 +563,27 @@ export default function AppShell() {
     setNavClosed();
     navToggleRef.current?.focus();
   }, [setNavClosed]);
+  // Set when Back leaves the search, the favourites or a phone's conversation,
+  // settled once the destination is on screen (the effect after useSearchOpener).
+  const surfaceReturnRef = useRef(false);
   // Opened by the conversation's Back, focus moves to the drawer's own control —
   // the conversation behind it is inert now — exactly as when opened on entry.
+  // On a phone the list has a route of its own, and Back goes to it.
   const openNavFromBack = useCallback(() => {
+    if (phone) {
+      surfaceReturnRef.current = true;
+      void navigate("/chat");
+      return;
+    }
     showNav();
     navToggleRef.current?.focus();
-  }, [showNav]);
+  }, [phone, navigate, showNav]);
   const contextualBack = useConversationBack(
     state,
     sidebar.identityPending,
     sidebar.confirmingIdentity,
     openNavFromBack,
   );
-  // Set when Back leaves the search or the favourites, settled once the
-  // destination is on screen (the effect after useSearchOpener below).
-  const surfaceReturnRef = useRef(false);
   const goBack = useCallback(() => {
     const travelled = contextualBack();
     // Surface headers unmount on return, including a return to the empty Home.
@@ -683,7 +700,7 @@ export default function AppShell() {
             {/* The toggle keeps focus through open and close alike, so closing from
           here needs no focus restoration of its own — unlike the backdrop, the
           Escape key and the row menu below, which all hand it back. */}
-            <ChatNavBar open={navOpen} onToggle={toggleNav} toggleRef={navToggleRef} />
+            {!phone && <ChatNavBar open={navOpen} onToggle={toggleNav} toggleRef={navToggleRef} />}
             <ChatSidebar
               state={state}
               retry={retry}
@@ -707,7 +724,7 @@ export default function AppShell() {
           A real named button rather than a decorative overlay: it sits between
           the drawer and the conversation in tab order, so tabbing past the end
           of the drawer reaches an explicit way out instead of nothing. */}
-            {navModal && (
+            {navModal && !phone && (
               <button
                 type="button"
                 className="chat-app__nav-backdrop"
@@ -724,6 +741,7 @@ export default function AppShell() {
             >
               <Outlet context={{ ...sidebar, drafts, directMessage, goBack, startConversation }} />
             </main>
+            {phone && <PhoneTabs listOpen={navOpen} listRef={navToggleRef} />}
             <SidebarDetailsPanel
               target={openDetailsTarget}
               currentUserId={currentUserId}

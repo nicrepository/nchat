@@ -47,8 +47,11 @@ export interface NavDrawer {
  * drawer widths — a column is already on screen — and nothing later re-reads
  * it, so a rerender, a resize or a route change can never reopen the drawer on
  * its own.
+ *
+ * `pinned` is a screen where the list is not a drawer over something but the
+ * screen itself: it stays open whatever the drawer's own state says.
  */
-export function useNavDrawer(pathname: string, openOnEntry = false): NavDrawer {
+export function useNavDrawer(pathname: string, openOnEntry = false, pinned = false): NavDrawer {
   const isDrawer = useMediaQuery(NAV_DRAWER_QUERY);
   const [open, setOpen] = useState(() => openOnEntry && isDrawer);
 
@@ -75,5 +78,6 @@ export function useNavDrawer(pathname: string, openOnEntry = false): NavDrawer {
   const show = useCallback(() => setOpen(true), []);
   const toggle = useCallback(() => setOpen((current) => !current), []);
 
-  return { open, modal: isDrawer && open, toggle, show, close };
+  const shown = open || pinned;
+  return { open: shown, modal: isDrawer && shown, toggle, show, close };
 }

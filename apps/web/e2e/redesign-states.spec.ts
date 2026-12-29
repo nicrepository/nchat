@@ -92,8 +92,9 @@ for (const width of [1280, 360]) {
       createScenario({ kind: "channel", targetId, targetName: "Redesenho", messages: [] }),
     );
     await page.goto("/chat?visual=novo");
+    // On a phone the home is the list itself (issue #1390), with its own button.
     const start = page
-      .getByTestId("chat-placeholder")
+      .getByTestId(width < 768 ? "chat-sidebar" : "chat-placeholder")
       .getByRole("button", { name: "Nova conversa" });
     await start.click();
     await expect(page.getByRole("dialog", { name: "Nova conversa" })).toBeVisible();

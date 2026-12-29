@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useOutletContext } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import CallSessionProvider from "../calls/CallSessionProvider";
@@ -101,4 +101,39 @@ it("skips to the content, which is focusable only for that", async () => {
   expect(main).not.toHaveFocus();
   // Left behind, it would take the focus from any tap on plain text.
   expect(main).not.toHaveAttribute("tabindex");
+});
+
+/** What a conversation is to the shell: something with a Back. */
+function Conversation() {
+  const { goBack } = useOutletContext<{ goBack: () => boolean }>();
+  return <button onClick={() => goBack()}>Voltar</button>;
+}
+
+it("on a phone, goes from the conversation back to the list, which is a screen", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("max-width"),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  vi.mocked(fetchSidebarData).mockResolvedValue(sidebar);
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter initialEntries={["/chat/channel/1"]}>
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route path="/chat" element={null} />
+          <Route path="/chat/channel/:id" element={<Conversation />} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  );
+  await waitFor(() => expect(fetchSidebarData).toHaveBeenCalled());
+  expect(screen.queryByTestId("phone-tabs")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Voltar" }));
+  const list = await screen.findByRole("link", { name: "Conversas" });
+  await waitFor(() => expect(list).toHaveFocus());
+  expect(list).toHaveAttribute("aria-current", "page");
+  // Nothing is under it to go back to: Escape does not close it.
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("main", { hidden: true })).toHaveAttribute("inert");
 });
