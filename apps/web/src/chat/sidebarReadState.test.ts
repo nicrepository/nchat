@@ -7,6 +7,7 @@ import {
   applyArrival,
   applyMarkAllRequested,
   applyReadProgress,
+  firstUnreadSeq,
   rememberRead,
   type ReadRow,
 } from "./sidebarReadState";
@@ -393,5 +394,38 @@ describe("rows", () => {
     expect(afterStale.unreadCount).toBe(3);
     expect(afterStale.readThrough).toEqual(p(2));
     expect(afterStale.serverRead?.unreadEpoch).toBe(1);
+  });
+});
+
+describe("where the unread begins, by message_seq (#1221)", () => {
+  const seqBase = (count: number, first?: string): ReadRow =>
+    acceptServerRead(
+      { id: "c" } as ReadRow,
+      {
+        unreadCount: count,
+        readThrough: { ...p(3), messageSeq: "3" },
+        ...(first === undefined ? {} : { firstUnreadSeq: first }),
+      },
+      { startedAt: 1, receivedAt: 1.5 },
+    );
+  const arrival = (minute: number, messageSeq?: string) => ({ ...p(minute), messageSeq });
+
+  it("is the server's while it has any", () => {
+    expect(firstUnreadSeq(applyArrival(seqBase(2, "4"), unread, arrival(6, "6"), 2))).toBe("4");
+  });
+
+  it("is the earliest arrival when it has none", () => {
+    const one = applyArrival(seqBase(0), unread, arrival(6, "10"), 2);
+    expect(firstUnreadSeq(applyArrival(one, unread, arrival(7, "9"), 3))).toBe("9");
+  });
+
+  it("is unknown when an arrival does not say, and when nothing is unread", () => {
+    expect(firstUnreadSeq(applyArrival(seqBase(0), unread, arrival(6), 2))).toBeUndefined();
+    expect(firstUnreadSeq(seqBase(0))).toBeUndefined();
+  });
+
+  it("counts a late commit the read point's date would have hidden", () => {
+    const row = applyArrival(seqBase(0), unread, arrival(1, "4"), 2);
+    expect(row.unreadCount).toBe(1);
   });
 });

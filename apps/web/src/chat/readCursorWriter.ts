@@ -58,8 +58,8 @@
  */
 
 import type { ConversationReadState } from "./chatApi";
-import { compareTimelinePositions, type TimelinePosition } from "./messages/messageOrder";
-import { isBehind, readEpochOf, type ReadPosition } from "./readCursor";
+import type { TimelinePosition } from "./messages/messageOrder";
+import { isBehind, isReadThrough, readEpochOf, type ReadPosition } from "./readCursor";
 
 export interface ReadTarget {
   kind: "channel" | "dm";
@@ -75,7 +75,7 @@ export const READ_TRANSIENT_RETRIES = 5;
 export type ReadWriteSender<S extends ConversationReadState = ConversationReadState> = (
   target: ReadTarget,
   lastReadMessageId: string | undefined,
-  options: { keepalive: boolean; unreadEpoch?: number },
+  options: { keepalive: boolean; unreadEpoch?: number; sequenceOrder?: boolean },
   /** Whether this write still stands; for a sender that waits before sending. */
   current: () => boolean,
 ) => Promise<S | undefined>;
@@ -223,10 +223,18 @@ export function readTargetFromKey(key: string): ReadTarget | undefined {
   return { kind, targetId };
 }
 
-/** Whether `candidate` is beyond every known point ("all" is not one). */
+/**
+ * Whether `candidate` is beyond every known point ("all" is not one).
+ *
+ * ponytail: one slot, two orders. While a position in (created_at, id) order —
+ * restored from before the server changed order (#1221) — waits here, one by
+ * message_seq is compared with it by (created_at, id), and the earlier of the
+ * two is not sent. What it covered stays unread until read again; nothing is
+ * hidden. A slot per order if that is ever seen.
+ */
 function isAhead(candidate: ReadPosition, ...known: (TimelinePosition | "all" | null)[]) {
   return known.every(
-    (point) => point === null || point === "all" || compareTimelinePositions(candidate, point) > 0,
+    (point) => point === null || point === "all" || !isReadThrough(point, candidate),
   );
 }
 
@@ -333,7 +341,9 @@ export function createReadCursorWriter<S extends ConversationReadState = Convers
       .then(() => {
         if (disposed) return undefined;
         const options = { keepalive, unreadEpoch: requestEpoch };
-        return send(entry.target, through === "all" ? undefined : through.id, options, current);
+        if (through === "all") return send(entry.target, undefined, options, current);
+        const order = through.messageSeq === undefined ? {} : { sequenceOrder: true };
+        return send(entry.target, through.id, { ...options, ...order }, current);
       })
       .then(
         (state) => {

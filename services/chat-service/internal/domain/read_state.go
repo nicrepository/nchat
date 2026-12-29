@@ -11,6 +11,10 @@ import "time"
 type ReadThrough struct {
 	CreatedAt time.Time
 	MessageID *string
+	// Seq is the unread frontier in message_seq order (issue #1221), and then the
+	// read point: everything numbered at or below it is read, and the two fields
+	// above are the legacy position beside it. Nil while unread is legacy.
+	Seq *int64
 }
 
 // MaxUnreadCountCap bounds the unread count returned per conversation (issue
@@ -25,6 +29,10 @@ type ConversationReadState struct {
 	UnreadCount int
 	ReadThrough *ReadThrough
 	UnreadEpoch int64
+	// FirstUnreadSeq is the message_seq of the first eligible unread message
+	// (issue #1221), exact past the cap of UnreadCount. Nil when nothing is
+	// unread, and always while unread is legacy.
+	FirstUnreadSeq *int64
 	// ReadSeq is the cumulative shadow cursor, with the database time of its
 	// last strict advance. Neither is evidence of individual exposure, and a
 	// manual mark-as-unread moves neither. Only MarkRead loads them: nil in any

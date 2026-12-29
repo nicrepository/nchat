@@ -9,6 +9,16 @@ import { isAbortError, type RequestRegistry } from "./useRequestRegistry";
 import type { Action } from "./types";
 
 /**
+ * Issue #1221: the server does not understand the cursor it is asked to
+ * continue from — a rollback to a release from before message_seq pages. The
+ * window cannot be continued in another order, so it is read again from its
+ * newest page.
+ */
+function isCursorRefused(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.status === 400;
+}
+
+/**
  * Issue #475: the backend deliberately answers a non-member with the same
  * non-enumerating 404 it uses for an unknown id (see chat-service's
  * mapServiceError), so a 404 on the conversation's own message page is this
@@ -208,10 +218,12 @@ export function useMessageLoading({
         if (settle()) dispatch({ type: "prepended", page: sanitizePage(page), cursor });
       },
       (error: unknown) => {
-        if (settle() && !isAbortError(error)) dispatch({ type: "prepend_error", cursor });
+        if (!settle() || isAbortError(error)) return;
+        if (isCursorRefused(error)) load();
+        else dispatch({ type: "prepend_error", cursor });
       },
     );
-  }, [dispatch, gateway, sanitizePage, scope]);
+  }, [dispatch, gateway, load, sanitizePage, scope]);
 
   return { retry, loadMore };
 }

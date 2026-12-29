@@ -163,5 +163,10 @@ data:
   # it cannot issue its token, so it opens with `make prod-meeting-calls` once
   # the previous slot has no pods and media-service runs #1060.
   CHAT_MEETING_CALLS_ENABLED: "false"
+  # Issue #1221: unread, the first unread message and the timeline by
+  # message_seq. It opens with `make prod-message-seq-unread` alone, on a
+  # recorded approval, once sequencing is active, the history backfilled, every
+  # read state seeded and no older chat-service left. See the runbook, 16h.
+  CHAT_MESSAGE_SEQ_UNREAD_ENABLED: "false"
 
   SMTP_WORKER_ENABLED: "true"

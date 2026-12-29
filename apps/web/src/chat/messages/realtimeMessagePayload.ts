@@ -22,6 +22,7 @@ import { parseMessageLinks } from "../messageLinks";
 import { parseWebhookAttachments } from "../webhookAttachments";
 import { parseWebhookMentions } from "../webhookMentions";
 import type { WSMessagePayload, WSQuotePayload } from "../useChatWebSocket";
+import { parseMessageSeq } from "./messageOrder";
 
 /** A message the server has already withdrawn carries no content to render. */
 function payloadIsRemoved(payload: WSMessagePayload): boolean {
@@ -47,6 +48,7 @@ export function messageFromCreatedPayload(payload: WSMessagePayload): Message {
   const removed = payloadIsRemoved(payload);
   return {
     id: payload.id,
+    messageSeq: parseMessageSeq(payload.message_seq),
     senderId: payload.sender_id,
     senderDisplayName: payload.sender_display_name,
     senderEmail: payload.sender_email ?? "",

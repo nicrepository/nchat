@@ -843,6 +843,7 @@ func domainMessageToWSPayload(msg domain.Message) ws.MessagePayload {
 	}
 	return ws.MessagePayload{
 		ID:                msg.ID,
+		MessageSeq:        msg.Seq,
 		WorkspaceID:       msg.WorkspaceID,
 		ChannelID:         msg.ChannelID,
 		DMConversationID:  msg.DMConversationID,

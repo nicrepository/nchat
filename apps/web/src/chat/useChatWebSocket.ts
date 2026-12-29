@@ -73,6 +73,8 @@ export interface WSNotificationPolicy {
 
 export interface WSMessagePayload {
   id: string;
+  /** Issue #1221: the message's place in a timeline ordered by it; else absent. */
+  message_seq?: unknown;
   workspace_id: string;
   channel_id?: string;
   dm_conversation_id?: string;

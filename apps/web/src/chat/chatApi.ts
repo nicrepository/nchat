@@ -16,7 +16,7 @@ import { safeAvatarUrl } from "./avatarUrl";
 import { parseMessageLinks } from "./messageLinks";
 import { parseWebhookAttachments } from "./webhookAttachments";
 import { parseWebhookMentions } from "./webhookMentions";
-import type { TimelinePosition } from "./messages/messageOrder";
+import { parseMessageSeq, type TimelinePosition } from "./messages/messageOrder";
 import { ApiRequestError, apiFetch } from "../lib/api";
 import { onAuthChange } from "../lib/authSession";
 import {
@@ -146,6 +146,8 @@ interface SidebarResponse {
   conversation_notification_levels_enabled?: unknown;
   /** Issue #1082: the server implements the precise read cursor. */
   precise_read_cursor?: unknown;
+  /** Issue #1221: unread, its read points and the timelines are by message_seq. */
+  message_seq_unread?: unknown;
   /** Issue #1316: the server implements POST .../unread and unread_epoch. */
   mark_unread?: unknown;
 }
@@ -299,10 +301,12 @@ function isUnreadCount(value: unknown): value is number {
 function parseReadThrough(raw: unknown): TimelinePosition | null | undefined {
   if (raw === null) return null;
   if (typeof raw !== "object") return undefined;
-  const { created_at: createdAt, message_id: messageId } = raw as Record<string, unknown>;
+  const point = raw as Record<string, unknown>;
+  const { created_at: createdAt, message_id: messageId } = point;
+  const messageSeq = parseMessageSeq(point.message_seq);
   if (typeof createdAt !== "string" || createdAt === "") return undefined;
   if (messageId !== null && typeof messageId !== "string") return undefined;
-  return { createdAt, id: messageId };
+  return { createdAt, id: messageId, ...(messageSeq === undefined ? {} : { messageSeq }) };
 }
 
 /** The read-state fields every server answer about a conversation shares. */
@@ -310,6 +314,7 @@ interface ReadStateResponse {
   unread_count?: unknown;
   read_through?: unknown;
   unread_epoch?: unknown;
+  first_unread_seq?: unknown;
 }
 
 function parseUnreadEpoch(value: unknown): number | null | undefined {
@@ -328,9 +333,13 @@ function readStateOf(raw: ReadStateResponse): ConversationReadState | undefined 
   if (readThrough === undefined || unreadEpoch === undefined || !isUnreadCount(raw.unread_count)) {
     return undefined;
   }
-  return unreadEpoch === null
-    ? { unreadCount: raw.unread_count, readThrough }
-    : { unreadCount: raw.unread_count, readThrough, unreadEpoch };
+  const firstUnreadSeq = parseMessageSeq(raw.first_unread_seq);
+  return {
+    unreadCount: raw.unread_count,
+    readThrough,
+    ...(unreadEpoch === null ? {} : { unreadEpoch }),
+    ...(firstUnreadSeq === undefined ? {} : { firstUnreadSeq }),
+  };
 }
 
 /** Spread into a sidebar row: present only when this server sent a read state. */
@@ -495,6 +504,8 @@ export async function fetchSidebarData(): Promise<{
    * then does the client persist reading progressively; absent is "no".
    */
   preciseReadCursor?: boolean;
+  /** Issue #1221: whether POST …/read takes positions in message_seq order. */
+  messageSeqUnread?: boolean;
   /**
    * Issue #1316: whether this server implements POST .../unread and
    * unread_epoch ordering. Absent is "no".
@@ -564,6 +575,7 @@ export async function fetchSidebarData(): Promise<{
     // change which error it receives (issue #136).
     notificationLevelsEnabled: sidebar.conversation_notification_levels_enabled === true,
     preciseReadCursor: sidebar.precise_read_cursor === true,
+    messageSeqUnread: sidebar.message_seq_unread === true,
     markUnread: sidebar.mark_unread === true,
     channels,
     dms,
@@ -621,7 +633,7 @@ export async function markConversationRead(
   targetType: "channel" | "dm",
   targetId: string,
   lastReadMessageId?: string,
-  options: { keepalive?: boolean; unreadEpoch?: number } = {},
+  options: { keepalive?: boolean; unreadEpoch?: number; sequenceOrder?: boolean } = {},
 ): Promise<ConversationReadState | undefined> {
   const target =
     targetType === "channel"
@@ -631,6 +643,9 @@ export async function markConversationRead(
   if (lastReadMessageId) {
     payload.last_read_message_id = lastReadMessageId;
     payload.read_cursor = "message";
+    // Issue #1221: without it the server reads the position in (created_at, id)
+    // order. Only for a server that said it takes it: an older one answers 400.
+    if (options.sequenceOrder) payload.read_order = "message_seq";
   }
   if (options.unreadEpoch !== undefined) {
     payload.unread_epoch = options.unreadEpoch;
@@ -1067,6 +1082,7 @@ export function fetchAllowedReactionEmojis(): Promise<string[]> {
 // ── Message API response shapes ───────────────────────────────────────────────
 
 interface MessageResponse {
+  message_seq?: unknown;
   id: string;
   /** Event atomically created as a side effect of this message, on create responses only. */
   created_conversation_event_id?: unknown;
@@ -1448,6 +1464,7 @@ function mapMessage(r: MessageResponse): Message {
   const isRemoved = r.is_removed === true || r.status === "deleted" || Boolean(r.deleted_at);
   return {
     id: r.id,
+    messageSeq: parseMessageSeq(r.message_seq),
     createdConversationEventId:
       typeof r.created_conversation_event_id === "string" && r.created_conversation_event_id
         ? r.created_conversation_event_id

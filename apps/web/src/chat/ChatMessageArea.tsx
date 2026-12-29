@@ -720,6 +720,7 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
           focusRequest={target.focusRequest}
           conversationKey={anchors.conversationKey}
           unreadCountAtOpen={anchors.unreadCountAtOpen}
+          firstUnreadSeqAtOpen={anchors.firstUnreadSeqAtOpen}
           sidebarLoading={ctx.sidebarLoading}
           initialAnchor={anchors.initialAnchor}
           onCaptureAnchor={anchors.onCaptureAnchor}

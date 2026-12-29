@@ -60,6 +60,11 @@ record what a read has accepted, which a rewind does not undo. From then on
 `read_seq` can cover messages that count as unread, so it says nothing about
 unread in either direction.
 
+Migration `000083` (#1221) adds `unread_seq`, the unread frontier in
+`message_seq` order. Every read and mark as unread writes it next to the claims
+above; nothing reads it unless the capability in
+[Unread by message_seq](#unread-by-message_seq-issue-1221-off-by-default) is on.
+
 ## Sidebar response
 
 `GET /api/chat/sidebar` includes, on every channel and DM row:
@@ -236,9 +241,10 @@ releases run against it during blue/green:
 columns, so it keeps reading and writing the claims above and `read_seq` just
 stops advancing — the shadow claim can lag what the other two cover. Undoing
 it follows one order: every slot on a release before #1217 (so before #1316
-too), no client depending on the two fields, the down of `000081`, the down of
-`000080`, then any down of `000079`/`000078` (production runbook, message
-sequence). No down is safe while a binary or a client depends on its columns.
+too), no client depending on the two fields, the down of `000083`, the down of
+`000081`, the down of `000080`, then any down of `000079`/`000078` (production runbook, message
+sequence). No down is safe while a binary or a client depends on its columns, and
+the down of `000083` refuses to run in that case.
 Without `000080`, the read endpoint of a #1217+ pod fails, and the values are
 lost for good. Without `000081`, a #1316+ pod fails on the read and unread
 endpoints and on the sidebar.
@@ -299,6 +305,47 @@ over HTTP/1.1 and HTTP/2, a known `Content-Length` was preserved, and a body of
 unknown length reached the backend as `chunked`, the case an old pod ignores. The
 real path in `nchat-dev` has not been validated. That validation is a gate before
 the rollout: production runbook, section 16g.
+
+## Unread by message_seq (issue #1221, off by default)
+
+`CHAT_MESSAGE_SEQ_UNREAD_ENABLED` changes what unread is derived from and the
+order messages are listed in. It is **off by default**, proposed and not approved
+(ADR-0006 §14.3.4). Off, everything else in this document holds and none of the
+fields below is sent, except the capability itself, as `false`.
+
+On, a message is unread when it is active, was sent by someone else and has
+`message_seq > unread_seq`. Dates decide nothing: a message committed or
+published late is unread, and is listed last.
+
+| Where                                 | Field                       | Meaning                                                                                               |
+| ------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Sidebar, top level                    | `message_seq_unread`        | Boolean, always sent. `true`: this server derives unread by sequence and takes `read_order`           |
+| Sidebar rows, read and unread answers | `first_unread_seq`          | Sequence of the first unread message, exact whatever `unread_count` (capped at 100). Absent when none |
+| `read_through`                        | `message_seq`               | The sequence of that read point                                                                       |
+| Messages and `message.created`        | `message_seq`               | The message's place in the timeline                                                                   |
+| `POST …/read` body                    | `read_order: "message_seq"` | The position was read in a timeline in sequence order                                                 |
+
+Every sequence is a signed base-10 string, as `read_seq` is.
+
+`read_order` qualifies `last_read_message_id` and means nothing without it; any
+other value is `400`. A server
+before #1221 refuses the field, so a client sends it only to one that announced
+`message_seq_unread: true`, and only for a message that carried a `message_seq`.
+It never sends the sequence itself. Without `read_order`, the position means what
+it always did, "everything up to here by `(created_at, id)`": the frontier then
+stops below the first message with a lower sequence that the reader had not
+reached, so nothing is hidden, and something already read may stay unread.
+
+`POST …/unread` moves the frontier to just below the chosen message and
+increments `unread_epoch`. `read_seq` does not move. The position is written
+without comparison, as in the legacy order (#1373).
+
+**Pagination.** `next_cursor` stays opaque and now carries its order. A page
+continues in the order its cursor started in, whatever the capability is by then,
+so turning it on or off neither repeats nor skips a message. A server before
+#1221 answers `400` to a cursor by sequence: start again from the newest page.
+Messages listed by sequence all carry `message_seq`, and the others carry none; a
+client keeps a loaded window in one order and replaces it when the order changes.
 
 ## Marking a conversation unread (issue #1316)
 

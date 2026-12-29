@@ -5425,6 +5425,25 @@ describe("useChatSidebar — read cursor (#1082)", () => {
     });
   });
 
+  // #1221: only a server that said it takes the order is told about it.
+  it.each([true, false])("declares message_seq order when advertised: %s", async (advertised) => {
+    mockFetchSidebarData.mockResolvedValue({
+      ...sidebar(readState(5, 0)),
+      messageSeqUnread: advertised,
+    });
+    const { result } = await ready();
+    vi.useFakeTimers();
+    try {
+      const readThrough = { ...position(3), messageSeq: "3" };
+      act(() => result.current.reportReadProgress(channelBTarget, { readThrough }));
+      await elapse();
+    } finally {
+      vi.useRealTimers();
+    }
+    const options = mockMarkConversationRead.mock.calls[0][3] as { sequenceOrder?: boolean };
+    expect(options.sequenceOrder).toBe(advertised ? true : undefined);
+  });
+
   // HIGH 4 (G): read state belongs to the session that produced it.
   it("shows account B's own count after a switch from A on the same channel id", async () => {
     mockFetchSidebarData.mockResolvedValue(sidebar(readState(2, 3)));

@@ -155,7 +155,7 @@ func (b *bootstrap) openDatabase() error {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), dbBootstrapTimeout)
-	pool, err := openDBWithRetry(ctx, b.cfg.DatabaseURL, b.cfg.DBConnectTimeoutSeconds, b.logger)
+	pool, err := openDBWithRetry(ctx, b.cfg.DatabaseURL, b.cfg.DBConnectTimeoutSeconds, b.cfg.MessageSeqUnreadEnabled, b.logger)
 	cancel()
 	if err != nil {
 		// Fail fast: a half-wired server must never start serving.
@@ -185,7 +185,8 @@ func (b *bootstrap) wireStores(pool storage.Pool) {
 	b.stores.ownership = storage.NewPGXOwnershipStore(pool)
 	b.stores.messages = storage.NewPGXMessageStore(pool)
 	b.stores.sidebarPins = storage.NewPGXSidebarPinStore(pool)
-	b.stores.conversationReadState = storage.NewPGXConversationReadStateStore(pool)
+	b.stores.conversationReadState = storage.NewPGXConversationReadStateStore(pool).
+		WithSequenceUnread(b.cfg.MessageSeqUnreadEnabled)
 	b.stores.notificationPrefs = storage.NewPGXNotificationPrefStore(pool)
 	b.stores.presence = storage.NewPGXPresenceStore(pool)
 	b.stores.webhooks = storage.NewPGXWebhookStore(pool)
@@ -214,9 +215,13 @@ func (b *bootstrap) wireServices(pool storage.Pool) {
 		// Issue #136's rollout gate. Off unless a deployment asks, and asked
 		// for in one place so the write path and the capability the payload
 		// publishes cannot disagree.
-		WithConversationNotificationLevels(cfg.ConversationNotificationLevelsEnabled)
+		WithConversationNotificationLevels(cfg.ConversationNotificationLevelsEnabled).
+		WithMessageSeqUnread(cfg.MessageSeqUnreadEnabled)
 	b.services.message = service.NewMessageService(st.channels, st.dms, st.messages).
 		WithMessageAttachmentLimits(cfg.MaxMessageAttachments, cfg.MaxMessageAttachmentBytes)
+	if cfg.MessageSeqUnreadEnabled {
+		b.services.message.WithMessageSequences(st.messages)
+	}
 	// One MemberService instance for both consumers: mention autocomplete
 	// reads channel members through it, and issue #398 writes them. Two
 	// instances would only be two paths to the same stores.

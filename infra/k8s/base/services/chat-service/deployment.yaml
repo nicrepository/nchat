@@ -42,6 +42,10 @@ spec:
         # PR #922), so it keeps serving once message sequencing is activated (#1216).
         # The rollback schema gate and the activation command read it.
         nchat.io/capability-message-sequence-writer: "publish-first"
+        # This build writes the unread frontier with every read state (issue
+        # #1221). Unread by message_seq is not opened while, and no slot is
+        # promoted after it was opened where, chat-service lacks it.
+        nchat.io/capability-message-seq-unread: "v1"
     spec:
       serviceAccountName: nchat-chat-service
       automountServiceAccountToken: false

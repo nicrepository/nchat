@@ -6,7 +6,7 @@
  * an attachment verdict patches the one attachment it names.
  */
 
-import { compareTimelinePositions, insertMessageChronologically } from "./messageOrder";
+import { compareTimelinePositions, inOrderOf, insertMessageChronologically } from "./messageOrder";
 import type { Message } from "../chatTypes";
 import { applyLinkSafetyCorrections, dropSupersededCorrection } from "./linkSafetyCorrections";
 import type { Action, ActionOf, MessagesState } from "./types";
@@ -22,7 +22,7 @@ function applyWsReceived(state: MessagesState, action: ActionOf<"ws_received">):
     return applyWsRedelivery(state, received, existingIndex, linkSafetyCorrections);
   }
 
-  // Insert in stable (createdAt, id) order to handle out-of-order delivery.
+  // Insert in the window's own stable order to handle out-of-order delivery.
   const insertion = insertMessageChronologically(state.messages, received);
 
   return {
@@ -65,14 +65,16 @@ function applyWsRedelivery(
     existing.status === "pending_link_scan" && received.status !== "pending_link_scan";
   if (!promoted) return { ...state, linkSafetyCorrections, realtimeError: null };
   const messages = [...state.messages];
-  messages[existingIndex] = received;
+  messages[existingIndex] = { ...received, messageSeq: existing.messageSeq };
   return { ...state, messages, linkSafetyCorrections, realtimeError: null };
 }
 
 /** The snapshot written onto the message it replaces, or onto a quote of it. */
 function applySnapshotToTimeline(message: Message, snapshot: Message, removed: boolean): Message {
   if (message.id === snapshot.id) {
-    return message.isRemoved && !removed ? message : snapshot;
+    if (message.isRemoved && !removed) return message;
+    // Its place is the window's, whatever order the copy was read in (#1221).
+    return { ...snapshot, messageSeq: message.messageSeq };
   }
   if (!removed || message.quoted?.id !== snapshot.id) return message;
   return {
@@ -150,9 +152,10 @@ export function applyMessageSnapshots(
 
 function mergeChronologically(
   messages: Message[],
-  missing: Message[],
+  received: Message[],
   linkSafetyCorrections: MessagesState["linkSafetyCorrections"],
 ): SnapshotBatch {
+  const missing = received.map((message) => inOrderOf(messages, message));
   if (missing.length === 0) return { messages, linkSafetyCorrections, appended: false };
   const last = messages.at(-1);
   const appended = missing.some(

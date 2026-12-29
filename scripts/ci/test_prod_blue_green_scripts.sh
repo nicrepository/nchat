@@ -1539,6 +1539,187 @@ assert_equals "configured value" false "$(cat "$state/configmap/$CALLS_KEY")"
 pass
 
 echo
+echo "--- unread by message_seq (issue #1221) ---"
+
+SEQ_UNREAD_KEY=CHAT_MESSAGE_SEQ_UNREAD_ENABLED
+SEQ_UNREAD_ACTIVATED_FILE='configmap-annotation/nchat.io%message-seq-unread-activated'
+
+# What psql answers for verify-unread-seq.sql, as the gate or only measuring, and
+# for mark-unread-seq.sql: their own SQL is proved on PostgreSQL by the
+# chat-service storage tests. Any other call is refused.
+SEQ_UNREAD_BIN="$WORK/seq-unread-bin"
+mkdir -p "$SEQ_UNREAD_BIN"
+cat >"$SEQ_UNREAD_BIN/psql" <<'PSQL'
+#!/usr/bin/env bash
+[[ "$*" == *"ON_ERROR_STOP=1"* ]] || exit 64
+key="$FAKE_STATE_DIR/configmap/CHAT_MESSAGE_SEQ_UNREAD_ENABLED"
+if [[ "$*" == *"/db/mark-unread-seq.sql "* ]]; then
+  [[ "$*" =~ state=(open|closed)\ .*approval=(#[0-9]+) ]] || exit 64
+  printf '%s %s while %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$(cat "$key")" >>"$FAKE_STATE_DIR/marked"
+  exit "${FAKE_MARK_STATUS:-0}"
+fi
+[[ "$*" == *"/db/verify-unread-seq.sql "* ]] || exit 64
+if [[ "${PGOPTIONS:-}" == *"nchat.unread_measure_only=on"* ]]; then
+  [[ "${FAKE_MEASURE_STATUS:-0}" == 0 ]] || { echo 'could not measure' >&2; exit "$FAKE_MEASURE_STATUS"; }
+  echo 'NOTICE: legacy-read above the frontier: 3' >&2
+  exit 0
+fi
+echo 'NOTICE: legacy-read above the frontier: 3' >&2
+# Reads in message_seq order from the opening on make the gate fail, rightly.
+[[ ! -e "${FAKE_VERIFY_ONCE:-/nonexistent}" ]] || exit 3
+[[ -z "${FAKE_VERIFY_ONCE:-}" ]] || touch "$FAKE_VERIFY_ONCE"
+exit "${FAKE_VERIFY_STATUS:-0}"
+PSQL
+chmod +x "$SEQ_UNREAD_BIN/psql"
+
+# set_seq_unread_state <state> <configured> <loaded> <capable slots>
+set_seq_unread_state() {
+  local state="$1" slot
+  mkdir -p "$state/configmap" "$state/capability-seq-unread" "$state/pod-capability-seq-unread"
+  printf '%s' "$2" >"$state/configmap/$SEQ_UNREAD_KEY"
+  for slot in blue green; do
+    mkdir -p "$state/pod-env-$slot"
+    printf '%s' "$3" >"$state/pod-env-$slot/$SEQ_UNREAD_KEY"
+  done
+  for slot in $4; do
+    printf 'v1' >"$state/capability-seq-unread/chat-service-$slot"
+    printf 'v1' >"$state/pod-capability-seq-unread/$(component_for chat-service)-$slot"
+  done
+}
+
+mark_seq_unread() {
+  mkdir -p "$1/configmap-annotation"
+  printf '2027-01-02T09:00:00Z #1221' >"$1/$SEQ_UNREAD_ACTIVATED_FILE"
+}
+
+# seq_unread <state> <approval> <verify status> <args...>
+seq_unread() {
+  local state="$1" approval="$2" verify="$3"
+  shift 3
+  PATH="$SEQ_UNREAD_BIN:$PATH" MIGRATIONS_DATABASE_URL="${SEQ_UNREAD_URL-postgresql://owner@db/nchat}" \
+    NCHAT_PROD_MESSAGE_SEQ_UNREAD_APPROVAL="$approval" FAKE_VERIFY_STATUS="$verify" \
+    run "$state" "$SCRIPTS/message-seq-unread.sh" "$@"
+}
+
+begin "message-seq-unread opens on approval, capable slots and a passing database, and records it"
+state="$(new_state blue "blue green")"
+set_seq_unread_state "$state" false true "blue green"
+status=0; FAKE_VERIFY_ONCE="$state/verified" seq_unread "$state" '#1221' 0 --set true || status=$?
+expect_exit 0 "$status"
+assert_equals "configured value" true "$(cat "$state/configmap/$SEQ_UNREAD_KEY")"
+grep -Eq '^[0-9T:Z-]+ #1221$' "$state/$SEQ_UNREAD_ACTIVATED_FILE" || fail "the approval was not recorded"
+assert_equals "recorded on the database before anything could read" "open #1221 while false" "$(cat "$state/marked")"
+assert_equals "restarted deployments" "deployment/chat-service-blue
+deployment/chat-service-green" "$(restarted_deployments "$state")"
+pass
+
+begin "message-seq-unread refuses without approval, with an old slot, an unready database or a password"
+for case in "no approval||0|blue green|" "old release|#1221|0|blue|" "database|#1221|3|blue green|" \
+  "no url|#1221|0|blue green|none" "password|#1221|0|blue green|postgresql://owner:secret@db/nchat"; do
+  IFS='|' read -r name approval verify capable url <<<"$case"
+  state="$(new_state blue "blue green")"
+  set_seq_unread_state "$state" false false "$capable"
+  status=0
+  case "$url" in
+    '') seq_unread "$state" "$approval" "$verify" --set true || status=$? ;;
+    none) SEQ_UNREAD_URL='' seq_unread "$state" "$approval" "$verify" --set true || status=$? ;;
+    *) SEQ_UNREAD_URL="$url" seq_unread "$state" "$approval" "$verify" --set true || status=$? ;;
+  esac
+  [[ "$status" -ne 0 ]] || fail "$name: opened"
+  assert_equals "$name: configured value" false "$(cat "$state/configmap/$SEQ_UNREAD_KEY")"
+  [[ ! -e "$state/$SEQ_UNREAD_ACTIVATED_FILE" ]] || fail "$name: recorded an activation"
+  [[ ! -s "$state/rollout-log" ]] || fail "$name: restarted something"
+  if grep -q secret "$WORK/out.txt" "$WORK/err.txt"; then fail "$name: printed the password"; fi
+done
+pass
+
+begin "message-seq-unread does not open what the database could not record"
+state="$(new_state blue "blue green")"
+set_seq_unread_state "$state" false false "blue green"
+status=0; FAKE_MARK_STATUS=3 seq_unread "$state" '#1221' 0 --set true || status=$?
+[[ "$status" -ne 0 ]] || fail "opened"
+assert_equals "configured value" false "$(cat "$state/configmap/$SEQ_UNREAD_KEY")"
+[[ ! -s "$state/rollout-log" ]] || fail "restarted something"
+pass
+
+begin "message-seq-unread closes on a measured divergence and an approval, and records it last"
+state="$(new_state blue "blue green")"
+set_seq_unread_state "$state" true false "blue green"
+# The gate itself fails (3), as it does once people read by sequence.
+status=0; NCHAT_PROD_MESSAGE_SEQ_UNREAD_CLOSE_APPROVAL='#1300' seq_unread "$state" '' 3 --set false || status=$?
+expect_exit 0 "$status"
+assert_equals "configured value" false "$(cat "$state/configmap/$SEQ_UNREAD_KEY")"
+grep -q "legacy-read above the frontier: 3" "$WORK/err.txt" || fail "what closing hides was not measured"
+assert_equals "recorded once both slots loaded it" "closed #1300 while false" "$(cat "$state/marked")"
+pass
+
+begin "message-seq-unread does not close without a measure or without its own approval"
+# 1, 2 and 3 are psql's own error, a lost connection and a failed statement. The
+# approval that opened it is not the one that closes it.
+for case in "no approval||0|" "psql|#1300|1|" "connection|#1300|2|" "statement|#1300|3|" \
+  "no url|#1300|0|none" "password|#1300|0|postgresql://owner:secret@db/nchat"; do
+  IFS='|' read -r name approval measure url <<<"$case"
+  state="$(new_state blue "blue green")"
+  set_seq_unread_state "$state" true true "blue green"
+  [[ "$url" != none ]] || SEQ_UNREAD_URL=''
+  [[ -z "$url" || "$url" == none ]] || SEQ_UNREAD_URL="$url"
+  status=0
+  NCHAT_PROD_MESSAGE_SEQ_UNREAD_CLOSE_APPROVAL="$approval" FAKE_MEASURE_STATUS="$measure" \
+    seq_unread "$state" '#1221' 0 --set false || status=$?
+  unset SEQ_UNREAD_URL
+  [[ "$status" -ne 0 ]] || fail "$name: closed"
+  assert_equals "$name: configured value" true "$(cat "$state/configmap/$SEQ_UNREAD_KEY")"
+  [[ ! -s "$state/rollout-log" ]] || fail "$name: restarted something"
+  [[ ! -e "$state/marked" ]] || fail "$name: recorded something"
+  if grep -q secret "$WORK/out.txt" "$WORK/err.txt"; then fail "$name: printed the password"; fi
+done
+pass
+
+begin "the unread seeding stops at the first refused batch and says why"
+cat >"$SEQ_UNREAD_BIN/psql-seed" <<'PSQL'
+#!/usr/bin/env bash
+cat >/dev/null
+echo x >>"$FAKE_STATE_DIR/batches"
+echo 'ERROR: unread by message_seq is open' >&2
+exit 3
+PSQL
+mkdir -p "$WORK/seed-bin"
+mv "$SEQ_UNREAD_BIN/psql-seed" "$WORK/seed-bin/psql"
+chmod +x "$WORK/seed-bin/psql"
+state="$(new_state blue "blue green")"
+status=0
+PATH="$WORK/seed-bin:$PATH" MIGRATIONS_DATABASE_URL=postgresql://owner@db/nchat \
+  run "$state" "$ROOT_DIR/scripts/db/seed-unread-seq.sh" || status=$?
+[[ "$status" -ne 0 ]] || fail "reported success"
+assert_equals "batches" x "$(cat "$state/batches")"
+grep -q "unread by message_seq is open" "$WORK/err.txt" || fail "the reason was lost"
+if grep -q "finish the backfill" "$WORK/err.txt"; then fail "blamed the backfill"; fi
+pass
+
+begin "once unread by message_seq was opened, a slot from before #1221 is not a promotion target"
+for capable in green "blue green"; do
+  state="$(new_state green "blue green")"
+  set_seq_unread_state "$state" false false "$capable"
+  mark_seq_unread "$state"
+  status=0; run "$state" "$SCRIPTS/rollback.sh" --target blue "5xx after cutover" || status=$?
+  if [[ "$capable" == green ]]; then
+    [[ "$status" -ne 0 ]] || fail "rolled back onto a build that does not write the frontier"
+    grep -q "Closing the capability does not make this safe" "$WORK/err.txt" || fail "the refusal does not explain itself"
+    assert_all_on "$state" green
+  else
+    expect_exit 0 "$status"
+    assert_all_on "$state" blue
+  fi
+done
+state="$(new_state blue "blue green")"
+set_seq_unread_state "$state" true true blue
+mark_seq_unread "$state"
+SMOKE="$(evidence green "$RELEASE_A" "$RELEASE_ID_A")" MANIFEST_DIR="$MANIFEST_A" \
+  run "$state" "$SCRIPTS/cutover.sh" --target green && fail "promoted a build that does not write the frontier"
+assert_all_on "$state" blue
+pass
+
+echo
 echo "--- manual presence (issue #798) ---"
 
 # The same capability machinery as the notification levels, on its own key: a

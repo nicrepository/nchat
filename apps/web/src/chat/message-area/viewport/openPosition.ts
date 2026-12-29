@@ -21,6 +21,7 @@
 import {
   findFirstUnreadBoundary,
   MAX_BOUNDARY_SEARCH_PAGES,
+  reachesSequence,
   type ViewportPhase,
 } from "../../chatViewportState";
 import type { ViewportAnchor } from "../../chatViewportPersistence";
@@ -45,6 +46,8 @@ export interface OpenPositionInput {
   hasMore: boolean;
   /** The sidebar's unread_count for this target as of opening it. */
   unreadCountAtOpen: number;
+  /** Where those unread messages begin, from a server that says (issue #1221). */
+  firstUnreadSeqAtOpen?: string;
   /** The anchor this conversation was left at, if any. */
   initialAnchor: ViewportAnchor | null;
   /** A `?message=` deep link, which outranks everything else. */
@@ -107,8 +110,11 @@ function fromFirstUnread(input: OpenPositionInput): OpenPosition | null {
     input.messages,
     input.currentUserId,
     input.unreadCountAtOpen,
+    input.firstUnreadSeqAtOpen,
   );
   if (boundary) return { kind: "first-unread", messageId: boundary.messageId };
+  // Everything unread is loaded and none of it is any more: deleted meanwhile.
+  if (reachesSequence(input.messages, input.firstUnreadSeqAtOpen)) return null;
   if (canSearchFurther(input)) return { kind: "need-more-history" };
   if (input.hasMore) return null;
   // Whole history loaded and still short of unreadCountAtOpen (a stale

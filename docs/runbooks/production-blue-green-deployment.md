@@ -839,7 +839,17 @@ From #1217 on, chat-service reads `message_seq` to keep a shadow read claim,
 
 1. Remove every incompatible consumer: no slot, idle ones included, runs #1217 or
    later (which covers #1316 and #1218), and no client depends on the values.
-2. Run the down of any chat migration newer than 000081.
+2. Run the down of any chat migration newer than 000081. For 000083
+   (`unread_seq`, #1221), every slot must first run a release before #1221, and
+   the capability of section 16h must never have been opened: after that, the
+   floor is #1221 and the frontier is not disposable. The down enforces it: it
+   refuses, before anything is marked dirty, once the opening was recorded on the
+   database, while a chat-service from #1221 on is connected, and while
+   `unread_seq` holds values. #1221 writes values from its first read state, so
+   the last refusal is the normal case. Only after step 1 is proved, idle slots
+   included, and with its own approval, the migration owner discards them:
+   `UPDATE chat.conversation_read_state SET unread_seq = NULL`. Never do that to
+   get past another refusal. Leaving the column in place is always safe.
 3. Run the down of 000081 (`unread_epoch`, #1316, below).
 4. Run the down of 000080 (`read_seq`).
 5. Run the downs of 000079 and 000078 as above.
@@ -856,8 +866,9 @@ own review. The comment inside the down file predates #1218. A later up starts
 every claim at NULL again. A logical restore from one snapshot
 keeps `read_seq` consistent with `message_seq`, and an assignment recovery
 keeps the counters, so neither renumbers. A future procedure that renumbers a
-conversation must clear `read_seq` and `read_seq_advanced_at` for it in the
-same approved change, and never remap them.
+conversation must clear `read_seq`, `read_seq_advanced_at` and `unread_seq` for it
+in the same approved change, never remap them, and seed `unread_seq` again
+(section 16h).
 
 From #1316 on, `chat.conversation_read_state` also holds `unread_epoch`
 (migration `000081`), which guards manual "mark as unread" rewinds against
@@ -3145,6 +3156,99 @@ DR-I-001 starts with a Product decision (ADR-0006 §14.4):
   were never read.
 - **DR-I-002:** with more than 100 unread messages, the "Novas mensagens" boundary
   lands too late and older unread messages stay above it.
+
+## 16h. Unread by message_seq (issue #1221)
+
+`CHAT_MESSAGE_SEQ_UNREAD_ENABLED` makes the sidebar badge, the first unread
+message, "Novas mensagens" and the order of the timeline follow `message_seq`
+instead of `(created_at, id)`. It ships **off**, and a deploy never opens it.
+
+**Opening it is not approved.** The order (D-3), the unread model (D-8) and the
+pagination policy (D-9) are proposals (ADR-0006 §14.3.4). The steps below are for
+after that approval, and the first run belongs in a rehearsal environment.
+
+### Before opening
+
+1. **Sequencing is active and the history is numbered**: the message sequence
+   section above, `backfill-message-seq.sh all` included.
+2. **No chat-service from before #1221 is left, in either slot**
+   (`make prod-blue-green-drain-old`). Such a pod marks conversations unread
+   without lowering the frontier, which would hide those messages.
+3. **Seed the frontier**, as the migration owner, with the password in
+   `PGPASSFILE`:
+
+   ```bash
+   bash scripts/db/seed-unread-seq.sh   # rows per transaction: 500
+   ```
+
+   It prints counts only and exits non-zero while any row is blocked by an
+   unnumbered message. It only establishes or lowers a frontier, so run it again
+   after an interruption, or after an older release served traffic. **It refuses
+   to run while the capability is open**, because it would lower frontiers by
+   claims that do not decide unread then. Every batch checks two things on the
+   database it writes to: the recorded opening, and whether a chat-service that
+   loaded the capability is still connected, as during a rollout or after a manual
+   change of the key. Run it off-peak and watch the first batches: each locks its
+   rows, and waits at most 2 s for a lock.
+
+4. **Measure**, read-only:
+
+   ```bash
+   psql "$MIGRATIONS_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f scripts/db/verify-unread-seq.sql
+   ```
+
+   | Measure                            | Before opening                                                                   |
+   | ---------------------------------- | -------------------------------------------------------------------------------- |
+   | `unsequenced messages`             | Must be 0                                                                        |
+   | `unseeded`                         | Must be 0                                                                        |
+   | `legacy-unread under the frontier` | Must be 0: opening would hide them                                               |
+   | `legacy-read above the frontier`   | Messages already read that will count again. Safe, but visible: part of approval |
+
+5. **Settle what the approval has to accept:** the count above, the rollback floor
+   below, and the open items of ADR-0006 §14.3.4, `notification-service` among
+   them.
+
+### Open, check and close
+
+```bash
+make prod-message-seq-unread ARGS="--status"
+NCHAT_PROD_MESSAGE_SEQ_UNREAD_APPROVAL='#<issue>' make prod-message-seq-unread ARGS="--set true"
+NCHAT_PROD_MESSAGE_SEQ_UNREAD_CLOSE_APPROVAL='#<issue>' make prod-message-seq-unread ARGS="--set false"
+```
+
+The operation is the one of section 16b on its own key. Opening also requires the
+approval reference, refuses while a slot has a pod from before #1221, and runs the
+measure of step 4 first. It records the approval and the instant on the database
+(`scripts/db/mark-unread-seq.sql`), which waits for a running seeding batch, and
+on `nchat-config`, both before the key changes. Change the key only with this
+command: re-applying the shared overlay sets it back to `"false"` without a
+measure, so do not do that while it is open. Where the command does not run
+(`nchat-dev`), run `mark-unread-seq.sql` by hand around the change. Open tabs keep their loaded window until they reconnect.
+
+**Rollback floor.** Until the first opening it is #1218 (section 16g); a rollback
+below #1221 means seeding again. From the first opening on it is **#1221**, also
+after closing: `cutover.sh` and `rollback.sh` refuse a target from before it.
+
+**Closing is not a way back to how things were.** The previous predicate goes by
+date, so what was published out of order and is still unread can leave the count.
+So the command needs an approval of its own, not the one that opened it, and a
+completed measure (`legacy-read above the frontier`):
+
+- **A divergence is an answer.** It is printed, and the confirmation follows.
+  Record the number with the approval.
+- **A measure that failed is not.** Without a connection, credentials or active
+  sequencing the command stops and changes nothing. Fix the cause and run it
+  again.
+
+No emergency exception to this is approved: closing without a measure needs a
+decision under D-8 first. An application rollback (`rollback.sh`) does not depend
+on the measure, and does not close the capability either.
+
+If the command stops after the key changed, run it again: until it ends, the
+database still records the capability as open and the seeding stays refused.
+Opening again needs a new approval, the seeding of
+step 3 once more and the same gate. Messages read while it was open may then count
+as unread again.
 
 ## 17. Troubleshooting
 

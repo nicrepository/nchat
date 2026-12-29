@@ -454,6 +454,8 @@ type MessageService struct {
 	maxMessageAttachmentBytes int64
 	webhookEnqueuer           WebhookEventEnqueuer
 	webhookAttachments        WebhookAttachmentReader
+	// sequences is set while timelines are in message_seq order (issue #1221).
+	sequences MessageSequenceReader
 }
 
 // WebhookAttachmentReader loads structured rich cards attached to incoming
@@ -466,6 +468,32 @@ type WebhookAttachmentReader interface {
 // incoming webhook messages on read paths.
 type WebhookMentionReader interface {
 	ListWebhookMentions(ctx context.Context, workspaceID string, messageIDs []string) (map[string][]domain.WebhookMention, error)
+}
+
+// MessageSequenceReader reads one message's position in its conversation.
+type MessageSequenceReader interface {
+	MessageSequence(ctx context.Context, workspaceID, messageID string) (*int64, error)
+}
+
+// WithMessageSequences puts timelines in message_seq order (issue #1221): a
+// listing without a cursor starts in it, and a message served on its own says
+// where it goes. Without it every timeline is in (created_at, id) order.
+func (s *MessageService) WithMessageSequences(reader MessageSequenceReader) *MessageService {
+	s.sequences = reader
+	return s
+}
+
+// loadSequence fills msg.Seq while timelines are in message_seq order.
+func (s *MessageService) loadSequence(ctx context.Context, msg *domain.Message) error {
+	if s.sequences == nil {
+		return nil
+	}
+	seq, err := s.sequences.MessageSequence(ctx, msg.WorkspaceID, msg.ID)
+	if err != nil {
+		return fmt.Errorf("load message sequence: %w", err)
+	}
+	msg.Seq = seq
+	return nil
 }
 
 // WithWebhookAttachmentReader attaches the reader used to hydrate
@@ -1050,6 +1078,9 @@ func (s *MessageService) announceCreatedMessage(
 	} else {
 		msg = created[0]
 	}
+	// The message is committed whatever this answers. Without its position a
+	// client asks for the message, which carries it.
+	_ = s.loadSequence(ctx, &msg)
 	s.publishMessageCreated(ctx, workspaceID, targetType, targetID, msg)
 	s.enqueueMessageWebhook(ctx, domain.WebhookEventMessageCreated, msg, map[string]any{
 		"message_id": msg.ID,
@@ -2004,7 +2035,7 @@ func (s *MessageService) ListChannelMessages(ctx context.Context, input ListChan
 	}
 	result, err := s.messages.ListChannelMessages(ctx, storage.ListChannelMessagesInput{
 		WorkspaceID: workspaceID, ChannelID: channelID, UserID: callerID,
-		Limit: input.Limit, BeforeCursor: before,
+		Limit: input.Limit, BeforeCursor: before, SequenceOrder: s.sequences != nil,
 	})
 	if err != nil {
 		return ListChannelMessagesOutput{}, fmt.Errorf("list channel messages: %w", err)
@@ -2059,6 +2090,7 @@ func (s *MessageService) ListDMMessages(ctx context.Context, input ListDMMessage
 		ConversationID: conversationID,
 		UserID:         callerID,
 		Limit:          input.Limit,
+		SequenceOrder:  s.sequences != nil,
 	}
 	if input.BeforeCursor != "" {
 		c, err := storage.DecodeCursor(input.BeforeCursor)
@@ -2369,6 +2401,22 @@ func normalizeBodyFormat(format domain.MessageBodyFormat) (domain.MessageBodyFor
 	return format, nil
 }
 
+// completeChannelMessage adds what a channel message served on its own carries
+// besides its row.
+func (s *MessageService) completeChannelMessage(ctx context.Context, workspaceID, callerID string, msg domain.Message) (domain.Message, error) {
+	messages := []domain.Message{msg}
+	if err := s.refreshMentionLabels(ctx, workspaceID, messages); err != nil {
+		return domain.Message{}, err
+	}
+	if err := s.enrichMessages(ctx, workspaceID, callerID, messages); err != nil {
+		return domain.Message{}, err
+	}
+	if err := s.loadSequence(ctx, &messages[0]); err != nil {
+		return domain.Message{}, err
+	}
+	return messages[0], nil
+}
+
 // GetChannelMessage returns a single channel message visible to the caller.
 // Caller must be a member with read access to the channel.
 // Returns ErrNotFound when the message does not exist or belongs to a different channel.
@@ -2393,14 +2441,7 @@ func (s *MessageService) GetChannelMessage(ctx context.Context, input GetChannel
 	if msg.ChannelID != channelID {
 		return domain.Message{}, domain.ErrNotFound
 	}
-	messages := []domain.Message{msg}
-	if err := s.refreshMentionLabels(ctx, workspaceID, messages); err != nil {
-		return domain.Message{}, err
-	}
-	if err := s.enrichMessages(ctx, workspaceID, callerID, messages); err != nil {
-		return domain.Message{}, err
-	}
-	return messages[0], nil
+	return s.completeChannelMessage(ctx, workspaceID, callerID, msg)
 }
 
 func (s *MessageService) refreshMentionLabels(ctx context.Context, workspaceID string, messages []domain.Message) error {
@@ -2508,6 +2549,8 @@ func (s *MessageService) GetDMMessage(ctx context.Context, input GetDMMessageInp
 	if err := s.enrichMessages(ctx, workspaceID, callerID, messages); err != nil {
 		return domain.Message{}, err
 	}
-	msg = messages[0]
-	return msg, nil
+	if err := s.loadSequence(ctx, &messages[0]); err != nil {
+		return domain.Message{}, err
+	}
+	return messages[0], nil
 }
