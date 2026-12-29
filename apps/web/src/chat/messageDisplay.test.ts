@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Message } from "./chatTypes";
-import { localParticipantDisplayName, senderLabel } from "./messageDisplay";
+import { formatTime, localParticipantDisplayName, senderLabel } from "./messageDisplay";
 
 describe("localParticipantDisplayName", () => {
   it("appends (você) to a real display name", () => {
@@ -47,5 +47,12 @@ describe("senderLabel", () => {
 
   it("uses the caller's human fallback instead of any part of the id", () => {
     expect(senderLabel(anonymous, "Autor não identificado")).toBe("Autor não identificado");
+  });
+});
+
+describe("formatTime", () => {
+  it("writes hours and minutes, and nothing for a date it cannot read", () => {
+    expect(formatTime(new Date(2026, 0, 5, 9, 5).toISOString())).toBe("09:05");
+    expect(formatTime("not a date")).toBe("");
   });
 });

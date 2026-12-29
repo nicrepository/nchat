@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useSyncExternalStore, type RefObject } from "react";
 import { Link, useLocation } from "react-router";
 
 import {
@@ -27,6 +27,30 @@ function currentTab(pathname: string, listOpen: boolean): string {
   return sections.find((to) => pathname === to || pathname.startsWith(`${to}/`)) ?? "/chat";
 }
 
+/** What brings the keyboard up. Dialogs live outside .chat-app and cover the bar anyway. */
+const typingField =
+  '.chat-app :is(input:not([type="checkbox"], [type="radio"]), textarea, [contenteditable="true"])';
+
+function onFocusMove(listener: () => void): () => void {
+  document.addEventListener("focusin", listener);
+  document.addEventListener("focusout", listener);
+  return () => {
+    document.removeEventListener("focusin", listener);
+    document.removeEventListener("focusout", listener);
+  };
+}
+
+/**
+ * Asked here and not with :has() in the stylesheet: from the shell that makes
+ * the browser restyle the whole page for every message that scrolls in.
+ */
+function useTyping(): boolean {
+  return useSyncExternalStore(
+    onFocusMove,
+    () => document.activeElement?.matches(typingField) ?? false,
+  );
+}
+
 /**
  * The phone's bottom bar (issue #1390). It takes the place of the drawer's
  * toggle, so it also takes its ref: the shell gives focus back to it.
@@ -41,6 +65,7 @@ export function PhoneTabs({
 }) {
   const { pathname } = useLocation();
   const badge = useNotificationBadge();
+  const typing = useTyping();
   const hidden = conversationPath.test(pathname) && !listOpen;
   const covering = conversationPath.test(pathname) && listOpen;
 
@@ -54,7 +79,12 @@ export function PhoneTabs({
   const current = currentTab(pathname, listOpen);
   const count = formatNotificationBadge(badge.unreadCount, badge.status);
   return (
-    <nav className="phone-tabs" aria-label="Seções" data-testid="phone-tabs">
+    <nav
+      className="phone-tabs"
+      aria-label="Seções"
+      data-testid="phone-tabs"
+      data-typing={typing || undefined}
+    >
       {tabs.map(({ to, icon, label }) => (
         <Link
           key={to}

@@ -6,6 +6,7 @@ import {
   makeMessage,
   sidebarResponseBody,
 } from "../helpers/messagingApi";
+import { brandLink } from "../helpers/look";
 
 test.use({ screenshot: "only-on-failure" });
 
@@ -308,7 +309,7 @@ for (const surface of ["search", "favorites"] as const) {
             request.postData()?.includes('"cursor":"new-2"') === true),
       );
       if (interrupt === "navigation") {
-        await page.getByRole("link", { name: "Nchat — Workspace Nic-Labs", exact: true }).click();
+        await page.getByRole("link", { name: brandLink, exact: true }).click();
         await expect(page).toHaveURL(/\/chat$/);
       } else {
         fixture.state.owner = "u2";

@@ -724,7 +724,7 @@
   /* Beside the conversation the panel's relief needs room to be drawn in; the
      shell is what clips the page. */
   @media (min-width: 1280px) {
-    .chat-app__main:has(.chat-msg-area--with-details),
+    .chat-app__main,
     .chat-msg-area--with-details {
       overflow: visible;
     }

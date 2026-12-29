@@ -25,6 +25,29 @@ export function docksAsSheet(menu: HTMLElement): boolean {
   return true;
 }
 
+/**
+ * Marks <body> while a menu is docked as a sheet, for the veil behind it. The
+ * stylesheet could ask with :has(), but from <body> that makes the browser
+ * restyle the whole page for every message that scrolls in.
+ */
+export function useSheetVeil(active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    const mark = () =>
+      document.body.toggleAttribute(
+        "data-sheet-open",
+        document.querySelector("body > .chat-sidebar__actions-menu") !== null,
+      );
+    const observer = new MutationObserver(mark);
+    observer.observe(document.body, { childList: true });
+    mark();
+    return () => {
+      observer.disconnect();
+      document.body.removeAttribute("data-sheet-open");
+    };
+  }, [active]);
+}
+
 interface CloseWatcherLike {
   onclose: (() => void) | null;
   destroy: () => void;

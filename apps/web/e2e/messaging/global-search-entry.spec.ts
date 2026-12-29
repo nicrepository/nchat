@@ -10,6 +10,7 @@ import {
   messageBubble,
   uniqueId,
 } from "../helpers/messagingApi";
+import { listControl, openConversationList, redesign } from "../helpers/look";
 
 /**
  * Issue #550 — the global search entry lives at the top of the sidebar and
@@ -77,7 +78,7 @@ test.describe("busca global — ponto de entrada na sidebar (#550)", () => {
     await page.setViewportSize(PHONE);
     await openConversation(page, testInfo);
 
-    await page.getByTestId("chat-nav-toggle").click();
+    await openConversationList(page);
     await expect(searchButton(page)).toBeVisible();
     await searchButton(page).click();
     await expect(searchField(page)).toBeFocused();
@@ -86,9 +87,10 @@ test.describe("busca global — ponto de entrada na sidebar (#550)", () => {
     // search closed it, so the button inside it is not where focus returns:
     // the toggle is, the one control on screen in every state.
     await page.keyboard.press("Escape");
-    await expect(page.getByTestId("chat-nav-toggle")).toBeFocused();
-    await expect(page.getByTestId("chat-sidebar")).toBeHidden();
+    await expect(listControl(page)).toBeFocused();
+    // The list is the home itself in the redesign.
+    await expect(page.getByTestId("chat-sidebar")).toBeVisible({ visible: redesign });
     // Still there once the transition has ended, not only at its start.
-    await expect(page.getByTestId("chat-nav-toggle")).toBeFocused();
+    await expect(listControl(page)).toBeFocused();
   });
 });

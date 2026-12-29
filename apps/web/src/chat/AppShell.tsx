@@ -47,7 +47,7 @@ import {
 import SoundUnlockNotice from "../notifications/SoundUnlockNotice";
 import { createCommandRegistry } from "../commands/commandRegistry";
 import { PhoneTabs } from "../redesign/PhoneTabs";
-import { useBackClosesOverlay, usePhone } from "../redesign/phone";
+import { useBackClosesOverlay, usePhone, useSheetVeil } from "../redesign/phone";
 import { useAppearance } from "../redesign/useAppearance";
 import KeyboardShortcutsDialog from "../commands/KeyboardShortcutsDialog";
 import { useShortcutManager } from "../commands/useShortcutManager";
@@ -249,6 +249,15 @@ function ChatNavBar({
 }
 
 /**
+ * What leads to the conversation list: the drawer's toggle or, in the redesign,
+ * the bottom bar (issue #1390). Inside a phone's conversation that bar is not
+ * there, and the header's Back is what does it.
+ */
+function listControl(toggle: HTMLElement | null): HTMLElement | null {
+  return toggle ?? document.querySelector<HTMLElement>(".chat-msg-area__header-back");
+}
+
+/**
  * Keeps the document itself unscrollable for as long as the chat is on screen
  * (issue #467 follow-up).
  *
@@ -400,6 +409,7 @@ export default function AppShell() {
   const { redesign } = useAppearance();
   const phone = usePhone();
   useBackClosesOverlay(phone);
+  useSheetVeil(phone);
   useRootScrollLock();
   const sidebar = useChatSidebar();
   // Scoped by the authenticated user, not by workspace — the web client has
@@ -551,17 +561,19 @@ export default function AppShell() {
       // A closing drawer remains CSS-visible during its transition. Its state
       // takes precedence so focus never lands on a control about to disappear.
       const closedDrawerOpener = !navOpen && opener?.closest(`#${chatNavigationId}`);
-      if (closedDrawerOpener && restoreOpenerFocus(navToggleRef.current, null)) return;
-      if (!restoreOpenerFocus(opener, navToggleRef.current))
-        restoreOpenerFocus(searchButtonRef.current, null);
+      const toList = listControl(navToggleRef.current);
+      if (closedDrawerOpener && restoreOpenerFocus(toList, null)) return;
+      if (!restoreOpenerFocus(opener, toList)) restoreOpenerFocus(searchButtonRef.current, null);
     },
     [navOpen],
   );
   // Closing always hands focus back to the control that opened the drawer: it
   // is the one element that is on screen in every drawer state, so a keyboard
   // user never lands nowhere.
+  const closedByUserRef = useRef(false);
   const closeNav = useCallback(() => {
     setNavClosed();
+    closedByUserRef.current = true;
     navToggleRef.current?.focus();
   }, [setNavClosed]);
   // Set when Back leaves the search, the favourites or a phone's conversation,
@@ -655,9 +667,19 @@ export default function AppShell() {
   // whichever gesture closed it.
   const closeSidebarDetails = useCallback(() => {
     setSidebarDetails(null);
-    restoreOpenerFocus(detailsOpenerRef.current, navToggleRef.current);
+    // On a phone the panel still covers the header's Back: it waits for the panel to leave.
+    closedByUserRef.current = !restoreOpenerFocus(detailsOpenerRef.current, navToggleRef.current);
     detailsOpenerRef.current = null;
   }, []);
+
+  // Except in a phone's conversation, where that control leaves with the list
+  // and the way back to it is the conversation's own.
+  useEffect(() => {
+    if (navOpen || sidebarDetails || !closedByUserRef.current) return;
+    closedByUserRef.current = false;
+    if (document.activeElement === document.body)
+      restoreOpenerFocus(listControl(navToggleRef.current), null);
+  }, [navOpen, sidebarDetails]);
 
   function handleShellKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!navModal || event.key !== "Escape") return;
@@ -718,6 +740,7 @@ export default function AppShell() {
               newConversationButtonRef={newConversationButtonRef}
               conversationOpenerRef={conversationOpenerRef}
               onNavigateRelativeChange={setSidebarNavigation}
+              onSelected={setNavClosed}
               draftSummaries={drafts.summaries}
             />
             {/* Pointer half of "the background is not interactive while the drawer is

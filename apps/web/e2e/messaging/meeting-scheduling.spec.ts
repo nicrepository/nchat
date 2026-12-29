@@ -8,6 +8,7 @@ import {
   selectMessageActions,
   sidebarResponseBody,
 } from "../helpers/messagingApi";
+import { inviteEveryone, meetingTitle, redesign } from "../helpers/look";
 
 const conversationId = "10550000-0000-4000-8000-000000000001";
 const meetingId = "10550000-0000-4000-8000-000000000002";
@@ -222,13 +223,13 @@ test.describe("meeting scheduling with mobile message actions #1152", () => {
     await expect(dialog(page)).toBeVisible();
     await expect(page.locator(".chat-msg-area__reaction-menu")).toHaveCount(0);
     await expect(page.locator('[role="dialog"][aria-label="Escolher reação"]')).toHaveCount(0);
-    await dialog(page).getByLabel("Título (obrigatório)").fill("Rascunho da reunião preservado");
+    await dialog(page).getByLabel(meetingTitle).fill("Rascunho da reunião preservado");
     const url = page.url();
     await page.keyboard.press("Alt+ArrowDown");
     await page.keyboard.press("Control+k");
     expect(page.url()).toBe(url);
     await expect(dialog(page)).toBeVisible();
-    await expect(dialog(page).getByLabel("Título (obrigatório)")).toBeFocused();
+    await expect(dialog(page).getByLabel(meetingTitle)).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(dialog(page)).toHaveCount(0);
     await expect(trigger).toBeFocused();
@@ -246,7 +247,7 @@ test.describe("meeting scheduling with mobile message actions #1152", () => {
     expect(scenario.requests.channelPosts).toHaveLength(0);
     expect(requests).toHaveLength(0);
     await trigger.click();
-    await expect(dialog(page).getByLabel("Título (obrigatório)")).toHaveValue(
+    await expect(dialog(page).getByLabel(meetingTitle)).toHaveValue(
       "Rascunho da reunião preservado",
     );
     await page.keyboard.press("Escape");
@@ -261,7 +262,7 @@ test.describe("meeting scheduling #1055", () => {
     test(`schedules from the ${kind} header with contextual selection`, async ({ page }) => {
       const api = await fixture(page, kind);
       await open(page);
-      await expect(dialog(page).getByLabel("Título (obrigatório)")).toHaveValue(
+      await expect(dialog(page).getByLabel(meetingTitle)).toHaveValue(
         kind === "dm" ? "Reunião com Equipe" : "Equipe",
       );
       const candidate = dialog(page).getByRole("checkbox", { name: "Ana", exact: true });
@@ -271,7 +272,9 @@ test.describe("meeting scheduling #1055", () => {
         await candidate.check();
       }
       await submit(page);
-      await expect(dialog(page).getByRole("status")).toContainText("Reunião criada com sucesso");
+      await expect(
+        dialog(page).getByRole("status").filter({ hasText: "Reunião criada com sucesso" }),
+      ).toBeVisible();
       expect(api.requests).toHaveLength(1);
       expect(api.requests[0].key).toMatch(/^[\w.:-]{1,128}$/);
       expect(api.requests[0].body).toMatchObject({
@@ -301,7 +304,10 @@ test.describe("meeting scheduling #1055", () => {
     await expect(dialog(page)).toBeVisible();
     await page.setViewportSize({ width: 375, height: 667 });
     await dialog(page).getByRole("button", { name: "Fechar agendamento" }).click();
-    await expect(page.getByTestId("chat-nav-toggle")).toBeFocused();
+    // Inside a conversation the redesign has no bottom bar: its Back is what leads to the list.
+    await expect(
+      redesign ? page.getByRole("button", { name: "Voltar" }) : page.getByTestId("chat-nav-toggle"),
+    ).toBeFocused();
     await expect(page.getByTestId("chat-composer-input")).toBeVisible();
   });
   test("preserves composer, viewport, timeline identity and socket lifecycle when closing and reopening", async ({
@@ -327,7 +333,7 @@ test.describe("meeting scheduling #1055", () => {
       return scope.__e2eWebSocketLifecycle();
     });
     await open(page);
-    await dialog(page).getByLabel("Título (obrigatório)").fill("Continuar depois");
+    await dialog(page).getByLabel(meetingTitle).fill("Continuar depois");
     await page.keyboard.press("Escape");
     await expect(dialog(page)).toBeHidden();
     await expect(composer).toHaveText("Rascunho da mensagem com conteúdo");
@@ -349,7 +355,7 @@ test.describe("meeting scheduling #1055", () => {
       }),
     ).toEqual({ socket: before, sameTimeline: true, sameComposer: true });
     await open(page);
-    await expect(dialog(page).getByLabel("Título (obrigatório)")).toHaveValue("Continuar depois");
+    await expect(dialog(page).getByLabel(meetingTitle)).toHaveValue("Continuar depois");
   });
   test("loads candidates by page, retains previous selections and never implicitly invites all", async ({
     page,
@@ -357,9 +363,7 @@ test.describe("meeting scheduling #1055", () => {
     const api = await fixture(page);
     await open(page);
     expect(api.candidateRequests).toHaveLength(1);
-    await expect(
-      dialog(page).getByRole("checkbox", { name: "Convidar todos os membros elegíveis" }),
-    ).not.toBeChecked();
+    await expect(inviteEveryone(dialog(page))).not.toBeChecked();
     await dialog(page).getByRole("checkbox", { name: "Ana", exact: true }).check();
     await dialog(page).getByRole("button", { name: "Próxima página de participantes" }).click();
     await dialog(page).getByRole("checkbox", { name: "Bia", exact: true }).check();
@@ -393,7 +397,7 @@ test.describe("meeting scheduling #1055", () => {
     await fixture(page);
     await open(page);
     const before = page.url();
-    await dialog(page).getByLabel("Título (obrigatório)").focus();
+    await dialog(page).getByLabel(meetingTitle).focus();
     await page.keyboard.press("Alt+ArrowDown");
     await page.keyboard.press("Control+k");
     expect(page.url()).toBe(before);
@@ -404,9 +408,7 @@ test.describe("meeting scheduling #1055", () => {
   }) => {
     const api = await fixture(page, "channel", { bulkFailure: true });
     await open(page);
-    await dialog(page)
-      .getByRole("checkbox", { name: "Convidar todos os membros elegíveis" })
-      .check();
+    await inviteEveryone(dialog(page)).check();
     await submit(page);
     await expect(dialog(page).getByRole("alert")).toContainText("A reunião foi criada");
     await expect(dialog(page)).toContainText(meetingId);
@@ -435,15 +437,20 @@ test.describe("meeting scheduling #1055", () => {
   test("validates inline, focuses the field and keeps all data", async ({ page }) => {
     const api = await fixture(page);
     await open(page);
-    const title = dialog(page).getByLabel("Título (obrigatório)");
+    const title = dialog(page).getByLabel(meetingTitle);
     await title.fill("  ");
     await submit(page);
     await expect(title).toBeFocused();
     await expect(title).toHaveAttribute("aria-invalid", "true");
     expect(api.requests).toHaveLength(0);
     await title.fill("Corrigido");
-    await dialog(page).getByLabel("Duração", { exact: true }).selectOption("custom");
-    await dialog(page).getByLabel("Duração personalizada em minutos").fill("0");
+    if (redesign) {
+      await dialog(page).getByRole("radio", { name: "Outra", exact: true }).check();
+      await dialog(page).getByLabel("Duração em minutos").fill("0");
+    } else {
+      await dialog(page).getByLabel("Duração", { exact: true }).selectOption("custom");
+      await dialog(page).getByLabel("Duração personalizada em minutos").fill("0");
+    }
     await submit(page);
     await expect(dialog(page)).toContainText("duração positiva");
   });
@@ -462,7 +469,7 @@ test.describe("meeting scheduling #1055", () => {
     await open(page);
     await submit(page);
     await expect(dialog(page).getByRole("alert")).toContainText("Resposta não confirmada");
-    await expect(dialog(page).getByLabel("Título (obrigatório)")).toBeDisabled();
+    await expect(dialog(page).getByLabel(meetingTitle)).toBeDisabled();
     await submit(page);
     await expect(dialog(page)).toContainText("já registrada");
     expect(api.requests[0]).toEqual(api.requests[1]);
@@ -477,13 +484,11 @@ test.describe("meeting scheduling #1055", () => {
       }),
     );
     await open(page);
-    await dialog(page).getByLabel("Título (obrigatório)").fill("Rascunho após refresh");
+    await dialog(page).getByLabel(meetingTitle).fill("Rascunho após refresh");
     await submit(page);
     await expect(dialog(page).getByRole("alert")).toContainText("confirmação da sessão");
     expect(api.requests).toHaveLength(1);
-    await expect(dialog(page).getByLabel("Título (obrigatório)")).toHaveValue(
-      "Rascunho após refresh",
-    );
+    await expect(dialog(page).getByLabel(meetingTitle)).toHaveValue("Rascunho após refresh");
     await submit(page);
     await expect(dialog(page)).toContainText("já registrada");
     expect(api.requests[0]).toEqual(api.requests[1]);
@@ -506,12 +511,12 @@ test.describe("meeting scheduling #1055", () => {
       }),
     );
     await open(page);
-    await dialog(page).getByLabel("Título (obrigatório)").fill("Conteúdo privado anterior");
+    await dialog(page).getByLabel(meetingTitle).fill("Conteúdo privado anterior");
     await submit(page);
     await expect(dialog(page)).toBeHidden();
     await expect(page.getByTestId("chat-composer-input")).toBeVisible();
     await open(page);
-    await expect(dialog(page).getByLabel("Título (obrigatório)")).toHaveValue("Equipe");
+    await expect(dialog(page).getByLabel(meetingTitle)).toHaveValue("Equipe");
     expect(api.requests).toHaveLength(1);
   });
   test("completes with keyboard and keeps focus inside the native modal", async ({ page }) => {
@@ -547,6 +552,7 @@ test.describe("meeting scheduling #1055", () => {
       const modal = dialog(page);
       await expect(modal).toBeInViewport();
       await expect(page.locator("body")).toHaveJSProperty("scrollWidth", viewport.width);
+      if (redesign) await modal.getByRole("button", { name: "Adicionar descrição" }).click();
       await modal.getByLabel("Descrição (opcional)").fill("Pauta mobile");
       await submit(page);
       await expect(modal).toContainText("Reunião criada com sucesso");

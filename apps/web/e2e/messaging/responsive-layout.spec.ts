@@ -14,6 +14,13 @@ import {
   makeMessage,
   uniqueId,
 } from "../helpers/messagingApi";
+import {
+  listControl,
+  onlyCurrentLook,
+  openConversationList,
+  openFormatting,
+  redesign,
+} from "../helpers/look";
 
 /**
  * ISSUE #467 — the shell is one layout with three compositions. These specs
@@ -361,14 +368,50 @@ async function signInWithForm(page: Page) {
   await posted;
 }
 
+/** The band where only the current look has a drawer. */
+const columnInRedesign = (width: number) => redesign && width >= 768;
+const COLUMN_REASON = onlyCurrentLook("a lista é coluna a partir de 768px, em redesign-tablet");
+
+/** The conversation is on screen and the list is not. */
+async function expectListClosed(page: Page) {
+  await expect(page.getByTestId("chat-sidebar")).toBeHidden();
+  if (redesign) await expect(listControl(page)).toBeHidden();
+  else await expect(navToggle(page)).toHaveAttribute("aria-expanded", "false");
+}
+
+/** The way to the list: inside a phone's conversation, the redesign's is its Back. */
+const wayToList = (page: Page) =>
+  redesign
+    ? listControl(page).or(page.getByTestId("chat-header-back")).filter({ visible: true })
+    : navToggle(page);
+
+/**
+ * The redesign's list is another page, so the conversation is drawn again and
+ * put back by its message, whose neighbours are measured anew: a few pixels.
+ */
+const SCROLL_DRIFT = redesign ? 8 : 0;
+
+/** Out of the list opened from a conversation: a page of its own in the redesign, a drawer before. */
+async function leaveList(page: Page) {
+  if (redesign) await page.goBack();
+  else await page.keyboard.press("Escape");
+  await expect(page.getByTestId("chat-sidebar")).toBeHidden();
+}
+
 /** The drawer opened on entry: list on screen, conversation inert behind it. */
 async function expectEntryNavigationOpen(page: Page, url = "/chat") {
   await expect(page).toHaveURL(url);
   await expect(page.getByTestId("chat-sidebar")).toBeVisible();
   await expect(page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) })).toBeVisible();
-  await expect(navToggle(page)).toHaveAttribute("aria-expanded", "true");
-  await expect(navToggle(page)).toHaveAccessibleName("Fechar conversas");
-  await expect(navToggle(page)).toBeFocused();
+  if (redesign) {
+    await expect(listControl(page)).toHaveAttribute("aria-current", "page");
+    // As the home, the list is the page itself: nothing was opened to be focused.
+    if (!/^\/chat\/?$/.test(url)) await expect(listControl(page)).toBeFocused();
+  } else {
+    await expect(navToggle(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(navToggle(page)).toHaveAccessibleName("Fechar conversas");
+    await expect(navToggle(page)).toBeFocused();
+  }
   await expect(page.getByRole("main")).toHaveAttribute("inert", "");
 }
 
@@ -409,11 +452,11 @@ test.describe("layout responsivo", () => {
 
     // Uma área principal por vez: a navegação começa fora da tela.
     await expect(page.getByTestId("chat-sidebar")).toBeHidden();
-    await expect(navToggle(page)).toBeVisible();
+    await expect(wayToList(page)).toBeVisible();
     await expectNoHorizontalScroll(page);
 
     // Lista → conversa.
-    await navToggle(page).click();
+    await openConversationList(page);
     await expect(page.getByTestId("chat-sidebar")).toBeVisible();
     await expect(page.getByRole("main")).toHaveAttribute("inert", "");
     await page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
@@ -423,7 +466,7 @@ test.describe("layout responsivo", () => {
     await expect(composer(page)).not.toBeFocused();
 
     // Retorno à lista, e de volta para a conversa original.
-    await navToggle(page).click();
+    await openConversationList(page);
     await expect(page.getByTestId("chat-sidebar")).toBeVisible();
     await page.getByRole("option", { name: new RegExp(LONG_NAME.slice(0, 20)) }).click();
     await expect(page.getByTestId("chat-msg-header")).toContainText(LONG_NAME.slice(0, 20));
@@ -500,7 +543,7 @@ test.describe("layout responsivo", () => {
     const { scenario } = await openChannel(page, testInfo);
 
     await fillComposer(page, "reiniciar o cluster antes das 14h");
-    await page.getByTestId("toolbar-priority-btn").click();
+    await (await openFormatting(page)).getByTestId("toolbar-priority-btn").click();
 
     const sheet = page.getByTestId("composer-priority-dialog");
     await expect(sheet).toBeVisible();
@@ -575,16 +618,17 @@ test.describe("layout responsivo", () => {
   test("celular: Escape fecha a navegação e devolve o foco ao acionador", async ({
     page,
   }, testInfo) => {
+    test.skip(redesign, onlyCurrentLook("a lista é uma tela; Escape sobre a conversa, no reload"));
     await page.setViewportSize(PHONE);
     await openChannel(page, testInfo);
 
-    await navToggle(page).click();
+    await openConversationList(page);
     await expect(page.getByTestId("chat-sidebar")).toBeVisible();
 
     await page.keyboard.press("Escape");
 
     await expect(page.getByTestId("chat-sidebar")).toBeHidden();
-    await expect(navToggle(page)).toBeFocused();
+    await expect(wayToList(page)).toBeFocused();
   });
 
   /**
@@ -599,7 +643,7 @@ test.describe("layout responsivo", () => {
     await page.setViewportSize(PHONE);
     await openChannel(page, testInfo);
 
-    await navToggle(page).click();
+    await openConversationList(page);
     const rowTrigger = page.getByRole("button", {
       name: `Mais opções para canal ${OTHER_CHANNEL_NAME}`,
     });
@@ -616,7 +660,7 @@ test.describe("layout responsivo", () => {
     await page.getByRole("button", { name: "Fechar detalhes do canal" }).click();
 
     await expect(details).toBeHidden();
-    await expect(navToggle(page)).toBeFocused();
+    await expect(wayToList(page)).toBeFocused();
   });
 
   test("redimensionar de desktop para tablet preserva conversa, rascunho e detalhes", async ({
@@ -639,8 +683,13 @@ test.describe("layout responsivo", () => {
     // composição mudou — a navegação virou drawer.
     await expect(page.getByTestId("chat-msg-header")).toContainText(LONG_NAME.slice(0, 20));
     await expect(page.getByTestId("chat-conversation-details")).toBeVisible();
-    await expect(navToggle(page)).toBeVisible();
-    await expect(page.getByTestId("chat-sidebar")).toBeHidden();
+    if (redesign) {
+      // …que, no redesenho, continua coluna no tablet.
+      await expect(page.getByTestId("chat-sidebar")).toBeVisible();
+    } else {
+      await expect(navToggle(page)).toBeVisible();
+      await expect(page.getByTestId("chat-sidebar")).toBeHidden();
+    }
     await expectNoHorizontalScroll(page);
 
     await page.getByRole("button", { name: "Fechar detalhes do canal" }).click();
@@ -662,9 +711,13 @@ test.describe("layout responsivo", () => {
     await page.setViewportSize({ width: 640, height: 360 });
     await openChannel(page, testInfo);
 
-    await expect(navToggle(page)).toBeVisible();
+    await expect(wayToList(page)).toBeVisible();
     await expect(detailsToggle(page)).toBeVisible();
-    await expect(page.getByTestId("chat-send-btn")).toBeVisible();
+    // With nothing written, the phone's action in the redesign is to record.
+    const action = redesign
+      ? page.getByRole("button", { name: "Gravar mensagem de voz" })
+      : page.getByTestId("chat-send-btn");
+    await expect(action).toBeVisible();
     await expectNoHorizontalScroll(page);
 
     await detailsToggle(page).click();
@@ -1178,12 +1231,12 @@ test.describe("layout responsivo", () => {
       await openChannel(page, testInfo);
 
       const closed = await readColumnWidths(page);
+      // A coluna do redesenho tem uma largura só.
+      const [narrowest, widest] = redesign ? [255, 257] : sidebar;
       expect(closed.sidebar, `${viewport.width}: largura da sidebar`).toBeGreaterThanOrEqual(
-        sidebar[0],
+        narrowest,
       );
-      expect(closed.sidebar, `${viewport.width}: largura da sidebar`).toBeLessThanOrEqual(
-        sidebar[1],
-      );
+      expect(closed.sidebar, `${viewport.width}: largura da sidebar`).toBeLessThanOrEqual(widest);
       expect(closed.main, `${viewport.width}: largura da conversa`).toBeGreaterThanOrEqual(minMain);
 
       // O título de seção mais longo cabe em uma linha em qualquer um desses
@@ -1218,6 +1271,7 @@ test.describe("navegação de entrada após login (#1123)", () => {
     test(`${viewport.width}x${viewport.height}: login mostra a lista, escolher fecha e refresh reabre sobre a conversa`, async ({
       page,
     }, testInfo) => {
+      test.skip(columnInRedesign(viewport.width), COLUMN_REASON);
       await page.setViewportSize(viewport);
       await installSignedOutStart(page, testInfo);
       await page.goto("/login");
@@ -1235,11 +1289,10 @@ test.describe("navegação de entrada após login (#1123)", () => {
       await expect(page.getByTestId("chat-msg-header")).toContainText(OTHER_CHANNEL_NAME);
 
       // De volta à lista pelo controle, sem reload.
-      await navToggle(page).click();
+      await openConversationList(page);
       await expect(page.getByTestId("chat-sidebar")).toBeVisible();
-      await page.keyboard.press("Escape");
-      await expect(page.getByTestId("chat-sidebar")).toBeHidden();
-      await expect(navToggle(page)).toBeFocused();
+      await leaveList(page);
+      if (!redesign) await expect(navToggle(page)).toBeFocused();
 
       // Refresh da conversa aberta (#1130): a navegação volta a abrir, sobre a
       // mesma rota, e fechá-la mostra a mesma conversa.
@@ -1272,7 +1325,7 @@ test.describe("navegação de entrada após login (#1123)", () => {
       await expect(page.getByTestId("chat-sidebar")).toBeHidden();
       await expect(page.getByRole("main")).not.toHaveAttribute("inert", "");
       await expect(page.getByTestId("chat-msg-header")).toContainText(name);
-      await expect(navToggle(page)).toHaveAttribute("aria-expanded", "false");
+      await expectListClosed(page);
       await expectNoHorizontalScroll(page);
     });
   }
@@ -1311,13 +1364,12 @@ test.describe("navegação de entrada após login (#1123)", () => {
       await list.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop),
     ).toBeGreaterThan(0);
 
-    await navToggle(page).click();
+    await openConversationList(page);
     await expect(page.getByTestId("chat-sidebar")).toBeVisible();
     await expect(pendingBadge(page)).toHaveAttribute("aria-label", "4 não lidas");
-    await page.keyboard.press("Escape");
-    await expect(page.getByTestId("chat-sidebar")).toBeHidden();
+    await leaveList(page);
 
-    expect(await settledScrollTop(list)).toBe(kept);
+    expect(Math.abs((await settledScrollTop(list)) - kept)).toBeLessThanOrEqual(SCROLL_DRIFT);
     await expect(page.getByTestId("chat-msg-header")).toContainText(LONG_NAME.slice(0, 20));
   });
 
@@ -1368,8 +1420,7 @@ test.describe("navegação de entrada após login (#1123)", () => {
 
     await expect(page).toHaveURL(`/chat/channel/${targetId}`);
     await expect(page.getByTestId("chat-msg-header")).toContainText(LONG_NAME.slice(0, 20));
-    await expect(page.getByTestId("chat-sidebar")).toBeHidden();
-    await expect(navToggle(page)).toHaveAttribute("aria-expanded", "false");
+    await expectListClosed(page);
   });
 
   test("redimensionar após o login não reabre a navegação nem perde o rascunho", async ({
@@ -1390,8 +1441,7 @@ test.describe("navegação de entrada após login (#1123)", () => {
       await expect(composer(page)).toContainText("rascunho que atravessa o breakpoint");
       await expectNoHorizontalScroll(page);
     }
-    await expect(navToggle(page)).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByTestId("chat-sidebar")).toBeHidden();
+    await expectListClosed(page);
   });
 });
 
@@ -1431,8 +1481,7 @@ test.describe("navegação de entrada após reload (#1130)", () => {
       // Deep link aberto diretamente: o destino, não a lista.
       await page.goto(url);
       await expect(page.getByTestId("chat-msg-header")).toContainText(name);
-      await expect(navToggle(page)).toHaveAttribute("aria-expanded", "false");
-      await expect(page.getByTestId("chat-sidebar")).toBeHidden();
+      await expectListClosed(page);
 
       await page.reload();
       await expectEntryNavigationOpen(page, url);
@@ -1442,10 +1491,14 @@ test.describe("navegação de entrada após reload (#1130)", () => {
       );
       const sockets = await socketLifecycle(page);
 
-      await navToggle(page).click();
+      if (redesign) {
+        // The focus goes to the conversation's Back: it has to be there.
+        await expect(page.getByTestId("chat-header-back")).toBeAttached();
+        await page.keyboard.press("Escape");
+      } else await navToggle(page).click();
       await expect(page.getByTestId("chat-sidebar")).toBeHidden();
       await expect(page.getByRole("main")).not.toHaveAttribute("inert", "");
-      await expect(navToggle(page)).toBeFocused();
+      await expect(wayToList(page)).toBeFocused();
       await expect(page).toHaveURL(url);
       await expect(page.getByTestId("chat-msg-header")).toContainText(name);
       expect(await socketLifecycle(page)).toEqual(sockets);
@@ -1462,6 +1515,7 @@ test.describe("navegação de entrada após reload (#1130)", () => {
     test(`${viewport.width}x${viewport.height}: reload na Home abre a navegação`, async ({
       page,
     }, testInfo) => {
+      test.skip(redesign, onlyCurrentLook("a home do celular já é a lista, em redesign-phone"));
       await page.setViewportSize(viewport);
       await installMessagingMocks(
         page,
@@ -1481,7 +1535,7 @@ test.describe("navegação de entrada após reload (#1130)", () => {
 
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("chat-sidebar")).toBeHidden();
-      await expect(navToggle(page)).toBeFocused();
+      await expect(wayToList(page)).toBeFocused();
       await expect(page).toHaveURL("/chat");
     });
   }
@@ -1512,13 +1566,12 @@ test.describe("navegação de entrada após reload (#1130)", () => {
     const kept = await settledScrollTop(list);
     await fillComposer(page, "rascunho depois do reload");
 
-    await navToggle(page).click();
+    await openConversationList(page);
     await expect(page.getByTestId("chat-sidebar")).toBeVisible();
     await expect(pendingBadge(page)).toHaveAttribute("aria-label", "4 não lidas");
-    await page.keyboard.press("Escape");
-    await expect(page.getByTestId("chat-sidebar")).toBeHidden();
+    await leaveList(page);
 
-    expect(await settledScrollTop(list)).toBe(kept);
+    expect(Math.abs((await settledScrollTop(list)) - kept)).toBeLessThanOrEqual(SCROLL_DRIFT);
     await expect(composer(page)).toContainText("rascunho depois do reload");
     await expect(page).toHaveURL(`/chat/channel/${targetId}`);
   });
@@ -1542,19 +1595,20 @@ test.describe("navegação de entrada após reload (#1130)", () => {
 
     await page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
     await expect(page.getByTestId("chat-sidebar")).toBeHidden();
-    await navToggle(page).click();
+    await openConversationList(page);
     await page.getByRole("option", { name: new RegExp(GROUP_DM_NAME) }).click();
     await expect(page).toHaveURL(/\/chat\/dm\//);
     await expect(page.getByTestId("chat-sidebar")).toBeHidden();
 
     await page.goBack();
+    // No redesenho a lista, onde o grupo foi escolhido, vem antes.
+    if (redesign) await page.goBack();
     await expect(page.getByTestId("chat-msg-header")).toContainText(OTHER_CHANNEL_NAME);
     for (const size of [{ width: 1024, height: 768 }, WIDE, { width: 1023, height: 768 }, PHONE]) {
       await page.setViewportSize(size);
       await expect(page.getByTestId("chat-msg-header")).toContainText(OTHER_CHANNEL_NAME);
     }
-    await expect(navToggle(page)).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByTestId("chat-sidebar")).toBeHidden();
+    await expectListClosed(page);
     await expect(page.getByRole("main")).not.toHaveAttribute("inert", "");
   });
 

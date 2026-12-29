@@ -8,6 +8,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { createScenario, installMessagingMocks, makeMessage } from "./helpers/messagingApi";
+import { openFormatting } from "./helpers/look";
 
 interface MockScheduled {
   id: string;
@@ -229,7 +230,7 @@ test.describe("no celular", () => {
   test("agendar abre como folha de baixo, com alvos fáceis de tocar", async ({ page }) => {
     const state = await openWithScheduled(page);
     await type(page, "Bom dia");
-    await page.getByTestId("chat-schedule-btn").tap();
+    await (await openFormatting(page)).getByTestId("chat-schedule-btn").tap();
     const sheet = page.getByRole("dialog", { name: "Agendar envio" });
     await expect(sheet).toBeVisible();
     // Measured once the slide-up has settled.

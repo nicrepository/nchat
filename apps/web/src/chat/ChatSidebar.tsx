@@ -1185,6 +1185,8 @@ interface ChatSidebarProps {
   conversationOpenerRef?: RefObject<HTMLElement | null>;
   /** Publishes this sidebar's visual-row selection flow to the command layer. */
   onNavigateRelativeChange?: (navigate: (direction: -1 | 1) => void) => void;
+  /** A conversation was picked, the one already open included: no route change tells of that one. */
+  onSelected?: () => void;
   /**
    * Which conversations have a draft, and a coarse summary of what kind
    * (issue #769) — keyed the same way as everywhere else in the chat
@@ -1231,6 +1233,7 @@ export default function ChatSidebar({
   newConversationButtonRef: sharedNewConversationButtonRef,
   conversationOpenerRef,
   onNavigateRelativeChange,
+  onSelected,
   draftSummaries = EMPTY_DRAFT_SUMMARIES,
   compact = false,
 }: ChatSidebarProps) {
@@ -1418,8 +1421,9 @@ export default function ChatSidebar({
   const selectConversation = useCallback(
     (target: SidebarConversationTarget) => {
       navigate(`/chat/${target.kind}/${encodeURIComponent(target.id)}`);
+      onSelected?.();
     },
-    [navigate],
+    [navigate, onSelected],
   );
 
   function handleChannelSelect(id: string) {
