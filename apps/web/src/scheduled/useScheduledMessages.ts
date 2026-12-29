@@ -15,6 +15,7 @@ import {
   listScheduled,
   sendScheduledNow,
   updateScheduled,
+  type ScheduledChange,
   type ScheduledDraft,
   type ScheduledMessage,
   type ScheduledTargetKind,
@@ -30,7 +31,7 @@ export interface ScheduledMessages {
   error: string | null;
   clearError: () => void;
   schedule: (draft: ScheduledDraft) => Promise<ScheduledMessage | null>;
-  update: (id: string, draft: ScheduledDraft) => Promise<boolean>;
+  update: (id: string, change: ScheduledChange) => Promise<boolean>;
   cancel: (id: string) => Promise<boolean>;
   sendNow: (id: string) => Promise<boolean>;
 }
@@ -38,7 +39,7 @@ export interface ScheduledMessages {
 const byTime = (a: ScheduledMessage, b: ScheduledMessage) =>
   a.sendAt.getTime() - b.sendAt.getTime();
 
-export function scheduledErrorMessage(error: unknown): string {
+export function scheduledErrorMessage(error: unknown, creating = false): string {
   if (!(error instanceof ApiRequestError)) return "Não foi possível concluir. Tente de novo.";
   switch (error.code) {
     case "scheduled_limit_reached":
@@ -48,9 +49,17 @@ export function scheduledErrorMessage(error: unknown): string {
     case "malicious_url":
       return "A mensagem tem um link bloqueado por segurança.";
   }
-  if (error.status === 404) return "Esta mensagem agendada não existe mais.";
+  if (error.status === 404) {
+    return creating
+      ? "Um anexo ou a mensagem respondida não está mais disponível. Confira e agende de novo."
+      : "Esta mensagem agendada não existe mais.";
+  }
   if (error.status === 429) return "Muitas alterações seguidas. Tente de novo em instantes.";
-  if (error.status === 400) return "Confira o horário: de 1 minuto a 180 dias a partir de agora.";
+  if (error.status === 400) {
+    return creating
+      ? "Confira o horário, de 1 minuto a 180 dias a partir de agora, e a mensagem respondida ou citada."
+      : "Confira o horário: de 1 minuto a 180 dias a partir de agora.";
+  }
   return "Não foi possível concluir. Tente de novo.";
 }
 
@@ -124,6 +133,7 @@ export function useScheduledMessages(
     async <T>(
       change: () => Promise<T>,
       apply: (result: T, items: ScheduledMessage[]) => ScheduledMessage[],
+      creating = false,
     ) => {
       patch(key, () => ({ error: null }));
       try {
@@ -131,7 +141,7 @@ export function useScheduledMessages(
         patch(key, (snapshot) => ({ items: apply(result, snapshot.items) }));
         return true;
       } catch (err) {
-        patch(key, () => ({ error: scheduledErrorMessage(err) }));
+        patch(key, () => ({ error: scheduledErrorMessage(err, creating) }));
         reload();
         return false;
       }
@@ -148,6 +158,7 @@ export function useScheduledMessages(
           created = saved;
           return [...items, saved].sort(byTime);
         },
+        true,
       );
       return created;
     },
@@ -155,9 +166,9 @@ export function useScheduledMessages(
   );
 
   const update = useCallback(
-    (id: string, draft: ScheduledDraft) =>
+    (id: string, change: ScheduledChange) =>
       run(
-        () => updateScheduled(id, draft),
+        () => updateScheduled(id, change),
         (saved, items) => items.map((item) => (item.id === id ? saved : item)).sort(byTime),
       ),
     [run],

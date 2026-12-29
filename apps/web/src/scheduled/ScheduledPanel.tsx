@@ -8,8 +8,9 @@ import { useId, useState } from "react";
 import type { MentionTarget, MessageBodyFormat } from "../chat/chatTypes";
 import { priorityLabels } from "../chat/messagePriority";
 import RichTextRenderer from "../chat/RichTextRenderer";
-import type { ScheduledFailure, ScheduledMessage } from "./scheduledApi";
+import type { ScheduledChange, ScheduledFailure, ScheduledMessage } from "./scheduledApi";
 import { ScheduledEditor } from "./ScheduledEditor";
+import { ScheduledAttention, ScheduledExtras } from "./ScheduledExtras";
 import { ScheduledShell } from "./ScheduledShell";
 import { SchedulePicker } from "./SchedulePicker";
 import { capitalize, formatSendAt } from "./scheduleTimes";
@@ -20,7 +21,13 @@ const failureText: Record<ScheduledFailure, string> = {
   invalid: "Não foi enviada: a conversa não aceitou a mensagem. Edite e reagende.",
   blocked_link: "Não foi enviada: ela tem um link bloqueado por segurança. Edite e reagende.",
   unavailable: "Não foi enviada: o envio falhou várias vezes. Reagende para tentar de novo.",
+  attachment: "Não foi enviada: um anexo não está mais disponível. Tire-o e reagende.",
+  reference:
+    "Não foi enviada: a mensagem respondida ou citada não está mais disponível. Tire-a e reagende.",
 };
+
+/** What an edit changes; the rest of the message goes as it is. */
+type Edits = Partial<Omit<ScheduledChange, "sendAt" | "priority">>;
 
 type Mode = "view" | "edit" | "reschedule" | "delete";
 
@@ -49,6 +56,7 @@ function ItemHeader({ item, now }: { item: ScheduledMessage; now: Date }) {
             {priorityLabels[item.priority]}
           </span>
         )}
+        <ScheduledAttention item={item} />
         {item.status === "sending" && <span className="scheduled-item__sending">Enviando…</span>}
       </div>
       {item.failureReason && (
@@ -153,29 +161,56 @@ function DeleteConfirm({
   );
 }
 
+/** The message as it will be once the edits are saved. */
+function withEdits(item: ScheduledMessage, edits: Edits): ScheduledMessage {
+  const { removeReference, removeAttachmentIds = [], ...text } = edits;
+  return {
+    ...item,
+    ...text,
+    ...(removeReference ? { parent: undefined, reference: undefined } : {}),
+    attachmentIds: item.attachmentIds?.filter((id) => !removeAttachmentIds.includes(id)),
+  };
+}
+
 function ScheduledItem({ item, now, mentionTarget, scheduled }: ItemProps) {
   const [mode, setMode] = useState<Mode>("view");
   const [busy, setBusy] = useState(false);
+  const [edits, setEdits] = useState<Edits>({});
+  const failed = item.status === "failed";
+  const view = () => {
+    setEdits({});
+    setMode("view");
+  };
   const act = async (action: () => Promise<boolean>) => {
     setBusy(true);
     const ok = await action();
     setBusy(false);
-    if (ok) setMode("view");
+    if (ok) view();
+    return ok;
   };
-  const draft = (
-    change: Partial<Pick<ScheduledMessage, "bodyText" | "bodyFormat" | "sendAt">>,
-  ) => ({
-    bodyText: item.bodyText,
-    bodyFormat: item.bodyFormat,
-    priority: item.priority,
-    sendAt: item.sendAt,
-    ...change,
-  });
-  const view = () => setMode("view");
+  const save = (change: Edits, sendAt = item.sendAt) =>
+    act(() =>
+      scheduled.update(item.id, {
+        bodyText: item.bodyText,
+        bodyFormat: item.bodyFormat,
+        priority: item.priority,
+        ...change,
+        sendAt,
+      }),
+    );
+  /** The time of a message that failed is past, so its edit is saved with a new one. */
+  const edit = async (change: Edits) => {
+    if (!failed) return save(change);
+    setEdits(change);
+    setMode("reschedule");
+    return true;
+  };
+  const shown = withEdits(item, edits);
+  const removable = mode === "view" && !busy && item.status !== "sending";
 
   return (
     <li
-      className={`scheduled-item${item.status === "failed" ? " scheduled-item--failed" : ""}`}
+      className={`scheduled-item${failed ? " scheduled-item--failed" : ""}`}
       data-testid={`scheduled-item-${item.id}`}
     >
       <ItemHeader item={item} now={now} />
@@ -184,20 +219,25 @@ function ScheduledItem({ item, now, mentionTarget, scheduled }: ItemProps) {
           item={item}
           mentionTarget={mentionTarget}
           onCancel={view}
-          onSave={async (bodyText, bodyFormat) => {
-            const ok = await scheduled.update(item.id, draft({ bodyText, bodyFormat }));
-            if (ok) view();
-            return ok;
-          }}
+          onSave={(bodyText, bodyFormat) => edit({ bodyText, bodyFormat })}
         />
       ) : (
-        <div className="scheduled-item__body">
-          <RichTextRenderer
-            text={item.bodyText}
-            bodyFormat={item.bodyFormat as MessageBodyFormat}
-          />
-        </div>
+        shown.bodyText && (
+          <div className="scheduled-item__body">
+            <RichTextRenderer
+              text={shown.bodyText}
+              bodyFormat={shown.bodyFormat as MessageBodyFormat}
+            />
+          </div>
+        )
       )}
+      <ScheduledExtras
+        item={shown}
+        onRemoveReference={removable ? () => void edit({ removeReference: true }) : undefined}
+        onRemoveFiles={
+          removable ? (removeAttachmentIds) => void edit({ removeAttachmentIds }) : undefined
+        }
+      />
       {mode === "reschedule" && (
         <div className="scheduled-item__reschedule">
           <SchedulePicker
@@ -206,7 +246,7 @@ function ScheduledItem({ item, now, mentionTarget, scheduled }: ItemProps) {
             confirmLabel="Reagendar"
             busy={busy}
             onCancel={view}
-            onPick={(sendAt) => void act(() => scheduled.update(item.id, draft({ sendAt })))}
+            onPick={(sendAt) => void save(edits, sendAt)}
           />
         </div>
       )}
@@ -219,7 +259,7 @@ function ScheduledItem({ item, now, mentionTarget, scheduled }: ItemProps) {
       )}
       {mode === "view" && item.status !== "sending" && (
         <ItemActions
-          failed={item.status === "failed"}
+          failed={failed}
           busy={busy}
           onMode={setMode}
           onSendNow={() => void act(() => scheduled.sendNow(item.id))}

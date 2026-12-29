@@ -353,6 +353,118 @@
   background: var(--color-danger-tint, #fef2f2);
   color: var(--color-danger-ink, #991b1b);
 }
+.scheduled-item__asks {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--color-muted, #6b6478);
+  font-size: 12.5px;
+}
+.scheduled-item__when .scheduled-item__asks .material-symbols-outlined {
+  font-size: 15px;
+  color: inherit;
+}
+.scheduled-item > .scheduled-extra,
+.scheduled-item__files {
+  margin: 8px 0 0 24px;
+}
+.scheduled-item__files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  list-style: none;
+}
+.scheduled-extra {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 4px 6px 8px;
+  border: 1px solid var(--color-border, #e8e3f0);
+  border-radius: var(--radius-md, 10px);
+  background: var(--color-bg, #f7f5fb);
+}
+.scheduled-extra--reference {
+  border-left: 3px solid var(--color-primary, #0e7490);
+}
+.scheduled-extra--reference > .material-symbols-outlined {
+  flex: none;
+  font-size: 18px;
+  color: var(--color-muted, #6b6478);
+}
+.scheduled-item__files .scheduled-extra {
+  width: 240px;
+}
+.scheduled-extra--missing {
+  border-style: dashed;
+}
+.scheduled-extra__picture {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--color-surface-2, #f4f1f8);
+  color: var(--color-primary, #0e7490);
+}
+.scheduled-extra__picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.scheduled-extra__text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 17px;
+  color: var(--color-muted, #6b6478);
+}
+.scheduled-extra__text strong {
+  display: block;
+  color: var(--color-ink, #16121f);
+  font-size: 13px;
+  font-weight: 600;
+}
+.scheduled-item__files .scheduled-extra:not(.scheduled-extra--missing) strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scheduled-extra__excerpt {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.scheduled-extra__remove {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--color-muted, #6b6478);
+  cursor: pointer;
+}
+.scheduled-extra__remove .material-symbols-outlined {
+  font-size: 18px;
+}
+.scheduled-extra__remove:hover {
+  background: var(--color-surface-2, #f4f1f8);
+  color: var(--color-ink, #16121f);
+}
+.scheduled-extra__remove:focus-visible {
+  outline: 2px solid var(--color-primary, #0e7490);
+  outline-offset: -2px;
+}
 .scheduled-item__sending {
   color: var(--color-muted, #6b6478);
   font-size: 12.5px;
@@ -451,8 +563,17 @@
     padding-left: 0;
   }
   .scheduled-item__reschedule,
-  .scheduled-item__editor {
+  .scheduled-item__editor,
+  .scheduled-item > .scheduled-extra,
+  .scheduled-item__files {
     margin-left: 0;
+  }
+  .scheduled-item__files .scheduled-extra {
+    width: 100%;
+  }
+  .scheduled-extra__remove {
+    width: 44px;
+    height: 44px;
   }
   .scheduled-item__actions {
     display: grid;
@@ -460,6 +581,9 @@
   }
   .scheduled-item__actions .schedule-btn {
     justify-content: center;
+  }
+  .scheduled-item__actions .schedule-btn:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 }
 
