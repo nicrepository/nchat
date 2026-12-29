@@ -341,3 +341,76 @@ describe("useReadCursor suspension after mark-as-unread (#1316)", () => {
     expect(onReadProgress).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("useReadCursor — a point confirmed before its count (#1223)", () => {
+  const rect = (top: number, bottom: number) => ({ top, bottom, height: bottom - top }) as DOMRect;
+  const messages = [makeMsg("m-2", 2), makeMsg("m-3", 3), makeMsg("m-4", 4)];
+  const point = (minute: number) => ({
+    id: `m-${minute}`,
+    createdAt: `2026-07-15T10:${String(minute).padStart(2, "0")}:00Z`,
+  });
+
+  /** A timeline of m-2..m-4 with m-4 on screen and somebody looking. */
+  function openTimeline(initialProps: {
+    epoch: number;
+    readThrough: TimelinePosition | null;
+    unread: number | undefined;
+    unreadAtOpen?: number;
+  }) {
+    const list = document.createElement("div");
+    const row = document.createElement("div");
+    vi.spyOn(list, "getBoundingClientRect").mockReturnValue(rect(0, 200));
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(rect(10, 60));
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const core = fakeViewportCore(list, new Map([["m-4", row]]));
+    const onReadProgress = vi.fn();
+    const hook = renderHook(
+      (props: typeof initialProps) =>
+        useReadCursor({
+          core,
+          messages,
+          currentUserId: "me",
+          unreadCountAtOpen: props.unreadAtOpen ?? 0,
+          serverReadThrough: props.readThrough,
+          serverUnreadEpoch: props.epoch,
+          serverUnreadCount: props.unread,
+          resolved: true,
+          conversationKey: "channel:c-1",
+          onReadProgress,
+        }),
+      { initialProps },
+    );
+    return { ...hook, onReadProgress };
+  }
+
+  it("stops reading at once, shows what it holds, then takes the server's count", () => {
+    const { result, rerender, onReadProgress } = openTimeline({
+      epoch: 0,
+      readThrough: point(4),
+      unread: 0,
+    });
+    expect(result.current.unreadCount).toBe(0);
+
+    // Marked unread elsewhere from before the loaded window: no count yet.
+    rerender({ epoch: 1, readThrough: point(1), unread: undefined });
+    expect(result.current.unreadCount).toBe(3);
+    rerender({ epoch: 1, readThrough: point(1), unread: 9 });
+    expect(result.current.unreadCount).toBe(9);
+    // Taken once: later counts of the same epoch are the sidebar's.
+    rerender({ epoch: 1, readThrough: point(1), unread: 12 });
+    expect(result.current.unreadCount).toBe(9);
+    expect(onReadProgress).not.toHaveBeenCalled();
+  });
+
+  it("does not take an opening count from before the epoch as everything read", () => {
+    const { result, rerender, onReadProgress } = openTimeline({
+      epoch: 1,
+      readThrough: point(2),
+      unread: undefined,
+    });
+    expect(result.current.unreadCount).toBe(2);
+    rerender({ epoch: 1, readThrough: point(2), unread: 2 });
+    expect(result.current.unreadCount).toBe(2);
+    expect(onReadProgress).not.toHaveBeenCalled();
+  });
+});

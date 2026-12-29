@@ -1279,3 +1279,67 @@ describe("the order a position is sent in (#1221)", () => {
     expect(optionsOf(send, 0).sequenceOrder).toBeUndefined();
   });
 });
+
+// #1223: another session of this reader wrote it, and the server said so.
+describe("createReadCursorWriter — a point confirmed elsewhere in the same epoch", () => {
+  it("drops the queued position it covers, and never writes for it", async () => {
+    const { send } = controlledSend();
+    const onPendingChange = vi.fn();
+    const writer = createReadCursorWriter(send, vi.fn(), { onPendingChange });
+    writer.advance(A, at(3));
+    writer.syncEpoch(A, 0, at(5));
+    expect(onPendingChange).toHaveBeenLastCalledWith([]);
+    writer.advance(A, at(4));
+    await elapse(10_000);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("keeps the progress past it", async () => {
+    const { send, calls } = controlledSend();
+    const { writer } = writerWith(send);
+    writer.advance(A, at(6));
+    writer.syncEpoch(A, 0, at(5));
+    await elapse();
+    expect(ids(calls)).toEqual(["m6"]);
+  });
+
+  it("is not moved back by an older point or none", async () => {
+    const { send } = controlledSend();
+    const { writer } = writerWith(send);
+    writer.syncEpoch(A, 0, at(5));
+    writer.syncEpoch(A, 0, at(2));
+    writer.syncEpoch(A, 0, null);
+    writer.advance(A, at(4));
+    await elapse(10_000);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("does not requeue a write that failed after the point it carried was confirmed", async () => {
+    const { send, calls } = controlledSend();
+    const writer = createReadCursorWriter(send, vi.fn(), { transientBackoffAfter: () => 1_000 });
+    writer.advance(A, at(3));
+    await elapse();
+    writer.syncEpoch(A, 0, at(3));
+    calls[0].reject(new Error("offline"));
+    await elapse(60_000);
+    expect(ids(calls)).toEqual(["m3"]);
+  });
+
+  it("leaves a mark-all waiting: it is not a position", async () => {
+    const { send, calls } = controlledSend();
+    const { writer } = writerWith(send);
+    writer.markAll(A);
+    writer.syncEpoch(A, 0, at(5));
+    await elapse();
+    expect(ids(calls)).toEqual([undefined]);
+  });
+
+  it("does not drop a position in the other order", async () => {
+    const { send, calls } = controlledSend();
+    const { writer } = writerWith(send);
+    writer.advance(A, at(3));
+    writer.syncEpoch(A, 0, { ...at(5), messageSeq: "5" });
+    await elapse();
+    expect(ids(calls)).toEqual(["m3"]);
+  });
+});

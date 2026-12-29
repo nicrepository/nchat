@@ -8871,7 +8871,11 @@ describe("ChatMessageArea — #492 scroll navigation & read-state", () => {
   });
 
   // Finding 6 (#1082 review): the timeline follows the server's later point.
-  it("adopts a later server read point without writing it back", async () => {
+  // #1223: from an event it comes ahead of the count, and is adopted just the same.
+  it.each([
+    ["an answer", false],
+    ["an event, before its count", true],
+  ])("adopts a later server read point from %s without writing it back", async (_name, event) => {
     attended();
     const reportReadProgress = readProgressSpy();
     mockFetchChannelMessages.mockResolvedValue(
@@ -8894,13 +8898,17 @@ describe("ChatMessageArea — #492 scroll navigation & read-state", () => {
                       name: "Geral",
                       type: "public",
                       canWrite: true,
-                      unreadCount: serverReadThrough ? 0 : 2,
+                      unreadCount: serverReadThrough && !event ? 0 : 2,
                       serverRead: serverReadThrough && {
-                        unreadCount: 0,
-                        readThrough: serverReadThrough,
+                        unreadCount: event ? 2 : 0,
+                        readThrough: event ? { id: "m3", createdAt: minute(3) } : serverReadThrough,
                         startedAt: 1,
                         receivedAt: 2,
                       },
+                      confirmed:
+                        event && serverReadThrough
+                          ? { unreadEpoch: 0, readThrough: serverReadThrough }
+                          : undefined,
                     },
                   ],
                   reportReadProgress,

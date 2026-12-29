@@ -3,7 +3,7 @@ import {
   invalidateOpenConversationDetails,
 } from "./detailsInvalidation";
 import { withdrawConversationNotifications } from "../notifications/withdrawConversationNotifications";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 
 import { ApiRequestError } from "../lib/api";
@@ -52,6 +52,7 @@ import {
   acceptServerRead,
   acceptSidebarAnswer,
   applyArrival,
+  applyCursorUpdate,
   applyMarkAllRequested,
   applyReadProgress,
   rememberRead,
@@ -73,6 +74,7 @@ import { admitRealtimeMessage } from "./realtimeMessageLedger";
 import { isNamedRecipient } from "./soundRules";
 import {
   useChatWebSocket,
+  type ReadCursorUpdatedEvent,
   type WSMessageCreatedEvent,
   type WSSubscriptionTarget,
 } from "./useChatWebSocket";
@@ -171,6 +173,7 @@ type Action =
       state: ConversationReadState;
       provenance: AnswerProvenance;
     }
+  | { type: "cursor_updated"; event: ReadCursorUpdatedEvent; at: number }
   | { type: "pin_changed"; target: WSSubscriptionTarget; pinnedAt: string | null }
   | {
       type: "preference_changed";
@@ -420,6 +423,22 @@ function applyReadTransition(
   });
 }
 
+/**
+ * read_cursor.updated (#1223), for the user and workspace on screen only. A
+ * conversation the sidebar does not list stays unlisted: what this user may see
+ * is the server's to say, never an event's.
+ */
+function applyCursorUpdated(
+  state: SidebarState,
+  { event, at }: Extract<Action, { type: "cursor_updated" }>,
+): SidebarState {
+  if (state.status !== "ready") return state;
+  if (event.recipientUserId !== state.currentUserId || event.workspaceId !== state.workspaceId) {
+    return state;
+  }
+  return updateReadRow(state, event.target, (row) => applyCursorUpdate(row, event.cursor, at));
+}
+
 // Routing only: each case names the transition and hands the state to the pure
 // function that performs it. Every one of those functions is exhaustive about
 // its own case, so what the switch shows is the set of transitions that exist.
@@ -438,6 +457,8 @@ function reducer(state: SidebarState, action: Action): SidebarState {
     case "read_confirmed":
     case "unread_confirmed":
       return applyReadTransition(state, action);
+    case "cursor_updated":
+      return applyCursorUpdated(state, action);
     case "preference_changed":
       return applyPreference(state, action.target, action.change);
     case "pin_changed":
@@ -893,6 +914,9 @@ export function useChatSidebar() {
    */
   const refreshInFlight = useRef(false);
   const refreshQueued = useRef(false);
+  // #1223: a read cursor event is counting on the refetch already out, so a
+  // failure of that one is followed by one more.
+  const refreshAwaited = useRef(false);
 
   const refreshSidebar = useCallback(() => {
     if (refreshInFlight.current) {
@@ -907,7 +931,9 @@ export function useChatSidebar() {
       // A failure leaves the sidebar on screen valid; the next event or
       // navigation retries. Deliberately no error state and no retry loop — a
       // failed hint must not blank a working sidebar.
-      const ignore = () => {};
+      const ignore = () => {
+        if (refreshAwaited.current) refreshQueued.current = true;
+      };
       fetchSidebarForCurrentToken(
         current,
         (data) => {
@@ -923,6 +949,7 @@ export function useChatSidebar() {
       )
         .catch(ignore)
         .finally(() => {
+          refreshAwaited.current = false;
           if (refreshQueued.current && mountedRef.current) {
             refreshQueued.current = false;
             run();
@@ -1149,6 +1176,38 @@ export function useChatSidebar() {
     };
   }, [load, sendReadCursor, tick]);
 
+  // #1223: a read point an event confirmed ahead of its count. The writer learns
+  // it here, in the commit in which the open timeline does, and not on arrival:
+  // a timeline that has not yet heard of a newer epoch may still report reading,
+  // and that must go out under the epoch it was read in, for the server to refuse.
+  //
+  // The count is the server's to give. The legacy event sent just before this
+  // one has usually started the refetch that brings it; that one is not repeated
+  // unless its answer turns out to be from before the event (see judge, in
+  // sidebarReadState).
+  const cursorsAsked = useRef(0);
+  useLayoutEffect(() => {
+    if (state.status !== "ready") return;
+    let latest = 0;
+    const confirm = (kind: ReadTarget["kind"], rows: readonly ReadRow[]) => {
+      for (const { id, confirmed, confirmedAt = 0 } of rows) {
+        if (!confirmed) continue;
+        latest = Math.max(latest, confirmedAt);
+        readWriterRef.current?.syncEpoch(
+          { kind, targetId: id },
+          readEpochOf(confirmed),
+          confirmed.readThrough,
+        );
+      }
+    };
+    confirm("channel", state.channels);
+    confirm("dm", state.dms);
+    if (latest <= cursorsAsked.current) return;
+    cursorsAsked.current = latest;
+    if (refreshInFlight.current) refreshAwaited.current = true;
+    else refreshSidebar();
+  }, [state, refreshSidebar]);
+
   const realtimeTargets: WSSubscriptionTarget[] =
     state.status === "ready"
       ? [
@@ -1175,6 +1234,14 @@ export function useChatSidebar() {
     // without withdrawing notifications or triggering push/sound alerts.
     onConversationUnread: () => {
       refreshSidebar();
+    },
+    // Where the reader is now, after a read or a mark-as-unread in any of their
+    // sessions, this one included (#1223). While a rotated token is unconfirmed
+    // the state on screen may be somebody else's: nothing is applied to it, and
+    // the refetch brings what the event said.
+    onReadCursorUpdated: (event) => {
+      if (identityPending()) refreshSidebar();
+      else dispatch({ type: "cursor_updated", event, at: tick() });
     },
     // #947 fires this only after subscriptions are ready, including reconnect
     // and recovery on the existing shared socket. Missed hints need a fresh read.

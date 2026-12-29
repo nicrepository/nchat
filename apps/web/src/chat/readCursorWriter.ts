@@ -58,7 +58,7 @@
  */
 
 import type { ConversationReadState } from "./chatApi";
-import type { TimelinePosition } from "./messages/messageOrder";
+import { inSameOrder, type TimelinePosition } from "./messages/messageOrder";
 import { isBehind, isReadThrough, readEpochOf, type ReadPosition } from "./readCursor";
 
 export interface ReadTarget {
@@ -170,8 +170,10 @@ export interface ReadCursorWriter {
   /** Drops any queued timer or pending write for target (issue #1316). */
   cancelPending: (target: ReadTarget) => void;
   /**
-   * Advances this entry's epoch when a manual mark-as-unread committed here or
-   * on another device (issue #1316), cancelling pending writes from older epochs.
+   * Takes in a read point the server confirmed, here or on another device. A
+   * newer epoch — a manual mark-as-unread (issue #1316) — cancels every pending
+   * write of the older ones. Within the epoch, a later point drops the
+   * positions it covers (#1223); it never causes a write.
    */
   syncEpoch: (
     target: ReadTarget,
@@ -462,6 +464,16 @@ export function createReadCursorWriter<S extends ConversationReadState = Convers
     schedule(entry);
   };
 
+  /** A point known to be saved in this epoch; one in the other order replaces it. */
+  const confirmPoint = (entry: Entry, point: TimelinePosition | null) => {
+    const known = entry.acknowledged;
+    if (!point || (known && inSameOrder(known, point) && !isBehind(known, point))) return;
+    entry.acknowledged = point;
+    const { unsaved } = entry;
+    dropCovered(entry, point);
+    if (entry.unsaved !== unsaved) changed();
+  };
+
   const entryFor = (target: ReadTarget): Entry => {
     const key = readTargetKey(target);
     const existing = entries.get(key);
@@ -504,7 +516,8 @@ export function createReadCursorWriter<S extends ConversationReadState = Convers
     syncEpoch: (target, unreadEpoch, readThrough) => {
       if (disposed) return;
       const entry = entryFor(target);
-      if (unreadEpoch <= entry.epoch) return;
+      if (unreadEpoch < entry.epoch) return;
+      if (unreadEpoch === entry.epoch) return confirmPoint(entry, readThrough);
       discard(entry);
       entry.epoch = unreadEpoch;
       entry.acknowledged = readThrough;

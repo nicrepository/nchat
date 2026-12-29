@@ -74,8 +74,9 @@ import { inertDirectMessage, useDirectMessageAccess } from "./directMessage";
 import { useMessageDialogs } from "./message-area/hooks/useMessageDialogs";
 import { useTypingIndicatorLabel } from "./message-area/hooks/useTypingIndicatorLabel";
 import { useViewportAnchors } from "./message-area/hooks/useViewportAnchors";
-import type { ReadProgress } from "./readCursor";
+import { readEpochOf, type ReadProgress } from "./readCursor";
 import { readTargetFromKey } from "./readCursorWriter";
+import { confirmedRead } from "./sidebarReadState";
 
 interface ChatMessageAreaProps {
   kind: "channel" | "dm";
@@ -171,9 +172,14 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
     () => (kind === "channel" ? ctx.channels : ctx.dms).find((item) => item.id === targetId),
     [kind, targetId, ctx.channels, ctx.dms],
   );
-  const serverReadThrough = serverRow?.serverRead?.readThrough;
-  const serverUnreadEpoch = serverRow?.serverRead?.unreadEpoch ?? 0;
-  const serverUnreadCount = serverRow?.serverRead?.unreadCount ?? serverRow?.unreadCount;
+  // It may be ahead of the count (#1223), which then is not this epoch's.
+  const serverConfirmed = serverRow && confirmedRead(serverRow);
+  const serverReadThrough = serverConfirmed?.readThrough;
+  const serverUnreadEpoch = readEpochOf(serverConfirmed);
+  const serverUnreadCount =
+    serverUnreadEpoch === readEpochOf(serverRow?.serverRead)
+      ? (serverRow?.serverRead?.unreadCount ?? serverRow?.unreadCount)
+      : undefined;
   const [unreadControl, setUnreadControl] = useState<{
     key: string;
     suspended: boolean;

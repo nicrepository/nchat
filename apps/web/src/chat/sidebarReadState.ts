@@ -21,6 +21,11 @@
  *  - "Marcar como lida" is the reader's explicit word that everything is read:
  *    the count shows only what arrives afterwards, until the server answers.
  *
+ *  - read_cursor.updated (#1223) says where the reader is now, in any tab or
+ *    device, and not how much is left. It moves the confirmed frontier alone:
+ *    the base and its count stay until an answer at that frontier or past it,
+ *    and an answer from behind it is refused like any other.
+ *
  * Whenever the browser cannot tell, it shows more unread, never fewer — and
  * every such upper bound marks the row for reconciliation: one refetch, sent
  * after it, settles it.
@@ -31,9 +36,12 @@ import { compareSequences, type TimelinePosition } from "./messages/messageOrder
 import {
   isReadStateAhead,
   isReadStateBehind,
+  isReadStateIncomparable,
   isReadThrough,
   laterReadPosition,
   readEpochOf,
+  type ConfirmedRead,
+  type ReadCursorUpdate,
   type ReadPosition,
   type ReadProgress,
 } from "./readCursor";
@@ -46,6 +54,8 @@ export interface ReadRow {
   unreadMentionCount?: number;
   readState?: ConversationReadState;
   serverRead?: ServerReadSnapshot;
+  confirmed?: ConfirmedRead;
+  readSeq?: string;
   confirmedAt?: number;
   arrivals?: RealtimeArrival[];
   reconcileAfter?: number;
@@ -59,6 +69,11 @@ export interface ReadRow {
 export interface AnswerProvenance {
   startedAt: number;
   receivedAt: number;
+}
+
+/** The furthest read point the server confirmed for a row, by an answer or an event. */
+export function confirmedRead(row: ReadRow): ConfirmedRead | undefined {
+  return row.confirmed ?? row.serverRead;
 }
 
 /** The realtime messages a row's base does not account for and nobody read yet. */
@@ -118,10 +133,13 @@ function judge(
 ): { taken: boolean; ambiguous: boolean } {
   const base = row.serverRead;
   if (!base) return { taken: true, ambiguous: false };
-  if (isReadStateBehind(state, base)) {
-    // Asked before that point/epoch was confirmed: a refetch asked now will see it.
-    const askedBefore = provenance.startedAt < (row.confirmedAt ?? Number.POSITIVE_INFINITY);
-    return { taken: false, ambiguous: askedBefore };
+  const frontier = row.confirmed ?? base;
+  // Asked before that point/epoch was confirmed: a refetch asked now will see it.
+  const askedBefore = provenance.startedAt < (row.confirmedAt ?? Number.POSITIVE_INFINITY);
+  if (isReadStateBehind(state, frontier)) return { taken: false, ambiguous: askedBefore };
+  // In the other order: only a request sent since then is known to be later.
+  if (askedBefore && isReadStateIncomparable(state, frontier)) {
+    return { taken: false, ambiguous: true };
   }
   if (isReadStateAhead(state, base) || provenance.startedAt > base.receivedAt) {
     return { taken: true, ambiguous: false };
@@ -155,10 +173,13 @@ function rebase<T extends ReadRow>(
   const ambiguous =
     ambiguousAnswer || arrivals.some((arrival) => arrival.at < provenance.receivedAt);
   const epochAdvanced = readEpochOf(state) > readEpochOf(row.serverRead);
-  const advanced = !row.serverRead || isReadStateAhead(state, row.serverRead);
+  const frontier = confirmedRead(row);
+  const advanced =
+    !frontier || isReadStateAhead(state, frontier) || isReadStateIncomparable(state, frontier);
   return {
     ...row,
     serverRead: { ...state, ...provenance },
+    confirmed: undefined,
     confirmedAt: advanced ? provenance.receivedAt : row.confirmedAt,
     arrivals,
     reconcileAfter: reconcileAfter(row.reconcileAfter, provenance, ambiguous),
@@ -216,6 +237,8 @@ const sameValues = [
   "unreadCount",
   "unreadMentionCount",
   "serverRead",
+  "confirmed",
+  "readSeq",
   "confirmedAt",
   "reconcileAfter",
   "markAllSince",
@@ -265,6 +288,41 @@ export function acceptServerRead<T extends ReadRow>(
 }
 
 /**
+ * read_cursor.updated on its row, received at tick `at` (#1223). A later
+ * (epoch, point) becomes the confirmed frontier; the same or an earlier one is
+ * a repeat and changes nothing. One in the other order is not compared: the row
+ * keeps what it has and asks the server. Without a base there is no frontier to
+ * move, and the refetch the legacy event starts brings one.
+ *
+ * A newer epoch also ends an optimistic "all read": the writer drops the
+ * mark-all it belonged to, so no answer would.
+ */
+export function applyCursorUpdate<T extends ReadRow>(
+  row: T,
+  { readSeq, ...point }: ReadCursorUpdate,
+  at: number,
+): T {
+  const frontier = confirmedRead(row);
+  if (!frontier) return row;
+  let next = row;
+  if (readSeq && (!row.readSeq || compareSequences(readSeq, row.readSeq) > 0)) {
+    next = { ...next, readSeq };
+  }
+  if (isReadStateIncomparable(point, frontier)) {
+    next = { ...next, reconcileAfter: at };
+  } else if (isReadStateAhead(point, frontier)) {
+    const overtaken = readEpochOf(point) > readEpochOf(frontier);
+    next = {
+      ...next,
+      confirmed: point,
+      confirmedAt: at,
+      markAllSince: overtaken ? undefined : next.markAllSince,
+    };
+  }
+  return next === row ? row : settle(row, next);
+}
+
+/**
  * A sidebar fetch's answer for one row. Without the precise cursor (#1082
  * rollback) its count is the new base and nothing precise survives it,
  * because that server knows none of it.
@@ -282,6 +340,8 @@ export function acceptSidebarAnswer<T extends ReadRow>(
     // An older server may omit the count; the live one stands then.
     unreadCount: answer.unreadCount ?? row.unreadCount,
     serverRead: undefined,
+    confirmed: undefined,
+    readSeq: undefined,
     confirmedAt: undefined,
     arrivals: undefined,
     reconcileAfter: undefined,
@@ -305,6 +365,8 @@ export function rememberRead<T extends ReadRow>(
       ...incoming,
       unreadCount: previous.unreadCount,
       serverRead: previous.serverRead,
+      confirmed: previous.confirmed,
+      readSeq: previous.readSeq,
       confirmedAt: previous.confirmedAt,
       arrivals: previous.arrivals,
       reconcileAfter: previous.reconcileAfter,

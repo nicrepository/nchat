@@ -32,6 +32,7 @@ import {
   type ChatSocketStatus,
 } from "./chatSocket";
 import { normalizeChatTargetId } from "./chatTargetId";
+import { parseReadCursor, type ReadCursorUpdate } from "./readCursor";
 
 /** Distinguishes one mounted hook from another for subscription ownership. */
 let nextConsumerId = 0;
@@ -335,6 +336,18 @@ function incomingTarget(d: Record<string, unknown>): IncomingTarget {
   return { id, type, key: `${type}:${id}`, data: id ? { ...d, target_id: id } : d };
 }
 
+/** A complete read_cursor.updated, or undefined: a partial one is dropped. */
+function readCursorUpdatedEvent(
+  d: Record<string, unknown>,
+  { id, type }: IncomingTarget,
+): ReadCursorUpdatedEvent | undefined {
+  const { workspace_id: workspaceId, recipient_user_id: recipientUserId } = d;
+  const cursor = parseReadCursor(d["read_cursor"]);
+  if (!cursor || !id || !type) return undefined;
+  if (typeof workspaceId !== "string" || typeof recipientUserId !== "string") return undefined;
+  return { workspaceId, recipientUserId, target: { kind: type, targetId: id }, cursor };
+}
+
 /**
  * A link-safety frame is only applied when its payload is complete and names the
  * same message the frame does. A verdict for another message, or one missing its
@@ -467,6 +480,18 @@ export interface WSConversationUnreadEvent {
 }
 
 /**
+ * read_cursor.updated (issue #1223): where the reader is now in a conversation,
+ * after a read or a mark-as-unread in any of their sessions. User-scoped, and
+ * parsed at the wire: it names whose it is, and the consumer checks that.
+ */
+export interface ReadCursorUpdatedEvent {
+  workspaceId: string;
+  recipientUserId: string;
+  target: WSSubscriptionTarget;
+  cursor: ReadCursorUpdate;
+}
+
+/**
  * A conversation's own metadata changed — today, it was renamed (issue #527).
  *
  * Carries no payload at all, not even the new name: like members.added it means
@@ -579,6 +604,7 @@ interface UseChatWebSocketOptions {
   onConversationAvailable?: (event: WSConversationAvailableEvent) => void;
   onConversationRead?: (event: WSConversationReadEvent) => void;
   onConversationUnread?: (event: WSConversationUnreadEvent) => void;
+  onReadCursorUpdated?: (event: ReadCursorUpdatedEvent) => void;
   onConversationUpdated?: (event: WSConversationUpdatedEvent) => void;
   onConversationEvent?: (event: WSConversationEventMessage) => void;
   /** Issue #824: one message's acknowledgement changed; re-read just that one. */
@@ -632,6 +658,7 @@ export function useChatWebSocket({
   onConversationAvailable,
   onConversationRead,
   onConversationUnread,
+  onReadCursorUpdated,
   onConversationUpdated,
   onConversationEvent,
   onAcknowledgementUpdated,
@@ -669,6 +696,7 @@ export function useChatWebSocket({
   const onConversationAvailableRef = useRef(onConversationAvailable);
   const onConversationReadRef = useRef(onConversationRead);
   const onConversationUnreadRef = useRef(onConversationUnread);
+  const onReadCursorUpdatedRef = useRef(onReadCursorUpdated);
   const onConversationUpdatedRef = useRef(onConversationUpdated);
   const onConversationEventRef = useRef(onConversationEvent);
   const onAcknowledgementUpdatedRef = useRef(onAcknowledgementUpdated);
@@ -699,6 +727,7 @@ export function useChatWebSocket({
     onConversationAvailableRef.current = onConversationAvailable;
     onConversationReadRef.current = onConversationRead;
     onConversationUnreadRef.current = onConversationUnread;
+    onReadCursorUpdatedRef.current = onReadCursorUpdated;
     onConversationUpdatedRef.current = onConversationUpdated;
     onConversationEventRef.current = onConversationEvent;
     onAcknowledgementUpdatedRef.current = onAcknowledgementUpdated;
@@ -889,6 +918,11 @@ export function useChatWebSocket({
       }
       if (d["type"] === "conversation.unread" && incoming.id && incoming.type) {
         onConversationUnreadRef.current?.(incoming.data as unknown as WSConversationUnreadEvent);
+        return true;
+      }
+      if (d["type"] === "read_cursor.updated") {
+        const event = readCursorUpdatedEvent(d, incoming);
+        if (event) onReadCursorUpdatedRef.current?.(event);
         return true;
       }
       if (d["type"] === "message.blocked" && typeof d["message_id"] === "string") {

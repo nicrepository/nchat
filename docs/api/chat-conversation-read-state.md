@@ -503,10 +503,11 @@ instance that wrote, and through the Valkey bus on the others, which check the
 reader's access again before delivering. An instance where the reader has no
 session drops the event without that query.
 
-**Mixed versions.** The legacy events are unchanged. The current web client
-ignores this type, so it causes no refetch; consuming it is #1223. An instance
-before #1222 does not relay it (it logs `dropped invalid remote bus event`), and
-sessions there still get the legacy event.
+**Mixed versions.** The legacy events are unchanged. The web client applies this
+one since #1223 ([how](#web-client)); an older one ignores the type and follows
+the legacy event. An instance before #1222 does not relay it (it logs `dropped
+invalid remote bus event`), and sessions there still get the legacy event, which
+still refetches.
 
 ### Read counts hint: `read_counts.invalidated` (issue #1222, off by default)
 
@@ -632,7 +633,7 @@ The server is authoritative; the client keeps a projection in between.
   different user, or no answer, is handled as a session change — pending
   positions are dropped and the sidebar loads again.
 - **Confirmed read frontier.** Within one `unread_epoch`, the furthest read point
-  any server answer confirmed never moves back, and a higher epoch replaces it
+  any server answer or event confirmed never moves back, and a higher epoch replaces it
   even with an earlier point; the writer holds the same rule for its
   acknowledgements. An answer — a refetch's or a write's, normal or terminal —
   whose point is behind it was computed before that point was written,
@@ -642,6 +643,40 @@ The server is authoritative; the client keeps a projection in between.
   the base's point, an answer to a request started after the base arrived is
   taken whatever it says (its count may fall after a deletion, or grow); two
   concurrent answers cannot be ordered, so the higher count stands.
+- **Read cursor events (#1223).** `read_cursor.updated` moves the confirmed
+  frontier and nothing else. It is applied only when `recipient_user_id` and
+  `workspace_id` are the ones on screen and the sidebar already lists the
+  conversation; a frame with any part it cannot read is dropped whole. While a
+  refreshed token is unconfirmed no event is applied, and one refetch is asked for
+  instead.
+  - _Order._ A higher epoch replaces the frontier, even with an earlier point or
+    `null`; within an epoch only a later point does. A repeated or late event
+    changes nothing and asks for nothing. `event_id` and the envelope's
+    `created_at` decide nothing. `read_seq` is kept apart as the greatest value
+    stated, compared as an integer of any size; absent leaves it alone, and nothing
+    is derived from it.
+  - _Count._ The frontier is held beside the row's base, not in it. The badge, the
+    mentions and the arrivals stay as they were until an answer at that frontier
+    or past it becomes the base; an answer from behind it is ignored, as below.
+    The one exception is a "mark as read" still unanswered when a newer epoch
+    arrives: its optimistic zero ends, and the last server count shows again.
+  - _One refetch._ The legacy event sent just before has usually started it. The
+    cursor event relies on a refetch already out instead of queueing another, and
+    one more follows only if that one fails or answers from before the event.
+  - _Pending writes._ A newer epoch drops the conversation's queued positions,
+    "mark as read", timers, retries and stored copy; within an epoch, only the
+    positions the point covers. A later position is kept and sent as usual. No
+    event causes a write.
+  - _Open timeline._ It adopts the point like any other server point: the
+    control's count follows, nothing scrolls, nothing is marked as seen. A newer
+    epoch suspends automatic reading at once. Until its count arrives, a timeline
+    that does not hold the point counts the unread messages it has loaded.
+  - _Different orders._ A point with `message_seq` and one without are not
+    compared. The row keeps what it has and refetches; the answer to a request sent
+    after that is taken, whatever its timestamps say.
+  - _Missed events._ Nothing is replayed: a reconnect, `online` or `pageshow`
+    refetches, as before, and a late event is then behind the answer.
+  - `read_counts.invalidated` is not consumed.
 - **Reconciliation.** Whenever the row holds a count it could not settle — a
   refused answer, the higher of two concurrent ones, or a realtime message
   that arrived while the request that answered was out — it asks for one
