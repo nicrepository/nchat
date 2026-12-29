@@ -356,6 +356,7 @@ func (b *bootstrap) buildPresence() {
 		// The reach bridge to replicas from before issue #798 is for the
 		// rollout window only, which ends before manual presence is enabled.
 		ws.WithLegacyPresenceBridge(!b.cfg.ManualPresenceEnabled),
+		ws.WithReadCountsInvalidation(b.cfg.ReadCountsInvalidationEnabled),
 	}
 	if metrics := newHubPresenceMetrics(b.metrics); metrics != nil {
 		rt.options = append(rt.options, ws.WithPresenceMetrics(metrics))

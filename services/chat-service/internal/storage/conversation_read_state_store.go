@@ -218,8 +218,9 @@ func markReadQuery(target readTarget) string {
 				unread_seq = CASE WHEN ` + unreadSeqAdvances + ` THEN EXCLUDED.unread_seq ELSE rs.unread_seq END,
 				updated_at = now()
 			WHERE (` + unreadEpochMatches + `) AND (` + legacyCursorAdvances + ` OR ` + readSeqAdvances + ` OR ` + unreadSeqAdvances + `)
+			RETURNING 1
 		)
-		SELECT EXISTS (SELECT 1 FROM authorized), EXISTS (SELECT 1 FROM target)`
+		SELECT EXISTS (SELECT 1 FROM authorized), EXISTS (SELECT 1 FROM target), EXISTS (SELECT 1 FROM advanced)`
 }
 
 // markUnreadQuery rewinds the caller's read cursor to the position immediately
@@ -428,14 +429,15 @@ func (s *PGXConversationReadStateStore) readSingleConversationState(ctx context.
 // as it stands afterwards. When expectedUnreadEpoch is non-nil, the update is
 // skipped if a newer manual mark-as-unread incremented the row's epoch (#1316).
 // sequenceOrder is the reader's claim that its timeline is in message_seq order;
-// it counts only while unread is derived in that order too (#1221).
+// it counts only while unread is derived in that order too (#1221). The answer's
+// Moved says whether the write changed the row, which the upsert itself reports.
 func (s *PGXConversationReadStateStore) MarkRead(ctx context.Context, workspaceID, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64, sequenceOrder bool) (domain.ConversationReadState, error) {
 	target, ok := readTargets[targetType]
 	if !ok {
 		return domain.ConversationReadState{}, domain.ErrInvalidInput
 	}
-	var allowed, resolved bool
-	if err := s.pool.QueryRow(ctx, markReadQuery(target), workspaceID, userID, targetID, lastReadMessageID, expectedUnreadEpoch, s.sequenceUnread && sequenceOrder).Scan(&allowed, &resolved); err != nil {
+	var allowed, resolved, moved bool
+	if err := s.pool.QueryRow(ctx, markReadQuery(target), workspaceID, userID, targetID, lastReadMessageID, expectedUnreadEpoch, s.sequenceUnread && sequenceOrder).Scan(&allowed, &resolved, &moved); err != nil {
 		return domain.ConversationReadState{}, fmt.Errorf("mark conversation read: %w", err)
 	}
 	// An empty conversation has nothing to read through; a named message that
@@ -443,7 +445,9 @@ func (s *PGXConversationReadStateStore) MarkRead(ctx context.Context, workspaceI
 	if !allowed || (lastReadMessageID != nil && !resolved) {
 		return domain.ConversationReadState{}, domain.ErrNotFound
 	}
-	return s.readSingleConversationState(ctx, target, workspaceID, userID, targetID, true)
+	state, err := s.readSingleConversationState(ctx, target, workspaceID, userID, targetID, true)
+	state.Moved = err == nil && moved
+	return state, err
 }
 
 // MarkUnread rewinds the caller's read cursor to the position immediately
