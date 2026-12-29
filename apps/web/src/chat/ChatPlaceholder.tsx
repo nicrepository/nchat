@@ -1,4 +1,8 @@
-import { useParams } from "react-router";
+import { useOutletContext, useParams } from "react-router";
+
+import { StateNotice } from "../redesign/StateNotice";
+import { useAppearance } from "../redesign/useAppearance";
+import type { ChatOutletContext } from "./ChatShell";
 
 import "./ChatPlaceholder.css";
 
@@ -6,8 +10,37 @@ interface Props {
   type?: "channel" | "dm";
 }
 
+/** The redesign's home: nothing open yet, and the way to start (issue #1389). */
+function EmptyHome() {
+  const context = useOutletContext<ChatOutletContext | null>();
+  return (
+    <StateNotice
+      icon="chat_bubble"
+      title="Comece uma conversa"
+      testId="chat-placeholder"
+      action={
+        <button
+          type="button"
+          className="state-notice__action"
+          // Ready only with the list: the dialog needs to know whose workspace it is.
+          disabled={!context?.workspaceId}
+          onClick={(event) => context?.startConversation?.(event.currentTarget)}
+        >
+          <span className="material-symbols-outlined" aria-hidden="true">
+            add
+          </span>
+          Nova conversa
+        </button>
+      }
+    >
+      Escolha uma conversa na lista ou fale com alguém da equipe.
+    </StateNotice>
+  );
+}
+
 export default function ChatPlaceholder({ type }: Props) {
   const { id } = useParams<{ id?: string }>();
+  const { redesign } = useAppearance();
 
   const label =
     type === "channel"
@@ -15,6 +48,8 @@ export default function ChatPlaceholder({ type }: Props) {
       : type === "dm"
         ? (id ?? "").replace(/-/g, " ")
         : "Selecione um canal ou mensagem direta";
+
+  if (redesign && !type) return <EmptyHome />;
 
   return (
     <div className="chat-placeholder" data-testid="chat-placeholder">

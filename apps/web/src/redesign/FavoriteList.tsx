@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useLayoutEffect, useId, useRef } from "react";
 import { Link } from "react-router";
 
 import { fileIconFor } from "../chat/attachmentKinds";
@@ -203,7 +203,11 @@ export function RemovedNotice({
   onUndo: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => ref.current?.focus(), [item]);
+  // In the commit that drops the row, so no key press falls between the two; and
+  // never from Desfazer back to the notice, if the effect runs twice.
+  useLayoutEffect(() => {
+    if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
+  }, [item]);
   return (
     <div ref={ref} className="favorite-removed" role="status" tabIndex={-1}>
       Removido dos favoritos

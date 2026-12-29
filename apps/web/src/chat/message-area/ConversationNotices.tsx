@@ -3,6 +3,7 @@
  * ChatMessageArea, issue #834).
  */
 
+import { useConnectionIssue } from "../../redesign/connection";
 import { IconWarning } from "./icons";
 
 /**
@@ -46,7 +47,9 @@ export default function ConversationNotices({
   typingLabel: string | null;
 }) {
   const refusal = actionError ?? pinError ?? acknowledgeError ?? unreadError ?? null;
-  const unstable = realtimeError ?? syncError;
+  // The redesign says it once, in the strip under the header (issue #1389).
+  const connectionIssue = useConnectionIssue();
+  const unstable = connectionIssue ? null : (realtimeError ?? syncError);
   return (
     <>
       {sendError && (

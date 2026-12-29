@@ -197,6 +197,8 @@ export interface ChatOutletContext {
    * callbacks above: absent, the header simply offers no Back.
    */
   goBack?: () => boolean;
+  /** Opens "Nova conversa" (issue #1389); the redesign's empty home offers it. */
+  startConversation?: (opener: HTMLElement) => void;
   /**
    * Whose state a screen may show (CQ-07): the user and workspace the sidebar
    * confirmed — null while it is loading, failed, or a rotated token is being
@@ -217,6 +219,7 @@ export default function ChatShell() {
     renameGroup,
     directMessage,
     goBack,
+    startConversation,
     confirmingIdentity,
   } = useOutletContext<AppShellOutletContext>();
   const ready = readySidebar(state);
@@ -337,6 +340,7 @@ export default function ChatShell() {
     // (issue #895).
     directMessage,
     goBack,
+    startConversation,
     sessionIdentity: confirmingIdentity ? null : confirmedIdentity(state),
     startCall: resourceCall.active ? undefined : calls.start,
     getResourceCall,

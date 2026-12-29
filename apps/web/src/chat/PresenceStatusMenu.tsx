@@ -28,7 +28,8 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router";
 
 import "./PresenceStatusMenu.css";
-import { usePresenceDetail } from "./presence";
+import { useConnectionIssue } from "../redesign/connection";
+import { presenceLabel, usePresenceDetail } from "./presence";
 import PresenceDot from "./PresenceDot";
 import {
   formatPresenceUntil,
@@ -133,7 +134,12 @@ export default function PresenceStatusMenu({
 }) {
   const controller = usePresenceSettings();
   const detail = usePresenceDetail(selfId);
-  const summary = summarizeSelfPresence(controller.settings, detail, controller.pending);
+  // Without a connection nobody is told anything about this person, so the last
+  // known state would be a claim nobody can check (issue #1389).
+  const disconnected = useConnectionIssue() !== null;
+  const summary: SelfPresenceSummary = disconnected
+    ? { dot: "unknown", label: presenceLabel("unknown") }
+    : summarizeSelfPresence(controller.settings, detail, controller.pending);
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<Step>(statesStep);
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
