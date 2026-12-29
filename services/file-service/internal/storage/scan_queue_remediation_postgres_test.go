@@ -45,6 +45,7 @@ func (e *scanPG) lifecycleRemediation(t *testing.T) {
 	}
 	e.assertState(t, j, "pending_scan")
 	e.cancelAndRemove(t, j)
+	e.draftPreviewsReclaimed(t)
 	e.uploadTransitions(t)
 	e.clear(t)
 }
@@ -85,6 +86,38 @@ func (e *scanPG) cancelAndRemove(t *testing.T, j service.ScanJob) {
 		t.Fatalf("draft expiry count=%d", count)
 	}
 	e.clear(t)
+}
+
+// draftPreviewsReclaimed: the preview of a document is made before it is sent
+// (issue #1396), so a draft that never is leaves no object behind.
+func (e *scanPG) draftPreviewsReclaimed(t *testing.T) {
+	t.Helper()
+	s := storage.NewPGXAttachmentStore(e.app)
+	for name, remove := range map[string]func(id, uploader string) error{
+		"cancelled": func(id, uploader string) error { return s.CancelDraft(e.ctx, id, uploader) },
+		"expired": func(id, _ string) error {
+			e.exec(t, "UPDATE files.attachments SET draft_expires_at=now()-interval '1 second' WHERE id=$1", id)
+			_, err := s.ExpireDrafts(e.ctx, 1)
+			return err
+		},
+	} {
+		id, uploader := e.seed(t).AttachmentID, uuid.NewString()
+		first, second := uuid.New(), uuid.New()
+		e.exec(t, `UPDATE files.attachments SET uploader_id=$2,draft_expires_at=now()+interval '1 hour',
+ preview_status='ready',preview_lifecycle_status='available',preview_object_id=$3,preview_size_bytes=1,
+ preview_wrapped_dek='\x01',preview_kek_key_id='test-only',preview_envelope_version=1,preview_dek_wrap_version=2,
+ preview_page_count=2,preview_expires_at=now()+interval '1 day' WHERE id=$1`, id, uploader, first)
+		e.exec(t, `INSERT INTO files.attachment_preview_pages(attachment_id,page_number,object_id,size_bytes,
+ wrapped_dek,kek_key_id,envelope_version,dek_wrap_version) VALUES($1,2,$2,1,'\x01','test-only',1,2)`, id, second)
+		requireScanPG(t, remove(id, uploader))
+		var queued int
+		requireScanPG(t, e.admin.QueryRow(e.ctx, "SELECT count(*) FROM files.object_cleanup_jobs WHERE object_key = ANY($1)",
+			[]string{"synthetic/" + id, domain.PreviewObjectKey(first), domain.PreviewObjectKey(second)}).Scan(&queued))
+		if queued != 3 {
+			t.Errorf("%s draft: %d of its 3 objects queued for removal", name, queued)
+		}
+		e.clear(t)
+	}
 }
 func (e *scanPG) uploadTransitions(t *testing.T) {
 	t.Helper()

@@ -491,6 +491,18 @@ export async function uploadAttachment(
   return attachment;
 }
 
+/** What the server knows of one attachment now: its scan and its preview. */
+export async function fetchAttachment(
+  attachmentId: string,
+  signal?: AbortSignal,
+): Promise<ChannelAttachment | undefined> {
+  const body = await authenticatedFetch<{ data: unknown }>(
+    `${FILES_BASE}/attachments/${encodeURIComponent(attachmentId)}`,
+    { method: "GET", signal },
+  );
+  return mapAttachment(body.data);
+}
+
 /** Best-effort cancellation for an unpublished message draft. */
 export async function deleteAttachmentDraft(attachmentId: string): Promise<void> {
   await authenticatedFetch(

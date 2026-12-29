@@ -227,6 +227,22 @@ func (s *PGXAttachmentStore) MarkFailed(ctx context.Context, attachmentID, failu
 	return nil
 }
 
+// queueDraftObjects reclaims everything a removed draft had in storage: the
+// file and the preview made of it before it was sent (issue #1396), first page
+// and others. The sweep of expired previews skips removed attachments, so what
+// is not queued here is never reclaimed.
+const queueDraftObjects = `queued AS (
+			INSERT INTO files.object_cleanup_jobs (object_key)
+			SELECT storage_object_key FROM removed
+			UNION
+			SELECT ` + previewObjectKeyExpr + ` FROM removed WHERE preview_object_id IS NOT NULL
+			UNION
+			SELECT 'nchat/previews/' || pages.object_id::text
+			FROM files.attachment_preview_pages AS pages
+			JOIN removed ON removed.id = pages.attachment_id
+			ON CONFLICT (object_key) DO NOTHING
+		)`
+
 // CancelDraft atomically hides a caller-owned, unpublished message draft and
 // queues its stored object for deletion. The candidate intentionally includes
 // an already deleted row, making a repeated cancellation return success.
@@ -259,12 +275,8 @@ func (s *PGXAttachmentStore) CancelDraft(ctx context.Context, attachmentID, uplo
 				updated_at = now()
 			FROM candidate AS c
 			WHERE a.id = c.id
-			RETURNING c.storage_object_key
-		), queued AS (
-			INSERT INTO files.object_cleanup_jobs (object_key)
-			SELECT storage_object_key FROM removed
-			ON CONFLICT (object_key) DO NOTHING
-		)
+			RETURNING a.id, c.storage_object_key, a.preview_object_id
+		), `+queueDraftObjects+`
 		SELECT EXISTS (SELECT 1 FROM candidate)`, attachmentID, uploaderID).Scan(&found)
 	if err != nil {
 		return fmt.Errorf("cancel attachment draft: %w", err)
@@ -308,12 +320,8 @@ func (s *PGXAttachmentStore) ExpireDrafts(ctx context.Context, limit int) (int, 
 				updated_at = now()
 			FROM candidates AS c
 			WHERE a.id = c.id
-			RETURNING c.storage_object_key
-		), queued AS (
-			INSERT INTO files.object_cleanup_jobs (object_key)
-			SELECT storage_object_key FROM removed
-			ON CONFLICT (object_key) DO NOTHING
-		)
+			RETURNING a.id, c.storage_object_key, a.preview_object_id
+		), `+queueDraftObjects+`
 		SELECT count(*) FROM removed`, limit).Scan(&expired)
 	if err != nil {
 		return 0, fmt.Errorf("expire attachment drafts: %w", err)
