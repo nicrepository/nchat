@@ -438,35 +438,27 @@ function mayRestOnLine(menu: HTMLElement, bounds: VisibleBounds, touchMode: bool
 }
 
 /**
- * The redesign's messages are lines on one side (issue #1384), so the room is
- * always after the text. A text that takes the whole line leaves none, and its
- * neighbours sit closer than the toolbar is tall: the toolbar then rests on the
- * line's own top edge, at its end, where it meets the row it belongs to.
+ * In the redesign the room is on the side the message leaves free: before the
+ * reader's own, after everyone else's (issue #1421). A bubble that takes the
+ * whole line leaves none, and its neighbours sit closer than the toolbar is
+ * tall: the toolbar then rests on the bubble's own top edge, at that same side,
+ * where it meets the row it belongs to.
  */
 function placeOnLine(
   menu: HTMLElement,
-  anchor: HTMLElement,
   bubble: DOMRect,
   bounds: VisibleBounds,
   mayCoverLine: boolean,
+  isMine: boolean,
 ): boolean {
   const box = menu.getBoundingClientRect();
-  // Taller than one line of text, it also clears what is written above it
-  // (the edit history) and below it (the reactions).
-  const row = anchor.parentElement?.querySelectorAll(
-    ".chat-msg-area__msg-meta > :last-child, .chat-msg-area__reactions > :last-child",
-  );
-  const right = Math.max(
-    bubble.right,
-    ...Array.from(row ?? [], (element) => element.getBoundingClientRect().right),
-  );
-  const line = new DOMRect(bubble.left, bubble.top, right - bubble.left, bubble.height);
-  if (placeBeside(menu, line, box, false, toolbarGap, bounds)) return true;
+  if (placeBeside(menu, bubble, box, isMine, toolbarGap, bounds)) return true;
   if (!anchorIsVisible(bubble, bounds) || !mayCoverLine) return false;
-  const end = Math.min(bubble.right, bounds.right - viewportPadding);
+  const end = isMine ? bubble.left + box.width : bubble.right;
+  const last = Math.min(end, bounds.right - viewportPadding);
   const highest = bounds.top + viewportPadding;
   const lowest = bounds.bottom - box.height - viewportPadding;
-  menu.style.left = `${Math.max(bounds.left + viewportPadding, end - box.width)}px`;
+  menu.style.left = `${Math.max(bounds.left + viewportPadding, last - box.width)}px`;
   menu.style.top = `${Math.min(Math.max(highest, bubble.top - box.height + toolbarGap), lowest)}px`;
   menu.style.visibility = "visible";
   return true;
@@ -911,7 +903,7 @@ function useReactionPickerPlacement({
     const anchorable = !sheetRef.current && mayAnchor(menu, bounds, !!touchMode, pickerOpen);
     const place = () =>
       redesign
-        ? placeOnLine(menu, anchor, bubble, bounds, mayRestOnLine(menu, bounds, !!touchMode))
+        ? placeOnLine(menu, bubble, bounds, mayRestOnLine(menu, bounds, !!touchMode), isMine)
         : placeAnchored(menu, anchor, bubble, bounds, isMine);
     if (anchorable && place()) return;
     if (!touchMode) {

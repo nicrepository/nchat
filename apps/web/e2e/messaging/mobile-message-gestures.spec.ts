@@ -405,20 +405,22 @@ async function expectNoHorizontalScroll(page: Page) {
 
 /**
  * Repouso (issue #1238): nenhuma mensagem desenha um botão de ações nem guarda
- * espaço para ele — o corpo da mensagem tem a largura da bolha, nem um pixel a
- * mais —, nenhuma está selecionada e o header mostra os controles da conversa
+ * espaço para ele — o corpo da mensagem tem a largura da bolha, ou a do nome e da
+ * hora acima dela quando são mais largos, nem um pixel a mais —, nenhuma está selecionada e o header mostra os controles da conversa
  * (CQR R3: as ações sem long-press são do modo de seleção do header).
  */
 async function expectTimelineAtRest(page: Page) {
   const rows = await page.locator('[data-testid="chat-msg-bubble"]').evaluateAll((shells) =>
     shells.map((shell) => {
       const body = shell.querySelector(".chat-msg-area__msg-body")!;
-      const bubble = body.querySelector(".chat-msg-area__msg-bubble")!.getBoundingClientRect();
+      const drawn = [".chat-msg-area__msg-bubble", ".chat-msg-area__msg-meta"].map(
+        (part) => body.querySelector(part)?.getBoundingClientRect().width ?? 0,
+      );
       return {
         id: shell.getAttribute("data-message-id"),
         buttons: shell.querySelectorAll('[aria-label="Ações da mensagem"]').length,
         selected: shell.classList.contains("chat-msg-area__msg--selected"),
-        reserved: body.getBoundingClientRect().width - bubble.width,
+        reserved: body.getBoundingClientRect().width - Math.max(...drawn),
       };
     }),
   );
@@ -1201,11 +1203,9 @@ async function expectFillsColumn(target: Locator) {
     const bubble = shell.querySelector(".chat-msg-area__msg-bubble")!.getBoundingClientRect();
     return { column: right - left, right, bubble: { left: bubble.left, right: bubble.right } };
   });
-  // The redesign's row keeps 12px on each side for its own background, and the
-  // author's picture (32px and its gap) before the text.
+  // The redesign's row keeps 12px on each side.
   const inset = redesign ? 12 : 0;
-  const picture = redesign ? 32 + 12 : 0;
-  const expected = Math.min(560, geometry.column - 2 * inset - picture);
+  const expected = Math.min(redesign ? 680 : 560, geometry.column - 2 * inset);
   expect(geometry.bubble.right, "a bolha própria encosta no fim da coluna").toBeCloseTo(
     geometry.right - inset,
     0,
