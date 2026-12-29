@@ -87,6 +87,38 @@ describe("findFirstUnreadBoundary", () => {
   });
 });
 
+// #1221: unread by message_seq says where it begins; the count is capped.
+describe("findFirstUnreadBoundary by message_seq", () => {
+  const window = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => ({
+      id: `m${from + i}`,
+      status: "active",
+      senderId: "u2",
+      messageSeq: String(from + i),
+    }));
+
+  it.each([99, 100, 101, 250])("finds the first of %i unread under a count capped at 100", (n) => {
+    const boundary = findFirstUnreadBoundary(window(-10, n), "u1", Math.min(n, 100), "1");
+    expect(boundary).toEqual({ messageId: "m1", index: 11 });
+  });
+
+  it("is the first eligible one: own and deleted messages above the frontier are not", () => {
+    const messages = window(1, 6);
+    messages[2].senderId = "u1";
+    messages[3].status = "deleted";
+    expect(findFirstUnreadBoundary(messages, "u1", 2, "3")?.messageId).toBe("m5");
+  });
+
+  it("is not in a window that does not reach it", () => {
+    expect(findFirstUnreadBoundary(window(50, 150), "u1", 100, "1")).toBeNull();
+  });
+
+  it("counts back in a window of the other order", () => {
+    const messages = window(1, 4).map((message) => ({ ...message, messageSeq: undefined }));
+    expect(findFirstUnreadBoundary(messages, "u1", 2, "1")?.messageId).toBe("m3");
+  });
+});
+
 describe("formatPendingCount", () => {
   it("shows the exact number under 100", () => {
     expect(formatPendingCount(3)).toBe("3");

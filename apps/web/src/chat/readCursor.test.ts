@@ -215,3 +215,24 @@ describe("unreadEpoch ordering (#1316)", () => {
     ).toBe(false);
   });
 });
+
+describe("positions by message_seq (#1221)", () => {
+  const seq = (n: number, messageSeq: string) => ({ ...msg(n), messageSeq });
+
+  it("does not take a late commit for read because it is older than the cursor", () => {
+    const late = seq(1, "12");
+    const cursor = seq(2, "11");
+    expect(isReadThrough(cursor, late)).toBe(false);
+    expect(unreadAfter([cursor, late], cursor, ME)).toBe(1);
+  });
+
+  it("does not know read a position without one", () => {
+    expect(isReadThrough(seq(2, "11"), msg(1))).toBe(false);
+    expect(isReadThrough(msg(2), seq(1, "12"))).toBe(true);
+  });
+
+  it("opens just before the first unread the server names, not the counted one", () => {
+    const messages = Array.from({ length: 150 }, (_, i) => seq(i + 1, String(i + 1)));
+    expect(openingReadCursor(messages, ME, 100, "5")?.messageSeq).toBe("4");
+  });
+});

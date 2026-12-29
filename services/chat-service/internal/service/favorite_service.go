@@ -89,7 +89,7 @@ func (s *FavoriteService) ListFavorites(ctx context.Context, input ListFavorites
 	}
 	if input.BeforeCursor != "" {
 		c, err := storage.DecodeCursor(input.BeforeCursor)
-		if err != nil {
+		if err != nil || c.Seq != nil {
 			return ListFavoritesOutput{}, domain.ErrInvalidCursor
 		}
 		storageInput.BeforeCursor = &c

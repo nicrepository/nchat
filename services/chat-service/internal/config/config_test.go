@@ -492,3 +492,19 @@ func TestLoad_MeetingCallsGate(t *testing.T) {
 		t.Fatalf("malformed gate = %v", err)
 	}
 }
+
+// Unread and the timeline by message_seq (issue #1221) stay closed until an
+// operator opens them through the gate, and a malformed value refuses to start.
+func TestLoad_MessageSeqUnreadGate(t *testing.T) {
+	if Load().MessageSeqUnreadEnabled {
+		t.Fatal("unread by message_seq is open by default")
+	}
+	t.Setenv("CHAT_MESSAGE_SEQ_UNREAD_ENABLED", "true")
+	if cfg := Load(); !cfg.MessageSeqUnreadEnabled || cfg.Validate() != nil {
+		t.Fatalf("enabled = %v, validate = %v", cfg.MessageSeqUnreadEnabled, cfg.Validate())
+	}
+	t.Setenv("CHAT_MESSAGE_SEQ_UNREAD_ENABLED", "maybe")
+	if err := Load().Validate(); err == nil || err.Error() != "CHAT_MESSAGE_SEQ_UNREAD_ENABLED must be a valid boolean" {
+		t.Fatalf("validate = %v", err)
+	}
+}

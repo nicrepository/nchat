@@ -78,7 +78,7 @@ func (w unreadWorld) read(t *testing.T, n int, epoch *int64) domain.Conversation
 	if n != 0 {
 		id = ptr(sequenceID(n))
 	}
-	state, err := w.store.MarkRead(t.Context(), sequenceW, sequenceUser2, w.kind, w.id, id, epoch)
+	state, err := w.store.MarkRead(t.Context(), sequenceW, sequenceUser2, w.kind, w.id, id, epoch, false)
 	if err != nil {
 		t.Fatalf("mark read through %d: %v", n, err)
 	}
@@ -291,7 +291,7 @@ func requireNoErrors(t *testing.T, errs <-chan error) {
 func (w unreadWorld) readWithoutGoingBack(last seqClaim) error {
 	epoch := int64(0)
 	for _, n := range []int{3, 6, 1, 5, 4, 2} {
-		state, err := w.store.MarkRead(context.Background(), sequenceW, sequenceUser2, w.kind, w.id, ptr(sequenceID(n)), &epoch)
+		state, err := w.store.MarkRead(context.Background(), sequenceW, sequenceUser2, w.kind, w.id, ptr(sequenceID(n)), &epoch, false)
 		if err != nil {
 			return err
 		}
@@ -313,13 +313,13 @@ func TestMessageSequencePostgreSQL_MarkUnreadHTTPKeepsBothContracts(t *testing.T
 		requireSeqBody(t, response, held, 3)
 
 		response = unread(`{"message_id":"` + sequenceID(2) + `"}`)
-		requireReadState(t, response, 1, 2, "unread_count", "read_through", "unread_epoch")
+		requireReadState(t, response, 1, 2, "unread_count", "unread_mention_count", "read_through", "unread_epoch")
 		rewound := w.row(t)
 		requireSeqKept(t, "POST …/unread", rewound, held)
 
 		// The reader's own late read: 200, the rewound state, and nothing moved.
 		response = read(`{` + through3 + `,"unread_epoch":0}`)
-		requireReadState(t, response, 1, 2, "unread_count", "read_through", "unread_epoch", "read_seq", "read_seq_advanced_at")
+		requireReadState(t, response, 1, 2, "unread_count", "unread_mention_count", "read_through", "unread_epoch", "read_seq", "read_seq_advanced_at")
 		requireSeqBody(t, response, held, 3)
 
 		for body, status := range map[string]int{

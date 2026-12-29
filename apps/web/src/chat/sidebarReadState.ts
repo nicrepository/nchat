@@ -27,7 +27,7 @@
  */
 
 import type { ConversationReadState, RealtimeArrival, ServerReadSnapshot } from "./chatTypes";
-import type { TimelinePosition } from "./messages/messageOrder";
+import { compareSequences, type TimelinePosition } from "./messages/messageOrder";
 import {
   isReadStateAhead,
   isReadStateBehind,
@@ -43,6 +43,7 @@ export interface ReadRow {
   id: string;
   unreadCount?: number;
   hasMentionUnread?: boolean;
+  unreadMentionCount?: number;
   readState?: ConversationReadState;
   serverRead?: ServerReadSnapshot;
   confirmedAt?: number;
@@ -60,16 +61,45 @@ export interface AnswerProvenance {
   receivedAt: number;
 }
 
+/** The realtime messages a row's base does not account for and nobody read yet. */
+function unreadArrivals(row: ReadRow): RealtimeArrival[] {
+  const since = row.markAllSince;
+  return (row.arrivals ?? []).filter(
+    (arrival) =>
+      !isReadThrough(row.readThrough, arrival) && (since === undefined || arrival.at > since),
+  );
+}
+
 /** The unread count a row with a base shows; see the module comment. */
 export function projectedUnread(row: ReadRow): number | undefined {
   const base = row.serverRead;
   if (!base) return row.unreadCount;
+  const arrived = unreadArrivals(row).length;
+  return row.markAllSince === undefined ? base.unreadCount + arrived : arrived;
+}
+
+/**
+ * How many of them mention the reader (#1393), by the very same rule, so the
+ * two never disagree about what is read. Undefined when the base does not say.
+ */
+function projectedMentions(row: ReadRow): number | undefined {
+  const base = row.serverRead?.unreadMentionCount;
+  if (base === undefined) return undefined;
+  const arrived = unreadArrivals(row).filter((arrival) => arrival.isMention).length;
+  return row.markAllSince === undefined ? base + arrived : arrived;
+}
+
+/**
+ * Where the row's unread messages begin, by message_seq (issue #1221): the
+ * base's, or the earliest arrival when the base had none — or when "Marcar como
+ * lida" took the base's away. Undefined when the row does not know.
+ */
+export function firstUnreadSeq(row: ReadRow): string | undefined {
   const since = row.markAllSince;
-  const unreadArrivals = (row.arrivals ?? []).filter(
-    (arrival) =>
-      !isReadThrough(row.readThrough, arrival) && (since === undefined || arrival.at > since),
-  ).length;
-  return since === undefined ? base.unreadCount + unreadArrivals : unreadArrivals;
+  if (since === undefined && row.serverRead?.unreadCount) return row.serverRead.firstUnreadSeq;
+  const unread = (row.arrivals ?? []).filter(({ at }) => since === undefined || at > since);
+  const sequences = unread.flatMap(({ messageSeq }) => messageSeq ?? []);
+  return sequences.length === unread.length ? sequences.sort(compareSequences)[0] : undefined;
 }
 
 function laterPoint(
@@ -160,7 +190,9 @@ function isSettledZero(row: ReadRow): boolean {
 
 /**
  * The mention fields once the read state is known: a known mention goes when
- * a read point passes it, an unknown one only on a settled zero.
+ * a read point passes it, an unknown one only on a settled zero. A server that
+ * counts them (#1393) settles whether there is any; what this browser remembers
+ * is kept underneath for an answer from one that does not.
  */
 function settleMentions<T extends ReadRow>(row: T): T {
   const readPoint = laterPoint(row.readThrough, row.serverRead?.readThrough);
@@ -169,16 +201,20 @@ function settleMentions<T extends ReadRow>(row: T): T {
   const known = row.unreadMention;
   const unreadMention =
     settledZero || (known && isReadThrough(readPoint, known)) ? undefined : known;
+  const unreadMentionCount = projectedMentions(row);
   return {
     ...row,
     unknownMention,
     unreadMention,
-    hasMentionUnread: unknownMention || !!unreadMention,
+    unreadMentionCount,
+    hasMentionUnread:
+      unreadMentionCount === undefined ? unknownMention || !!unreadMention : unreadMentionCount > 0,
   };
 }
 
 const sameValues = [
   "unreadCount",
+  "unreadMentionCount",
   "serverRead",
   "confirmedAt",
   "reconcileAfter",
@@ -326,7 +362,8 @@ export function applyArrival<T extends ReadRow>(
   message: ReadPosition,
   at: number,
 ): T {
-  const counted = countArrival(row, kind, { ...message, at });
+  const arrival = { ...message, at, ...(kind.isMention ? { isMention: true } : {}) };
+  const counted = countArrival(row, kind, arrival);
   const next = kind.isMention ? rememberMention(counted, message) : counted;
   return row.serverRead ? settle(row, next) : settleMentions(next);
 }

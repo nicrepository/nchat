@@ -29,7 +29,11 @@ interface SidebarActivityFixture {
   pinned_at?: string | null;
 }
 
-type ReadPositionFixture = { created_at: string; message_id: string | null } | null;
+type ReadPositionFixture = {
+  created_at: string;
+  message_id: string | null;
+  message_seq?: string;
+} | null;
 
 /**
  * Issue #1082: what POST …/read answers with, and what a sidebar row with a
@@ -39,6 +43,9 @@ interface ReadStateFixture {
   unread_count: number;
   read_through: ReadPositionFixture;
   unread_epoch?: number;
+  first_unread_seq?: string;
+  /** Issue #1393: absent while the scenario plays a server that does not count them. */
+  unread_mention_count?: number;
 }
 
 interface SidebarChannelFixture extends SidebarActivityFixture {
@@ -131,6 +138,8 @@ export interface RawLink {
 
 interface RawMessage {
   id: string;
+  /** Issue #1221: only from a server that lists by it; see messageSeqUnread. */
+  message_seq?: string;
   sender_id: string;
   sender_display_name: string;
   sender_avatar_url?: string;
@@ -310,8 +319,16 @@ export interface MessagingScenario {
    * fixture's static unread_count.
    */
   readCursors: Map<string, number>;
+  /**
+   * Issue #1221: the mocked server derives unread from message_seq. A target's
+   * messages are then listed — and every index here is — in that order, and
+   * each carries its message_seq; the count is capped, as the real one is.
+   */
+  messageSeqUnread: boolean;
   /** Issue #1316: manual mark-as-unread epoch per "kind:targetId". */
   unreadEpochs: Map<string, number>;
+  /** Issue #1393: the server counts the mentions among the unread. */
+  countsMentions?: boolean;
   /** Issue #1316: optional status override for POST .../unread. */
   markUnreadStatus?: number;
   forwardedByIdempotencyKey: Map<
@@ -532,6 +549,7 @@ export function makeMessage(overrides: Partial<RawMessage> = {}): RawMessage {
   const isRemoved = overrides.is_removed ?? overrides.status === "deleted";
   return {
     id: overrides.id ?? "msg-e2e",
+    message_seq: overrides.message_seq,
     sender_id: overrides.sender_id ?? CURRENT_USER_ID,
     sender_display_name: overrides.sender_display_name ?? CURRENT_USER_NAME,
     sender_avatar_url: overrides.sender_avatar_url,
@@ -684,6 +702,7 @@ export function createScenario(options: MessagingScenarioOptions): MessagingScen
       unreads: [],
     },
     readCursors: new Map(),
+    messageSeqUnread: false,
     unreadEpochs: new Map(),
     forwardedByIdempotencyKey: new Map(),
     sidebarChannels,
@@ -882,6 +901,7 @@ export function messageCreatedEvent(options: {
     created_at: options.message.created_at,
     payload: {
       id: options.message.id,
+      message_seq: options.message.message_seq,
       workspace_id: "e2e-workspace",
       ...(options.kind === "channel"
         ? { channel_id: options.targetId }
@@ -2531,7 +2551,7 @@ async function installSidebarMocks(page: Page, scenario: MessagingScenario) {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ data: readStateAt(messages, prevCursor, nextEpoch) }),
+      body: JSON.stringify({ data: readStateAt(scenario, messages, prevCursor, nextEpoch) }),
     });
   };
   await page.route("**/api/chat/channels/*/unread", markConversationUnread);
@@ -2783,31 +2803,53 @@ function sidebarRowFor(
     : scenario.sidebarDMs.find((dm) => dm.id === id);
 }
 
+interface ReadRequestBody {
+  last_read_message_id?: string;
+  read_cursor?: string;
+  read_order?: string;
+}
+
 /**
  * A read request's body, or undefined when the server would refuse it: the
  * only read_cursor it knows is "message". No last_read_message_id means "the
  * whole conversation".
  */
-function readRequestBody(
-  raw: string | null,
-): { last_read_message_id?: string; read_cursor?: string } | undefined {
-  const body = raw
-    ? (JSON.parse(raw) as { last_read_message_id?: string; read_cursor?: string })
-    : {};
+function readRequestBody(raw: string | null): ReadRequestBody | undefined {
+  const body = raw ? (JSON.parse(raw) as ReadRequestBody) : {};
   return body.read_cursor === undefined || body.read_cursor === "message" ? body : undefined;
 }
 
 function positionOf(message: RawMessage | undefined): ReadPositionFixture {
-  return message ? { created_at: message.created_at, message_id: message.id } : null;
+  return message
+    ? {
+        created_at: message.created_at,
+        message_id: message.id,
+        message_seq: message.message_seq,
+      }
+    : null;
 }
 
 /** The read state a cursor at `cursor` (an index into `messages`) leaves. */
-function readStateAt(messages: RawMessage[], cursor: number, epoch = 0): ReadStateFixture {
+function readStateAt(
+  scenario: MessagingScenario,
+  messages: RawMessage[],
+  cursor: number,
+  epoch = 0,
+): ReadStateFixture {
+  const unread = messages
+    .slice(cursor + 1)
+    .filter((message) => message.status === "active" && message.sender_id !== CURRENT_USER_ID);
+  const first = unread[0]?.message_seq;
   return {
-    unread_count: messages
-      .slice(cursor + 1)
-      .filter((message) => message.status === "active" && message.sender_id !== CURRENT_USER_ID)
-      .length,
+    unread_count: first === undefined ? unread.length : Math.min(unread.length, 100),
+    first_unread_seq: first,
+    ...(scenario.countsMentions
+      ? {
+          unread_mention_count: unread.filter((message) =>
+            message.body_text.includes(`(mention:user:${CURRENT_USER_ID})`),
+          ).length,
+        }
+      : {}),
     read_through: cursor >= 0 ? positionOf(messages[cursor]) : null,
     unread_epoch: epoch,
   };
@@ -2833,6 +2875,7 @@ export function sidebarResponseBody(
       channels: scenario.sidebarChannels.map((row) => withReadState(scenario, "channel", row)),
       dm_conversations: scenario.sidebarDMs.map((row) => withReadState(scenario, "dm", row)),
       precise_read_cursor: true,
+      message_seq_unread: scenario.messageSeqUnread,
       mark_unread: true,
     },
   });
@@ -2848,7 +2891,10 @@ function withReadState<T extends SidebarChannelFixture | SidebarDMFixture>(
   const cursor = scenario.readCursors.get(key);
   if (cursor === undefined) return row;
   const epoch = scenario.unreadEpochs.get(key) ?? 0;
-  return { ...row, ...readStateAt(scenario.messagesByTarget.get(key) ?? [], cursor, epoch) };
+  return {
+    ...row,
+    ...readStateAt(scenario, scenario.messagesByTarget.get(key) ?? [], cursor, epoch),
+  };
 }
 
 /**
@@ -2871,7 +2917,7 @@ function advanceReadCursor(
   if (lastReadMessageId && index < 0) return undefined;
   const cursor = Math.max(scenario.readCursors.get(key) ?? -1, index);
   scenario.readCursors.set(key, cursor);
-  return readStateAt(messages, cursor, scenario.unreadEpochs.get(key) ?? 0);
+  return readStateAt(scenario, messages, cursor, scenario.unreadEpochs.get(key) ?? 0);
 }
 
 /** The general channel is structural; the mocks refuse it exactly as SQL does. */

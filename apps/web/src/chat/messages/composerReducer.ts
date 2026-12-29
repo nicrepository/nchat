@@ -8,6 +8,7 @@
 
 import { ApiRequestError } from "../../lib/api";
 import { applyLinkSafetyCorrections } from "./linkSafetyCorrections";
+import { inOrderOf } from "./messageOrder";
 import type { Action, ActionOf, MessagesState } from "./types";
 
 /**
@@ -77,7 +78,9 @@ function applySent(state: MessagesState, action: ActionOf<"sent">): MessagesStat
   linkSafetyCorrections.delete(action.message.id);
   return {
     ...state,
-    messages: alreadyPresent ? state.messages : [...state.messages, message],
+    messages: alreadyPresent
+      ? state.messages
+      : [...state.messages, inOrderOf(state.messages, message)],
     sending: false,
     sendError: null,
     lastMutation: alreadyPresent ? "none" : "append",

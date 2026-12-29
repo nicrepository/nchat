@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef } from "react";
 import type { Message } from "../chatTypes";
 import type { CatchUpJournal } from "./catchUpJournal";
 import type { MessagesGateway } from "./messagesGateway";
-import { compareTimelinePositions } from "./messageOrder";
+import { compareTimelinePositions, isOrderedBySequence } from "./messageOrder";
 import type { ConversationScope } from "./useConversationScope";
 import { realtimeFallbackErrorMessage } from "./useAuthoritativeReads";
 import { isAbortError, type RequestRegistry } from "./useRequestRegistry";
@@ -47,6 +47,11 @@ function reachesOldest(page: Message[], oldest: Message | undefined): boolean {
   );
 }
 
+function changesOrder(held: Message[], read: Message[]): boolean {
+  if (held.length === 0 || read.length === 0) return false;
+  return isOrderedBySequence(held) !== isOrderedBySequence(read);
+}
+
 /**
  * Reads the conversation back from the newest page until it covers every
  * message the timeline holds.
@@ -56,6 +61,10 @@ function reachesOldest(page: Message[], oldest: Message | undefined): boolean {
  * is bounded by the timeline itself — one page per held message at worst, even
  * if the server answers with short pages — so an edit, a deletion or a reaction
  * anywhere in what the reader has loaded converges, not only in a recent window.
+ *
+ * A server that lists in another order than the timeline's (issue #1221: the
+ * capability was opened or closed meanwhile) replaces it as well: two orders do
+ * not merge, and the cursor the timeline held belongs to the previous one.
  */
 async function readTimeline(
   gateway: MessagesGateway,
@@ -76,7 +85,8 @@ async function readTimeline(
       // Replaced only when the page bound stopped the walk. A history that
       // simply ended is stitched: a held message absent from it — the reader's
       // own pending_link_scan message, which no read path returns — stays.
-      return { messages: pages.flat(), nextCursor: cursor, replace: !done };
+      const messages = pages.flat();
+      return { messages, nextCursor: cursor, replace: !done || changesOrder(held, messages) };
     }
   }
   return { messages: pages.flat(), nextCursor: cursor ?? "", replace: true };

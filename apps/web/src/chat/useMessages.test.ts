@@ -3945,6 +3945,39 @@ describe("useMessages — message deletion", () => {
     });
   });
 
+  // The top sentinel can report again after a page settles and before React
+  // commits it, while the cursor on screen is still the previous one.
+  it("neither repeats a page nor loses its prepend when asked again before the commit", async () => {
+    let resolveOlderPage!: (page: MessagePage) => void;
+    mockFetchChannelMessages
+      .mockResolvedValueOnce({ messages: [makeMessage({ id: "msg-new" })], nextCursor: "older" })
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveOlderPage = resolve)))
+      .mockResolvedValue(emptyPage);
+    const { result } = renderHook(() =>
+      useMessages({ kind: "channel", targetId: "ch-1", currentUserId: "user-me" }),
+    );
+    await waitFor(() => expect(result.current.state.status).toBe("ready"));
+    act(() => result.current.loadMore());
+
+    // One act: React commits nothing until it ends.
+    await act(async () => {
+      resolveOlderPage({ messages: [makeMessage({ id: "msg-old" })], nextCursor: "oldest" });
+      await Promise.resolve();
+      result.current.loadMore();
+    });
+
+    expect(mockFetchChannelMessages).toHaveBeenCalledTimes(2);
+    expect(result.current.state).toMatchObject({
+      lastMutation: "prepend",
+      loadingMore: false,
+      nextCursor: "oldest",
+    });
+
+    // The guard was released by that commit: the next page is still reachable.
+    await act(async () => result.current.loadMore());
+    expect(mockFetchChannelMessages).toHaveBeenCalledTimes(3);
+  });
+
   it("sanitizes a stale send response that resolves after a full delete", async () => {
     mockFetchChannelMessages.mockResolvedValue(emptyPage);
     let resolveSend!: (message: Message) => void;

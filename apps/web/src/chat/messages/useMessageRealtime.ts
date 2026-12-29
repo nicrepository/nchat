@@ -19,6 +19,7 @@ import {
   type WSTypingUpdatedEvent,
 } from "../useChatWebSocket";
 import { blockedMessageReason } from "./composerReducer";
+import { isOrderedBySequence, parseMessageSeq } from "./messageOrder";
 import { messageFromCreatedPayload } from "./realtimeMessagePayload";
 import {
   createdReadKey,
@@ -126,14 +127,19 @@ export function useMessageRealtime({
    *
    * Primary path: the event carries the full DTO, which is mapped and inserted
    * with no additional GET. Fallback path: the payload is absent (an old server
-   * during a rolling deploy), so the message is read back rather than lost.
+   * during a rolling deploy), so the message is read back rather than lost. So
+   * is one that does not say where it goes in a timeline ordered by message_seq
+   * (issue #1221).
    */
   const handleMessageCreated = useCallback(
     (event: WSMessageCreatedEvent) => {
       const loadKey = scope.key;
       // Double-check target (the ws hook already filters, but guard here too).
       if (event.target_id !== targetId) return;
-      if (!event.payload) {
+      const unplaced =
+        isOrderedBySequence(scope.messages()) &&
+        parseMessageSeq(event.payload?.message_seq) === undefined;
+      if (!event.payload || unplaced) {
         readCreatedMessage(event.message_id);
         return;
       }

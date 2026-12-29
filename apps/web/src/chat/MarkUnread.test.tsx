@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 
 import type { Message } from "./chatTypes";
+import type { TimelinePosition } from "./messages/messageOrder";
 import MessageMoreActionsMenu from "./MessageMoreActionsMenu";
 import { useReadCursor } from "./message-area/read/useReadCursor";
 import type { ViewportCore } from "./message-area/viewport/useViewportCore";
@@ -296,5 +297,47 @@ describe("useReadCursor suspension after mark-as-unread (#1316)", () => {
       readThrough: { createdAt: messages[0].createdAt, id: "m-1" },
     });
     expect(onReadProgress).toHaveBeenCalledWith("channel:c-1", { readThrough: messages[1] });
+  });
+
+  it("does not take back as read what was on screen when another device marked it unread (#1416)", () => {
+    const rect = (top: number, bottom: number) =>
+      ({ top, bottom, height: bottom - top }) as DOMRect;
+    const list = document.createElement("div");
+    const row = document.createElement("div");
+    vi.spyOn(list, "getBoundingClientRect").mockReturnValue(rect(0, 200));
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(rect(10, 60));
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const core = fakeViewportCore(list, new Map([["m-2", row]]));
+    const messages = [makeMsg("m-1", 1), makeMsg("m-2", 2)];
+    const at = (message: Message) => ({ createdAt: message.createdAt, id: message.id });
+    const onReadProgress = vi.fn();
+    const { rerender } = renderHook(
+      (props: { epoch: number; readThrough: TimelinePosition; unread: number }) =>
+        useReadCursor({
+          core,
+          messages,
+          currentUserId: "me",
+          unreadCountAtOpen: 1,
+          serverReadThrough: props.readThrough,
+          serverUnreadEpoch: props.epoch,
+          serverUnreadCount: props.unread,
+          resolved: true,
+          conversationKey: "channel:c-1",
+          onReadProgress,
+        }),
+      { initialProps: { epoch: 0, readThrough: at(messages[0]), unread: 1 } },
+    );
+    expect(onReadProgress).toHaveBeenCalledTimes(1);
+    rerender({ epoch: 0, readThrough: at(messages[1]), unread: 0 });
+
+    // The other device rewinds it, and this one renders again on its own.
+    const rewound = { epoch: 1, readThrough: at(messages[0]), unread: 1 };
+    rerender(rewound);
+    rerender({ ...rewound });
+    expect(onReadProgress).toHaveBeenCalledTimes(1);
+
+    // Scrolling is the reader reading here again.
+    act(() => list.dispatchEvent(new Event("scroll")));
+    expect(onReadProgress).toHaveBeenCalledTimes(2);
   });
 });

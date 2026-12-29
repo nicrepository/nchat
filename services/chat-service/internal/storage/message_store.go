@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,14 +26,27 @@ const maxMessageLimit = 100
 
 // MessageCursor identifies the stable position of a message in the time-ordered list.
 // It encodes (created_at, id) to allow keyset pagination without offset drift.
+//
+// With Seq it is a position in message_seq order instead (issue #1221) and the
+// other two are empty. The order travels in the token, never in the request: a
+// page continues the order its first page started in, whatever this deployment
+// serves by now, so a transition neither skips nor repeats a message.
 type MessageCursor struct {
 	CreatedAt time.Time
 	ID        string
+	Seq       *int64
 }
 
+// sequenceCursorTag marks a token in message_seq order. A release from before
+// it reads the tag as an instant, which it is not, and answers "invalid cursor".
+const sequenceCursorTag = "seq"
+
 // EncodeCursor serializes a MessageCursor to an opaque URL-safe base64 string.
-// Format (plaintext before encoding): RFC3339Nano "|" UUID.
+// Format (plaintext before encoding): RFC3339Nano "|" UUID, or "seq|" message_seq.
 func EncodeCursor(c MessageCursor) string {
+	if c.Seq != nil {
+		return base64.RawURLEncoding.EncodeToString([]byte(sequenceCursorTag + "|" + strconv.FormatInt(*c.Seq, 10)))
+	}
 	raw := c.CreatedAt.UTC().Format(time.RFC3339Nano) + "|" + c.ID
 	return base64.RawURLEncoding.EncodeToString([]byte(raw))
 }
@@ -47,6 +61,13 @@ func DecodeCursor(s string) (MessageCursor, error) {
 	parts := strings.SplitN(string(b), "|", 2)
 	if len(parts) != 2 {
 		return MessageCursor{}, domain.ErrInvalidCursor
+	}
+	if parts[0] == sequenceCursorTag {
+		seq, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil {
+			return MessageCursor{}, domain.ErrInvalidCursor
+		}
+		return MessageCursor{Seq: &seq}, nil
 	}
 	ts, err := time.Parse(time.RFC3339Nano, parts[0])
 	if err != nil {
@@ -409,6 +430,9 @@ type ListChannelMessagesInput struct {
 	// BeforeCursor, when non-nil, restricts results to messages older than the cursor.
 	// When nil, the most recent Limit messages are returned.
 	BeforeCursor *MessageCursor
+	// SequenceOrder lists by message_seq (issue #1221). It decides the first
+	// page only: with a BeforeCursor the cursor's own order rules.
+	SequenceOrder bool
 	// Limit is the maximum number of messages to return. 0 uses the default (50).
 	// Values above maxMessageLimit (100) are capped.
 	Limit int
@@ -423,6 +447,9 @@ type ListDMMessagesInput struct {
 	// BeforeCursor, when non-nil, restricts results to messages older than the cursor.
 	// When nil, the most recent Limit messages are returned.
 	BeforeCursor *MessageCursor
+	// SequenceOrder lists by message_seq (issue #1221). It decides the first
+	// page only: with a BeforeCursor the cursor's own order rules.
+	SequenceOrder bool
 	// Limit is the maximum number of messages to return. 0 uses the default (50).
 	// Values above maxMessageLimit (100) are capped.
 	Limit int
@@ -2827,66 +2854,81 @@ func (s *PGXMessageStore) ListMessageSecuritySnapshots(
 	return snapshots, nil
 }
 
-func (s *PGXMessageStore) ListChannelMessages(ctx context.Context, input ListChannelMessagesInput) (ListMessagesResult, error) {
-	limit := resolveLimit(input.Limit)
+// listingPage is what the order of a listing changes in its query: the extra
+// column it needs, the keyset, ORDER BY and LIMIT, and their arguments from $4 on.
+type listingPage struct {
+	bySequence     bool
+	columns        string
+	keysetAndOrder string
+	args           []any
+}
 
-	var rows pgx.Rows
-	var err error
-
-	if input.BeforeCursor != nil {
-		// Keyset pagination: fetch messages older than the cursor.
-		// Fetch limit+1 to detect whether a next page exists.
-		rows, err = s.pool.Query(ctx, `
-			SELECT `+listMessageWithQuoteColumns("m", "$3", "q")+`
-			FROM chat.messages m
-			JOIN chat.channels c
-			  ON c.id = m.channel_id
-			JOIN chat.workspaces w
-			  ON w.id = m.workspace_id AND w.status = 'active'
-			JOIN chat.workspace_members wm
-			  ON wm.workspace_id = m.workspace_id AND wm.user_id = $3 AND wm.status = 'active'
-			LEFT JOIN auth.users u
-			  ON u.id = m.sender_id`+quotedMessageJoin("m", "q")+`
-			WHERE m.workspace_id = $1
-			  AND m.channel_id = $2
-			  AND c.status = 'active'
-			  AND chat.channel_visible_to_user(c.id, $3::uuid)
-			  AND `+messageVisibilityPredicate("m", "$3")+`
+// newListingPage pages in the order of the cursor, or of the request when there
+// is none. One extra row tells whether an older page exists.
+//
+// By sequence, a message without one is not listed: the capability is opened
+// only once there is none (issue #1221, scripts/db/verify-unread-seq.sql).
+func newListingPage(sequenceOrder bool, before *MessageCursor, limit int) listingPage {
+	switch {
+	case before == nil && sequenceOrder:
+		return listingPage{true, `, m.message_seq`, `
+			  AND m.message_seq IS NOT NULL
+			ORDER BY m.message_seq DESC
+			LIMIT $4`, []any{limit + 1}}
+	case before == nil:
+		return listingPage{false, ``, `
+			ORDER BY m.created_at DESC, m.id DESC
+			LIMIT $4`, []any{limit + 1}}
+	case before.Seq != nil:
+		return listingPage{true, `, m.message_seq`, `
+			  AND m.message_seq < $4
+			ORDER BY m.message_seq DESC
+			LIMIT $5`, []any{*before.Seq, limit + 1}}
+	default:
+		return listingPage{false, ``, `
 			  AND (m.created_at, m.id) < ($4, $5::uuid)
 			ORDER BY m.created_at DESC, m.id DESC
-			LIMIT $6`,
-			input.WorkspaceID, input.ChannelID, input.UserID,
-			input.BeforeCursor.CreatedAt, input.BeforeCursor.ID,
-			limit+1,
-		)
-	} else {
-		rows, err = s.pool.Query(ctx, `
-			SELECT `+listMessageWithQuoteColumns("m", "$3", "q")+`
-			FROM chat.messages m
-			JOIN chat.channels c
-			  ON c.id = m.channel_id
-			JOIN chat.workspaces w
-			  ON w.id = m.workspace_id AND w.status = 'active'
-			JOIN chat.workspace_members wm
-			  ON wm.workspace_id = m.workspace_id AND wm.user_id = $3 AND wm.status = 'active'
-			LEFT JOIN auth.users u
-			  ON u.id = m.sender_id`+quotedMessageJoin("m", "q")+`
-			WHERE m.workspace_id = $1
-			  AND m.channel_id = $2
-			  AND c.status = 'active'
-			  AND chat.channel_visible_to_user(c.id, $3::uuid)
-			  AND `+messageVisibilityPredicate("m", "$3")+`
-			ORDER BY m.created_at DESC, m.id DESC
-			LIMIT $4`,
-			input.WorkspaceID, input.ChannelID, input.UserID,
-			limit+1,
-		)
+			LIMIT $6`, []any{before.CreatedAt, before.ID, limit + 1}}
 	}
+}
+
+// MessageSequence returns the message's position in its conversation, nil when
+// it has none yet.
+func (s *PGXMessageStore) MessageSequence(ctx context.Context, workspaceID, messageID string) (*int64, error) {
+	var seq *int64
+	if err := s.pool.QueryRow(ctx, `SELECT message_seq FROM chat.messages WHERE workspace_id = $1 AND id = $2`,
+		workspaceID, messageID).Scan(&seq); err != nil {
+		return nil, fmt.Errorf("read message sequence: %w", err)
+	}
+	return seq, nil
+}
+
+func (s *PGXMessageStore) ListChannelMessages(ctx context.Context, input ListChannelMessagesInput) (ListMessagesResult, error) {
+	limit := resolveLimit(input.Limit)
+	page := newListingPage(input.SequenceOrder, input.BeforeCursor, limit)
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+listMessageWithQuoteColumns("m", "$3", "q")+page.columns+`
+		FROM chat.messages m
+		JOIN chat.channels c
+		  ON c.id = m.channel_id
+		JOIN chat.workspaces w
+		  ON w.id = m.workspace_id AND w.status = 'active'
+		JOIN chat.workspace_members wm
+		  ON wm.workspace_id = m.workspace_id AND wm.user_id = $3 AND wm.status = 'active'
+		LEFT JOIN auth.users u
+		  ON u.id = m.sender_id`+quotedMessageJoin("m", "q")+`
+		WHERE m.workspace_id = $1
+		  AND m.channel_id = $2
+		  AND c.status = 'active'
+		  AND chat.channel_visible_to_user(c.id, $3::uuid)
+		  AND `+messageVisibilityPredicate("m", "$3")+page.keysetAndOrder,
+		append([]any{input.WorkspaceID, input.ChannelID, input.UserID}, page.args...)...,
+	)
 	if err != nil {
 		return ListMessagesResult{}, fmt.Errorf("list channel messages: %w", err)
 	}
 	defer rows.Close()
-	result, err := collectListMessagesResult(rows, limit)
+	result, err := collectListMessagesResult(rows, limit, page.bySequence)
 	rows.Close()
 	if err != nil {
 		return ListMessagesResult{}, err
@@ -2902,64 +2944,31 @@ func (s *PGXMessageStore) ListChannelMessages(ctx context.Context, input ListCha
 
 func (s *PGXMessageStore) ListDMMessages(ctx context.Context, input ListDMMessagesInput) (ListMessagesResult, error) {
 	limit := resolveLimit(input.Limit)
-
-	var rows pgx.Rows
-	var err error
-
-	if input.BeforeCursor != nil {
-		rows, err = s.pool.Query(ctx, `
-			SELECT `+listMessageWithQuoteColumns("m", "$3", "q")+`
-			FROM chat.messages m
-			JOIN chat.dm_conversations dc
-			  ON dc.id = m.dm_conversation_id
-			JOIN chat.workspaces w
-			  ON w.id = m.workspace_id AND w.status = 'active'
-			JOIN chat.workspace_members wm
-			  ON wm.workspace_id = m.workspace_id AND wm.user_id = $3 AND wm.status = 'active'
-			JOIN chat.dm_members dm
-			  ON dm.conversation_id = m.dm_conversation_id AND dm.user_id = $3 AND dm.status = 'active'
-			LEFT JOIN auth.users u
-			  ON u.id = m.sender_id`+quotedMessageJoin("m", "q")+`
-			WHERE m.workspace_id = $1
-			  AND m.dm_conversation_id = $2
-			  AND dc.status = 'active'
-			  AND `+messageVisibilityPredicate("m", "$3")+`
-			  AND (m.created_at, m.id) < ($4, $5::uuid)
-			ORDER BY m.created_at DESC, m.id DESC
-			LIMIT $6`,
-			input.WorkspaceID, input.ConversationID, input.UserID,
-			input.BeforeCursor.CreatedAt, input.BeforeCursor.ID,
-			limit+1,
-		)
-	} else {
-		rows, err = s.pool.Query(ctx, `
-			SELECT `+listMessageWithQuoteColumns("m", "$3", "q")+`
-			FROM chat.messages m
-			JOIN chat.dm_conversations dc
-			  ON dc.id = m.dm_conversation_id
-			JOIN chat.workspaces w
-			  ON w.id = m.workspace_id AND w.status = 'active'
-			JOIN chat.workspace_members wm
-			  ON wm.workspace_id = m.workspace_id AND wm.user_id = $3 AND wm.status = 'active'
-			JOIN chat.dm_members dm
-			  ON dm.conversation_id = m.dm_conversation_id AND dm.user_id = $3 AND dm.status = 'active'
-			LEFT JOIN auth.users u
-			  ON u.id = m.sender_id`+quotedMessageJoin("m", "q")+`
-			WHERE m.workspace_id = $1
-			  AND m.dm_conversation_id = $2
-			  AND dc.status = 'active'
-			  AND `+messageVisibilityPredicate("m", "$3")+`
-			ORDER BY m.created_at DESC, m.id DESC
-			LIMIT $4`,
-			input.WorkspaceID, input.ConversationID, input.UserID,
-			limit+1,
-		)
-	}
+	page := newListingPage(input.SequenceOrder, input.BeforeCursor, limit)
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+listMessageWithQuoteColumns("m", "$3", "q")+page.columns+`
+		FROM chat.messages m
+		JOIN chat.dm_conversations dc
+		  ON dc.id = m.dm_conversation_id
+		JOIN chat.workspaces w
+		  ON w.id = m.workspace_id AND w.status = 'active'
+		JOIN chat.workspace_members wm
+		  ON wm.workspace_id = m.workspace_id AND wm.user_id = $3 AND wm.status = 'active'
+		JOIN chat.dm_members dm
+		  ON dm.conversation_id = m.dm_conversation_id AND dm.user_id = $3 AND dm.status = 'active'
+		LEFT JOIN auth.users u
+		  ON u.id = m.sender_id`+quotedMessageJoin("m", "q")+`
+		WHERE m.workspace_id = $1
+		  AND m.dm_conversation_id = $2
+		  AND dc.status = 'active'
+		  AND `+messageVisibilityPredicate("m", "$3")+page.keysetAndOrder,
+		append([]any{input.WorkspaceID, input.ConversationID, input.UserID}, page.args...)...,
+	)
 	if err != nil {
 		return ListMessagesResult{}, fmt.Errorf("list dm messages: %w", err)
 	}
 	defer rows.Close()
-	result, err := collectListMessagesResult(rows, limit)
+	result, err := collectListMessagesResult(rows, limit, page.bySequence)
 	rows.Close()
 	if err != nil {
 		return ListMessagesResult{}, err
@@ -3159,12 +3168,10 @@ type messageRows interface {
 	Err() error
 }
 
-func collectListMessagesResult(rows messageRows, limit int) (ListMessagesResult, error) {
-	return doCollectMessagesResult(rows, limit, true)
-}
-
-func doCollectMessagesResult(rows messageRows, limit int, withSender bool) (ListMessagesResult, error) {
-	msgs, err := collectMessagesWithSenderAndQuote(rows, withSender)
+// collectListMessagesResult reads one page; bySequence says the rows carry
+// message_seq as their last column (see listingPage).
+func collectListMessagesResult(rows messageRows, limit int, bySequence bool) (ListMessagesResult, error) {
+	msgs, err := collectMessagesWithSenderAndQuote(rows, bySequence)
 	if err != nil {
 		return ListMessagesResult{}, err
 	}
@@ -3176,6 +3183,9 @@ func doCollectMessagesResult(rows messageRows, limit int, withSender bool) (List
 		// The last element (after trimming, still DESC) is the oldest we're returning.
 		oldest := msgs[len(msgs)-1]
 		c := MessageCursor{CreatedAt: oldest.CreatedAt, ID: oldest.ID}
+		if bySequence {
+			c = MessageCursor{Seq: oldest.Seq}
+		}
 		nextCursor = &c
 	}
 
@@ -3187,10 +3197,10 @@ func doCollectMessagesResult(rows messageRows, limit int, withSender bool) (List
 	return ListMessagesResult{Messages: msgs, NextCursor: nextCursor}, nil
 }
 
-func collectMessagesWithSenderAndQuote(rows messageRows, withSender bool) ([]domain.Message, error) {
+func collectMessagesWithSenderAndQuote(rows messageRows, bySequence bool) ([]domain.Message, error) {
 	var messages []domain.Message
 	for rows.Next() {
-		msg, err := scanListedMessage(rows, withSender)
+		msg, err := scanListedMessage(rows, bySequence)
 		if err != nil {
 			return nil, err
 		}
@@ -3202,22 +3212,19 @@ func collectMessagesWithSenderAndQuote(rows messageRows, withSender bool) ([]dom
 	return messages, nil
 }
 
-// scanListedMessage reads one row of a listing.
-//
-// withSender says which projection produced the row: listMessageWithQuoteColumns
-// when true, the bare messageColumns when false. The two destination lists are
-// the same prefix, which is why the branch is one append rather than two
-// separate scans.
-func scanListedMessage(rows messageRows, withSender bool) (domain.Message, error) {
+// scanListedMessage reads one row of a listing: listMessageWithQuoteColumns, and
+// message_seq after it when bySequence.
+func scanListedMessage(rows messageRows, bySequence bool) (domain.Message, error) {
 	var msg domain.Message
 	var quote domain.QuotedMessage
 	var opt messageOptionals
 	var quoteOpt quoteOptionals
 
 	dest := messageScanTargets(&msg, &opt)
-	if withSender {
-		dest = append(dest, senderScanTargets(&msg)...)
-		dest = append(dest, quoteScanTargets(&quote, &quoteOpt)...)
+	dest = append(dest, senderScanTargets(&msg)...)
+	dest = append(dest, quoteScanTargets(&quote, &quoteOpt)...)
+	if bySequence {
+		dest = append(dest, &msg.Seq)
 	}
 	if err := rows.Scan(dest...); err != nil {
 		return domain.Message{}, fmt.Errorf("scan message row: %w", err)

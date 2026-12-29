@@ -7,6 +7,7 @@ import {
   applyArrival,
   applyMarkAllRequested,
   applyReadProgress,
+  firstUnreadSeq,
   rememberRead,
   type ReadRow,
 } from "./sidebarReadState";
@@ -393,5 +394,121 @@ describe("rows", () => {
     expect(afterStale.unreadCount).toBe(3);
     expect(afterStale.readThrough).toEqual(p(2));
     expect(afterStale.serverRead?.unreadEpoch).toBe(1);
+  });
+});
+
+describe("where the unread begins, by message_seq (#1221)", () => {
+  const seqBase = (count: number, first?: string): ReadRow =>
+    acceptServerRead(
+      { id: "c" } as ReadRow,
+      {
+        unreadCount: count,
+        readThrough: { ...p(3), messageSeq: "3" },
+        ...(first === undefined ? {} : { firstUnreadSeq: first }),
+      },
+      { startedAt: 1, receivedAt: 1.5 },
+    );
+  const arrival = (minute: number, messageSeq?: string) => ({ ...p(minute), messageSeq });
+
+  it("is the server's while it has any", () => {
+    expect(firstUnreadSeq(applyArrival(seqBase(2, "4"), unread, arrival(6, "6"), 2))).toBe("4");
+  });
+
+  it("is the earliest arrival when it has none", () => {
+    const one = applyArrival(seqBase(0), unread, arrival(6, "10"), 2);
+    expect(firstUnreadSeq(applyArrival(one, unread, arrival(7, "9"), 3))).toBe("9");
+  });
+
+  it("is unknown when an arrival does not say, and when nothing is unread", () => {
+    expect(firstUnreadSeq(applyArrival(seqBase(0), unread, arrival(6), 2))).toBeUndefined();
+    expect(firstUnreadSeq(seqBase(0))).toBeUndefined();
+  });
+
+  it("counts a late commit the read point's date would have hidden", () => {
+    const row = applyArrival(seqBase(0), unread, arrival(1, "4"), 2);
+    expect(row.unreadCount).toBe(1);
+  });
+
+  it("counts the mention of that late commit by the same rule (#1393)", () => {
+    const mention = { eligible: true, counts: true, isMention: true };
+    const counting = acceptServerRead(
+      { id: "c" } as ReadRow,
+      { unreadCount: 0, unreadMentionCount: 0, readThrough: { ...p(3), messageSeq: "3" } },
+      { startedAt: 1, receivedAt: 1.5 },
+    );
+    const row = applyArrival(counting, mention, arrival(1, "4"), 2);
+    expect(row).toMatchObject({ unreadCount: 1, unreadMentionCount: 1, hasMentionUnread: true });
+    expect(firstUnreadSeq(row)).toBe("4");
+    // Dated after the read point, but numbered below it: read, and no mention.
+    expect(applyArrival(counting, mention, arrival(9, "2"), 2)).toMatchObject({
+      unreadCount: 0,
+      unreadMentionCount: 0,
+    });
+  });
+});
+
+describe("the server's mention count (#1393)", () => {
+  const mention = { eligible: true, counts: true, isMention: true };
+  const counted = (
+    row: ReadRow,
+    unreadCount: number,
+    mentions: number,
+    point: number,
+    at: number,
+  ) =>
+    acceptServerRead(
+      row,
+      { ...state(unreadCount, point), unreadMentionCount: mentions },
+      { startedAt: at, receivedAt: at + 0.5 },
+    );
+  const row0 = () => counted({ id: "c" }, 5, 2, 0, 1);
+
+  it("shows the server's count, and nothing on a server that sends none", () => {
+    expect(row0()).toMatchObject({ unreadMentionCount: 2, hasMentionUnread: true });
+    expect(base(5, 0).unreadMentionCount).toBeUndefined();
+  });
+
+  it("adds a mention that arrives, but not a plain message", () => {
+    let row = applyArrival(row0(), mention, p(6), 2);
+    expect(row).toMatchObject({ unreadCount: 6, unreadMentionCount: 3 });
+    row = applyArrival(row, unread, p(7), 3);
+    expect(row).toMatchObject({ unreadCount: 7, unreadMentionCount: 3 });
+    // The answer that already holds both replaces them.
+    expect(counted(row, 7, 3, 0, 4)).toMatchObject({ unreadCount: 7, unreadMentionCount: 3 });
+  });
+
+  it("moves with the answers to reading and to marking unread", () => {
+    let row = counted(read(row0(), 3), 2, 1, 3, 2);
+    expect(row).toMatchObject({ unreadCount: 2, unreadMentionCount: 1 });
+    row = counted(row, 0, 0, 5, 3);
+    expect(row).toMatchObject({ unreadMentionCount: 0, hasMentionUnread: false });
+    row = acceptServerRead(
+      row,
+      { ...state(4, 1), unreadMentionCount: 2, unreadEpoch: 1 },
+      { startedAt: 4, receivedAt: 5 },
+    );
+    expect(row).toMatchObject({ unreadCount: 4, unreadMentionCount: 2, hasMentionUnread: true });
+  });
+
+  it("shows only the mentions after an explicit read of everything", () => {
+    let row = applyMarkAllRequested(row0(), 2);
+    expect(row).toMatchObject({ unreadCount: 0, unreadMentionCount: 0, hasMentionUnread: false });
+    row = applyArrival(row, mention, p(6), 3);
+    expect(row).toMatchObject({ unreadCount: 1, unreadMentionCount: 1 });
+  });
+
+  it("overrules a mention only this browser remembers", () => {
+    const cached = rememberRead({ id: "c" } as ReadRow, undefined, {
+      unreadCount: 3,
+      hasMentionUnread: true,
+    });
+    expect(counted(cached, 3, 0, 0, 1)).toMatchObject({ hasMentionUnread: false });
+  });
+
+  it("falls back to what it remembers when the next answer comes from an older server", () => {
+    const row = applyArrival(row0(), mention, p(6), 2);
+    const older = answer(row, 6, 0, 3);
+    expect(older.unreadMentionCount).toBeUndefined();
+    expect(older.hasMentionUnread).toBe(true);
   });
 });

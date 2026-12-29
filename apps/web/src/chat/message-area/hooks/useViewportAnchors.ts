@@ -16,6 +16,7 @@ import {
   saveViewportAnchor,
   type ViewportAnchor,
 } from "../../chatViewportPersistence";
+import { firstUnreadSeq } from "../../sidebarReadState";
 
 interface Params {
   kind: "channel" | "dm";
@@ -30,6 +31,8 @@ export interface ViewportAnchorsState {
   conversationKey: string;
   /** The sidebar's unread_count for this target as of opening it. */
   unreadCountAtOpen: number;
+  /** Where those begin, from a server that says (issue #1221). */
+  firstUnreadSeqAtOpen: string | undefined;
   /** The anchor to open at: this tab's own cache first, then sessionStorage. */
   initialAnchor: ViewportAnchor | null;
   onCaptureAnchor: (key: string, anchor: ViewportAnchor) => void;
@@ -53,11 +56,13 @@ export function useViewportAnchors({
   const [viewportAnchors] = useState(() => new Map<string, ViewportAnchor>());
   const conversationKey = targetId ? `${kind}:${targetId}` : "";
 
-  const unreadCountAtOpen = useMemo(() => {
-    if (!targetId) return 0;
+  const row = useMemo(() => {
+    if (!targetId) return undefined;
     const list = kind === "channel" ? channels : dms;
-    return list.find((item) => item.id === targetId)?.unreadCount ?? 0;
+    return list.find((item) => item.id === targetId);
   }, [kind, targetId, channels, dms]);
+  const unreadCountAtOpen = row?.unreadCount ?? 0;
+  const firstUnreadSeqAtOpen = row && firstUnreadSeq(row);
 
   // Plain function calls, safe during render.
   const initialAnchor =
@@ -73,5 +78,11 @@ export function useViewportAnchors({
     [viewportAnchors, currentUserId, kind, targetId],
   );
 
-  return { conversationKey, unreadCountAtOpen, initialAnchor, onCaptureAnchor };
+  return {
+    conversationKey,
+    unreadCountAtOpen,
+    firstUnreadSeqAtOpen,
+    initialAnchor,
+    onCaptureAnchor,
+  };
 }

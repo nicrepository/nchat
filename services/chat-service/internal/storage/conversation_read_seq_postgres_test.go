@@ -241,7 +241,7 @@ func TestConversationReadStatePostgreSQL_AccessRevokedBeforeTheWriteWritesNothin
 
 func (r revocation) requireRefused(t *testing.T, store *storage.PGXConversationReadStateStore) {
 	t.Helper()
-	_, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, r.targetType, r.targetID, ptr(r.messageID), nil)
+	_, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, r.targetType, r.targetID, ptr(r.messageID), nil, false)
 	if !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("MarkRead after revocation: err = %v, want ErrNotFound", err)
 	}
@@ -300,7 +300,7 @@ func TestConversationReadStatePostgreSQL_AccessRevokedBetweenTheStatementsAnswer
 					_, err := pool.Exec(ctx, tc.sql, tc.args...)
 					return err
 				}})
-				_, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, tc.targetType, spelling, ptr(tc.messageID), nil)
+				_, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, tc.targetType, spelling, ptr(tc.messageID), nil, false)
 				if !revoked || !errors.Is(err, domain.ErrNotFound) {
 					t.Fatalf("MarkRead across a revocation: revoked=%v err=%v, want ErrNotFound", revoked, err)
 				}
@@ -318,7 +318,7 @@ func TestConversationReadStatePostgreSQL_AnUpperCaseIDNamesTheSameConversation(t
 	pool, store := readStatePostgres(t)
 	const channel, dm = storage.ConversationReadTargetChannel, storage.ConversationReadTargetDM
 	for _, refused := range []struct{ targetType, targetID string }{{dm, rsHiddenDM}, {channel, rsOtherCh}} {
-		_, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, refused.targetType, strings.ToUpper(refused.targetID), nil, nil)
+		_, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, refused.targetType, strings.ToUpper(refused.targetID), nil, nil, false)
 		if !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("upper-case %s %s: err = %v, want ErrNotFound", refused.targetType, refused.targetID, err)
 		}
@@ -344,7 +344,7 @@ func requireUpperCaseMark(t *testing.T, pool *pgxpool.Pool, store *storage.PGXCo
 	if upper == targetID {
 		t.Fatalf("fixture id %s has no hex letter to upper-case", targetID)
 	}
-	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, targetType, upper, messageID, nil)
+	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, targetType, upper, messageID, nil, false)
 	if err != nil {
 		t.Fatalf("MarkRead %s %s through %s: %v", targetType, upper, fmtPtr(messageID), err)
 	}
@@ -375,7 +375,7 @@ func markSeq(t *testing.T, store *storage.PGXConversationReadStateStore, targetT
 	if messageID != "" {
 		id = &messageID
 	}
-	_, err := store.MarkRead(t.Context(), sequenceW, sequenceUser2, targetType, targetID, id, nil)
+	_, err := store.MarkRead(t.Context(), sequenceW, sequenceUser2, targetType, targetID, id, nil, false)
 	return err
 }
 
@@ -440,7 +440,7 @@ func TestMessageSequencePostgreSQL_ReadSeqResponseMatchesPersistedClaim(t *testi
 	store := readSeqStore(t, dsn)
 	mark := func(id *string) domain.ConversationReadState {
 		t.Helper()
-		state, err := store.MarkRead(t.Context(), sequenceW, sequenceUser2, storage.ConversationReadTargetChannel, sequenceC, id, nil)
+		state, err := store.MarkRead(t.Context(), sequenceW, sequenceUser2, storage.ConversationReadTargetChannel, sequenceC, id, nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -793,7 +793,7 @@ func TestMessageSequencePostgreSQL_ReadSeqConcurrentWritersKeepTheGreatest(t *te
 		for _, n := range []int{4, 1, 6, 3, 5, 2} {
 			wg.Go(func() {
 				id := sequenceID(n)
-				_, err := store.MarkRead(context.Background(), sequenceW, sequenceUser2, storage.ConversationReadTargetChannel, sequenceC, &id, nil)
+				_, err := store.MarkRead(context.Background(), sequenceW, sequenceUser2, storage.ConversationReadTargetChannel, sequenceC, &id, nil, false)
 				errs <- err
 			})
 		}
@@ -828,7 +828,7 @@ func TestMessageSequencePostgreSQL_ReadSeqTimesTheAdvanceAfterTheRowLock(t *test
 	result := make(chan error, 1)
 	go func() {
 		id := sequenceID(2)
-		_, err := store.MarkRead(context.Background(), sequenceW, sequenceUser2, storage.ConversationReadTargetChannel, sequenceC, &id, nil)
+		_, err := store.MarkRead(context.Background(), sequenceW, sequenceUser2, storage.ConversationReadTargetChannel, sequenceC, &id, nil, false)
 		result <- err
 	}()
 	sequenceWaitUntil(t, monitor, "the writer waits on the row lock",
@@ -964,7 +964,7 @@ func TestMessageSequencePostgreSQL_ReadSeqAMemberOfTwoWorkspacesCannotCrossThem(
 	requireSeqEqual(t, seqSend(t, app, 1, "2025-01-01"), 1)
 	requireMarkSeq(t, store, sequenceID(1))
 	const channel, dm = storage.ConversationReadTargetChannel, storage.ConversationReadTargetDM
-	if _, err := store.MarkRead(t.Context(), sequenceW2, sequenceUser2, channel, sequenceC2, ptr(sequenceID(2)), nil); err != nil {
+	if _, err := store.MarkRead(t.Context(), sequenceW2, sequenceUser2, channel, sequenceC2, ptr(sequenceID(2)), nil, false); err != nil {
 		t.Fatalf("read the other workspace's channel there: %v", err)
 	}
 	requireSeqEqual(t, seqSend(t, app, 5, "2025-01-05"), 2)
@@ -984,7 +984,7 @@ func TestMessageSequencePostgreSQL_ReadSeqAMemberOfTwoWorkspacesCannotCrossThem(
 		if tc.messageID != "" {
 			messageID = &tc.messageID
 		}
-		state, err := store.MarkRead(t.Context(), tc.workspace, sequenceUser2, tc.targetType, tc.targetID, messageID, nil)
+		state, err := store.MarkRead(t.Context(), tc.workspace, sequenceUser2, tc.targetType, tc.targetID, messageID, nil, false)
 		if !errors.Is(err, domain.ErrNotFound) || state != (domain.ConversationReadState{}) {
 			t.Fatalf("%s: state %+v, err = %v, want nothing and ErrNotFound", tc.name, state, err)
 		}

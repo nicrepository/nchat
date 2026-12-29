@@ -456,6 +456,14 @@ cmd_up() {
   with_migration_lock cmd_up_locked
 }
 
+# What a down states between "-- @guard" and "-- @end-guard" is checked before the
+# migration is marked dirty: a refusal then changes nothing and needs no repair.
+run_down_guard() {
+  local guard
+  guard="$(sed -n '/^-- @guard$/,/^-- @end-guard$/p' "$1")"
+  [[ -z "$guard" ]] || db_exec -q <<<"$guard"
+}
+
 run_down_steps() {
   local steps="$1"
   validate_steps "$steps"
@@ -484,6 +492,7 @@ run_down_steps() {
       continue
     fi
     echo "  [ROLLBACK] $dom/$file"
+    run_down_guard "$down_file"
     record_rollback_started "$dom" "$file"
     db_exec -f "$down_file"
     record_rollback_clean "$dom" "$file"
