@@ -14,9 +14,9 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { Link, useOutletContext } from "react-router";
+import { Link, useLocation, useNavigate, useOutletContext } from "react-router";
 
-import { favoriteMessage, fetchFavorites, unfavoriteMessage } from "./chatApi";
+import { favoriteMessage, fetchFavorites, unfavoriteMessage, type FavoriteFilter } from "./chatApi";
 import type { FavoriteItem } from "./chatTypes";
 import RichTextRenderer from "./RichTextRenderer";
 import SessionPending from "./SessionPending";
@@ -26,6 +26,14 @@ import { BackButton } from "./message-area/ConversationHeader";
 import { useSessionPresentation } from "./useSessionPresentation";
 import PaginationRecovery from "./PaginationRecovery";
 import { FavoriteList, RemovedNotice } from "../redesign/FavoriteList";
+import {
+  favoriteFilterOf,
+  readFavoriteSearch,
+  wholeList,
+  withFavoriteSearch,
+  type FavoriteSearch,
+} from "../redesign/favoriteSearch";
+import { FavoriteSearchBar } from "../redesign/FavoriteSearchBar";
 import { LoadingRows, StateNotice } from "../redesign/StateNotice";
 import { useAppearance } from "../redesign/useAppearance";
 import "./ChatMessageArea.css";
@@ -64,12 +72,19 @@ function formatDateTime(iso: string): string {
 }
 
 /** One bounded read, shared by automatic rebuilding and explicit pagination. */
-async function readFavoritePages(cursor: string | undefined, depth: number, signal: AbortSignal) {
+async function readFavoritePages(
+  cursor: string | undefined,
+  depth: number,
+  signal: AbortSignal,
+  filter: FavoriteFilter | undefined,
+) {
   const items = new Map<string, FavoriteItem>();
   const seen = new Set<string>(cursor ? [cursor] : []);
   let loaded = 0;
   do {
-    const page = await fetchFavorites(cursor, signal);
+    const page = await (filter
+      ? fetchFavorites(cursor, signal, filter)
+      : fetchFavorites(cursor, signal));
     if (signal.aborted) return;
     for (const item of page.favorites) items.set(item.message.id, item);
     cursor = page.nextCursor;
@@ -100,15 +115,94 @@ export default function FavoritesPage() {
         </div>
       </header>
       {session.owner !== null ? (
-        <FavoritesList
+        <SearchableFavorites
           key={`${session.sessionKey}:${session.owner}`}
           session={session}
+          owner={session.owner}
           rootRef={rootRef}
         />
       ) : (
         <SessionPending session={session} className="chat-favorites__status" />
       )}
     </div>
+  );
+}
+
+/** How long the reader may keep typing before the list is asked for. */
+const searchDelayMs = 300;
+
+/** The favorites and, in the redesign, what narrows them (issue #1398). */
+function SearchableFavorites({
+  session,
+  owner,
+  rootRef,
+}: {
+  session: SessionOwner;
+  owner: string;
+  rootRef: RefObject<HTMLDivElement | null>;
+}) {
+  const { redesign } = useAppearance();
+  const { pathname, search: params, state } = useLocation();
+  const navigate = useNavigate();
+  // Read once: what the reader left to open a message, brought back by Back.
+  const [typed, setTyped] = useState(() => readFavoriteSearch(state, owner));
+  const [applied, setApplied] = useState(typed);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setApplied(typed), searchDelayMs);
+    return () => window.clearTimeout(timer);
+  }, [typed]);
+  /** Choosing, clearing: nothing more is coming, so there is nothing to wait for. */
+  const applyNow = (search: FavoriteSearch) => {
+    setTyped(search);
+    setApplied(search);
+  };
+  const filter = redesign ? favoriteFilterOf(applied) : undefined;
+  const filterKey = JSON.stringify(filter);
+  return (
+    <>
+      {redesign && session.settled && (
+        <FavoriteSearchBar
+          search={typed}
+          onText={(text) => (text ? setTyped({ ...typed, text }) : applyNow({ ...typed, text }))}
+          onView={(view) => applyNow({ ...typed, view })}
+        />
+      )}
+      {/* Another filter is another list: its pages, its cursor and its requests. */}
+      <FavoritesList
+        key={filterKey}
+        session={session}
+        rootRef={rootRef}
+        filter={filter}
+        onClearFilter={() => {
+          applyNow(wholeList);
+          document.getElementById("favorite-search-input")?.focus();
+        }}
+        onOpen={() =>
+          navigate(`${pathname}${params}`, {
+            replace: true,
+            state: withFavoriteSearch(state, typed, owner),
+          })
+        }
+      />
+    </>
+  );
+}
+
+/** Nothing matches what was asked for, which is not the same as nothing kept. */
+function NothingFound({ onClear }: { onClear: () => void }) {
+  return (
+    <StateNotice
+      icon="search_off"
+      title="Nenhum favorito encontrado"
+      testId="chat-favorites-no-match"
+      action={
+        <button type="button" className="state-notice__action" onClick={onClear}>
+          Limpar busca e filtros
+        </button>
+      }
+    >
+      Tente outra palavra ou outro filtro.
+    </StateNotice>
   );
 }
 
@@ -180,15 +274,24 @@ function FavoritesStatus({
 
 function FavoriteItems({
   items,
+  onOpen,
   onRemove,
 }: {
   items: FavoriteItem[];
+  onOpen: () => void;
   onRemove: (item: FavoriteItem) => void;
 }) {
   const { redesign } = useAppearance();
   const conversations = useOutletContext<ChatOutletContext | null>();
   if (redesign)
-    return <FavoriteList items={items} conversations={conversations ?? {}} onRemove={onRemove} />;
+    return (
+      <FavoriteList
+        items={items}
+        conversations={conversations ?? {}}
+        onOpen={onOpen}
+        onRemove={onRemove}
+      />
+    );
   return (
     <ul className="chat-favorites__list" aria-label="Mensagens favoritas">
       {items.map((item) => {
@@ -236,9 +339,16 @@ function FavoriteItems({
 function FavoritesList({
   session,
   rootRef,
+  filter,
+  onClearFilter,
+  onOpen,
 }: {
   session: SessionOwner;
   rootRef: RefObject<HTMLDivElement | null>;
+  /** Fixed for as long as this list is mounted. */
+  filter: FavoriteFilter | undefined;
+  onClearFilter: () => void;
+  onOpen: () => void;
 }) {
   const [state, setState] = useState<FavoritesState>({
     revalidationsLeft: 1,
@@ -250,6 +360,7 @@ function FavoritesList({
     loadingMore: false,
     actionError: null,
   });
+  const [asked] = useState(filter);
   const abortRef = useRef<AbortController | null>(null);
   // Desired depth, including the unfinished recovery; never a cursor or data cache.
   const pagesRef = useRef(0);
@@ -308,7 +419,7 @@ function FavoritesList({
     // Only reconcile removals completing after this snapshot was requested.
     removedRef.current.clear();
     const goal = pagesRef.current;
-    readFavoritePages(undefined, Math.min(2, Math.max(1, goal)), ctrl.signal).then(
+    readFavoritePages(undefined, Math.min(2, Math.max(1, goal)), ctrl.signal, asked).then(
       (page) => {
         // An answer that outlived its request — superseded, or the list gone
         // with the identity it was loaded for — is not shown.
@@ -330,7 +441,7 @@ function FavoritesList({
         if (!ctrl.signal.aborted) setState((s) => ({ ...s, status: "error" }));
       },
     );
-  }, []);
+  }, [asked]);
 
   const canLoad = state.status !== "error";
   useEffect(() => {
@@ -360,7 +471,7 @@ function FavoritesList({
         loadingMore: true,
         actionError: null,
       }));
-      readFavoritePages(state.nextCursor, depth, signal).then(
+      readFavoritePages(state.nextCursor, depth, signal, asked).then(
         (page) => {
           if (signal.aborted || !page) return;
           pagingRef.current = false;
@@ -392,7 +503,7 @@ function FavoritesList({
         },
       );
     },
-    [state.status, state.nextCursor, state.pages, state.restorePages, abandonReading],
+    [state.status, state.nextCursor, state.pages, state.restorePages, abandonReading, asked],
   );
 
   const { redesign } = useAppearance();
@@ -464,10 +575,14 @@ function FavoritesList({
           focusFallbackRef={rootRef}
         />
       )}
-      <FavoritesStatus status={state.status} empty={state.items.length === 0} onRetry={retry} />
+      {asked && state.status === "ready" && state.items.length === 0 ? (
+        <NothingFound onClear={onClearFilter} />
+      ) : (
+        <FavoritesStatus status={state.status} empty={state.items.length === 0} onRetry={retry} />
+      )}
 
       {state.status === "ready" && state.items.length > 0 && (
-        <FavoriteItems items={state.items} onRemove={removeFavorite} />
+        <FavoriteItems items={state.items} onOpen={onOpen} onRemove={removeFavorite} />
       )}
       {state.status === "ready" && state.nextCursor && (
         <button

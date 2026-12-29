@@ -3002,6 +3002,22 @@ describe("fetchFavorites", () => {
     },
   };
 
+  it("sends only the filters it was given (issue #1398)", async () => {
+    mockAuthFetch.mockResolvedValue(favoriteResponse);
+    await fetchFavorites("c 1", undefined, {
+      query: "ação & 100%",
+      kind: "dm",
+      hasAttachment: true,
+    });
+    const url = new URL(String(mockAuthFetch.mock.calls.at(-1)?.[0]), "http://x");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      before: "c 1",
+      q: "ação & 100%",
+      kind: "dm",
+      has_attachment: "true",
+    });
+  });
+
   it("maps favorites, source IDs, and next cursor", async () => {
     mockAuthFetch.mockResolvedValue(favoriteResponse);
     const page = await fetchFavorites();
