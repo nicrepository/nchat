@@ -72,6 +72,19 @@ interface Params {
   onReadProgress: (conversationKey: string, progress: ReadProgress) => void;
 }
 
+/** A position the reader was seen to reach, and the unread epoch it was under. */
+interface Observation {
+  epoch: number;
+  position: ReadPosition;
+}
+
+/** The later of two observations; the same object when nothing moved. */
+function laterObservation(current: Observation | null, seen: Observation): Observation {
+  if (current?.epoch !== seen.epoch) return seen;
+  const position = laterReadPosition(current.position, seen.position);
+  return position === current.position ? current : { ...current, position };
+}
+
 /** Whether anybody can be looking at the page right now. */
 function pageIsAttended(): boolean {
   return document.visibilityState === "visible" && document.hasFocus();
@@ -103,10 +116,14 @@ export function useReadCursor(params: Params): { unreadCount: number } {
     cursor: openingReadCursor(messages, currentUserId, params.unreadCountAtOpen),
     tail: messages.at(-1) ?? null,
   }));
-  const [observed, setObserved] = useState<ReadPosition | null>(null);
   const [remoteSuspended, setRemoteSuspended] = useState(false);
   const [epochResetKey, setEpochResetKey] = useState(0);
   const [knownEpoch, setKnownEpoch] = useState(serverUnreadEpoch);
+  // Kept with the epoch it was read under, never cleared: React may still apply
+  // an update queued before a mark-as-unread after the reset, and one read then
+  // must not count as reading now (#1416).
+  const [observation, setObservation] = useState<Observation | null>(null);
+  const observed = observation?.epoch === knownEpoch ? observation.position : null;
   const [lastInteraction, setLastInteraction] = useState(interactionSignal);
 
   // Adjusting state directly during render when serverUnreadEpoch advances
@@ -123,7 +140,6 @@ export function useReadCursor(params: Params): { unreadCount: number } {
       cursor: nextCursor,
       tail: messages.at(-1) ?? null,
     });
-    setObserved(null);
     setRemoteSuspended(true);
     setEpochResetKey((key) => key + 1);
   }
@@ -148,8 +164,9 @@ export function useReadCursor(params: Params): { unreadCount: number } {
   }, [onResumeAutoRead]);
 
   const advance = useCallback(
-    (position: ReadPosition) => setObserved((current) => laterReadPosition(current, position)),
-    [],
+    (position: ReadPosition) =>
+      setObservation((current) => laterObservation(current, { epoch: knownEpoch, position })),
+    [knownEpoch],
   );
 
   const authority = pointInWindow(params.serverReadThrough, messages)
