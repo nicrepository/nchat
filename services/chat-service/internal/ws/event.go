@@ -354,7 +354,9 @@ const (
 //   - All fields are server-populated from the authoritative DB record.
 //   - No tokens, secrets, credentials, or sender email may appear in any field.
 type MessagePayload struct {
-	ID                string `json:"id"`
+	ID string `json:"id"`
+	// MessageSeq mirrors the HTTP message contract's field (issue #1221).
+	MessageSeq        *int64 `json:"message_seq,string,omitempty"`
 	WorkspaceID       string `json:"workspace_id"`
 	ChannelID         string `json:"channel_id,omitempty"`
 	DMConversationID  string `json:"dm_conversation_id,omitempty"`

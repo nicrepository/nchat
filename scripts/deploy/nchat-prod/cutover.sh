@@ -141,6 +141,8 @@ main() {
   # A release from before manual presence is not promoted once it has been
   # enabled (issue #798); see require_presence_capable_target.
   require_presence_capable_target "$target"
+  # The same for a release that does not write the unread frontier (issue #1221).
+  require_seq_unread_capable_target "$target"
   confirm "Move production traffic to slot $target"
   # Backends take the new slot before the browser is served the new bundle:
   # a client is compatible with its own release or newer, never with an

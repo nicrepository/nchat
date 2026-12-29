@@ -263,6 +263,16 @@ type Config struct {
 	// progress end as their participants leave.
 	MeetingCallsEnabled bool
 
+	// MessageSeqUnreadEnabled derives unread from the frontier in message_seq
+	// order and lists conversations in that same order (issue #1221, ADR-0006
+	// D-3 and D-8). One gate for both on purpose: a read point in one order over
+	// a timeline in the other is not a prefix of what the reader saw.
+	//
+	// Off by default. Opening it needs sequencing active, the history backfilled,
+	// every read state seeded and no older release writing (runbook, section
+	// 16h); the frontier itself is written whatever this says.
+	MessageSeqUnreadEnabled bool
+
 	linkSafetyEnabledInvalid                     bool
 	linkPreviewEnabledInvalid                    bool
 	conversationNotificationLevelsEnabledInvalid bool
@@ -270,6 +280,7 @@ type Config struct {
 	meetingRealtimeEnabledInvalid                bool
 	meetingTimelineCardsEnabledInvalid           bool
 	meetingCallsEnabledInvalid                   bool
+	messageSeqUnreadEnabledInvalid               bool
 }
 
 func Load() Config {
@@ -282,6 +293,7 @@ func Load() Config {
 	meetingRealtimeEnabled, meetingRealtimeInvalid := configuredBool("CHAT_MEETING_REALTIME_ENABLED", false)
 	meetingCardsEnabled, meetingCardsInvalid := configuredBool("CHAT_MEETING_TIMELINE_CARDS_ENABLED", false)
 	meetingCallsEnabled, meetingCallsInvalid := configuredBool("CHAT_MEETING_CALLS_ENABLED", false)
+	messageSeqUnreadEnabled, messageSeqUnreadInvalid := configuredBool("CHAT_MESSAGE_SEQ_UNREAD_ENABLED", false)
 	return Config{
 		ServiceName:                 serviceName,
 		Env:                         platformconfig.GetString("APP_ENV", "development"),
@@ -341,6 +353,9 @@ func Load() Config {
 		MeetingRealtimeEnabled:                meetingRealtimeEnabled,
 		MeetingTimelineCardsEnabled:           meetingCardsEnabled,
 		MeetingCallsEnabled:                   meetingCallsEnabled,
+
+		MessageSeqUnreadEnabled:        messageSeqUnreadEnabled,
+		messageSeqUnreadEnabledInvalid: messageSeqUnreadInvalid,
 
 		linkSafetyEnabledInvalid:                     linkSafetyEnabledInvalid,
 		linkPreviewEnabledInvalid:                    linkPreviewEnabledInvalid,
@@ -434,6 +449,9 @@ func (c Config) validateLinkSafety() error {
 	// mistaken for either.
 	if c.conversationNotificationLevelsEnabledInvalid {
 		return errors.New("CHAT_CONVERSATION_NOTIFICATION_LEVELS_ENABLED must be a valid boolean")
+	}
+	if c.messageSeqUnreadEnabledInvalid {
+		return errors.New("CHAT_MESSAGE_SEQ_UNREAD_ENABLED must be a valid boolean")
 	}
 	if c.manualPresenceEnabledInvalid {
 		return errors.New("CHAT_MANUAL_PRESENCE_ENABLED must be a valid boolean")

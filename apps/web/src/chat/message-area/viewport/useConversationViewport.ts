@@ -51,6 +51,7 @@ export interface ConversationViewportInput {
   conversationKey: string;
   /** The sidebar's unread_count for this target as of opening it. */
   unreadCountAtOpen: number;
+  firstUnreadSeqAtOpen?: string;
   /** The anchor this conversation was left at, if any. */
   initialAnchor: ViewportAnchor | null;
   /** A `?message=` deep link. */
@@ -139,6 +140,7 @@ export function useConversationViewport(input: ConversationViewportInput): Conve
     hasMore: input.hasMore,
     olderPagesSettled: input.olderPagesSettled,
     unreadCountAtOpen: input.unreadCountAtOpen,
+    firstUnreadSeqAtOpen: input.firstUnreadSeqAtOpen,
     initialAnchor: input.initialAnchor,
     focusMessageId: input.focusMessageId,
     focusRequest: input.focusRequest ?? "",
@@ -233,6 +235,7 @@ export function useConversationViewport(input: ConversationViewportInput): Conve
     messages: input.messages,
     currentUserId: input.currentUserId,
     unreadCountAtOpen: input.unreadCountAtOpen,
+    firstUnreadSeqAtOpen: input.firstUnreadSeqAtOpen,
     serverReadThrough: input.serverReadThrough,
     serverUnreadEpoch: input.serverUnreadEpoch,
     serverUnreadCount: input.serverUnreadCount,

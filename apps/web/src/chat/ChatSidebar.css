@@ -787,6 +787,10 @@
 .chat-sidebar__unread-badge--mention {
   background: #f59e0b;
 }
+/* "@2" and the total sit together at the end of the row (#1393). */
+.chat-sidebar__unread-badge--mention + .chat-sidebar__unread-badge {
+  margin-left: 4px;
+}
 .chat-sidebar__unread-badge-mention-mark {
   font-size: 9px;
 }

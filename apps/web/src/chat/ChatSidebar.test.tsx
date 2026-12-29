@@ -38,6 +38,7 @@ const {
       channels: Channel[];
       dms: DMConversation[];
       categories?: ChannelCategory[];
+      preciseReadCursor?: boolean;
     }>
   >(),
   mockSearchDMCandidates: vi.fn<(query: string, signal?: AbortSignal) => Promise<DMCandidate[]>>(),
@@ -1348,6 +1349,37 @@ describe("ChatSidebar — section classification", () => {
     expect(badge()).toHaveAccessibleName("3 não lidas, incluindo menção");
     expect(badge()).toHaveClass("chat-sidebar__unread-badge--mention");
   });
+
+  it.each([
+    { unread: 7, mentions: 2, badges: ["@2", "7"], names: ["2 menções não lidas", "7 não lidas"] },
+    { unread: 1, mentions: 1, badges: ["@1"], names: ["1 menção não lida"] },
+    { unread: 4, mentions: 0, badges: ["4"], names: ["4 não lidas"] },
+    { unread: 100, mentions: 100, badges: ["@99+"], names: ["Mais de 99 menções não lidas"] },
+  ])(
+    "counts $mentions mentions among $unread unread, in a channel and in a DM",
+    async ({ unread, mentions, badges, names }) => {
+      const counts = {
+        unreadCount: unread,
+        readState: { unreadCount: unread, unreadMentionCount: mentions, readThrough: null },
+      };
+      mockFetchSidebarData.mockResolvedValue({
+        currentUserId: "user-a",
+        preciseReadCursor: true,
+        channels: [{ ...PUBLIC_CHANNEL, ...counts }],
+        dms: [{ ...DIRECT, ...counts }],
+      });
+      renderChat();
+
+      await screen.findByRole("heading", { name: "Canais" });
+      for (const option of ["Canal geral", "Mensagem direta com Juliane Lino"]) {
+        const shown = within(screen.getByRole("option", { name: option })).getAllByLabelText(
+          /não lidas?/i,
+        );
+        expect(shown.map((badge) => badge.textContent)).toEqual(badges);
+        expect(shown.map((badge) => badge.getAttribute("aria-label"))).toEqual(names);
+      }
+    },
+  );
 
   it("does not mark a plain unread badge as a mention", async () => {
     mockFetchSidebarData.mockResolvedValue({

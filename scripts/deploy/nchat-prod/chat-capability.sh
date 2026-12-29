@@ -240,10 +240,14 @@ verify_slots() {
 # need more than the value loaded: manual-presence.sh proves no reader that
 # predates its feature is left before it opens (precheck), records the
 # activation before the first write is possible (before_enable), and proves it
-# again once both slots restarted (after_enable). Closing a gate needs none.
+# again once both slots restarted (after_enable). Closing a gate needs none, but
+# message-seq-unread.sh measures what it costs before it is confirmed
+# (before_disable) and records it once no slot has the value (after_disable).
 capability_precheck() { :; }
 capability_before_enable() { :; }
 capability_after_enable() { :; }
+capability_before_disable() { :; }
+capability_after_disable() { :; }
 
 capability_main() {
   local parsed mode value mapping active
@@ -265,13 +269,15 @@ capability_main() {
   if [[ "$value" == "true" ]]; then
     echo "$NCHAT_PROD_CAPABILITY_PRECONDITION"
     capability_precheck
+  else
+    capability_before_disable
   fi
   confirm "Set $NCHAT_PROD_CAPABILITY_KEY=$value in production"
   [[ "$value" != "true" ]] || capability_before_enable
   apply_value "$value"
   restart_slots
   verify_slots "$value"
-  [[ "$value" != "true" ]] || capability_after_enable
+  if [[ "$value" == "true" ]]; then capability_after_enable; else capability_after_disable; fi
   echo
   echo "$NCHAT_PROD_CAPABILITY_KEY=$value is applied and loaded."
   print_status

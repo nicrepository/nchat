@@ -37,6 +37,7 @@ import {
 import { laterActivity } from "./sidebarOrder";
 import { clearPendingReads, loadPendingReads, savePendingReads } from "./pendingReadPersistence";
 import { isReadThrough, readEpochOf, type ReadProgress } from "./readCursor";
+import { parseMessageSeq } from "./messages/messageOrder";
 import {
   createReadCursorWriter,
   readTargetFromKey,
@@ -150,6 +151,7 @@ type Action =
       messageId: string;
       /** The message's own persisted creation instant, as the server stated it. */
       messageCreatedAt: string;
+      messageSeq?: string;
       /** Whether this message names the current user (specific @mention or @all). */
       isMentioned: boolean;
       /** #1082: the request-clock tick at which this client learned of the message. */
@@ -371,7 +373,11 @@ function applyMessageCreated(
     counts: eligible,
     isMention: action.isMentioned && eligible,
   };
-  const message = { id: action.messageId, createdAt: action.messageCreatedAt };
+  const message = {
+    id: action.messageId,
+    createdAt: action.messageCreatedAt,
+    messageSeq: action.messageSeq,
+  };
   const arrived = updateReadRow(state, action.target, (row) =>
     applyArrival(row, kind, message, action.at),
   );
@@ -744,6 +750,8 @@ export function useChatSidebar() {
   // server that is there now, not the one the last render saw.
   const capabilityRef = useRef(false);
   const markUnreadCapabilityRef = useRef(false);
+  // #1221: whether it takes them in message_seq order.
+  const sequenceCapabilityRef = useRef(false);
   // #1219: which conversations this session may still advance a read cursor in
   // — see noteReadAccess. Synchronous for the same reason as the capability.
   const readAccessRef = useRef(new Map<string, boolean>());
@@ -783,6 +791,7 @@ export function useChatSidebar() {
       const writer = readWriterRef.current;
       capabilityRef.current = data.preciseReadCursor ?? false;
       markUnreadCapabilityRef.current = data.markUnread ?? false;
+      sequenceCapabilityRef.current = data.messageSeqUnread ?? false;
       syncWriterEpochs(writer, data);
       noteReadAccess(readAccessRef.current, writer, data);
       if (!capabilityRef.current) writer?.dropPositions();
@@ -986,7 +995,7 @@ export function useChatSidebar() {
     (
       target: ReadTarget,
       lastReadMessageId: string | undefined,
-      options: { keepalive: boolean; unreadEpoch?: number },
+      options: { keepalive: boolean; unreadEpoch?: number; sequenceOrder?: boolean },
       live: () => boolean,
     ): ReturnType<ReadWriteSender<TimedReadState>> => {
       const session = sessionRef.current;
@@ -996,6 +1005,9 @@ export function useChatSidebar() {
         return markConversationRead(target.kind, target.targetId, lastReadMessageId, {
           keepalive: options.keepalive,
           unreadEpoch: sendEpoch,
+          ...(options.sequenceOrder && sequenceCapabilityRef.current
+            ? { sequenceOrder: true }
+            : {}),
         }).then(
           (state) => state && { ...state, startedAt },
           (error: unknown) => {
@@ -1087,6 +1099,7 @@ export function useChatSidebar() {
       clearPendingReads();
       capabilityRef.current = false;
       markUnreadCapabilityRef.current = false;
+      sequenceCapabilityRef.current = false;
       readAccessRef.current.clear();
       sessionUserRef.current = null;
       identityCheckRef.current = null;
@@ -1186,7 +1199,13 @@ export function useChatSidebar() {
     // A system message landed (a rename, someone leaving). The sidebar shows no
     // message content, but a departure changes what this user may see, so the
     // same refetch settles it — and it is coalesced, so a burst costs one.
-    onConversationEvent: refreshSidebar,
+    // It is also the only signal of a removal, and one of the two of an addition
+    // (issue #469), so the open panel and the header's count (issue #1394) read
+    // the conversation again.
+    onConversationEvent: (event) => {
+      invalidateConversationDetails(event);
+      refreshSidebar();
+    },
     onMessageCreated: (event: WSMessageCreatedEvent) => {
       // State ingestion, once per message and before anything derives from it
       // (issue #750). `false` is a redelivery: this client already took the
@@ -1232,6 +1251,7 @@ export function useChatSidebar() {
         senderId: event.payload?.sender_id ?? "",
         messageId: event.message_id,
         messageCreatedAt,
+        messageSeq: parseMessageSeq(event.payload?.message_seq),
         isMentioned,
         at: tick(),
       });

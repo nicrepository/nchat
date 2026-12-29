@@ -8,7 +8,11 @@ import { describe, expect, it } from "vitest";
 
 import type { Message } from "../chatTypes";
 import { unreadAfter } from "../readCursor";
-import { compareTimelinePositions, insertMessageChronologically } from "./messageOrder";
+import {
+  compareTimelinePositions,
+  insertMessageChronologically,
+  parseMessageSeq,
+} from "./messageOrder";
 
 const at = (createdAt: string, id: string) => ({ createdAt, id });
 
@@ -103,5 +107,44 @@ describe("insertMessageChronologically", () => {
     ).messages;
 
     expect(unreadAfter(later, at("2026-07-15T10:00:00Z", "whole"), "me")).toBe(2);
+  });
+});
+
+// ADR-0006 §6.5.1: A was written first and committed last, so (created_at, id)
+// says A, B and message_seq says B, A.
+describe("a timeline in message_seq order (#1221)", () => {
+  const A = { ...message("a", "2026-07-15T10:00:00Z"), messageSeq: "12" };
+  const B = { ...message("b", "2026-07-15T10:00:01Z"), messageSeq: "11" };
+
+  it("compares by sequence only when both positions have one", () => {
+    expect(compareTimelinePositions(B, A)).toBeLessThan(0);
+    expect(compareTimelinePositions({ ...B, messageSeq: undefined }, A)).toBeGreaterThan(0);
+  });
+
+  it("orders negatives, gaps and values beyond a number's precision", () => {
+    const seq = (messageSeq: string) => ({ ...A, messageSeq });
+    expect(compareTimelinePositions(seq("-2"), seq("-1"))).toBeLessThan(0);
+    expect(compareTimelinePositions(seq("9"), seq("10"))).toBeLessThan(0);
+    expect(compareTimelinePositions(seq("9007199254740992"), seq("9007199254740993"))).toBeLessThan(
+      0,
+    );
+  });
+
+  it("puts a late commit at the tail, as newer", () => {
+    const { messages, isNewer } = insertMessageChronologically([B], A);
+    expect(messages.map(({ id }) => id)).toEqual(["b", "a"]);
+    expect(isNewer).toBe(true);
+  });
+
+  it("keeps a window of the other order in its own, whatever the arrival carries", () => {
+    const { messages } = insertMessageChronologically([{ ...B, messageSeq: undefined }], A);
+    expect(messages.map(({ id, messageSeq }) => [id, messageSeq])).toEqual([
+      ["a", undefined],
+      ["b", undefined],
+    ]);
+  });
+
+  it.each([11, "", "1.5", "x", "12345678901234567890", null])("takes %j as no sequence", (raw) => {
+    expect(parseMessageSeq(raw)).toBeUndefined();
   });
 });

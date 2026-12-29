@@ -68,6 +68,7 @@ export interface ConversationTimelineProps {
   /** #492: see MessageListProps. */
   conversationKey: string;
   unreadCountAtOpen: number;
+  firstUnreadSeqAtOpen?: string;
   /** #1082: the sidebar, and so this conversation's unread count, is not loaded yet. */
   sidebarLoading?: boolean;
   initialAnchor: ViewportAnchor | null;
@@ -174,6 +175,7 @@ export default function ConversationTimeline(props: ConversationTimelineProps) {
       focusReturnRef={focusReturnRef}
       conversationKey={props.conversationKey}
       unreadCountAtOpen={props.unreadCountAtOpen}
+      firstUnreadSeqAtOpen={props.firstUnreadSeqAtOpen}
       initialAnchor={props.initialAnchor}
       onCaptureAnchor={props.onCaptureAnchor}
       serverReadThrough={props.serverReadThrough}

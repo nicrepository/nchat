@@ -433,3 +433,35 @@ describe("MESSAGE_TARGET outside the loaded window (#1088)", () => {
     expect(decideOpenPositionResolution(ended)).toMatchObject({ kind: "settle", target: "TAIL" });
   });
 });
+
+describe("resolveOpenPosition by message_seq (#1221)", () => {
+  const window = (from: number, to: number, status = "active") =>
+    Array.from({ length: to - from + 1 }, (_, i) => ({
+      ...message(`m${from + i}`, THEM, status),
+      messageSeq: String(from + i),
+    }));
+
+  it("searches older pages while the first unread is not loaded, however many are", () => {
+    const position = resolveOpenPosition(
+      input({
+        messages: window(51, 250),
+        unreadCountAtOpen: 100,
+        firstUnreadSeqAtOpen: "1",
+        hasMore: true,
+      }),
+    );
+    expect(position.kind).toBe("need-more-history");
+  });
+
+  it("opens at the bottom when what was unread is loaded and gone", () => {
+    const position = resolveOpenPosition(
+      input({
+        messages: window(1, 3, "deleted"),
+        unreadCountAtOpen: 1,
+        firstUnreadSeqAtOpen: "2",
+        hasMore: true,
+      }),
+    );
+    expect(position).toEqual({ kind: "bottom" });
+  });
+});

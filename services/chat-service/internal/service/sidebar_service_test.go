@@ -106,15 +106,17 @@ type sidebarFakeReadStateStore struct {
 	markArgs    []string
 	message     *string
 	unreadEpoch *int64
+	inOrder     bool
 	unreadState domain.ConversationReadState
 	unreadErr   error
 	unreadArgs  []string
 }
 
-func (f *sidebarFakeReadStateStore) MarkRead(_ context.Context, workspaceID, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64) (domain.ConversationReadState, error) {
+func (f *sidebarFakeReadStateStore) MarkRead(_ context.Context, workspaceID, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64, sequenceOrder bool) (domain.ConversationReadState, error) {
 	f.markArgs = []string{workspaceID, userID, targetType, targetID}
 	f.message = lastReadMessageID
 	f.unreadEpoch = expectedUnreadEpoch
+	f.inOrder = sequenceOrder
 	return f.markState, f.markErr
 }
 
@@ -726,8 +728,8 @@ func TestSidebarService_GetSidebarAppliesOnlyVisiblePins(t *testing.T) {
 func TestSidebarService_GetSidebarAppliesAuthoritativeUnreadCountsWithoutCreatingRows(t *testing.T) {
 	channelPoint := &domain.ReadThrough{CreatedAt: time.Date(2026, 7, 15, 10, 0, 0, 123456000, time.UTC)}
 	readState := &sidebarFakeReadStateStore{states: map[string]domain.ConversationReadState{
-		storage.ConversationReadTargetChannel + "\x00channel-1": {UnreadCount: 4, ReadThrough: channelPoint},
-		storage.ConversationReadTargetDM + "\x00dm-1":           {UnreadCount: 2},
+		storage.ConversationReadTargetChannel + "\x00channel-1": {UnreadCount: 4, UnreadMentionCount: 3, ReadThrough: channelPoint},
+		storage.ConversationReadTargetDM + "\x00dm-1":           {UnreadCount: 2, UnreadMentionCount: 1},
 		storage.ConversationReadTargetChannel + "\x00removed":   {UnreadCount: 99},
 	}}
 	svc, _, _ := newPinnedSidebarService(nil)
@@ -739,6 +741,9 @@ func TestSidebarService_GetSidebarAppliesAuthoritativeUnreadCountsWithoutCreatin
 	}
 	if data.Channels[0].UnreadCount != 4 || data.DMs[0].UnreadCount != 2 {
 		t.Fatalf("unread counts not applied: %+v", data)
+	}
+	if data.Channels[0].UnreadMentionCount != 3 || data.DMs[0].UnreadMentionCount != 1 {
+		t.Fatalf("mention counts not applied: %+v", data)
 	}
 	// The point each count is counted from travels with it (#1082).
 	if data.Channels[0].ReadThrough != channelPoint || data.DMs[0].ReadThrough != nil {
@@ -755,7 +760,7 @@ func TestSidebarService_MarkConversationReadDerivesWorkspaceAndUser(t *testing.T
 	svc.WithReadState(readState)
 	messageID := "22222222-2222-4222-8222-222222222222"
 
-	state, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetChannel, "channel-1", &messageID, nil)
+	state, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetChannel, "channel-1", &messageID, nil, false)
 	if err != nil {
 		t.Fatalf("MarkConversationRead: %v", err)
 	}
@@ -929,7 +934,7 @@ func TestSidebarService_MarkConversationReadAnnouncesCommittedReadsOnly(t *testi
 	svc, _, _ := newPinnedSidebarService(nil)
 	svc.WithReadState(readState).WithConversationReadPublisher(publisher)
 
-	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil, nil); err != nil {
+	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil, nil, false); err != nil {
 		t.Fatalf("MarkConversationRead: %v", err)
 	}
 	want := [5]string{sidebarWsID, service.ReadTargetDM, "dm-1", sidebarUserID}
@@ -941,7 +946,7 @@ func TestSidebarService_MarkConversationReadAnnouncesCommittedReadsOnly(t *testi
 	// not emit conversation.read (#1316).
 	staleEpoch := int64(0)
 	readState.markState = domain.ConversationReadState{UnreadEpoch: 1}
-	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil, &staleEpoch); err != nil {
+	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil, &staleEpoch, false); err != nil {
 		t.Fatalf("stale MarkConversationRead: %v", err)
 	}
 	if len(publisher.calls) != 1 {
@@ -949,7 +954,7 @@ func TestSidebarService_MarkConversationReadAnnouncesCommittedReadsOnly(t *testi
 	}
 
 	readState.markErr = errors.New("write failed")
-	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil, nil); err == nil {
+	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil, nil, false); err == nil {
 		t.Fatal("a failed write reported success")
 	}
 	if len(publisher.calls) != 1 {
@@ -959,7 +964,7 @@ func TestSidebarService_MarkConversationReadAnnouncesCommittedReadsOnly(t *testi
 	// Access lost after the store's write (#1217, H3): the write may stand, but
 	// the caller no longer reads the conversation, so nothing is announced.
 	readState.markErr = domain.ErrNotFound
-	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil, nil); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil, nil, false); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("revoked read: err = %v, want ErrNotFound", err)
 	}
 	if len(publisher.calls) != 1 {

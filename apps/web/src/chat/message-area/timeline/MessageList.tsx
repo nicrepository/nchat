@@ -87,6 +87,8 @@ export interface MessageListProps {
   conversationLabel?: string;
   /** #492: the sidebar's unread_count for this target as of opening it. */
   unreadCountAtOpen: number;
+  /** Where those begin, from a server that says (issue #1221). */
+  firstUnreadSeqAtOpen?: string;
   /** #492: the anchor this conversation was left at, if any. */
   initialAnchor: ViewportAnchor | null;
   /** #492: called on unmount (leaving the conversation) with the current anchor. */
@@ -150,6 +152,7 @@ export default function MessageList(props: MessageListProps) {
     lastMutation,
     conversationKey,
     unreadCountAtOpen,
+    firstUnreadSeqAtOpen: props.firstUnreadSeqAtOpen,
     initialAnchor,
     focusMessageId,
     focusRequest,

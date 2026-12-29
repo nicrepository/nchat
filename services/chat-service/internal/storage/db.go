@@ -24,13 +24,29 @@ const (
 // credential detail can leak into logs or process exit messages.
 var ErrDBBootstrapFailed = errors.New("database bootstrap failed: retries exhausted")
 
+// The application_name of this service's connections, whatever the DSN says. It
+// tells the database which unread predicate each process has loaded, and that it
+// writes unread_seq at all: scripts/db/seed-unread-seq-batch.sql and the down of
+// chat/000084 refuse to run beside the wrong one (issue #1221).
+const (
+	appNameUnreadLegacy   = "chat-service unread=created_at"
+	appNameUnreadSequence = "chat-service unread=message_seq"
+)
+
 // OpenDB creates a connection pool, pings the database, and returns it as Pool.
-func OpenDB(ctx context.Context, dsn string, connectTimeoutSeconds int) (Pool, error) {
+// sequenceUnread is CHAT_MESSAGE_SEQ_UNREAD_ENABLED as this process loaded it.
+func OpenDB(ctx context.Context, dsn string, connectTimeoutSeconds int, sequenceUnread bool) (Pool, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse db config: %w", err)
 	}
 	cfg.ConnConfig.ConnectTimeout = time.Duration(connectTimeoutSeconds) * time.Second
+	cfg.ConnConfig.RuntimeParams["application_name"] = appNameUnreadLegacy
+	if sequenceUnread {
+		cfg.ConnConfig.RuntimeParams["application_name"] = appNameUnreadSequence
+	}
+	// An idle process stays visible there.
+	cfg.MinConns = max(cfg.MinConns, 1)
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -50,9 +66,9 @@ func OpenDB(ctx context.Context, dsn string, connectTimeoutSeconds int) (Pool, e
 // succeeds or ctx is done. Log entries carry only attempt number, duration,
 // and a sanitized reason — never the underlying error, which may embed DSN
 // details.
-func OpenDBWithRetry(ctx context.Context, dsn string, connectTimeoutSeconds int, logger *slog.Logger) (Pool, error) {
+func OpenDBWithRetry(ctx context.Context, dsn string, connectTimeoutSeconds int, sequenceUnread bool, logger *slog.Logger) (Pool, error) {
 	connect := func(ctx context.Context) (Pool, error) {
-		return OpenDB(ctx, dsn, connectTimeoutSeconds)
+		return OpenDB(ctx, dsn, connectTimeoutSeconds, sequenceUnread)
 	}
 	return openDBWithRetry(ctx, connect, logger, sleepContext)
 }

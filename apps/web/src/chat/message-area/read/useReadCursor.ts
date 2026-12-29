@@ -53,6 +53,8 @@ interface Params {
   currentUserId: string;
   /** The sidebar's unread_count for this target as of opening it. */
   unreadCountAtOpen: number;
+  /** Where those unread messages begin, from a server that says (issue #1221). */
+  firstUnreadSeqAtOpen?: string;
   /** The server's current read point for this conversation, live. */
   serverReadThrough: TimelinePosition | null | undefined;
   /** Issue #1316: the server's manual mark-as-unread epoch, live. */
@@ -70,6 +72,19 @@ interface Params {
   /** `${kind}:${targetId}` of the conversation this timeline was mounted for. */
   conversationKey: string;
   onReadProgress: (conversationKey: string, progress: ReadProgress) => void;
+}
+
+/** A position the reader was seen to reach, and the unread epoch it was under. */
+interface Observation {
+  epoch: number;
+  position: ReadPosition;
+}
+
+/** The later of two observations; the same object when nothing moved. */
+function laterObservation(current: Observation | null, seen: Observation): Observation {
+  if (current?.epoch !== seen.epoch) return seen;
+  const position = laterReadPosition(current.position, seen.position);
+  return position === current.position ? current : { ...current, position };
 }
 
 /** Whether anybody can be looking at the page right now. */
@@ -100,13 +115,22 @@ export function useReadCursor(params: Params): { unreadCount: number } {
   }>(() => ({
     conversationKey: params.conversationKey,
     unreadCount: params.unreadCountAtOpen,
-    cursor: openingReadCursor(messages, currentUserId, params.unreadCountAtOpen),
+    cursor: openingReadCursor(
+      messages,
+      currentUserId,
+      params.unreadCountAtOpen,
+      params.firstUnreadSeqAtOpen,
+    ),
     tail: messages.at(-1) ?? null,
   }));
-  const [observed, setObserved] = useState<ReadPosition | null>(null);
   const [remoteSuspended, setRemoteSuspended] = useState(false);
   const [epochResetKey, setEpochResetKey] = useState(0);
   const [knownEpoch, setKnownEpoch] = useState(serverUnreadEpoch);
+  // Kept with the epoch it was read under, never cleared: React may still apply
+  // an update queued before a mark-as-unread after the reset, and one read then
+  // must not count as reading now (#1416).
+  const [observation, setObservation] = useState<Observation | null>(null);
+  const observed = observation?.epoch === knownEpoch ? observation.position : null;
   const [lastInteraction, setLastInteraction] = useState(interactionSignal);
 
   // Adjusting state directly during render when serverUnreadEpoch advances
@@ -123,7 +147,6 @@ export function useReadCursor(params: Params): { unreadCount: number } {
       cursor: nextCursor,
       tail: messages.at(-1) ?? null,
     });
-    setObserved(null);
     setRemoteSuspended(true);
     setEpochResetKey((key) => key + 1);
   }
@@ -148,8 +171,9 @@ export function useReadCursor(params: Params): { unreadCount: number } {
   }, [onResumeAutoRead]);
 
   const advance = useCallback(
-    (position: ReadPosition) => setObserved((current) => laterReadPosition(current, position)),
-    [],
+    (position: ReadPosition) =>
+      setObservation((current) => laterObservation(current, { epoch: knownEpoch, position })),
+    [knownEpoch],
   );
 
   const authority = pointInWindow(params.serverReadThrough, messages)

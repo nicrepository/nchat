@@ -417,8 +417,12 @@ type DMConversationWithParticipantIDs struct {
 	// ReadThrough is the viewer's server-side read point (issue #1082), the one
 	// UnreadCount is counted from; nil when they have never read here.
 	ReadThrough *ReadThrough
+	// UnreadMentionCount is how many unread messages mention the viewer (issue #1393).
+	UnreadMentionCount int
 	// UnreadEpoch increments on every manual mark-as-unread (issue #1316).
 	UnreadEpoch int64
+	// FirstUnreadSeq is ConversationReadState's (issue #1221).
+	FirstUnreadSeq *int64
 	// Muted is the viewer's own notification preference for this conversation
 	// (issue #527), viewer-scoped like the counterpart fields above and never a
 	// property of the conversation itself.
