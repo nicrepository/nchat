@@ -3,14 +3,35 @@
  * the signed-in person.
  */
 import { authenticatedFetch } from "../lib/authClient";
-import type { MessagePriority } from "../chat/chatTypes";
+import { mapReference, type ReferenceResponse } from "../chat/chatApi";
+import {
+  parseMessageAttachments,
+  type ChannelAttachment,
+  type MessagePriority,
+  type MessageReference,
+} from "../chat/chatTypes";
 
 const CHAT_BASE = import.meta.env.VITE_CHAT_API_BASE_URL ?? "/api/chat";
 
 export type ScheduledTargetKind = "channel" | "dm";
-export type ScheduledFailure = "no_access" | "invalid" | "blocked_link" | "unavailable";
+export type ScheduledFailure =
+  | "no_access"
+  | "invalid"
+  | "blocked_link"
+  | "unavailable"
+  | "attachment"
+  | "reference";
 
-export interface ScheduledMessage {
+/** Issue #1395: what a message carries besides its text. */
+export interface ScheduledExtras {
+  parentMessageId?: string;
+  referencedMessageId?: string;
+  attachmentIds?: string[];
+  acknowledgementRequired?: boolean;
+  persistentNotifications?: boolean;
+}
+
+export interface ScheduledMessage extends ScheduledExtras {
   id: string;
   bodyText: string;
   bodyFormat: string;
@@ -18,13 +39,26 @@ export interface ScheduledMessage {
   sendAt: Date;
   status: "scheduled" | "sending" | "failed";
   failureReason?: ScheduledFailure;
+  /** The files that still exist; one that is gone is only in attachmentIds. */
+  attachments?: ChannelAttachment[];
+  /** The message this one answers, and the one it quotes, as they are now. */
+  parent?: MessageReference;
+  reference?: MessageReference;
 }
 
-export interface ScheduledDraft {
+interface ScheduledContent {
   bodyText: string;
   bodyFormat: string;
   priority: MessagePriority;
   sendAt: Date;
+}
+
+export interface ScheduledDraft extends ScheduledContent, ScheduledExtras {}
+
+/** An edit takes things off a scheduled message; it never adds them. */
+export interface ScheduledChange extends ScheduledContent {
+  removeReference?: boolean;
+  removeAttachmentIds?: string[];
 }
 
 interface ScheduledJSON {
@@ -35,6 +69,14 @@ interface ScheduledJSON {
   send_at: string;
   status: ScheduledMessage["status"];
   failure_reason?: ScheduledFailure;
+  parent_message_id?: string;
+  referenced_message_id?: string;
+  attachment_ids?: string[];
+  acknowledgement_required?: boolean;
+  persistent_notifications?: boolean;
+  attachments?: unknown;
+  parent?: ReferenceResponse;
+  reference?: ReferenceResponse;
 }
 
 function mapScheduled(raw: ScheduledJSON): ScheduledMessage {
@@ -45,7 +87,15 @@ function mapScheduled(raw: ScheduledJSON): ScheduledMessage {
     priority: raw.priority,
     sendAt: new Date(raw.send_at),
     status: raw.status,
-    ...(raw.failure_reason ? { failureReason: raw.failure_reason } : {}),
+    failureReason: raw.failure_reason,
+    parentMessageId: raw.parent_message_id,
+    referencedMessageId: raw.referenced_message_id,
+    attachmentIds: raw.attachment_ids,
+    acknowledgementRequired: raw.acknowledgement_required,
+    persistentNotifications: raw.persistent_notifications,
+    attachments: parseMessageAttachments(raw.attachments),
+    parent: raw.parent && mapReference(raw.parent),
+    reference: raw.reference && mapReference(raw.reference),
   };
 }
 
@@ -58,12 +108,35 @@ function itemPath(id: string): string {
   return `${CHAT_BASE}/scheduled-messages/${encodeURIComponent(id)}`;
 }
 
+const contentJSON = (content: ScheduledContent) => ({
+  body_text: content.bodyText,
+  body_format: content.bodyFormat,
+  priority: content.priority,
+  send_at: content.sendAt.toISOString().replace(/\.\d{3}Z$/, "Z"),
+});
+
+/**
+ * Only what the message has goes out: the server refuses a field it does not
+ * know, so a plain message still schedules on one that predates the extras.
+ */
 function draftBody(draft: ScheduledDraft): string {
   return JSON.stringify({
-    body_text: draft.bodyText,
-    body_format: draft.bodyFormat,
-    priority: draft.priority,
-    send_at: draft.sendAt.toISOString().replace(/\.\d{3}Z$/, "Z"),
+    ...contentJSON(draft),
+    parent_message_id: draft.parentMessageId || undefined,
+    referenced_message_id: draft.referencedMessageId || undefined,
+    attachment_ids: draft.attachmentIds?.length ? draft.attachmentIds : undefined,
+    acknowledgement_required: draft.acknowledgementRequired || undefined,
+    persistent_notifications: draft.persistentNotifications || undefined,
+  });
+}
+
+function changeBody(change: ScheduledChange): string {
+  return JSON.stringify({
+    ...contentJSON(change),
+    remove_reference: change.removeReference || undefined,
+    remove_attachment_ids: change.removeAttachmentIds?.length
+      ? change.removeAttachmentIds
+      : undefined,
   });
 }
 
@@ -96,12 +169,12 @@ export async function createScheduled(
 
 export async function updateScheduled(
   id: string,
-  draft: ScheduledDraft,
+  change: ScheduledChange,
 ): Promise<ScheduledMessage> {
   const res = await authenticatedFetch<{ data: ScheduledJSON }>(itemPath(id), {
     method: "PATCH",
     headers: json,
-    body: draftBody(draft),
+    body: changeBody(change),
   });
   return mapScheduled(res.data);
 }

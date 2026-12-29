@@ -380,6 +380,26 @@ function unreadCounts(state: ReturnType<typeof useChatSidebar>["state"]) {
   };
 }
 
+describe("useChatSidebar conversation files", () => {
+  it.each([
+    ["brings a file", [{ id: "att-1" }], 1],
+    ["brings none", undefined, 0],
+  ])("asks for the open panel again when a message %s", (_, attachments, times) => {
+    mockFetchSidebarData.mockReset().mockReturnValue(new Promise(() => {}));
+    const stale = vi.fn();
+    const stop = listenDetailsInvalidation(stale);
+    renderHook(() => useChatSidebar(), { wrapper: wrapper("/chat") });
+    const event = messageCreated(`message-file-${times}`, channelA);
+    act(() =>
+      websocket.onMessageCreated?.({ ...event, payload: { ...event.payload!, attachments } }),
+    );
+    act(() => websocket.onMessageCreated?.(routeOnlyMessageCreated(`route-${times}`, channelB)));
+    stop();
+    expect(stale.mock.calls.filter(([t]) => t.target_id === channelA)).toHaveLength(times);
+    expect(stale.mock.calls.filter(([t]) => t.target_id === channelB)).toHaveLength(1);
+  });
+});
+
 describe("useChatSidebar identity retry", () => {
   beforeEach(() => {
     mockFetchSidebarData.mockReset();

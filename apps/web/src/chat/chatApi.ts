@@ -1148,7 +1148,7 @@ interface QuoteResponse {
   author_display_name?: unknown;
 }
 
-interface ReferenceResponse {
+export interface ReferenceResponse {
   available: boolean;
   message_id?: string;
   target_type?: "channel" | "dm";
@@ -1532,7 +1532,7 @@ function mapQuote(r: QuoteResponse): Message["quoted"] {
   };
 }
 
-function mapReference(r: ReferenceResponse): NonNullable<Message["reference"]> {
+export function mapReference(r: ReferenceResponse): NonNullable<Message["reference"]> {
   if (
     !r.available ||
     !r.message_id ||

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +33,10 @@ const (
 	// that stays unavailable, the send budget, the database) the row is failed
 	// as unavailable instead of being retried forever.
 	scheduledMaxAttempts = 8
+	// scheduledAttachmentGrace is how long past its time a message still holds
+	// its files, so a late or failed send can be retried with them. After that
+	// file-service expires them like any abandoned draft.
+	scheduledAttachmentGrace = 30 * 24 * time.Hour
 )
 
 var (
@@ -48,7 +53,8 @@ var (
 type ScheduledSender interface {
 	CreateChannelMessage(ctx context.Context, input CreateChannelMessageInput) (domain.Message, error)
 	CreateDMMessage(ctx context.Context, input CreateDMMessageInput) (domain.Message, error)
-	CheckSendTarget(ctx context.Context, workspaceID, targetType, targetID, senderID string) error
+	CheckScheduled(ctx context.Context, in ScheduleMessageInput) error
+	AttachmentLimits() (count int, bytes int64)
 }
 
 // SendAllower is the RF-19 anti-spam budget (AntiSpamGuard.Allow): a send the
@@ -82,6 +88,7 @@ type ScheduleMessageInput struct {
 	BodyFormat  domain.MessageBodyFormat
 	Priority    domain.MessagePriority
 	SendAt      time.Time
+	domain.ScheduledExtras
 }
 
 type UpdateScheduledMessageInput struct {
@@ -91,6 +98,10 @@ type UpdateScheduledMessageInput struct {
 	BodyFormat domain.MessageBodyFormat
 	Priority   domain.MessagePriority
 	SendAt     time.Time
+	// RemoveReference takes off the message this one answers or quotes.
+	RemoveReference bool
+	// RemoveAttachmentIDs takes off these files; an id it does not carry is ignored.
+	RemoveAttachmentIDs []string
 }
 
 type scheduledContent struct {
@@ -98,27 +109,30 @@ type scheduledContent struct {
 	format   domain.MessageBodyFormat
 	priority domain.MessagePriority
 	sendAt   time.Time
+	extras   domain.ScheduledExtras
 }
 
-// validateContent applies the send's own rules to the text (length, format,
-// priority) and bounds the time.
-func (s *ScheduledMessageService) validateContent(
-	workspaceID, senderID, targetID, body string, format domain.MessageBodyFormat,
-	priority domain.MessagePriority, sendAt time.Time,
-) (scheduledContent, error) {
+// validateContent applies the send's own rules to the message (length, format,
+// priority, attachment count, reminders) and bounds the time.
+func (s *ScheduledMessageService) validateContent(in ScheduleMessageInput) (scheduledContent, error) {
+	maxAttachments, _ := s.sender.AttachmentLimits()
 	request, err := normalizeCreateRequest(createRequestInput{
-		WorkspaceID: workspaceID, TargetID: targetID, TargetField: "target_id", SenderID: senderID,
-		BodyText: body, BodyFormat: format, Priority: priority,
-	}, 0)
+		WorkspaceID: in.WorkspaceID, TargetID: in.TargetID, TargetField: "target_id", SenderID: in.SenderID,
+		BodyText: in.BodyText, BodyFormat: in.BodyFormat, Priority: in.Priority, AttachmentIDs: in.AttachmentIDs,
+		AcknowledgementRequired: in.AcknowledgementRequired, PersistentNotifications: in.PersistentNotifications,
+	}, maxAttachments)
 	if err != nil {
 		return scheduledContent{}, err
 	}
 	now := s.now()
-	if sendAt.IsZero() || sendAt.Before(now.Add(-scheduleClockSkew)) || sendAt.After(now.Add(MaxScheduleAhead)) {
+	if in.SendAt.IsZero() || in.SendAt.Before(now.Add(-scheduleClockSkew)) || in.SendAt.After(now.Add(MaxScheduleAhead)) {
 		return scheduledContent{}, fmt.Errorf("%w: send_at out of range", domain.ErrInvalidInput)
 	}
+	extras := in.ScheduledExtras
+	extras.AttachmentIDs = request.AttachmentIDs
 	return scheduledContent{
-		body: request.Body, format: request.BodyFormat, priority: request.Priority, sendAt: sendAt.UTC(),
+		body: request.Body, format: request.BodyFormat, priority: request.Priority, sendAt: in.SendAt.UTC(),
+		extras: extras,
 	}, nil
 }
 
@@ -126,18 +140,21 @@ func (s *ScheduledMessageService) Schedule(ctx context.Context, in ScheduleMessa
 	if in.TargetType != domain.ScheduledTargetChannel && in.TargetType != domain.ScheduledTargetDM {
 		return domain.ScheduledMessage{}, fmt.Errorf("%w: unknown target type", domain.ErrInvalidInput)
 	}
-	content, err := s.validateContent(in.WorkspaceID, in.SenderID, in.TargetID,
-		in.BodyText, in.BodyFormat, in.Priority, in.SendAt)
+	in.ParentMessageID, in.ReferencedMessageID = strings.TrimSpace(in.ParentMessageID), strings.TrimSpace(in.ReferencedMessageID)
+	content, err := s.validateContent(in)
 	if err != nil {
 		return domain.ScheduledMessage{}, err
 	}
-	if err := s.sender.CheckSendTarget(ctx, in.WorkspaceID, in.TargetType, in.TargetID, in.SenderID); err != nil {
+	if err := s.sender.CheckScheduled(ctx, in); err != nil {
 		return domain.ScheduledMessage{}, err
 	}
+	_, maxBytes := s.sender.AttachmentLimits()
 	return s.store.CreateScheduled(ctx, storage.CreateScheduledInput{
 		WorkspaceID: in.WorkspaceID, SenderID: in.SenderID, TargetType: in.TargetType, TargetID: in.TargetID,
 		BodyText: content.body, BodyFormat: content.format, Priority: content.priority, SendAt: content.sendAt,
-		MaxPending: MaxPendingScheduledMessages,
+		ScheduledExtras: content.extras, MaxAttachmentBytes: maxBytes,
+		KeepAttachmentsUntil: content.sendAt.Add(scheduledAttachmentGrace),
+		MaxPending:           MaxPendingScheduledMessages,
 	})
 }
 
@@ -147,20 +164,42 @@ func (s *ScheduledMessageService) List(
 	return s.store.ListScheduled(ctx, workspaceID, senderID, targetType, targetID)
 }
 
+// Update rewrites the text, the priority and the time. What the message carries
+// stays unless the author takes it off; nothing can be added.
 func (s *ScheduledMessageService) Update(ctx context.Context, in UpdateScheduledMessageInput) (domain.ScheduledMessage, error) {
 	current, err := s.store.GetScheduled(ctx, in.ID, in.SenderID)
 	if err != nil {
 		return domain.ScheduledMessage{}, err
 	}
-	content, err := s.validateContent(current.WorkspaceID, in.SenderID, current.TargetID,
-		in.BodyText, in.BodyFormat, in.Priority, in.SendAt)
+	content, err := s.validateContent(ScheduleMessageInput{
+		WorkspaceID: current.WorkspaceID, SenderID: in.SenderID, TargetID: current.TargetID,
+		BodyText: in.BodyText, BodyFormat: in.BodyFormat, Priority: in.Priority, SendAt: in.SendAt,
+		ScheduledExtras: remainingExtras(current.ScheduledExtras, in),
+	})
 	if err != nil {
 		return domain.ScheduledMessage{}, err
 	}
 	return s.store.UpdateScheduled(ctx, storage.UpdateScheduledInput{
 		ID: in.ID, SenderID: in.SenderID, BodyText: content.body, BodyFormat: content.format,
-		Priority: content.priority, SendAt: content.sendAt,
+		Priority: content.priority, SendAt: content.sendAt, ScheduledExtras: content.extras,
+		KeepAttachmentsUntil: content.sendAt.Add(scheduledAttachmentGrace),
 	})
+}
+
+// remainingExtras is what an edited message still carries. Confirmation and
+// reminders are offered on an urgent message only, so they leave with the
+// urgency.
+func remainingExtras(extras domain.ScheduledExtras, in UpdateScheduledMessageInput) domain.ScheduledExtras {
+	if in.RemoveReference {
+		extras.ParentMessageID, extras.ReferencedMessageID = "", ""
+	}
+	if in.Priority != domain.MessagePriorityUrgent {
+		extras.AcknowledgementRequired, extras.PersistentNotifications = false, false
+	}
+	extras.AttachmentIDs = slices.DeleteFunc(slices.Clone(extras.AttachmentIDs), func(id string) bool {
+		return slices.Contains(in.RemoveAttachmentIDs, id)
+	})
+	return extras
 }
 
 func (s *ScheduledMessageService) Cancel(ctx context.Context, id, senderID string) error {
@@ -232,7 +271,7 @@ func (s *ScheduledMessageService) deliver(ctx context.Context, row domain.Schedu
 	if err == nil {
 		return msg, s.store.CompleteScheduled(ctx, row.ID, row.ClaimID)
 	}
-	reason := scheduledFailureReason(err)
+	reason := s.failureReason(sendCtx, row, err)
 	if reason == "" && row.Attempts >= scheduledMaxAttempts {
 		reason = domain.ScheduledFailureUnavailable
 	}
@@ -266,12 +305,40 @@ func (s *ScheduledMessageService) send(ctx context.Context, row domain.Scheduled
 		return s.sender.CreateChannelMessage(ctx, CreateChannelMessageInput{
 			WorkspaceID: row.WorkspaceID, ChannelID: row.TargetID, SenderID: row.SenderID,
 			BodyText: row.BodyText, BodyFormat: row.BodyFormat, Priority: row.Priority, IdempotencyKey: key,
+			ParentMessageID: row.ParentMessageID, ReferencedMessageID: row.ReferencedMessageID,
+			AttachmentIDs: row.AttachmentIDs, AcknowledgementRequired: row.AcknowledgementRequired,
+			PersistentNotifications: row.PersistentNotifications,
 		})
 	}
 	return s.sender.CreateDMMessage(ctx, CreateDMMessageInput{
 		WorkspaceID: row.WorkspaceID, ConversationID: row.TargetID, SenderID: row.SenderID,
 		BodyText: row.BodyText, BodyFormat: row.BodyFormat, Priority: row.Priority, IdempotencyKey: key,
+		ParentMessageID: row.ParentMessageID, ReferencedMessageID: row.ReferencedMessageID,
+		AttachmentIDs: row.AttachmentIDs, AcknowledgementRequired: row.AcknowledgementRequired,
+		PersistentNotifications: row.PersistentNotifications,
 	})
+}
+
+// failureReason names a failed send. A send answers one "not found" for
+// everything it refuses, so for a row with extras the checks are asked again,
+// one by one, to tell its author what to fix. Only after the failure: a retry
+// of a send that did happen finds its files already on that message, and must
+// be answered by the send itself.
+func (s *ScheduledMessageService) failureReason(ctx context.Context, row domain.ScheduledMessage, err error) string {
+	if !row.Any() || !errors.Is(err, domain.ErrNotFound) {
+		return scheduledFailureReason(err)
+	}
+	checkErr := s.sender.CheckScheduled(ctx, ScheduleMessageInput{
+		WorkspaceID: row.WorkspaceID, SenderID: row.SenderID, TargetType: row.TargetType, TargetID: row.TargetID,
+		ScheduledExtras: row.ScheduledExtras,
+	})
+	switch {
+	case checkErr != nil:
+		return scheduledFailureReason(checkErr)
+	case len(row.AttachmentIDs) > 0:
+		return domain.ScheduledFailureAttachment
+	}
+	return scheduledFailureReason(err)
 }
 
 // scheduledFailureReason names a send error that retrying cannot fix, or ""
@@ -283,8 +350,9 @@ func scheduledFailureReason(err error) string {
 		return domain.ScheduledFailureNoAccess
 	case errors.Is(err, domain.ErrMaliciousURL):
 		return domain.ScheduledFailureBlockedLink
-	case errors.Is(err, domain.ErrInvalidInput), errors.Is(err, domain.ErrConflict),
-		errors.Is(err, domain.ErrInvalidMessageReference):
+	case errors.Is(err, domain.ErrInvalidMessageReference):
+		return domain.ScheduledFailureReference
+	case errors.Is(err, domain.ErrInvalidInput), errors.Is(err, domain.ErrConflict):
 		return domain.ScheduledFailureInvalid
 	}
 	return ""

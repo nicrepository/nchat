@@ -1282,6 +1282,9 @@ export function useChatSidebar() {
       // realtimeMessageLedger for why bounding it is safe against the server's
       // own delivery contract.
       if (!admitRealtimeMessage(event.message_id)) return;
+      // A file joins the conversation's list when its message is sent, so an
+      // open panel reads it again; without a payload there is no telling.
+      if (!event.payload || event.payload.attachments) invalidateConversationDetails(event);
       // The message's own created_at, assigned when the row was written — not
       // the envelope's created_at (when the event was published), not the moment
       // it arrived here, and never a browser clock. It is absent on route-only
