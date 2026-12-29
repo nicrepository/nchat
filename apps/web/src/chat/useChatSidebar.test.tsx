@@ -12,6 +12,7 @@ import { _resetState as resetAuthClient } from "../lib/authClient";
 import { clearTokens, getAccessToken, setTokens } from "../lib/authSession";
 import { REALTIME_LEDGER_CAPACITY, retainedRealtimeIdCount } from "./realtimeMessageLedger";
 import { SOUND_COOLDOWN_MS } from "./notificationBurst";
+import { listenDetailsInvalidation } from "./detailsInvalidation";
 import { parseInstant } from "./instant";
 import { savePersistedUnread } from "./sidebarUnreadPersistence";
 import type { WSMessageCreatedEvent, WSNotificationPolicy } from "./useChatWebSocket";
@@ -57,7 +58,7 @@ const {
     onConversationAvailable: null as (() => void) | null,
     onConversationUnread: null as (() => void) | null,
     onConversationUpdated: null as (() => void) | null,
-    onConversationEvent: null as (() => void) | null,
+    onConversationEvent: null as ((event?: unknown) => void) | null,
     onSubscribed: null as (() => void) | null,
   },
 }));
@@ -3218,6 +3219,20 @@ describe("useChatSidebar — system messages", () => {
     expect(mockPlayNotificationSound).not.toHaveBeenCalled();
     expect(mockShowBrowserMessageNotification).not.toHaveBeenCalled();
   });
+
+  // A removal publishes conversation.event and nothing else (issue #469), so
+  // what describes the conversation hears of it here, open or not.
+  it("makes the details of the conversation an event names stale", async () => {
+    const stale = vi.fn();
+    const stop = listenDetailsInvalidation(stale);
+    const { result } = renderHook(() => useChatSidebar(), { wrapper: wrapper("/chat") });
+    await waitFor(() => expect(result.current.state.status).toBe("ready"));
+    const event = { target_type: "channel" as const, target_id: channelA };
+    act(() => websocket.onConversationEvent?.(event));
+    stop();
+    expect(stale).toHaveBeenCalledExactlyOnceWith(event);
+  });
+
   // ── Leaving the conversation on screen (issue #527, code review) ───────────
   //
   // Leaving is the one action that can remove the conversation the reader is

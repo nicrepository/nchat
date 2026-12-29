@@ -40,17 +40,6 @@ export interface RealtimeListeners {
   onPinUpdated?: (event: WSPinUpdatedEvent) => void;
   onMembersAdded?: (event: WSMembersAddedEvent) => void;
   onConversationUpdated?: (event: WSConversationUpdatedEvent) => void;
-  /**
-   * Issue #469: called on a conversation.event for the active target, after
-   * the timeline has reconciled it.
-   *
-   * A membership removal writes a system message and publishes exactly this
-   * signal — there is no members.removed, and adding one would be a second
-   * protocol for a fact this one already carries. The frame names only the
-   * message, so a listener cannot tell which kind of event it was; the honest
-   * response is the same refetch every other invalidation here performs.
-   */
-  onConversationEvent?: (event: WSConversationEventMessage) => void;
   onAttachmentStatus?: (event: WSAttachmentStatusEvent) => void;
   onTypingUpdated?: (event: WSTypingUpdatedEvent) => void;
   /**
@@ -367,10 +356,9 @@ export function useMessageRealtime({
    * timeline does not have it yet. Dedup by id in the reducer is what makes
    * this safe against redelivery or a reconnect replaying the same event.
    *
-   * Reconciled internally *and* forwarded (issue #469): the timeline inserts
-   * the system message, and a caller that renders anything else about this
-   * conversation — the details panel's roster and counters — refetches. Both
-   * happen for the same frame because both are stale for the same reason.
+   * Whatever else the event makes stale, the details panel's roster and the
+   * header's count, is invalidated by the sidebar (issues #469 and #1394),
+   * which hears it for every conversation.
    */
   const reconcileConversationEvent = useCallback(
     (event: WSConversationEventMessage) => {
@@ -379,11 +367,7 @@ export function useMessageRealtime({
     },
     [readConversationEventSnapshot],
   );
-  const handleConversationEvent = useForwardedTargetEvent(
-    target,
-    listeners.onConversationEvent,
-    reconcileConversationEvent,
-  );
+  const handleConversationEvent = useForwardedTargetEvent(target, reconcileConversationEvent);
 
   const { toggleReaction, sendTyping } = useChatWebSocket({
     kind,
