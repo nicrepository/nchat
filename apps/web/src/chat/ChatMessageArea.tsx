@@ -36,7 +36,11 @@ import { useLocation, useNavigate } from "react-router";
 import "./ChatMessageArea.css";
 import "../redesign/conversation.css";
 import type { Message } from "./chatTypes";
-import type { MessagePriorityIntent } from "./messagePriority";
+import {
+  normalizePriorityIntent,
+  standardPriorityIntent,
+  type MessagePriorityIntent,
+} from "./messagePriority";
 import type { MentionType } from "./richTextMarkers";
 import { fetchAllowedReactionEmojis } from "./chatApi";
 import { usePendingReference } from "./usePendingReference";
@@ -108,12 +112,6 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
   const { ctx, targetId, focusMessageId, activeDM, resolvedName } = target;
   // Issue #1367: the author's scheduled messages for this conversation.
   const scheduled = useScheduledMessages(kind, targetId);
-  const composerSchedule: ComposerScheduleOptions = {
-    onSchedule: async (bodyText, priority, sendAt) =>
-      (await scheduled.schedule({ bodyText, bodyFormat: target.bodyFormat, priority, sendAt }))
-        ? { status: "sent" }
-        : { status: "stale" },
-  };
   // Issue #769: falls back to a no-op store when the outlet context has not
   // reached AppShell's real one yet (mirrors emptyOutletContext), so a
   // screen rendered before that is ready never behaves as if drafts exist.
@@ -588,6 +586,32 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
     () => navigate(`${location.pathname}${location.search}`, { replace: true, state: null }),
     [location.pathname, location.search, navigate],
   );
+
+  // Issue #1395: a scheduled message leaves the composer as a sent one does —
+  // it takes the reply and the quote with it, unless the reader has since
+  // moved to another conversation or picked another message to answer.
+  const replyToRef = useLatestRef(state.replyTo);
+  const composerSchedule: ComposerScheduleOptions = {
+    onSchedule: async (sendAt, bodyText, attachmentIds, priority) => {
+      const from = anchors.conversationKey;
+      const parentMessageId = state.replyTo?.id;
+      const created = await scheduled.schedule({
+        ...normalizePriorityIntent(priority ?? standardPriorityIntent),
+        bodyText,
+        bodyFormat: target.bodyFormat,
+        sendAt,
+        attachmentIds,
+        parentMessageId,
+        referencedMessageId: pendingReference.messageId,
+      });
+      if (!created) return { status: "stale" };
+      if (conversationKeyRef.current === from) {
+        if (replyToRef.current?.id === parentMessageId) cancelReply();
+        clearPendingReference();
+      }
+      return { status: "sent" };
+    },
+  };
 
   // Clicking an individual @mention opens a DM with that user (issue #795).
   // `@all`/non-user mentions and a mention of the reader themself never reach

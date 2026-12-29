@@ -677,21 +677,44 @@ func (s *MessageService) CreateChannelMessage(ctx context.Context, input CreateC
 // one gets applied.
 
 // createRequestInput is the raw, untrusted shape of a send.
-// CheckSendTarget reports whether senderID may currently post to the channel or
-// DM/group conversation, with the same visibility rules (and the same
-// non-enumerating not found) as a send. Scheduling (issue #1367) uses it to
-// refuse up front what the send would refuse later.
-func (s *MessageService) CheckSendTarget(ctx context.Context, workspaceID, targetType, targetID, senderID string) error {
+// CheckScheduled reports whether the sender may currently post this message to
+// the channel or DM/group conversation, with the same rules (and the same
+// non-enumerating not found) as a send: the target, then the messages it points
+// at, then how many people it would ask to confirm. Scheduling (issue #1367)
+// uses it to refuse up front what the send would refuse later, and to name what
+// a refused send ran into. The attachments are the store's to check: it reads
+// them under the same lock that keeps them.
+func (s *MessageService) CheckScheduled(ctx context.Context, in ScheduleMessageInput) error {
+	refs := createReferenceInput{
+		WorkspaceID: in.WorkspaceID, SenderID: in.SenderID, TargetType: in.TargetType, TargetID: in.TargetID,
+		ParentMessageID: in.ParentMessageID, ReferencedMessageID: in.ReferencedMessageID,
+	}
 	var err error
-	switch targetType {
+	switch in.TargetType {
 	case domain.ScheduledTargetChannel:
-		_, err = s.channels.GetVisibleChannelByID(ctx, workspaceID, targetID, senderID)
+		refs.ChannelID = in.TargetID
+		_, err = s.channels.GetVisibleChannelByID(ctx, in.WorkspaceID, in.TargetID, in.SenderID)
 	case domain.ScheduledTargetDM:
-		_, err = s.dms.GetVisibleConversationByID(ctx, workspaceID, targetID, senderID)
+		refs.DMConversationID = in.TargetID
+		_, err = s.dms.GetVisibleConversationByID(ctx, in.WorkspaceID, in.TargetID, in.SenderID)
 	default:
 		err = fmt.Errorf("%w: unknown target type", domain.ErrInvalidInput)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if _, err := s.validateCreateReferences(ctx, refs); err != nil {
+		return err
+	}
+	return s.assertAcknowledgementFanoutAllowed(ctx, acknowledgementFanout{
+		WorkspaceID: in.WorkspaceID, ChannelID: refs.ChannelID, ConversationID: refs.DMConversationID,
+		SenderID: in.SenderID, Required: in.AcknowledgementRequired || in.PersistentNotifications,
+	})
+}
+
+// AttachmentLimits is how many files one message may carry, and their total size.
+func (s *MessageService) AttachmentLimits() (int, int64) {
+	return s.maxMessageAttachments, s.maxMessageAttachmentBytes
 }
 
 type createRequestInput struct {
