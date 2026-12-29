@@ -23,6 +23,7 @@ import { describePresence } from "../presenceDescription";
 import { presenceNeedsClock, usePresenceClock } from "../usePresenceClock";
 import PresenceDot from "../PresenceDot";
 import { UserAvatar } from "../UserAvatar";
+import { ConversationSize } from "../../redesign/ConversationSize";
 import { useAppearance } from "../../redesign/useAppearance";
 import type { ConversationDetailsPanelState } from "../useConversationDetailsPanel";
 import ChannelIcon from "../ChannelIcon";
@@ -184,6 +185,7 @@ function HeaderTitle({ title, subtitle }: { title: React.ReactNode; subtitle: Re
 }
 
 interface HeaderChannelProps {
+  id?: string;
   name: string;
   /** Issue #1024: from the sidebar payload the server already authorised. */
   isPrivate: boolean;
@@ -195,6 +197,7 @@ interface HeaderChannelProps {
 }
 
 export function HeaderChannel({
+  id = "",
   name,
   isPrivate,
   back,
@@ -218,8 +221,14 @@ export function HeaderChannel({
           </h1>
         }
         subtitle={
-          <p className="chat-msg-area__header-subtitle" aria-hidden="true">
-            {isPrivate ? "Canal privado" : "Canal público"}
+          <p className="chat-msg-area__header-subtitle">
+            <ConversationSize
+              kind="channel"
+              id={id}
+              fallback={
+                <span aria-hidden="true">{isPrivate ? "Canal privado" : "Canal público"}</span>
+              }
+            />
           </p>
         }
       />
@@ -230,6 +239,7 @@ export function HeaderChannel({
 }
 
 interface HeaderDMProps {
+  id?: string;
   name: string;
   workspaceId?: string;
   /** Same structured counterpart the sidebar uses — never a second request. */
@@ -320,6 +330,7 @@ function DMHeaderAvatar({
 }
 
 export function HeaderDM({
+  id = "",
   name,
   workspaceId = "",
   counterpart,
@@ -361,7 +372,9 @@ export function HeaderDM({
         title={<h1 className="chat-msg-area__header-title">{name}</h1>}
         subtitle={
           conversation?.type === "group" ? (
-            <p className="chat-msg-area__header-subtitle">Grupo</p>
+            <p className="chat-msg-area__header-subtitle">
+              <ConversationSize kind="dm" id={id} fallback="Grupo" />
+            </p>
           ) : (
             status
           )
@@ -496,6 +509,7 @@ export default function ConversationHeader({
   if (kind === "channel") {
     return (
       <HeaderChannel
+        id={targetId}
         name={name}
         isPrivate={isPrivate}
         resourceCall={resourceCall}
@@ -511,6 +525,7 @@ export default function ConversationHeader({
   }
   return (
     <HeaderDM
+      id={targetId}
       name={name}
       workspaceId={workspaceId}
       counterpart={counterpart}
