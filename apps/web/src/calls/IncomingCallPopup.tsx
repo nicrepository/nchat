@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 
 import { UserAvatar } from "../chat/UserAvatar";
+import { RedesignIcon } from "../redesign/RedesignIcon";
+import { useAppearance } from "../redesign/useAppearance";
 import "./CallPresentation.css";
 
 interface IncomingCallPopupProps {
@@ -28,6 +30,8 @@ export default function IncomingCallPopup({
 }: IncomingCallPopupProps) {
   const retryRef = useRef<Promise<unknown> | null>(null);
   const [retrying, setRetrying] = useState(false);
+  const { redesign } = useAppearance();
+  const video = callType === "video";
   const retryIdentity = () => {
     if (retryRef.current || !onRetryIdentity) return;
     const operation = Promise.resolve(onRetryIdentity());
@@ -56,7 +60,8 @@ export default function IncomingCallPopup({
         <div>
           <strong className="incoming-call__name">{name}</strong>
           <span className="incoming-call__type">
-            {callType === "video" ? "Chamada de vídeo" : "Chamada de voz"}
+            <RedesignIcon name={video ? "videocam" : "call"} />
+            {video ? "Chamada de vídeo" : "Chamada de voz"}
           </span>
         </div>
       </div>
@@ -83,23 +88,28 @@ export default function IncomingCallPopup({
               aria-label={`Recusar chamada de ${name}`}
               onClick={onReject}
             >
+              <RedesignIcon name="call_end" />
               Recusar
             </button>
             <button
               type="button"
               className="incoming-call__accept"
               aria-label={
-                callType === "video"
+                video
                   ? `Atender com câmera a chamada de vídeo de ${name}`
                   : `Atender chamada de ${name}`
               }
               onClick={onAccept}
             >
-              {callType === "video" ? "Atender com câmera" : "Atender"}
+              <RedesignIcon name={video ? "videocam" : "call"} />
+              {video && !redesign ? "Atender com câmera" : "Atender"}
             </button>
           </>
         )}
       </div>
+      {redesign && video && identityStatus === "ready" && (
+        <p className="incoming-call__hint">Sua câmera liga ao atender</p>
+      )}
     </aside>
   );
 }

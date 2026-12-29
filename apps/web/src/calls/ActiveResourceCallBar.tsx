@@ -1,6 +1,8 @@
 import { avatarColorFor } from "../chat/messageDisplay";
 import { UserAvatar } from "../chat/UserAvatar";
 import { useElapsedLabel } from "./callBarTiming";
+import { RedesignIcon } from "../redesign/RedesignIcon";
+import { useAppearance } from "../redesign/useAppearance";
 import "./CallPresentation.css";
 
 export interface ActiveResourceCallBarParticipant {
@@ -77,6 +79,7 @@ const MAX_VISIBLE_AVATARS = 3;
 export default function ActiveResourceCallBar(props: ActiveResourceCallBarProps) {
   const { title, startedAt, mode } = props;
   const elapsed = useElapsedLabel(startedAt);
+  const { redesign } = useAppearance();
 
   if (mode === "available") {
     return (
@@ -206,6 +209,12 @@ export default function ActiveResourceCallBar(props: ActiveResourceCallBarProps)
             <span>{participantCountLabel}</span>
           </span>
         </span>
+        {redesign && (
+          <span className="voicebanner__hint">
+            <RedesignIcon name="open_in_new" />
+            <span className="voicebanner__hint-text">Abrir chamada</span>
+          </span>
+        )}
       </button>
       <div className="voicebanner__avatars" aria-hidden="true">
         {visible.map((entry) => (

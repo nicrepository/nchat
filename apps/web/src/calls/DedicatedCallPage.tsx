@@ -397,6 +397,13 @@ export default function DedicatedCallPage() {
                 ? "failed"
                 : "connecting"
         }
+        startedAt={resolved.created_at}
+        error={media.error}
+        onRetry={() =>
+          resolved.target_type === "user"
+            ? void calls.retryMedia()
+            : void session.resource.reconnect().catch(() => undefined)
+        }
         participantCount={participantCount}
         participants={resolved.target_type === "user" ? [] : presentedParticipants}
         controls={controls}

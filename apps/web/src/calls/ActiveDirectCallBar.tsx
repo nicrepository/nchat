@@ -1,6 +1,8 @@
 import { avatarColorFor } from "../chat/messageDisplay";
 import { UserAvatar } from "../chat/UserAvatar";
 import { useElapsedLabel } from "./callBarTiming";
+import { RedesignIcon } from "../redesign/RedesignIcon";
+import { useAppearance } from "../redesign/useAppearance";
 import "./CallPresentation.css";
 
 export interface ActiveDirectCallBarProps {
@@ -51,6 +53,7 @@ export default function ActiveDirectCallBar({
   onOpenFullCall,
 }: ActiveDirectCallBarProps) {
   const elapsed = useElapsedLabel(startedAt);
+  const { redesign } = useAppearance();
   // Folded into the main button's own accessible name rather than an
   // aria-live region (matches ActiveResourceCallBar's own rationale): a
   // screen-reader user hears duration on their own terms, exactly once, the
@@ -75,6 +78,12 @@ export default function ActiveDirectCallBar({
             <span>{elapsed}</span>
           </span>
         </span>
+        {redesign && (
+          <span className="voicebanner__hint">
+            <RedesignIcon name="open_in_new" />
+            <span className="voicebanner__hint-text">Abrir chamada</span>
+          </span>
+        )}
       </button>
       <div className="voicebanner__avatars" aria-hidden="true">
         <span
