@@ -21,6 +21,7 @@ import {
   uniqueId,
   type MessagingScenario,
 } from "../helpers/messagingApi";
+import { redesign } from "../helpers/look";
 
 /**
  * Issue #929 — NAVIGATION PRESERVES DRAFT. CONFIRMED SEND CONSUMES ITS SNAPSHOT.
@@ -316,7 +317,13 @@ test.describe("rascunho com anexo", () => {
     await page.getByRole("button", { name: "Enviar mensagem" }).click();
     await failed;
 
-    await expect(page.getByTestId("chat-send-error")).toBeVisible();
+    if (redesign) {
+      // The redesign keeps it in the conversation; editing brings the draft back whole.
+      await expect(page.getByTestId("failed-message")).toContainText(draftText);
+      await page.getByRole("button", { name: "Editar", exact: true }).click();
+    } else {
+      await expect(page.getByTestId("chat-send-error")).toBeVisible();
+    }
     await expect(composerQuote(page)).toContainText(originalText);
     await expect(composerInput(page)).toHaveText(draftText);
     await expect(pendingAttachment(page)).toContainText("retry.pdf");

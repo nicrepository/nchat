@@ -8,6 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useConversationDrafts, type DraftVoiceMessage } from "./useConversationDrafts";
 import { loadDraftPersistence } from "./chatDraftPersistence";
+import { rememberUnsent } from "./messages/unsentMessage";
+import { standardPriorityIntent } from "./messagePriority";
+import type { SendAttempt } from "./useDraftSendLifecycle";
 import type { AttachmentUploadItem } from "./useAttachmentUpload";
 import type { TTNode } from "./tiptapSerializer";
 
@@ -590,6 +593,58 @@ describe("useConversationDrafts", () => {
 
       expect(b.current.isGenerationCurrent(fromB)).toBe(true);
       expect(b.current.resetRevision).toBe(resetB);
+    });
+  });
+
+  describe("a send that failed (issue #1397)", () => {
+    const text = { text: true, attachmentLocalIds: [], voice: false };
+    const unsent = () => {
+      const error = new Error("falhou");
+      rememberUnsent(error, { key: "k1", body: "T1", priority: standardPriorityIntent });
+      return error;
+    };
+    function begin(parts = text) {
+      const { result } = renderHook(() => useConversationDrafts("u1"));
+      act(() => result.current.setText("dm:caio", textDoc("T1")));
+      let attempt!: SendAttempt;
+      act(() => {
+        attempt = result.current.beginSend(result.current.createSendSnapshot("dm:caio", parts));
+      });
+      const keep = (error: unknown) => {
+        let kept = false;
+        act(() => {
+          kept = result.current.keepFailedSend(attempt, error, null);
+        });
+        return kept;
+      };
+      return { result, keep };
+    }
+
+    it("moves what it carried out of the draft, once", () => {
+      const { result, keep } = begin();
+      expect(keep(unsent())).toBe(true);
+      expect(result.current.getDraft("dm:caio")).toBeUndefined();
+      expect(result.current.failedSends.get("dm:caio")).toHaveLength(1);
+      expect(result.current.summaries.has("dm:caio")).toBe(true);
+      expect(keep(unsent())).toBe(false);
+    });
+
+    it("leaves in the draft a text edited meanwhile, a recording, and a failure nobody described", () => {
+      const edited = begin();
+      act(() => edited.result.current.setText("dm:caio", textDoc("T1 e mais")));
+      expect(edited.keep(unsent())).toBe(false);
+      expect(edited.result.current.getDraft("dm:caio")?.text).toEqual(textDoc("T1 e mais"));
+
+      expect(begin({ ...text, text: false, voice: true }).keep(unsent())).toBe(false);
+      expect(begin().keep(new Error("outra"))).toBe(false);
+      expect(begin().keep("texto")).toBe(false);
+    });
+
+    it("keeps nothing of a session that ended while it was going out", () => {
+      const { result, keep } = begin();
+      act(() => result.current.clearAllDrafts());
+      expect(keep(unsent())).toBe(false);
+      expect(result.current.failedSends.size).toBe(0);
     });
   });
 });

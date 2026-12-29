@@ -17,7 +17,9 @@ import userEvent from "@testing-library/user-event";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "../App";
+import { ApiRequestError } from "../lib/api";
 import { clearTokens, setTokens } from "../lib/authSession";
+import { setRedesign } from "../redesign/appearance";
 import { _resetChatSocket } from "./chatSocket";
 import { loadDraftPersistence } from "./chatDraftPersistence";
 import type { ChannelAttachment, Message, MessagePage } from "./chatTypes";
@@ -29,6 +31,7 @@ const { api, files } = vi.hoisted(() => ({
     fetchSidebarData: vi.fn(),
     fetchChannelMessages: vi.fn(),
     fetchDMMessages: vi.fn(),
+    fetchChannelMessage: vi.fn(),
     fetchPins: vi.fn(),
     fetchAllowedReactionEmojis: vi.fn(),
     postChannelMessage: vi.fn(),
@@ -805,5 +808,195 @@ describe("a send in flight survives the composer's own remount (#929 review)", (
     await waitFor(() => expect(screen.getByTestId("chat-send-btn")).toBeEnabled());
     await send();
     await waitFor(() => expect(api.postChannelMessage).toHaveBeenCalledTimes(2));
+  });
+});
+
+/**
+ * Issue #1397. The message leaves the composer and waits in the conversation:
+ * its words are in one place or the other, never in both.
+ */
+describe("a message that did not go out, in the redesign (issue #1397)", () => {
+  const offline = () => new ApiRequestError(0, "network_error", "Network error");
+  const failed = () => screen.findByTestId("failed-message");
+  const press = (name: string) => user.click(screen.getByRole("button", { name }));
+  const keyOf = (call: number) => api.postChannelMessage.mock.calls[call][2].idempotencyKey;
+
+  beforeEach(() => setRedesign(true));
+  afterEach(() => setRedesign(false));
+
+  async function failToSend(text: string, error: unknown = offline()) {
+    api.postChannelMessage.mockRejectedValueOnce(error);
+    await type(text);
+    await send();
+    return failed();
+  }
+
+  it("waits in the conversation, said once, and frees the composer", async () => {
+    renderAt(`/chat/channel/${channelA}`);
+    await replyTo(r1);
+    const item = await failToSend("T1");
+
+    expect(item).toHaveTextContent("T1");
+    expect(within(item).getByRole("alert")).toHaveTextContent(
+      "Não enviada. Sem conexão com o servidor.",
+    );
+    expect(screen.queryByTestId("chat-send-error")).toBeNull();
+    await waitFor(() => expect(composer()).toHaveTextContent(""));
+    expect(quote()).toBeNull();
+  });
+
+  it("goes out again as the same operation, and leaves once it did", async () => {
+    renderAt(`/chat/channel/${channelA}`);
+    await replyTo(r1);
+    await attach(pdf("X.pdf"));
+    await expectReadyAttachment("X.pdf");
+    const item = await failToSend("T1");
+    expect(item).toHaveTextContent("X.pdf");
+    await replyTo(r2);
+    await type("outra coisa");
+
+    await press("Tentar novamente");
+    await waitFor(() => expect(screen.queryByTestId("failed-message")).toBeNull());
+
+    expect(api.postChannelMessage.mock.calls[1]).toEqual(api.postChannelMessage.mock.calls[0]);
+    expect(files.uploadAttachment).toHaveBeenCalledOnce();
+    // What was being written meanwhile is nobody else's.
+    expect(composer()).toHaveTextContent("outra coisa");
+    expect(quote()).toHaveTextContent("Bruno");
+  });
+
+  it("shows the one message when the first attempt had arrived after all", async () => {
+    renderAt(`/chat/channel/${channelA}`);
+    await failToSend("T1");
+    api.postChannelMessage.mockResolvedValueOnce({ ...r2 });
+
+    await press("Tentar novamente");
+
+    await waitFor(() => expect(screen.queryByTestId("failed-message")).toBeNull());
+    expect(screen.getAllByText(r2.bodyText)).toHaveLength(1);
+  });
+
+  it("stays when it fails again, with the new reason", async () => {
+    renderAt(`/chat/channel/${channelA}`);
+    await failToSend("T1");
+    api.postChannelMessage.mockRejectedValueOnce(
+      new ApiRequestError(403, "forbidden", "forbidden"),
+    );
+    await press("Tentar novamente");
+
+    await waitFor(async () =>
+      expect(await failed()).toHaveTextContent("Você não pode enviar mensagens"),
+    );
+    expect(screen.queryByRole("button", { name: "Tentar novamente" })).toBeNull();
+    expect(screen.queryByTestId("chat-send-error")).toBeNull();
+  });
+
+  it("explains a blocked link and offers no other attempt", async () => {
+    renderAt(`/chat/channel/${channelA}`);
+    const item = await failToSend(
+      "http://ruim.example",
+      new ApiRequestError(422, "malicious_url", "blocked"),
+    );
+    expect(item).toHaveTextContent("Este link foi bloqueado por segurança.");
+    expect(within(item).queryByRole("button", { name: "Tentar novamente" })).toBeNull();
+    expect(within(item).getByRole("button", { name: "Editar" })).toBeEnabled();
+  });
+
+  it("goes back whole to the composer to be edited, and out under a new key", async () => {
+    renderAt(`/chat/channel/${channelA}`);
+    await replyTo(r1);
+    await attach(pdf("X.pdf"));
+    await expectReadyAttachment("X.pdf");
+    await failToSend("T1");
+    await type("escrito depois");
+
+    await press("Editar");
+
+    expect(screen.queryByTestId("failed-message")).toBeNull();
+    await waitFor(() => expect(composer()).toHaveTextContent(/T1.*escrito depois/));
+    expect(quote()).toHaveTextContent("Ana");
+    await expectReadyAttachment("X.pdf");
+
+    await send();
+    await waitFor(() => expect(api.postChannelMessage).toHaveBeenCalledTimes(2));
+    expect(keyOf(1)).not.toBe(keyOf(0));
+    expect(api.postChannelMessage.mock.calls[1][2]).toMatchObject({
+      parentMessageId: r1.id,
+      attachmentIds: ["att-X.pdf"],
+    });
+  });
+
+  it("leaves nothing behind when deleted", async () => {
+    renderAt(`/chat/channel/${channelA}`);
+    await screen.findByTestId("chat-composer-file-input");
+    await attach(pdf("X.pdf"));
+    await expectReadyAttachment("X.pdf");
+    await failToSend("T1");
+
+    await press("Excluir");
+
+    expect(screen.queryByTestId("failed-message")).toBeNull();
+    expect(files.deleteAttachmentDraft).toHaveBeenCalledWith("att-X.pdf");
+    expect(draftBadgeOn(rowA())).toBeNull();
+    expect(composer()).toHaveTextContent("");
+  });
+
+  it("the same words written again are another message", async () => {
+    renderAt(`/chat/channel/${channelA}`);
+    await failToSend("ok");
+    await type("ok");
+    await send();
+    await waitFor(() => expect(api.postChannelMessage).toHaveBeenCalledTimes(2));
+    expect(keyOf(1)).not.toBe(keyOf(0));
+    expect(await failed()).toHaveTextContent("ok");
+  });
+
+  it("waits through a change of conversation, and asks before the page goes", async () => {
+    renderAt(`/chat/channel/${channelA}`);
+    await failToSend("T1");
+    await openB();
+    expect(screen.queryByTestId("failed-message")).toBeNull();
+    expect(draftBadgeOn(rowA())).toBeVisible();
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+
+    await openA();
+    await press("Excluir");
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+  });
+
+  it("ends with the session", async () => {
+    renderAt(`/chat/channel/${channelA}`);
+    await failToSend("T1");
+    act(() => clearTokens());
+    await waitFor(() => expect(screen.queryByTestId("failed-message")).toBeNull());
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain("T1");
+  });
+
+  it("brings its quote and its priority back to be edited", async () => {
+    const quoted = "44444444-4444-4444-8444-444444444444";
+    api.fetchChannelMessage.mockResolvedValue({ ...r1, id: quoted, bodyText: "citada" });
+    window.history.pushState(
+      {
+        usr: {
+          referencedMessageId: quoted,
+          referenceTargetKind: "channel",
+          referenceTargetId: channelB,
+        },
+      },
+      "",
+      `/chat/channel/${channelA}`,
+    );
+    render(<App />);
+    expect(await screen.findByText("citada")).toBeVisible();
+    const item = await failToSend("T1", new ApiRequestError(500, "internal_error", "boom"));
+    expect(item).toHaveTextContent("O servidor não confirmou o recebimento.");
+    await waitFor(() => expect(screen.queryByText("citada")).toBeNull());
+
+    await press("Editar");
+    expect(await screen.findByText("citada")).toBeVisible();
+    await send();
+    await waitFor(() => expect(api.postChannelMessage).toHaveBeenCalledTimes(2));
+    expect(api.postChannelMessage.mock.calls[1][2]).toMatchObject({ referencedMessageId: quoted });
   });
 });

@@ -61,6 +61,7 @@ import type {
 export type { LastMutation, MessagesState, SendResult } from "./messages/types";
 
 import type { MessagesState, SendResult } from "./messages/types";
+import type { UnsentMessage } from "./messages/unsentMessage";
 
 /** How long a transient action banner stays up before it clears itself. */
 const actionErrorTimeoutMs = 5_000;
@@ -120,6 +121,8 @@ export interface UseMessagesResult {
     attachmentIds?: string[],
     /** Issue #822: the priority, confirmation request and reminder policy. */
     priority?: MessagePriorityIntent,
+    /** Issue #1397: the failed send this one repeats. */
+    again?: UnsentMessage,
   ) => Promise<SendResult>;
   retry: () => void;
   loadMore: () => void;

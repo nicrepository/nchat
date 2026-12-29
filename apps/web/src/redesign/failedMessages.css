@@ -1,0 +1,111 @@
+/* A message that did not go out: the author's own bubble, on the author's side (issue #1397). */
+.failed-messages {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 12px;
+  max-height: 40vh;
+  margin: 0;
+  padding: 6px clamp(12px, 2vw, 24px) 10px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.failed-message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.failed-message__bubble {
+  max-width: min(680px, 86%);
+  padding: 8px 12px;
+  border: 1px dashed var(--status-danger);
+  border-radius: 14px;
+  background: var(--surface-own);
+  color: var(--color-ink);
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.failed-message__bubble p {
+  margin: 0;
+}
+
+.failed-message__file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.failed-message__file .material-symbols-outlined,
+.failed-message__state .material-symbols-outlined {
+  flex-shrink: 0;
+  font-size: 18px;
+}
+
+.failed-message__state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(680px, 100%);
+  margin: 0;
+  color: var(--status-danger-text);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.failed-message[aria-busy="true"] .failed-message__state {
+  color: var(--color-ink-2);
+}
+
+.failed-message__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.failed-message__actions button {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-brand);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.failed-message__actions button:hover:not(:disabled) {
+  background: var(--surface-inset);
+}
+
+.failed-message__actions button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.failed-message__actions button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@media (pointer: coarse) {
+  .failed-message__actions button {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 767px) {
+  .failed-message__bubble {
+    font-size: 15px;
+    line-height: 21px;
+  }
+}
