@@ -29,6 +29,7 @@ import { Link } from "react-router";
 
 import "./PresenceStatusMenu.css";
 import { useConnectionIssue } from "../redesign/connection";
+import { docksAsSheet } from "../redesign/phone";
 import { presenceLabel, usePresenceDetail } from "./presence";
 import PresenceDot from "./PresenceDot";
 import {
@@ -258,7 +259,7 @@ const SHEET_QUERY = "(max-width: 640px)";
  */
 function placePopup(node: HTMLDivElement, trigger: HTMLElement | null) {
   const anchor = trigger?.getBoundingClientRect();
-  if (!anchor || window.matchMedia?.(SHEET_QUERY).matches) return;
+  if (!anchor || window.matchMedia?.(SHEET_QUERY).matches || docksAsSheet(node)) return;
   const gap = 6;
   const margin = 8;
   const height = node.offsetHeight;

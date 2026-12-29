@@ -28,6 +28,7 @@
 import { Fragment, useCallback, useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 
+import { docksAsSheet } from "../redesign/phone";
 import { ConversationActionGlyph } from "./ConversationActionIcons";
 import type { ConversationAction, ConversationActionId } from "./conversationActions";
 
@@ -141,7 +142,7 @@ export default function ConversationActionsMenu({
   const applyPosition = useCallback(() => {
     const node = menuRef.current;
     const trigger = triggerRef.current?.getBoundingClientRect();
-    if (!node || !trigger) return;
+    if (!node || !trigger || docksAsSheet(node)) return;
     const { top, left } = menuPosition(trigger, actions.length);
     node.style.top = `${top}px`;
     node.style.left = `${left}px`;

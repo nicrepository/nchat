@@ -13,16 +13,19 @@
  */
 
 import ComposerButton from "./ComposerButton";
-import { lazy, Suspense, useCallback, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { findParentNode, isMacOS, isiOS, type Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
 
+import { SheetLabel, SheetTitle } from "../redesign/ComposerSheet";
+import { useComposerSheet } from "../redesign/composerSheetContext";
 import { useAnchoredPicker } from "./emoji/useAnchoredPicker";
 import { emptyEmojiUsage, type EmojiUsage } from "./emoji/emojiUsage";
 import MessagePriorityDialog from "./MessagePriorityDialog";
 import {
   isDefaultPriorityIntent,
+  priorityLabels,
   priorityTriggerLabel,
   standardPriorityIntent,
   type MessagePriorityIntent,
@@ -181,6 +184,8 @@ export interface ComposerToolbarProps {
    */
   priority?: MessagePriorityIntent;
   onPriorityChange?: (intent: MessagePriorityIntent) => void;
+  /** Where the formatting and the priority go instead of the row: the phone's sheet (#1390). */
+  more?: (tools: ReactNode) => ReactNode;
 }
 
 const noEmojiUse = () => undefined;
@@ -226,7 +231,10 @@ function ComposerPriorityControl({
   onChange: (intent: MessagePriorityIntent) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  // In the phone's sheet the button leaves with the sheet, and its opener stands in.
+  const sheet = useComposerSheet();
+  const triggerRef = sheet?.openerRef ?? buttonRef;
   const stated = !isDefaultPriorityIntent(intent);
 
   function close() {
@@ -237,7 +245,7 @@ function ComposerPriorityControl({
   return (
     <>
       <ComposerButton
-        ref={triggerRef}
+        ref={buttonRef}
         type="button"
         className={`composer-toolbar__btn${
           stated ? ` composer-toolbar__btn--priority-${intent.priority}` : ""
@@ -250,11 +258,15 @@ function ComposerPriorityControl({
         aria-expanded={open}
         disabled={disabled}
         data-testid="toolbar-priority-btn"
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => {
+          sheet?.leave();
+          setOpen((current) => !current);
+        }}
       >
         <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 18 }}>
           error
         </span>
+        <SheetLabel value={priorityLabels[intent.priority]}>Prioridade</SheetLabel>
       </ComposerButton>
       {open && (
         <MessagePriorityDialog
@@ -269,6 +281,51 @@ function ComposerPriorityControl({
       )}
     </>
   );
+}
+
+function FormatButtons({
+  editor,
+  disabled,
+  onUsed,
+}: {
+  editor: Editor | null;
+  disabled: boolean;
+  onUsed: () => void;
+}) {
+  const sheet = useComposerSheet();
+  const formats = useEditorState({
+    editor,
+    selector: () => FORMAT_ITEMS.map((item) => formatState(editor, item)),
+  });
+
+  function handleFormat(item: ToolbarItem) {
+    // First, so the text being formatted can take the focus back.
+    sheet?.leave();
+    if (editor && formatState(editor, item).available) editor.chain().focus()[item.command]().run();
+    onUsed();
+  }
+
+  return FORMAT_ITEMS.map((item, index) => {
+    const { active, available } = formats?.[index] ?? formatState(editor, item);
+    return (
+      <ComposerButton
+        key={item.testId}
+        type="button"
+        className={`composer-toolbar__btn${active ? " composer-toolbar__btn--active" : ""}`}
+        aria-label={item.label}
+        aria-pressed={active}
+        hint={disabled ? undefined : formatHint(item, active, available)}
+        disabled={disabled || !available}
+        onMouseDown={(event) => event.preventDefault()}
+        data-testid={item.testId}
+        onClick={() => handleFormat(item)}
+      >
+        <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 18 }}>
+          {item.icon}
+        </span>
+      </ComposerButton>
+    );
+  });
 }
 
 export default function ComposerToolbar(props: ComposerToolbarProps) {
@@ -298,16 +355,6 @@ export default function ComposerToolbar(props: ComposerToolbarProps) {
     align: "start",
   });
 
-  const formats = useEditorState({
-    editor,
-    selector: () => FORMAT_ITEMS.map((item) => formatState(editor, item)),
-  });
-
-  function handleFormat(item: ToolbarItem) {
-    if (editor && formatState(editor, item).available) editor.chain().focus()[item.command]().run();
-    setOpen(false);
-  }
-
   /**
    * Inserts the emoji where the cursor is, and leaves the picker open.
    *
@@ -322,30 +369,12 @@ export default function ComposerToolbar(props: ComposerToolbarProps) {
     onUsed(emoji);
   }
 
-  return (
-    <div className="composer-toolbar" ref={containerRef}>
-      {FORMAT_ITEMS.map((item, index) => {
-        const { active, available } = formats?.[index] ?? formatState(editor, item);
-        return (
-          <ComposerButton
-            key={item.testId}
-            type="button"
-            className={`composer-toolbar__btn${active ? " composer-toolbar__btn--active" : ""}`}
-            aria-label={item.label}
-            aria-pressed={active}
-            hint={disabled ? undefined : formatHint(item, active, available)}
-            disabled={disabled || !available}
-            onMouseDown={(event) => event.preventDefault()}
-            data-testid={item.testId}
-            onClick={() => handleFormat(item)}
-          >
-            <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 18 }}>
-              {item.icon}
-            </span>
-          </ComposerButton>
-        );
-      })}
+  const tools = (
+    <>
+      <SheetTitle>Formatar</SheetTitle>
+      <FormatButtons editor={editor} disabled={disabled} onUsed={() => setOpen(false)} />
 
+      <SheetTitle>Adicionar à mensagem</SheetTitle>
       {/*
         Issue #822. One button for the whole attention axis — priority, the
         confirmation request and the persistent reminders — because they are
@@ -361,6 +390,12 @@ export default function ComposerToolbar(props: ComposerToolbarProps) {
           onChange={props.onPriorityChange}
         />
       ) : null}
+    </>
+  );
+
+  return (
+    <div className="composer-toolbar" ref={containerRef}>
+      {props.more ? props.more(tools) : tools}
 
       {/* ── Emoji button + picker ── */}
       <div className="composer-toolbar__wrap">

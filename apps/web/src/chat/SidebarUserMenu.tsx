@@ -17,6 +17,7 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router";
 
 import { performLogout } from "../auth/logoutSession";
+import { docksAsSheet } from "../redesign/phone";
 
 function IconSettings() {
   return (
@@ -53,7 +54,7 @@ export default function SidebarUserMenu() {
   const applyPosition = useCallback(() => {
     const node = menuRef.current;
     const trigger = triggerRef.current?.getBoundingClientRect();
-    if (!node || !trigger) return;
+    if (!node || !trigger || docksAsSheet(node)) return;
     const height = node.offsetHeight || 120;
     const opensAbove = trigger.top - menuGap - height >= viewportMargin;
     node.style.top = opensAbove
