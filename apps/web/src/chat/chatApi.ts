@@ -95,6 +95,8 @@ interface SidebarChannelResponse {
   last_message_at?: unknown;
   pinned_at?: unknown;
   unread_count?: unknown;
+  /** Issue #1393: see ReadStateResponse. */
+  unread_mention_count?: unknown;
   /** Issue #1082: the point unread_count is counted from; absent on older servers. */
   read_through?: unknown;
 }
@@ -119,6 +121,8 @@ interface SidebarDMResponse {
   last_message_at?: unknown;
   pinned_at?: unknown;
   unread_count?: unknown;
+  /** Issue #1393: see ReadStateResponse. */
+  unread_mention_count?: unknown;
   /** Issue #1082: see SidebarChannelResponse.read_through. */
   read_through?: unknown;
   /** This viewer's own notification preference (issue #527). */
@@ -308,6 +312,8 @@ function parseReadThrough(raw: unknown): TimelinePosition | null | undefined {
 /** The read-state fields every server answer about a conversation shares. */
 interface ReadStateResponse {
   unread_count?: unknown;
+  /** Issue #1393: how many of them mention the viewer; absent on older servers. */
+  unread_mention_count?: unknown;
   read_through?: unknown;
   unread_epoch?: unknown;
 }
@@ -328,9 +334,14 @@ function readStateOf(raw: ReadStateResponse): ConversationReadState | undefined 
   if (readThrough === undefined || unreadEpoch === undefined || !isUnreadCount(raw.unread_count)) {
     return undefined;
   }
-  return unreadEpoch === null
-    ? { unreadCount: raw.unread_count, readThrough }
-    : { unreadCount: raw.unread_count, readThrough, unreadEpoch };
+  return {
+    unreadCount: raw.unread_count,
+    readThrough,
+    ...(unreadEpoch === null ? {} : { unreadEpoch }),
+    ...(isUnreadCount(raw.unread_mention_count)
+      ? { unreadMentionCount: raw.unread_mention_count }
+      : {}),
+  };
 }
 
 /** Spread into a sidebar row: present only when this server sent a read state. */

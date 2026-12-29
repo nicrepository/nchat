@@ -3,7 +3,7 @@
  * content, tokens, or anything else — scoped by (workspace, user) so a
  * different account on the same browser never sees another one's badges.
  * This is only a fast display cache. Server-provided unread counts always
- * replace it; mention highlighting remains local-only in this delivery.
+ * replace it, and so does the mention count of a server that sends one (#1393).
  */
 
 export interface PersistedUnreadEntry {

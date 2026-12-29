@@ -229,14 +229,15 @@ func TestSidebarHandler_ValidAuth_ReturnsSidebar(t *testing.T) {
 	svc := &stubSidebarProvider{data: service.SidebarData{
 		Workspace: domain.Workspace{ID: "ws-1", Name: "NIC Labs", Slug: "default", Status: domain.WorkspaceStatusActive},
 		Channels: []service.SidebarChannel{
-			{Channel: domain.Channel{ID: "ch-1", Slug: "geral", DisplayName: "geral", Type: domain.ChannelTypePublic, IsGeneral: true, Status: domain.ChannelStatusActive}, CanWrite: true, UnreadCount: 3},
+			{Channel: domain.Channel{ID: "ch-1", Slug: "geral", DisplayName: "geral", Type: domain.ChannelTypePublic, IsGeneral: true, Status: domain.ChannelStatusActive}, CanWrite: true, UnreadCount: 3, UnreadMentionCount: 2},
 			{Channel: domain.Channel{ID: "ch-2", Slug: "arquivo", DisplayName: "arquivo", Type: domain.ChannelTypePublic, Status: domain.ChannelStatusArchived}, CanWrite: false},
 		},
 		DMs: []domain.DMConversationWithParticipantIDs{
 			{
-				DMConversation: domain.DMConversation{ID: "dm-1", Type: domain.DMConversationTypeDirect},
-				ParticipantIDs: []string{testUserID, "other-user"},
-				UnreadCount:    2,
+				DMConversation:     domain.DMConversation{ID: "dm-1", Type: domain.DMConversationTypeDirect},
+				ParticipantIDs:     []string{testUserID, "other-user"},
+				UnreadCount:        2,
+				UnreadMentionCount: 1,
 			},
 		},
 	}}
@@ -259,12 +260,14 @@ func TestSidebarHandler_ValidAuth_ReturnsSidebar(t *testing.T) {
 				IsGeneral   bool   `json:"is_general"`
 				CanWrite    bool   `json:"can_write"`
 				UnreadCount int    `json:"unread_count"`
+				Mentions    int    `json:"unread_mention_count"`
 			} `json:"channels"`
 			DMs []struct {
 				ID          string `json:"id"`
 				Type        string `json:"type"`
 				Name        string `json:"name"`
 				UnreadCount int    `json:"unread_count"`
+				Mentions    int    `json:"unread_mention_count"`
 			} `json:"dm_conversations"`
 		} `json:"data"`
 	}
@@ -283,6 +286,9 @@ func TestSidebarHandler_ValidAuth_ReturnsSidebar(t *testing.T) {
 	}
 	if envelope.Data.Channels[0].UnreadCount != 3 || envelope.Data.DMs[0].UnreadCount != 2 {
 		t.Fatalf("unexpected unread counts: %+v", envelope.Data)
+	}
+	if envelope.Data.Channels[0].Mentions != 2 || envelope.Data.DMs[0].Mentions != 1 {
+		t.Fatalf("unexpected mention counts: %+v", envelope.Data)
 	}
 	if envelope.Data.Channels[1].CanWrite {
 		t.Fatal("expected server-derived can_write=false")
@@ -314,7 +320,7 @@ func TestSidebarHandler_MarkReadUsesAuthenticatedUserAndOptionalMessageID(t *tes
 	}
 	// #1082: the answer is the read state after the write, the point the client
 	// reconciles with — the full fraction kept, the id alongside.
-	want := `{"data":{"unread_count":2,"read_through":{"created_at":"2026-07-15T10:00:00.123456Z","message_id":"` + messageID + `"},"unread_epoch":0,"read_seq":null,"read_seq_advanced_at":null}}`
+	want := `{"data":{"unread_count":2,"unread_mention_count":0,"read_through":{"created_at":"2026-07-15T10:00:00.123456Z","message_id":"` + messageID + `"},"unread_epoch":0,"read_seq":null,"read_seq_advanced_at":null}}`
 	if got := strings.TrimSpace(rr.Body.String()); got != want {
 		t.Fatalf("body = %s, want %s", got, want)
 	}
@@ -483,7 +489,7 @@ func TestSidebarHandler_MarkReadReturnsCumulativeSequenceWithoutPrecisionLoss(t 
 			rr := httptest.NewRecorder()
 			req := authSidebarPinRequest(t, http.MethodPost, "/api/chat/dm/11111111-1111-4111-8111-111111111111/read")
 			sidebarRouter(makeTestValidator(t), svc).ServeHTTP(rr, req)
-			want := `{"data":{"unread_count":0,"read_through":null,"unread_epoch":0,"read_seq":` + tc.encoded + `,"read_seq_advanced_at":"2026-07-15T10:00:00.123456Z"}}`
+			want := `{"data":{"unread_count":0,"unread_mention_count":0,"read_through":null,"unread_epoch":0,"read_seq":` + tc.encoded + `,"read_seq_advanced_at":"2026-07-15T10:00:00.123456Z"}}`
 			if rr.Code != http.StatusOK || strings.TrimSpace(rr.Body.String()) != want {
 				t.Fatalf("status=%d body=%s want=%s", rr.Code, rr.Body.String(), want)
 			}
@@ -662,9 +668,10 @@ func TestSidebarHandler_MarkUnreadContractAndValidation(t *testing.T) {
 	messageID := "22222222-2222-4222-8222-222222222222"
 
 	svc := &readingSidebarProvider{state: domain.ConversationReadState{
-		UnreadCount: 4,
-		UnreadEpoch: 2,
-		ReadThrough: &domain.ReadThrough{CreatedAt: time.Date(2026, 7, 15, 10, 0, 0, 0, time.UTC), MessageID: &messageID},
+		UnreadCount:        4,
+		UnreadMentionCount: 1,
+		UnreadEpoch:        2,
+		ReadThrough:        &domain.ReadThrough{CreatedAt: time.Date(2026, 7, 15, 10, 0, 0, 0, time.UTC), MessageID: &messageID},
 	}}
 	router := sidebarRouter(v, svc)
 
@@ -677,7 +684,7 @@ func TestSidebarHandler_MarkUnreadContractAndValidation(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("channel unread expected 200, got %d: %s", rr.Code, rr.Body.String())
 	}
-	want := `{"data":{"unread_count":4,"read_through":{"created_at":"2026-07-15T10:00:00Z","message_id":"` + messageID + `"},"unread_epoch":2}}`
+	want := `{"data":{"unread_count":4,"unread_mention_count":1,"read_through":{"created_at":"2026-07-15T10:00:00Z","message_id":"` + messageID + `"},"unread_epoch":2}}`
 	if got := strings.TrimSpace(rr.Body.String()); got != want {
 		t.Fatalf("body = %s, want %s", got, want)
 	}
@@ -1449,16 +1456,16 @@ func TestSidebarHandler_ResponseContract_NoSensitiveFields(t *testing.T) {
 		// the id as well as the instant.
 		for _, key := range []string{
 			"id", "type", "name", "created_at", "last_message_at", "pinned_at", "unread_count",
-			"read_through", "unread_epoch", "muted", "notification_level",
+			"unread_mention_count", "read_through", "unread_epoch", "muted", "notification_level",
 		} {
 			if _, ok := dm[key]; !ok {
 				t.Fatalf("missing expected DM field %q in %v", key, dm)
 			}
 		}
 		counterpart, hasCounterpart := dm["counterpart"]
-		wantFields := 11
+		wantFields := 12
 		if hasCounterpart {
-			wantFields = 12
+			wantFields = 13
 		}
 		if len(dm) != wantFields {
 			t.Fatalf("expected exactly %d DM fields, got %d: %v", wantFields, len(dm), dm)

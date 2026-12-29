@@ -330,6 +330,7 @@ func mapCategoryChannels(channels []service.SidebarChannel) []sidebarChannelJSON
 	out := mapChannels(channels)
 	for i := range out {
 		out[i].UnreadCount = nil
+		out[i].UnreadMentionCount = nil
 	}
 	return out
 }

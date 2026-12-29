@@ -67,6 +67,8 @@ export interface Channel extends ConversationActivity, ConversationReadProjectio
   unreadCount?: number;
   /** True once the unread count includes a message that mentions the current user. */
   hasMentionUnread?: boolean;
+  /** How many unread messages mention this user (#1393); absent when the server does not say. */
+  unreadMentionCount?: number;
   categoryId?: string;
   categoryName?: string;
 }
@@ -140,6 +142,8 @@ export interface DMConversation extends ConversationActivity, ConversationReadPr
   unreadCount?: number;
   /** True once the unread count includes a message that mentions the current user. */
   hasMentionUnread?: boolean;
+  /** How many unread messages mention this user (#1393); absent when the server does not say. */
+  unreadMentionCount?: number;
   /** This viewer's own notification preference (issue #527). */
   muted?: boolean;
   /** The level half of that preference (issue #136). Same contract as Channel's. */
@@ -463,6 +467,8 @@ export interface ConversationReadState {
   readThrough: TimelinePosition | null;
   /** Manual mark-as-unread epoch (issue #1316); defaults to 0 when absent. */
   unreadEpoch?: number;
+  /** How many of the unread mention this user (#1393); absent on older servers. */
+  unreadMentionCount?: number;
 }
 
 /**
@@ -478,6 +484,8 @@ export interface ServerReadSnapshot extends ConversationReadState {
 /** Client-only (#1082): a message announced in realtime, at the tick it arrived. */
 export interface RealtimeArrival extends ReadPosition {
   at: number;
+  /** It mentions this user (#1393). */
+  isMention?: boolean;
 }
 
 /** The read state a sidebar row carries (#1082); shared by channels and DMs. */

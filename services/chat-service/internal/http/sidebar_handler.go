@@ -81,16 +81,19 @@ func mapReadThrough(point *domain.ReadThrough) *readThroughJSON {
 // answer to POST …/read: the read state as it stands after the write, which is
 // what the client reconciles its projection with.
 type conversationReadStateJSON struct {
-	UnreadCount int              `json:"unread_count"`
-	ReadThrough *readThroughJSON `json:"read_through"`
-	UnreadEpoch int64            `json:"unread_epoch"`
+	UnreadCount int `json:"unread_count"`
+	// Same contract as sidebarChannelJSON's unread_mention_count (issue #1393).
+	UnreadMentionCount int              `json:"unread_mention_count"`
+	ReadThrough        *readThroughJSON `json:"read_through"`
+	UnreadEpoch        int64            `json:"unread_epoch"`
 }
 
 func mapConversationReadState(state domain.ConversationReadState) conversationReadStateJSON {
 	return conversationReadStateJSON{
-		UnreadCount: state.UnreadCount,
-		ReadThrough: mapReadThrough(state.ReadThrough),
-		UnreadEpoch: state.UnreadEpoch,
+		UnreadCount:        state.UnreadCount,
+		UnreadMentionCount: state.UnreadMentionCount,
+		ReadThrough:        mapReadThrough(state.ReadThrough),
+		UnreadEpoch:        state.UnreadEpoch,
 	}
 }
 
@@ -172,6 +175,10 @@ type sidebarChannelJSON struct {
 	LastMessageAt *string `json:"last_message_at"`
 	PinnedAt      *string `json:"pinned_at"`
 	UnreadCount   *int    `json:"unread_count,omitempty"`
+	// UnreadMentionCount is how many of the unread messages mention the viewer
+	// (issue #1393), counted from the same point and capped the same way. Absent
+	// wherever unread_count is: that answer did not count, which is not zero.
+	UnreadMentionCount *int `json:"unread_mention_count,omitempty"`
 	// ReadThrough is the point UnreadCount is counted from (issue #1082); null
 	// when the viewer has never read here.
 	ReadThrough *readThroughJSON `json:"read_through"`
@@ -213,6 +220,8 @@ type sidebarDMJSON struct {
 	LastMessageAt *string `json:"last_message_at"`
 	PinnedAt      *string `json:"pinned_at"`
 	UnreadCount   int     `json:"unread_count"`
+	// Same contract as sidebarChannelJSON's unread_mention_count (issue #1393).
+	UnreadMentionCount int `json:"unread_mention_count"`
 	// Same contract as sidebarChannelJSON's read_through (issue #1082).
 	ReadThrough *readThroughJSON `json:"read_through"`
 	// Same contract as sidebarChannelJSON's unread_epoch (issue #1316).
@@ -362,23 +371,24 @@ func mapChannels(channels []service.SidebarChannel) []sidebarChannelJSON {
 	out := make([]sidebarChannelJSON, 0, len(channels))
 	for _, sidebarChannel := range channels {
 		ch := sidebarChannel.Channel
-		unreadCount := sidebarChannel.UnreadCount
+		unreadCount, unreadMentions := sidebarChannel.UnreadCount, sidebarChannel.UnreadMentionCount
 		out = append(out, sidebarChannelJSON{
-			ID:                ch.ID,
-			Slug:              ch.Slug,
-			DisplayName:       ch.DisplayName,
-			Type:              string(ch.Type),
-			IsGeneral:         ch.IsGeneral,
-			CanWrite:          sidebarChannel.CanWrite,
-			CanRename:         sidebarChannel.CanRename,
-			CreatedAt:         formatSidebarTime(ch.CreatedAt),
-			LastMessageAt:     formatSidebarTimePtr(sidebarChannel.LastMessageAt),
-			PinnedAt:          formatSidebarTimePtr(sidebarChannel.PinnedAt),
-			UnreadCount:       &unreadCount,
-			ReadThrough:       mapReadThrough(sidebarChannel.ReadThrough),
-			UnreadEpoch:       sidebarChannel.UnreadEpoch,
-			Muted:             sidebarChannel.Muted,
-			NotificationLevel: sidebarChannel.NotificationLevel,
+			ID:                 ch.ID,
+			Slug:               ch.Slug,
+			DisplayName:        ch.DisplayName,
+			Type:               string(ch.Type),
+			IsGeneral:          ch.IsGeneral,
+			CanWrite:           sidebarChannel.CanWrite,
+			CanRename:          sidebarChannel.CanRename,
+			CreatedAt:          formatSidebarTime(ch.CreatedAt),
+			LastMessageAt:      formatSidebarTimePtr(sidebarChannel.LastMessageAt),
+			PinnedAt:           formatSidebarTimePtr(sidebarChannel.PinnedAt),
+			UnreadCount:        &unreadCount,
+			UnreadMentionCount: &unreadMentions,
+			ReadThrough:        mapReadThrough(sidebarChannel.ReadThrough),
+			UnreadEpoch:        sidebarChannel.UnreadEpoch,
+			Muted:              sidebarChannel.Muted,
+			NotificationLevel:  sidebarChannel.NotificationLevel,
 		})
 	}
 	return out
@@ -390,19 +400,20 @@ func mapDMs(dms []domain.DMConversationWithParticipantIDs) []sidebarDMJSON {
 	for _, dm := range dms {
 		name := computeDMName(dm.Type, dm.Title, dm.CounterpartDisplayName)
 		out = append(out, sidebarDMJSON{
-			ID:                dm.ID,
-			Type:              string(dm.Type),
-			Name:              name,
-			Counterpart:       mapDMCounterpart(dm, name),
-			AvatarEmoji:       dm.AvatarEmoji,
-			CreatedAt:         formatSidebarTime(dm.CreatedAt),
-			LastMessageAt:     formatSidebarTimePtr(dm.LastMessageAt),
-			PinnedAt:          formatSidebarTimePtr(dm.PinnedAt),
-			UnreadCount:       dm.UnreadCount,
-			ReadThrough:       mapReadThrough(dm.ReadThrough),
-			UnreadEpoch:       dm.UnreadEpoch,
-			Muted:             dm.Muted,
-			NotificationLevel: dm.NotificationLevel,
+			ID:                 dm.ID,
+			Type:               string(dm.Type),
+			Name:               name,
+			Counterpart:        mapDMCounterpart(dm, name),
+			AvatarEmoji:        dm.AvatarEmoji,
+			CreatedAt:          formatSidebarTime(dm.CreatedAt),
+			LastMessageAt:      formatSidebarTimePtr(dm.LastMessageAt),
+			PinnedAt:           formatSidebarTimePtr(dm.PinnedAt),
+			UnreadCount:        dm.UnreadCount,
+			UnreadMentionCount: dm.UnreadMentionCount,
+			ReadThrough:        mapReadThrough(dm.ReadThrough),
+			UnreadEpoch:        dm.UnreadEpoch,
+			Muted:              dm.Muted,
+			NotificationLevel:  dm.NotificationLevel,
 		})
 	}
 	return out
