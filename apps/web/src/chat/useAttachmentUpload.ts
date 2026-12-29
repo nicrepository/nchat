@@ -172,7 +172,6 @@ function nextSequenceFrom(items: readonly AttachmentUploadItem[]): number {
 export function useAttachmentUpload(
   target: AttachmentUploadTarget | null | undefined,
   limits: WorkspaceAttachmentLimits = defaultLimits,
-  onUploaded?: () => void,
   /**
    * Issue #769: the conversation's draft, and the key this upload's items
    * belong to. Both optional so every pre-#769 caller (and test) that does
@@ -404,7 +403,6 @@ export function useAttachmentUpload(
               : entry,
           ),
         );
-        onUploaded?.();
       } catch (cause) {
         if (isFailureReportable(origin, cause)) {
           const { store, draftKey: originDraftKey } = origin;
@@ -428,7 +426,7 @@ export function useAttachmentUpload(
         releaseOperation(operationId, item.localId, controller);
       }
     },
-    [onUploaded, releaseOperation, replaceItems, reportProgress, settleQueueItems],
+    [releaseOperation, replaceItems, reportProgress, settleQueueItems],
   );
 
   /**

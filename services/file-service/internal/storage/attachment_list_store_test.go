@@ -410,3 +410,22 @@ func TestListDestinationAttachmentsContinuesAfterTheCursor(t *testing.T) {
 		})
 	}
 }
+
+// An attachment nobody has sent yet belongs to its uploader alone.
+func TestUnsentAttachmentsStayWithTheirUploader(t *testing.T) {
+	pool := &fakePool{query: func(string, ...any) (pgx.Rows, error) { return &valueRows{}, nil }}
+	for _, kind := range []domain.DestinationKind{domain.DestinationKindChannel, domain.DestinationKindDM} {
+		if _, err := storage.NewPGXAttachmentStore(pool).ListDestinationAttachments(
+			context.Background(), destinationQuery(kind, testChannelID, 5),
+		); err != nil {
+			t.Fatalf("%s: unexpected error: %v", kind, err)
+		}
+		if !strings.Contains(pool.lastSQL, "a.draft_expires_at IS NULL") {
+			t.Fatalf("%s listing must leave unsent attachments out:\n%s", kind, pool.lastSQL)
+		}
+	}
+	_, _ = storage.NewPGXAttachmentStore(pool).GetAuthorized(context.Background(), service.AttachmentAuthInput{})
+	if !strings.Contains(pool.lastSQL, "(a.draft_expires_at IS NULL OR a.uploader_id = active.user_id)") {
+		t.Fatalf("reading must keep an unsent attachment to its uploader:\n%s", pool.lastSQL)
+	}
+}
