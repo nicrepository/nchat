@@ -1,3 +1,5 @@
+import { RedesignIcon } from "../redesign/RedesignIcon";
+import { useAppearance } from "../redesign/useAppearance";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -39,16 +41,16 @@ interface PanelPosition {
   left: number;
 }
 
-function panelPosition(trigger: DOMRect): PanelPosition {
+function panelPosition(
+  trigger: DOMRect,
+  { width, height } = { width: panelWidth, height: estimatedPanelHeight },
+): PanelPosition {
   const opensAbove =
-    trigger.bottom + panelGap + estimatedPanelHeight > window.innerHeight &&
-    trigger.top > estimatedPanelHeight;
-  const top = opensAbove
-    ? trigger.top - panelGap - estimatedPanelHeight
-    : trigger.bottom + panelGap;
-  const maxLeft = window.innerWidth - panelWidth - viewportMargin;
+    trigger.bottom + panelGap + height > window.innerHeight && trigger.top > height;
+  const top = opensAbove ? trigger.top - panelGap - height : trigger.bottom + panelGap;
+  const maxLeft = window.innerWidth - width - viewportMargin;
   const left = Math.min(
-    Math.max(viewportMargin, trigger.right - panelWidth),
+    Math.max(viewportMargin, trigger.right - width),
     Math.max(viewportMargin, maxLeft),
   );
   return { top: Math.max(viewportMargin, top), left };
@@ -75,6 +77,7 @@ export default function DeviceSettingsMenu({
   audioOutputSupported,
   onSwitch,
 }: DeviceSettingsProps) {
+  const { redesign } = useAppearance();
   const panelId = useId();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -90,10 +93,15 @@ export default function DeviceSettingsMenu({
     const node = panelRef.current;
     const trigger = triggerRef.current?.getBoundingClientRect();
     if (!node || !trigger) return;
-    const { top, left } = panelPosition(trigger);
+    // The redesign's panel is taller than the estimate: measured, it opens clear
+    // of the controls it belongs to.
+    const measured = redesign
+      ? { width: node.offsetWidth, height: node.offsetHeight + panelGap }
+      : undefined;
+    const { top, left } = panelPosition(trigger, measured);
     node.style.top = `${top}px`;
     node.style.left = `${left}px`;
-  }, []);
+  }, [redesign]);
 
   // A callback ref, so the panel is positioned in the same commit that mounts
   // it — never a visible jump from (0,0) to its real spot.
@@ -150,7 +158,7 @@ export default function DeviceSettingsMenu({
         ref={triggerRef}
         type="button"
         className="call-presentation__control"
-        aria-label="Configurações de áudio e vídeo"
+        aria-label={`${redesign ? "Ajustes. " : ""}Configurações de áudio e vídeo`}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
@@ -162,6 +170,7 @@ export default function DeviceSettingsMenu({
         <span className="material-symbols-outlined" aria-hidden="true">
           tune
         </span>
+        {redesign && <span className="call-presentation__caption">Ajustes</span>}
       </button>
       {open &&
         createPortal(
@@ -182,6 +191,14 @@ export default function DeviceSettingsMenu({
             // it (issue #755: the overlay must not toggle mic/camera/end).
             onMouseDown={(event) => event.stopPropagation()}
           >
+            {redesign && (
+              <div className="call-device-menu__head">
+                <h2>Áudio e vídeo</h2>
+                <button type="button" aria-label="Fechar ajustes" onClick={() => close(true)}>
+                  <RedesignIcon name="close" />
+                </button>
+              </div>
+            )}
             {kindOrder.map((kind) => {
               if (kind === "audiooutput" && !audioOutputSupported) {
                 return (

@@ -12,6 +12,7 @@ import { getMeeting } from "../meetings/meetingApi";
 import { resolveCall } from "../chat/resourceCallSignaling";
 import { _resetSelfProfile } from "../profile/selfProfile";
 import type { SelfProfile } from "../profile/profileApi";
+import { setRedesign } from "../redesign/appearance";
 import DedicatedCallPage from "./DedicatedCallPage";
 import { useCallSession } from "./CallSessionProvider";
 
@@ -70,8 +71,14 @@ const session = {
   enableMedia: vi.fn(),
   registerIdentity: vi.fn(),
   expand: vi.fn(),
-  calls: { call: null as unknown, activateMedia: vi.fn(), end: vi.fn() },
-  resource: { join, leave: vi.fn(async () => undefined) },
+  calls: { call: null as unknown, activateMedia: vi.fn(), retryMedia: vi.fn(), end: vi.fn() },
+  resource: {
+    join,
+    leave: vi.fn(async () => undefined),
+    reconnect: vi.fn(async () => {
+      throw new Error("offline");
+    }),
+  },
   media: {
     status: "connected" as string,
     activeSpeakerId: null as string | null,
@@ -713,6 +720,26 @@ describe("DedicatedCallPage", () => {
     renderPage();
     await waitFor(() => expect(resolveCall).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("status")).toHaveTextContent("Preparando chamada");
+  });
+
+  it("retries a failed call through the path of its own kind (issue #1388)", async () => {
+    setRedesign(true);
+    try {
+      session.media.status = "error";
+      const channel = renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }));
+      expect(session.resource.reconnect).toHaveBeenCalledOnce();
+      expect(session.calls.retryMedia).not.toHaveBeenCalled();
+      channel.unmount();
+
+      setUpDirectPage();
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }));
+      expect(session.calls.retryMedia).toHaveBeenCalledOnce();
+      expect(session.resource.reconnect).toHaveBeenCalledOnce();
+    } finally {
+      setRedesign(false);
+    }
   });
 
   it("does not activate a different direct call", async () => {

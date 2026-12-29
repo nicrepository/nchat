@@ -1,0 +1,180 @@
+/*
+ * The image and document viewers in the redesign (issue #1388): the same dark
+ * stage as the calls, in both themes. Only colour and corners change.
+ */
+:root[data-ui="redesign"] {
+  .attachment-viewer__backdrop {
+    background: color-mix(in srgb, var(--stage-base) 97%, transparent);
+  }
+
+  .attachment-viewer,
+  .attachment-viewer__title,
+  .attachment-viewer__excerpt,
+  .attachment-viewer__state-text,
+  .attachment-viewer__details-heading,
+  .attachment-viewer__details-value,
+  .attachment-lightbox__navigation,
+  .image-renderer__zoom-level,
+  .document-preview__sheet-note {
+    color: var(--stage-ink);
+  }
+
+  .attachment-viewer__header,
+  .attachment-viewer__toolbar {
+    border-color: var(--stage-tile);
+    background: var(--stage-base);
+    color: var(--stage-ink);
+  }
+
+  .attachment-viewer__title {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+  }
+
+  .attachment-viewer__meta,
+  .attachment-viewer__excerpt {
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .attachment-viewer__meta,
+  .attachment-viewer__meta-sep,
+  .attachment-viewer__details-term,
+  .document-viewer-rail__counter-total,
+  .document-viewer-rail__counter-sep,
+  .document-viewer-rail__menu-hint {
+    color: var(--stage-muted);
+  }
+
+  .attachment-viewer__avatar {
+    background: var(--brand-violet);
+  }
+
+  .attachment-viewer__file-badge {
+    background: var(--stage-control);
+    box-shadow: none;
+  }
+
+  .attachment-viewer__action-button,
+  .attachment-viewer__action-button--primary,
+  .attachment-viewer__retry-button,
+  .document-viewer-rail__jump-submit {
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    background: var(--stage-control);
+    color: var(--stage-ink);
+    font-size: 13px;
+    font-weight: 600;
+
+    &:hover:not(:disabled) {
+      border-color: transparent;
+      background: var(--stage-line);
+    }
+  }
+
+  .attachment-viewer__icon-button,
+  .image-renderer__control-button,
+  .image-renderer__reset-button,
+  .document-viewer-rail__icon-button,
+  .document-viewer-rail__zoom-trigger,
+  .document-viewer-rail__menu-item {
+    border-radius: var(--radius-control);
+    color: var(--stage-ink);
+
+    &:hover:not(:disabled) {
+      background: var(--stage-control);
+      color: var(--stage-ink);
+    }
+
+    &:disabled {
+      color: var(--stage-muted);
+      opacity: 0.6;
+    }
+  }
+
+  .attachment-viewer__icon-button--active,
+  .document-viewer-rail__button--active,
+  .document-viewer-rail__menu-item--active {
+    background: var(--stage-control);
+    color: var(--stage-ink);
+  }
+
+  .attachment-viewer__divider,
+  .image-renderer__controls-divider,
+  .document-viewer-rail__divider,
+  .document-viewer-rail__menu-divider {
+    background: var(--stage-line);
+  }
+
+  .image-renderer__controls,
+  .document-viewer-rail,
+  .attachment-viewer__details-popover,
+  .document-viewer-rail__popover {
+    border: 1px solid var(--stage-line);
+    border-radius: 14px;
+    background: var(--stage-tile);
+    color: var(--stage-ink);
+  }
+
+  .attachment-lightbox__navigation button {
+    border-color: var(--stage-line);
+    background: var(--stage-tile);
+    color: var(--stage-ink);
+
+    &:hover:enabled {
+      border-color: var(--stage-line);
+      background: var(--stage-control);
+    }
+
+    &:disabled {
+      color: var(--stage-muted);
+      opacity: 0.6;
+    }
+  }
+
+  .attachment-viewer__alert {
+    border-color: var(--stage-line);
+    background: var(--stage-tile);
+  }
+
+  .attachment-viewer__download-error,
+  .attachment-viewer__state-icon,
+  .document-viewer-rail__jump-error {
+    color: var(--stage-warn);
+  }
+
+  .attachment-viewer__spinner {
+    border-color: var(--stage-control);
+    border-top-color: var(--stage-speaking);
+  }
+
+  .document-viewer-rail__jump-input {
+    border-color: var(--stage-muted);
+    border-radius: var(--radius-control);
+    background: var(--stage-control);
+    color: var(--stage-ink);
+  }
+
+  :is(.attachment-viewer, .document-viewer-rail) :is(button, input):focus-visible {
+    outline: 2px solid var(--stage-speaking);
+    outline-offset: 2px;
+  }
+
+  /* A spreadsheet is a page: it stays paper, whatever the theme. */
+  .document-preview__sheet {
+    color: #211a29;
+  }
+
+  .document-preview__sheet-table {
+    background: #ffffff;
+  }
+
+  .document-preview__sheet-table :is(th, td) {
+    border-color: #d9d3e6;
+  }
+
+  .document-preview__sheet-table th {
+    background: #f3f0fa;
+  }
+}
