@@ -146,13 +146,13 @@ function MessageMeta({
 }) {
   const { redesign } = useAppearance();
   if (isGrouped && !message.isEdited) return null;
-  // Every message is on the same side in the redesign, so the reader's own are
-  // signed too (issue #1384). There is still no conversation with oneself.
-  const showSender = !isGrouped && (!isMine || redesign);
+  const showSender = !isGrouped && !isMine;
   const label = senderLabel(message);
-  const canOpenDM = !isMine && showSender && Boolean(onOpenAuthorDM) && !message.isIntegration;
+  const canOpenDM = showSender && Boolean(onOpenAuthorDM) && !message.isIntegration;
   return (
     <div className="chat-msg-area__msg-meta">
+      {/* The side of the bubble says it to whoever sees it (issue #1421). */}
+      {redesign && isMine && !isGrouped && <span className="sr-only">Você</span>}
       {canOpenDM && onOpenAuthorDM && (
         <button
           type="button"
@@ -184,7 +184,7 @@ function MessageMeta({
           their state once per group rather than once per message — and says
           nothing at all when the server has not answered yet, since "unknown"
           is the absence of a state and not a fourth one. */}
-      {!isMine && showSender && !message.isIntegration && senderPresence !== "unknown" && (
+      {showSender && !message.isIntegration && senderPresence !== "unknown" && (
         <span className="sr-only" data-testid="chat-msg-sender-presence">
           {`Status: ${presenceLabel(senderPresence)}`}
         </span>
@@ -671,7 +671,6 @@ export default function MessageBubble(props: MessageBubbleProps) {
   const rowRef = useRef<HTMLDivElement | null>(null);
   const selection = useMessageSelection(props, rowRef);
   const menuId = reactionMenuId(message.id);
-  const { redesign } = useAppearance();
 
   return (
     <div
@@ -697,7 +696,7 @@ export default function MessageBubble(props: MessageBubbleProps) {
       onClick={selection.onClick}
       onKeyDown={selection.onKeyDown}
     >
-      {(!isMine || redesign) && (
+      {!isMine && (
         <MessageAvatar
           message={message}
           presence={senderPresence}

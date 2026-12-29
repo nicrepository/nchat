@@ -508,3 +508,17 @@ func TestLoad_MessageSeqUnreadGate(t *testing.T) {
 		t.Fatalf("validate = %v", err)
 	}
 }
+
+func TestLoad_ReadCountsInvalidationGate(t *testing.T) {
+	if Load().ReadCountsInvalidationEnabled {
+		t.Fatal("the gate must be closed by default")
+	}
+	t.Setenv("CHAT_READ_COUNTS_INVALIDATION_ENABLED", "true")
+	if cfg := Load(); !cfg.ReadCountsInvalidationEnabled || cfg.Validate() != nil {
+		t.Fatalf("enabled = %v, validate = %v", cfg.ReadCountsInvalidationEnabled, cfg.Validate())
+	}
+	t.Setenv("CHAT_READ_COUNTS_INVALIDATION_ENABLED", "maybe")
+	if err := Load().Validate(); err == nil || err.Error() != "CHAT_READ_COUNTS_INVALIDATION_ENABLED must be a valid boolean" {
+		t.Fatalf("invalid gate value: %v", err)
+	}
+}

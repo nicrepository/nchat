@@ -42,4 +42,8 @@ type ConversationReadState struct {
 	// other answer means "not read here", not "never read".
 	ReadSeq           *int64
 	ReadSeqAdvancedAt *time.Time
+	// Moved is whether the read that produced this answer changed the stored
+	// row (issue #1222); a duplicate, late or refused one did not. Only MarkRead
+	// sets it: a mark-as-unread always writes.
+	Moved bool
 }

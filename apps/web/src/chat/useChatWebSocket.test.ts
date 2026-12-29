@@ -924,6 +924,41 @@ describe("useChatWebSocket", () => {
     expect(onConversationAvailable).not.toHaveBeenCalled();
   });
 
+  // Issue #1222: until #1223 consumes them, both events are inert here, even for
+  // the open conversation. conversation.read stays the one that refetches.
+  it("ignores read_cursor.updated and read_counts.invalidated", () => {
+    const handlers = {
+      onMessageCreated: vi.fn(),
+      onMessageUpdated: vi.fn(),
+      onConversationAvailable: vi.fn(),
+      onConversationRead: vi.fn(),
+      onConversationUnread: vi.fn(),
+      onConversationUpdated: vi.fn(),
+      onConversationEvent: vi.fn(),
+      onReactionError: vi.fn(),
+    };
+    renderHook(() => useChatWebSocket({ kind: "channel", targetId: "ch-1", ...handlers }));
+    const socket = FakeWebSocket.instances[0];
+    const sent = socket.sentMessages.length;
+    act(() => {
+      for (const target_id of ["ch-1", "ch-elsewhere"]) {
+        socket.simulateMessage({
+          type: "read_cursor.updated",
+          target_type: "channel",
+          target_id,
+          read_cursor: { unread_epoch: 1, read_through: null, read_seq: "9007199254740993" },
+        });
+        socket.simulateMessage({
+          type: "read_counts.invalidated",
+          target_type: "channel",
+          target_id,
+        });
+      }
+    });
+    for (const handler of Object.values(handlers)) expect(handler).not.toHaveBeenCalled();
+    expect(socket.sentMessages).toHaveLength(sent);
+  });
+
   it("routes conversation.available for a dm target too", () => {
     const onConversationAvailable = vi.fn();
     renderHook(() =>

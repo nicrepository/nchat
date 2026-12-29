@@ -186,23 +186,20 @@ async function hoverAndRead(page: Page, id: string): Promise<Boxes> {
  * contra uma regra escrita aqui.
  */
 async function hoverAndMeasure(page: Page, id: string, own: boolean): Promise<Placement> {
-  // In the redesign everyone's messages start on the same side.
-  const mine = own && !redesign;
   const { bubble, bar } = await hoverAndRead(page, id);
   const mode = classifyPlacement(bubble, bar);
-  if (redesign && mode === "beside" && bar.x < bubble.x + bubble.width) {
-    // A text that takes the whole line leaves no room after it: the toolbar
-    // rests on the line's top edge, at its end, over the author's own row.
+  const overlaps = bar.x < bubble.x + bubble.width && bar.x + bar.width > bubble.x;
+  if (redesign && mode === "beside" && overlaps) {
+    // A text that takes the whole line leaves no room beside it: the toolbar
+    // rests on its top edge, at the side the room would be, over its own row.
     const over = bar.y + bar.height - bubble.y;
     expect(over, `toolbar só na borda da linha ${id}`).toBeLessThanOrEqual(SMALL_GAP_PX / 2);
-    expect(bar.x + bar.width, `toolbar no fim da linha ${id}`).toBeCloseTo(
-      bubble.x + bubble.width,
-      0,
-    );
-    return { mode: "above", gap: over, align: bar.x + bar.width - bubble.x };
+    const align = own ? bar.x - bubble.x : bar.x + bar.width - (bubble.x + bubble.width);
+    expect(align, `toolbar na ponta livre da linha ${id}`).toBeCloseTo(0, 0);
+    return { mode: "above", gap: over, align };
   }
   if (mode === "beside") {
-    const gap = mine ? bubble.x - (bar.x + bar.width) : bar.x - (bubble.x + bubble.width);
+    const gap = own ? bubble.x - (bar.x + bar.width) : bar.x - (bubble.x + bubble.width);
     expect(gap, `toolbar ao lado da bolha ${id}, sem encostar`).toBeGreaterThan(0);
     expect(gap, `toolbar próxima da bolha ${id}`).toBeLessThanOrEqual(SMALL_GAP_PX);
     const midY = bubble.y + bubble.height / 2;
@@ -216,7 +213,7 @@ async function hoverAndMeasure(page: Page, id: string, own: boolean): Promise<Pl
   ).toBeGreaterThan(0);
   expect(gap, `toolbar próxima da bolha ${id}`).toBeLessThanOrEqual(SMALL_GAP_PX);
   const midX = bubble.x + bubble.width / 2;
-  return { mode, gap, align: mine ? bar.x + bar.width - midX : bar.x - midX };
+  return { mode, gap, align: own ? bar.x + bar.width - midX : bar.x - midX };
 }
 
 /**

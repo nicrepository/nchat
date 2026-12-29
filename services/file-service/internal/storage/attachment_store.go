@@ -987,6 +987,9 @@ func (s *PGXAttachmentStore) GetPreviewPage(
 //	$1 workspace_id   $2 destination id   $3 listable statuses   $4 limit
 //	$5 cursor created_at   $6 cursor id   (only with listAttachmentsAfterCursor)
 //
+// An attachment still waiting for its message is not listed, for its uploader
+// either: nothing was sent to this conversation yet.
+//
 // Each constant is the filter only; listAttachmentsSQL appends the optional
 // cursor predicate and the fixed order. Every fragment is a compile-time
 // constant, so no request value ever becomes SQL text.
@@ -1001,6 +1004,7 @@ const (
 		  AND a.workspace_id = $1
 		  AND a.channel_id = $2
 		  AND a.status = ANY($3)
+		  AND a.draft_expires_at IS NULL
 		  AND NOT EXISTS (
 		      SELECT 1
 		      FROM chat.message_attachments AS ma
@@ -1019,6 +1023,7 @@ const (
 		  AND a.workspace_id = $1
 		  AND a.conversation_id = $2
 		  AND a.status = ANY($3)
+		  AND a.draft_expires_at IS NULL
 		  AND NOT EXISTS (
 		      SELECT 1
 		      FROM chat.message_attachments AS ma
@@ -1264,6 +1269,10 @@ func listableStatuses() []string {
 // onto a one-row source guarantees a single result row so an invalid session
 // (401) stays distinguishable from an invisible attachment (404) without a
 // second query.
+//
+// An attachment nobody has sent yet (draft_expires_at is cleared by the message
+// that carries it) belongs to its uploader alone: being in the conversation is
+// what lets someone read what was sent there, not what is still being written.
 const authorizedAttachmentQuery = authsession.ActiveSessionCTE + `,
 	authorized AS (
 		SELECT a.id, a.workspace_id, a.destination_kind, a.status,
@@ -1282,6 +1291,7 @@ const authorizedAttachmentQuery = authsession.ActiveSessionCTE + `,
 		CROSS JOIN active_session AS active
 		WHERE a.id = $3
 		  AND a.deleted_at IS NULL
+		  AND (a.draft_expires_at IS NULL OR a.uploader_id = active.user_id)
 		  AND NOT EXISTS (
 		      SELECT 1
 		      FROM chat.message_attachments AS ma

@@ -45,16 +45,24 @@ const timeline = (page: Page) => page.locator(".chat-msg-area__list");
 const fromBottom = (page: Page) =>
   timeline(page).evaluate((list) => list.scrollHeight - list.scrollTop - list.clientHeight);
 
-test("everyone's messages start on the same side, and the reader's own are signed", async ({
+test("the reader's own messages are on the right, everyone else's on the left", async ({
   page,
 }, testInfo) => {
   const { messages } = await openChannel(page, uniqueId(testInfo, "lines"));
   const theirs = messageBubble(page, messages.at(-2)!.id);
   const own = messageBubble(page, messages.at(-1)!.id);
   const body = ".chat-msg-area__msg-bubble";
-  expect((await box(own.locator(body))).x).toBe((await box(theirs.locator(body))).x);
-  await expect(own.getByTestId("chat-msg-sender")).toHaveText("Autora");
-  await expect(own.getByRole("button", { name: /Abrir conversa/ })).toHaveCount(0);
+  const [list, right, left] = [
+    await box(timeline(page)),
+    await box(own.locator(body)),
+    await box(theirs.locator(body)),
+  ];
+  const middle = list.x + list.width / 2;
+  expect(right.x).toBeGreaterThan(middle);
+  expect(left.x).toBeLessThan(middle);
+  await expect(theirs.getByTestId("chat-msg-sender")).toHaveText(OTHER_USER_NAME);
+  await expect(own.getByTestId("chat-msg-sender")).toHaveCount(0);
+  await expect(own.getByText("Você", { exact: true })).toBeAttached();
   await expect(page.getByText("Canal público")).toBeVisible();
   await expect(page.getByText("Workspace Nic-Labs")).toHaveCount(0);
 });
