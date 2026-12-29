@@ -421,6 +421,8 @@ type DMConversationWithParticipantIDs struct {
 	UnreadMentionCount int
 	// UnreadEpoch increments on every manual mark-as-unread (issue #1316).
 	UnreadEpoch int64
+	// FirstUnreadSeq is ConversationReadState's (issue #1221).
+	FirstUnreadSeq *int64
 	// Muted is the viewer's own notification preference for this conversation
 	// (issue #527), viewer-scoped like the counterpart fields above and never a
 	// property of the conversation itself.

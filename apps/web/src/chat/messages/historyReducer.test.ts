@@ -54,13 +54,23 @@ describe("olderPagesSettled", () => {
     expect(after).toMatchObject({ nextCursor: "c1", olderPagesSettled: 1 });
   });
 
+  it("ignores a request that starts from a cursor the timeline has moved past", () => {
+    // Batched with it, "none" would erase the "prepend" the viewport restores from.
+    const paged = reducer(loaded(message("m2")), {
+      type: "prepended",
+      cursor: "c1",
+      page: { messages: [message("m1")], nextCursor: "c2" },
+    });
+    expect(reducer(paged, { type: "prepending", cursor: "c1" })).toBe(paged);
+  });
+
   it("counts a page that failed, so nothing waits on it forever", () => {
     const after = reducer(loaded(message("m2")), { type: "prepend_error", cursor: "c1" });
     expect(after).toMatchObject({ loadingMore: false, olderPagesSettled: 1 });
   });
 
   it("does not count a page that is merely on its way", () => {
-    expect(reducer(loaded(message("m2")), { type: "prepending" })).toMatchObject({
+    expect(reducer(loaded(message("m2")), { type: "prepending", cursor: "c1" })).toMatchObject({
       loadingMore: true,
       olderPagesSettled: 0,
     });

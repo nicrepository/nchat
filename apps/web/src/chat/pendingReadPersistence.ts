@@ -9,9 +9,13 @@
  * token. The record names whose it is, and is nothing to anyone else.
  *
  * What comes back is a claim about the past, not a permission: useChatSidebar
- * checks it against the server's sidebar before any of it is sent.
+ * checks it against the server's sidebar before any of it is sent. A position
+ * keeps the order it was read in (#1221): one without a message_seq is a
+ * (created_at, id) one for good, and is sent as such whatever the server's
+ * order is by then.
  */
 
+import { parseMessageSeq } from "./messages/messageOrder";
 import type { PendingRead } from "./readCursorWriter";
 
 const KEY = "nchat.chat.pending-reads.v1";
@@ -31,7 +35,11 @@ function isTarget(raw: unknown): boolean {
 function isPosition(raw: unknown): boolean {
   if (raw === null) return true;
   return (
-    isRecord(raw) && isId(raw.id) && isId(raw.createdAt) && !isNaN(Date.parse(`${raw.createdAt}`))
+    isRecord(raw) &&
+    isId(raw.id) &&
+    isId(raw.createdAt) &&
+    !isNaN(Date.parse(`${raw.createdAt}`)) &&
+    (raw.messageSeq === undefined || parseMessageSeq(raw.messageSeq) !== undefined)
   );
 }
 
@@ -52,7 +60,11 @@ function isPendingRead(raw: unknown): raw is PendingRead {
 function knownFields({ target, position, ...read }: PendingRead): PendingRead {
   return {
     target: { kind: target.kind, targetId: target.targetId },
-    position: position && { id: position.id, createdAt: position.createdAt },
+    position: position && {
+      id: position.id,
+      createdAt: position.createdAt,
+      ...(position.messageSeq === undefined ? {} : { messageSeq: position.messageSeq }),
+    },
     epoch: read.epoch,
     blockedUntil: read.blockedUntil,
     retryAt: read.retryAt,

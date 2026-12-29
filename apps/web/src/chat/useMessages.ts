@@ -52,7 +52,6 @@ import { useSecurityReconciliation } from "./messages/useSecurityReconciliation"
 import { useTimelineCatchUp } from "./messages/useTimelineCatchUp";
 import type {
   WSAttachmentStatusEvent,
-  WSConversationEventMessage,
   WSMembersAddedEvent,
   WSConversationUpdatedEvent,
   WSPinUpdatedEvent,
@@ -87,15 +86,6 @@ interface UseMessagesOptions {
    */
   onMembersAdded?: (event: WSMembersAddedEvent) => void;
   onConversationUpdated?: (event: WSConversationUpdatedEvent) => void;
-  /**
-   * Issue #469: called on a conversation.event for the active target.
-   *
-   * Routed through this hook for the same reason members.added is — the
-   * connection and its subscriptions already live here. A member *removed*
-   * publishes only this signal, so a caller that reconciles on members.added
-   * alone would converge after an addition and not after a removal.
-   */
-  onConversationEvent?: (event: WSConversationEventMessage) => void;
   /**
    * RF-22: called on an attachment.status event for the active target.
    *
@@ -194,7 +184,6 @@ export function useMessages({
   onPinUpdated,
   onMembersAdded,
   onConversationUpdated,
-  onConversationEvent,
   onAttachmentStatus,
   onTypingUpdated,
   onSubscriptionReady,
@@ -313,7 +302,6 @@ export function useMessages({
       onPinUpdated,
       onMembersAdded,
       onConversationUpdated,
-      onConversationEvent,
       onAttachmentStatus,
       onTypingUpdated,
       onSubscriptionReady,

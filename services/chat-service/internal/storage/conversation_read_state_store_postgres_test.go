@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -153,7 +154,7 @@ func markReadThrough(t *testing.T, store *storage.PGXConversationReadStateStore,
 	if messageID != "" {
 		id = &messageID
 	}
-	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, targetType, targetID, id, nil)
+	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, targetType, targetID, id, nil, false)
 	if err != nil {
 		return err
 	}
@@ -263,7 +264,7 @@ func TestConversationReadStatePostgreSQL_ConcurrentWritersConvergeOnTheGreatestC
 			go func() {
 				defer wg.Done()
 				id := through
-				_, err := store.MarkRead(context.Background(), rsWorkspace, rsReader, channel, rsChannel, &id, nil)
+				_, err := store.MarkRead(context.Background(), rsWorkspace, rsReader, channel, rsChannel, &id, nil, false)
 				errs <- err
 			}()
 		}
@@ -588,7 +589,7 @@ func writeFromBothReleasesConcurrently(t *testing.T, pool *pgxpool.Pool, store *
 	for range 2 {
 		for _, through := range []string{rsC1, rsC2, rsC3, rsC4} {
 			wg.Go(func() {
-				_, err := store.MarkRead(context.Background(), rsWorkspace, rsReader, storage.ConversationReadTargetChannel, rsChannel, &through, nil)
+				_, err := store.MarkRead(context.Background(), rsWorkspace, rsReader, storage.ConversationReadTargetChannel, rsChannel, &through, nil, false)
 				errs <- err
 			})
 		}
@@ -649,7 +650,7 @@ func TestConversationReadStatePostgreSQL_ADeletedMessageLeavesTheCountItWasNever
 	requireUnread(t, store, channel, rsChannel, 4)
 
 	// The client read c1, c2 and c3; its write names c3.
-	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC3), nil)
+	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC3), nil, false)
 	if err != nil {
 		t.Fatalf("MarkRead: %v", err)
 	}
@@ -671,7 +672,7 @@ func TestConversationReadStatePostgreSQL_NeverReadReportsNoPoint(t *testing.T) {
 
 func TestConversationReadStatePostgreSQL_AMessageCursorReportsItsMessage(t *testing.T) {
 	_, store := readStatePostgres(t)
-	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, storage.ConversationReadTargetChannel, rsChannel, ptr(rsC3), nil)
+	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, storage.ConversationReadTargetChannel, rsChannel, ptr(rsC3), nil, false)
 	if err != nil {
 		t.Fatalf("MarkRead: %v", err)
 	}
@@ -698,7 +699,7 @@ func TestConversationReadStatePostgreSQL_MarkUnreadRewindsCursorAndGuardsEpoch(t
 	const dm = storage.ConversationReadTargetDM
 
 	// Start with everything read (epoch 0).
-	full, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC5), nil)
+	full, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC5), nil, false)
 	if err != nil || full.UnreadCount != 0 || full.UnreadEpoch != 0 {
 		t.Fatalf("initial MarkRead = %+v, err=%v", full, err)
 	}
@@ -721,7 +722,7 @@ func TestConversationReadStatePostgreSQL_MarkUnreadRewindsCursorAndGuardsEpoch(t
 	}
 
 	// An in-flight MarkRead carrying staleEpoch=0 must NOT undo the rewind.
-	blocked, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC5), &staleEpoch)
+	blocked, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC5), &staleEpoch, false)
 	if err != nil {
 		t.Fatalf("stale MarkRead: %v", err)
 	}
@@ -740,7 +741,7 @@ func TestConversationReadStatePostgreSQL_MarkUnreadRewindsCursorAndGuardsEpoch(t
 
 	// Reading with the current epoch advances normally.
 	newEpoch := first.UnreadEpoch
-	advanced, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC5), &newEpoch)
+	advanced, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC5), &newEpoch, false)
 	if err != nil || advanced.UnreadCount != 0 || advanced.UnreadEpoch != 2 {
 		t.Fatalf("MarkRead with current epoch = %+v, err=%v", advanced, err)
 	}
@@ -978,4 +979,59 @@ func channelReadState(t *testing.T, store *storage.PGXConversationReadStateStore
 		t.Fatalf("ReadStates: %v", err)
 	}
 	return states[storage.ConversationReadTargetChannel+"\x00"+rsChannel]
+}
+
+// Moved is what the upsert did to the row (issue #1222): an advance is one, and
+// a duplicate, a late position, a refused epoch and an empty mark-all are not.
+func TestConversationReadStatePostgreSQL_MovedReportsWhatTheWriteDid(t *testing.T) {
+	pool, store := readStatePostgres(t)
+	const channel = storage.ConversationReadTargetChannel
+	read := func(what string, through *string, epoch *int64, moved bool) {
+		t.Helper()
+		state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, through, epoch, false)
+		if err != nil || state.Moved != moved {
+			t.Fatalf("%s: moved = %v, want %v (err = %v)", what, state.Moved, moved, err)
+		}
+	}
+	read("first read", ptr(rsC2), nil, true)
+	read("duplicate", ptr(rsC2), nil, false)
+	read("late", ptr(rsC1), nil, false)
+	read("advance", ptr(rsC4), nil, true)
+	read("mark all", nil, nil, true)
+	read("mark all again", nil, nil, false)
+	if _, err := store.MarkUnread(t.Context(), rsWorkspace, rsReader, channel, rsChannel, rsC2); err != nil {
+		t.Fatalf("mark unread: %v", err)
+	}
+	read("read of the previous epoch", nil, ptr(int64(0)), false)
+	read("read of the current epoch", ptr(rsC3), ptr(int64(1)), true)
+
+	// Concurrent requests for one position: the row moves once.
+	if _, err := pool.Exec(t.Context(), `DELETE FROM chat.conversation_read_state`); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	var moves atomic.Int32
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			state, err := store.MarkRead(context.Background(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC5), nil, false)
+			if err != nil {
+				t.Errorf("concurrent read: %v", err)
+			}
+			if state.Moved {
+				moves.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if got := moves.Load(); got != 1 {
+		t.Fatalf("one advance was reported %d times", got)
+	}
+
+	if _, err := pool.Exec(t.Context(), `DELETE FROM chat.messages WHERE dm_conversation_id = $1`, rsDM); err != nil {
+		t.Fatalf("empty the conversation: %v", err)
+	}
+	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, storage.ConversationReadTargetDM, rsDM, nil, nil, false)
+	if err != nil || state.Moved {
+		t.Fatalf("mark all on an empty conversation: moved = %v, err = %v", state.Moved, err)
+	}
 }

@@ -50,6 +50,23 @@ repete enquanto a operação existir. Por isso uma reconciliação única no cut
 insuficiente. O tratamento continua pendente em D-8 (#1221); nada aqui o decide.
 Os defeitos herdados que bloqueiam produção estão no §14.4.
 
+**Atualização da #1221 (28/12/2026).** O código da #1221 traz uma implementação
+**inativa** da proposta do §14.3.4: a fronteira de unread `unread_seq`
+(migration 000084), o predicado e a timeline por `message_seq` atrás de
+`CHAT_MESSAGE_SEQ_UNREAD_ENABLED` (desligada por padrão), os tokens com ordem, o
+seeding e o gate. **D-3, D-8 e D-9 continuam pendentes**: nem a representação nem
+a ordem foram aprovadas, e abrir a capability exige essa aprovação registrada.
+Com ela desligada, tudo o que este ADR descreve como comportamento atual
+continua valendo.
+
+**Atualização da #1222 (29/12/2026).** Entrega parcial. `read_cursor.updated`
+está ativo: leva a posição gravada só às sessões do próprio leitor.
+`read_counts.invalidated`, o sinal agregado do §10.2, está implementado e
+**inativo** atrás de `CHAT_READ_COUNTS_INVALIDATION_ENABLED`, porque publicá-lo
+depende de D-1, D-2 e D-5 (§10.4). Nenhuma decisão pendente foi tomada, D-6
+inclusive. Onde a tabela da #1218 acima diz que os eventos não levam `read_seq`,
+leia-se: `conversation.read` e `conversation.unread` não levam.
+
 **Como ler.** Cada afirmação pertence a uma destas categorias:
 
 - **Fato:** comportamento atual, com evidência no código (arquivo e função ou
@@ -138,7 +155,7 @@ pode ser uma segunda fonte independente.
 | #1219 detecção na viewport    | **Existe** (`readVisibility`, `useReadCursor`) | Cobertura de linhas puladas, saltos e deep links, conforme D-1 (§7)                              |
 | #1220 coalescer/retry/offline | **Existe** em grande parte                     | Entregue: retry, reconnect e posição pendente entre reloads da mesma aba (§14.2)                 |
 | #1221 unread/FIRST_UNREAD     | **Existe**                                     | Ordem e paginação (§6, D-9), boundary pela fronteira + predicado de elegibilidade (§9.2)         |
-| #1222 realtime                | **Inexistente**                                | §10                                                                                              |
+| #1222 realtime                | Parcial                                        | Evento do próprio cursor ativo; sinal agregado implementado e inativo (§10.4)                    |
 | #1223 multi-tab/reconnect     | Parcial: converge só por refetch/reload        | §10                                                                                              |
 | #1224/#1225 counts/readers    | Inexistente                                    | Versão de snapshot batch (§10.3, D-6), índices (§12)                                             |
 | #1226 membership/policy       | Inexistente                                    | Modelo de elegibilidade (§8, D-2)                                                                |
@@ -523,7 +540,7 @@ para:
 - rollback.
 
 Deduplicar por id esconde duplicatas, mas não recupera mensagens omitidas.
-Nenhuma dessas estratégias é implementada nesta issue.
+A #1221 implementa uma proposta, inativa, para cada item (§14.3.4).
 
 ### 6.7 Decisão de produto em aberto (D-3): posição da mensagem liberada
 
@@ -551,6 +568,8 @@ via como "em verificação" na posição original, ela muda de lugar.
 
 A recomendação técnica é **(a)**, condicional à decisão de produto, que
 define a ordem da timeline na #1221. A recomendação não antecipa D-1, D-8 nem D-9.
+Nenhuma decisão de Produto foi encontrada até 28/12/2026. A #1221 implementa (a)
+atrás da capability; com ela desligada a timeline não muda.
 
 ### 6.8 Encaminhamentos
 
@@ -830,6 +849,10 @@ coalescido (contrato, _Reconciliation_).
   endpoint de boundary, como o `ponytail:` de `chatViewportState.ts` já aponta.
   O predicado definitivo e seus testes ficam com a #1221: igualdade entre
   servidor e cliente, mensagens de sistema, edições e exclusões.
+- **Implementado e inativo na #1221:** com a capability ligada, o servidor envia
+  `first_unread_seq`, calculada pelo mesmo predicado da contagem e sem o teto de 100. O cliente abre na primeira mensagem elegível a partir dela, ou busca
+  páginas mais antigas enquanto a janela não a alcança. A contagem continua
+  servindo só ao badge. No modo legado nada muda, inclusive o defeito da #1374.
 - Com a opção (b) do §6.7, o unread deixa de ser um sufixo contíguo da
   timeline, e `projectUnread` e o divider precisam operar por seq.
 - Receipts (#1227/#1228) devem ser renderizados em overlay/top-layer, sem
@@ -849,7 +872,8 @@ descarta pendências quando a sessão muda. Callbacks de outra conversa são
 descartados por `conversationKey`/`scope.isCurrent`. `conversation.read` e
 `conversation.unread` chegam só às sessões do próprio leitor, não levam posição,
 época nem contagem, e apenas pedem um refetch da sidebar. Quem os perde converge
-em refetch, reconnect, `pageshow` ou reload.
+em refetch, reconnect, `pageshow` ou reload. Desde a #1222, `read_cursor.updated`
+leva a posição às mesmas sessões (§10.4); o web ainda não o consome (#1223).
 
 ### 10.2 Propriedades que o realtime futuro precisa separar
 
@@ -903,6 +927,40 @@ derivada de todas as entradas, um contador incrementado por toda transição
 relevante ou nenhuma comparação de versão, com refetch após invalidação. Antes
 da escolha, é preciso demonstrar consistência e custo. Nenhum mecanismo é
 imposto aqui.
+
+### 10.4 O que a #1222 entrega
+
+O contrato está em
+[`chat-conversation-read-state.md`](../api/chat-conversation-read-state.md#other-sessions-of-the-reader).
+
+| Evento                    | Destinatários                                    | Conteúdo                                   | Estado                                                     |
+| ------------------------- | ------------------------------------------------ | ------------------------------------------ | ---------------------------------------------------------- |
+| `read_cursor.updated`     | Sessões do próprio leitor                        | `unread_epoch`, `read_through`, `read_seq` | Ativo                                                      |
+| `read_counts.invalidated` | Assinantes da conversa, reautorizados na entrega | Só a rota                                  | Inativo: `CHAT_READ_COUNTS_INVALIDATION_ENABLED` desligada |
+
+- **Origem.** O próprio upsert informa se mudou a linha (`RETURNING`), e o evento
+  leva o estado relido depois do commit. Uma leitura repetida ou recusada não
+  publica o cursor.
+- **Por que o sinal agregado fica inativo.** Sem identidade ele ainda revela
+  comportamento: numa conversa direta só existe um outro leitor possível. O que
+  "Lido" pode afirmar a terceiros (D-1), sobre quem (D-2) e desde quando (D-5) não
+  está decidido, e não há consumidor antes da #1224.
+- **Faixa de seq.** O §10.2 a permite; a #1222 não a envia, porque ela diria até
+  onde alguém leu. Sem ela, o cliente invalida todos os counts visíveis.
+- **Coalescência por réplica.** Um sinal por conversa, por janela de 2 s e por
+  réplica. **Não é uma garantia global:** com R réplicas, um assinante pode receber
+  R sinais por janela. Um limite global pediria estado compartilhado no Valkey, e
+  a necessidade não foi demonstrada.
+- **Se D-1 escolher exposição (D).** O sinal parte de escritas que mudam a linha
+  atual. Uma exposição que não mova nenhuma reivindicação precisará acioná-lo.
+
+**D-6 continua pendente.** Os dois eventos não levam versão de snapshot.
+`unread_epoch` e `read_seq` ordenam a posição de um leitor, não counts. Uma opção a
+avaliar, **não aprovada**, é não comparar versões: manter uma busca em voo e no
+máximo uma pendente por conversa e descartar a resposta pedida antes da última
+invalidação. Ela dispensa contador no servidor, mas não ordena respostas de
+réplicas com snapshots diferentes nem cobre mudanças que não emitem sinal, como
+exclusão e membership.
 
 ## 11. Segurança e privacidade (threat model proporcional)
 
@@ -1040,9 +1098,12 @@ Registrados aqui, sem alterar issues remotas:
    não lê `activation_state()`); inversão das duas caracterizações quando a
    nova semântica estiver operacional; ordem e keyset por seq atrás de
    capability; política de tokens (D-9); FIRST_UNREAD como primeira elegível
-   acima da fronteira, com seus testes (§6.6, §9.2).
-7. **#1222/#1223:** evento por usuário para o próprio cursor; invalidação sem
-   identidade para remetentes; coalescência; resync no reconnect (§10.2); D-6.
+   acima da fronteira, com seus testes (§6.6, §9.2). Implementado e inativo; o
+   que falta aprovar e as pendências estão no §14.3.4.
+7. **#1222/#1223:** a #1222 entregou o evento por usuário do próprio cursor e a
+   invalidação sem identidade, coalescida por réplica e inativa (§10.4). Pendentes:
+   ativá-la (D-1, D-2, D-5), consumir os eventos e o resync no reconnect (#1223,
+   §10.2) e D-6.
 8. **#1224/#1225:** batch com teto; versão conforme D-6 (§10.3); índices
    conforme D-1/D-2; policy. A #1224 não consome `read_seq` como receipt
    antes de D-1, D-2 e D-5 e dos contratos da #1221 e da #1226 (H4).
@@ -1235,6 +1296,99 @@ contratos da #1221 e da #1226 (H4), além de D-6 para a #1224.
 A #1218 **não está concluída**: segue aberta até o merge, a validação em
 `nchat-dev` e a confirmação das transferências.
 
+#### 14.3.4 D-3, D-8 e D-9: proposta implementada na #1221 (não aprovada, inativa)
+
+**Representação (D-8).** `chat.conversation_read_state.unread_seq BIGINT NULL`
+(000084): nenhuma mensagem da conversa com `message_seq` menor ou igual a ela é
+não lida para aquele leitor. É uma fronteira, não um cursor cumulativo. Fica na
+mesma linha e é gravada no mesmo statement das reivindicações legadas.
+
+| Invariante                                          | Como é mantida                                                                                                                                                                         |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read_seq` nunca recua e não decide unread          | `/unread` e o seeding não a tocam. O predicado não a lê                                                                                                                                |
+| Só um recuo manual reduz a fronteira                | `/unread` grava o valor e soma 1 em `unread_epoch`. Uma leitura só a avança, sob a mesma guarda de época, e não vale se foi calculada antes de um recuo                                |
+| Uma leitura não cobre o que a ordem dela não viu    | A escrita declara `read_order: "message_seq"`. Sem isso, ou com a capability desligada, a fronteira para logo abaixo da primeira elegível de seq menor que está depois da posição lida |
+| Nenhum `GREATEST` nem união entre as duas ordens    | A capability escolhe **um** predicado: o legado ou o por seq                                                                                                                           |
+| Nula significa "nada lido"                          | A linha conta tudo como não lido. O gate recusa a ativação com linha não semeada                                                                                                       |
+| `message_seq` nula nunca some do unread em silêncio | O predicado e a listagem por seq não a veriam, então o gate bloqueia a ativação enquanto existir alguma                                                                                |
+
+Alternativas descartadas: reduzir `read_seq` quebra o contrato da #1218; guardar o
+recuo em outra tabela cria uma segunda fonte de verdade; traduzir o cursor legado
+em seq a cada leitura traz de volta o §6.5.1.
+
+As colunas legadas continuam gravadas como antes nos dois modos. Depois da
+ativação elas cobrem mais do que a fronteira (um commit tardio não lido fica
+abaixo delas), e por isso **desligar a capability pode ocultar não lidas**.
+
+**Seeding.** `scripts/db/seed-unread-seq.sh` aplica o candidato do §14.3.2 em
+lotes, um por transação. O lote bloqueia as linhas, guarda as chaves delas e só
+calcula e grava essas, num snapshot posterior ao lock. Só estabelece ou reduz a
+fronteira, então repetir ou retomar é seguro. Cada lote recusa rodar com a
+capability aberta: pelo registro da abertura no próprio banco, que usa a mesma
+trava do lote, ou por um chat-service conectado que a tenha carregado (o
+`application_name` da conexão diz qual predicado o processo usa).
+
+| Caso do §14.3.2                   | Tratamento                                                                                                        |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| 1. Cursor sombra à frente         | `read_seq` não entra no cálculo e não muda                                                                        |
+| 2. Sequência nula em U            | A linha não é semeada, é contada como bloqueada e o script termina com erro                                       |
+| 3. Lidas que reaparecem           | Aceito como lado seguro; o verificador as conta antes da ativação                                                 |
+| 4. Zero, negativo ou lacuna       | Válidos: a fronteira não precisa ser a posição de uma mensagem                                                    |
+| 5. Conversa vazia ou sem linha    | Vazia: 0. Sem linha: nada a semear, e a ausência já significa "nada lido"                                         |
+| 6. Fronteira legada no futuro     | Não é herdada: mensagens novas contam                                                                             |
+| 7. Commit tardio já oculto        | Continua oculto, exceto se houver uma não lida de seq menor                                                       |
+| 8. Concorrência com read e unread | Lock e snapshot por lote. Um pod anterior à #1221 invalida o resultado, por isso o gate exige que não reste algum |
+| 9. Leitor sem acesso atual        | Semeado como os demais; o acesso é avaliado na leitura                                                            |
+| 10. Custo                         | Lotes de até 9.999 linhas. Ensaio local: 5.702 linhas em cerca de 5 s. Volume real não medido (#1232)             |
+
+O seeding não grava instante algum e não toca `read_seq_advanced_at`: não existe
+horário de leitura a confundir com o dele.
+
+**Ordem (D-3).** Opção (a), sob a mesma capability do predicado. Uma chave só,
+porque as duas metades separadas criam o caso (b) do §6.7.
+
+**Tokens e paginação (D-9).**
+
+| Item                          | Proposta implementada                                                                                                        |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Versionamento                 | O token leva a ordem: `instante\|uuid` (legada) ou `seq\|n`. Nada é convertido                                               |
+| Tokens anteriores ao corte    | Continuam na ordem em que começaram, com a capability ligada ou desligada                                                    |
+| Janela já carregada           | Mantém a ordem dela. O catch-up do reconnect relê e, se a ordem mudou, substitui a janela e o token                          |
+| Versões mistas e rollback     | Um pod anterior à #1221 recusa `seq\|n` com `400`, e o cliente recomeça pela página mais nova. Um token legado vale em todos |
+| Chegada em tempo real         | O evento leva `message_seq`. Sem ela, numa janela por seq, o cliente relê a mensagem                                         |
+| Deep link e mensagens antigas | Sem mudança: o deep link pagina a mesma listagem até a mensagem                                                              |
+| Contexto e viewport           | A âncora salva é um id e vale nas duas ordens. Na substituição da janela, a posição pode mudar                               |
+| Posição pendente (#1220)      | Guarda a ordem em que foi lida. Uma legada é enviada como legada: a fronteira para antes do que ela não cobriu               |
+
+**Gate.** `scripts/deploy/nchat-prod/message-seq-unread.sh`, runbook, seção 16h:
+referência da aprovação, nenhum pod anterior à #1221 e
+`scripts/db/verify-unread-seq.sql`, que roda como dono das migrations. O runtime
+não ganhou acesso a `activation_state()`. Fechar exige aprovação própria e uma
+medição concluída: divergência medida não impede, medição que falhou impede.
+
+**Piso de rollback.** Antes da ativação: #1218 (SEC-02). Voltar para antes da
+#1221 depois do seeding deixa a fronteira para trás (e um `/unread` antigo não a
+reduz), então o seeding precisa ser repetido. Depois da primeira ativação: a
+release da #1221, imposta por `cutover.sh` e `rollback.sh`. O down da 000084
+recusa rodar se a capability já foi aberta, se há um chat-service da #1221 ou
+posterior conectado, ou enquanto `unread_seq` tiver valores.
+
+**Pendências antes de ativar:**
+
+- aprovação de D-3 por Produto e de D-8 e D-9 por Arquitetura e Operação;
+- `alreadyReadProjection`, na notification-service, ainda suprime alertas pelas
+  reivindicações legadas. Uma mensagem publicada fora de ordem pode contar no
+  badge e não gerar alerta. É outro serviço e precisa de issue própria;
+- DR-I-001 vale também para a fronteira: `/unread` a partir de uma mensagem à
+  frente a avança, como no legado (#1373);
+- busca de FIRST_UNREAD limitada a `MAX_BOUNDARY_SEARCH_PAGES` (10) páginas: além
+  delas, a conversa abre na mais antiga carregada e não na primeira não lida, que
+  o servidor informa exata em `first_unread_seq`. Aceitar esse limite ou
+  corrigi-lo é decisão anterior à ativação;
+- fechar a capability sem conseguir medir a divergência não tem exceção de
+  emergência aprovada. Arquitetura e Operação decidem se deve haver uma;
+- custo da contagem e da medição de divergência com volume real (#1232).
+
 ### 14.4 Marcar como não lida: bloqueadores de produção e riscos herdados
 
 A revisão da integração com a #1316 (24/12/2026) encontrou o que segue em código
@@ -1324,7 +1478,11 @@ de canal.
 
 ### 15.3 A criar nas subissues
 
-- inversão das caracterizações (#1221);
+A #1221 criou os seus em `conversation_unread_seq_postgres_test.go`: o
+contraexemplo A/B com ida e volta, recuos repetidos, seeding, gate e tokens. As
+duas caracterizações do §15.1 **não** foram invertidas: descrevem o modo legado,
+que segue ativo. A nova expectativa é a do modo por seq.
+
 - "pulou sem ver", mark-all e âncora própria conforme D-1 (#1364, #1219);
 - revogação concorrente além do store (#1231). A #1217 cobre o store: antes
   da escrita e entre os statements, em canal privado, DM e workspace;
@@ -1332,9 +1490,5 @@ de canal.
 - realtime duplicado, atrasado, fora de ordem e multi-tab sem reload, e
   respostas batch fora de ordem e snapshots com mesma versão após deleção ou
   mudança de membership (D-6, #1222–#1224);
-- rollback com ordens divergentes (§6.5.1, D-8) e tokens de paginação
-  anteriores ao corte (§6.6, D-9) (#1221);
-- FIRST_UNREAD com mensagens próprias, apagadas e retidas acima da fronteira
-  (#1221);
 - benchmark de counts com centenas de leitores e do contador de seq (#1224/#1232);
 - read independente de ack em E2E (#1231).

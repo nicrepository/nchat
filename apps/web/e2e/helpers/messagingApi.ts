@@ -29,7 +29,11 @@ interface SidebarActivityFixture {
   pinned_at?: string | null;
 }
 
-type ReadPositionFixture = { created_at: string; message_id: string | null } | null;
+type ReadPositionFixture = {
+  created_at: string;
+  message_id: string | null;
+  message_seq?: string;
+} | null;
 
 /**
  * Issue #1082: what POST …/read answers with, and what a sidebar row with a
@@ -39,6 +43,7 @@ interface ReadStateFixture {
   unread_count: number;
   read_through: ReadPositionFixture;
   unread_epoch?: number;
+  first_unread_seq?: string;
   /** Issue #1393: absent while the scenario plays a server that does not count them. */
   unread_mention_count?: number;
 }
@@ -133,6 +138,8 @@ export interface RawLink {
 
 interface RawMessage {
   id: string;
+  /** Issue #1221: only from a server that lists by it; see messageSeqUnread. */
+  message_seq?: string;
   sender_id: string;
   sender_display_name: string;
   sender_avatar_url?: string;
@@ -312,6 +319,12 @@ export interface MessagingScenario {
    * fixture's static unread_count.
    */
   readCursors: Map<string, number>;
+  /**
+   * Issue #1221: the mocked server derives unread from message_seq. A target's
+   * messages are then listed — and every index here is — in that order, and
+   * each carries its message_seq; the count is capped, as the real one is.
+   */
+  messageSeqUnread: boolean;
   /** Issue #1316: manual mark-as-unread epoch per "kind:targetId". */
   unreadEpochs: Map<string, number>;
   /** Issue #1393: the server counts the mentions among the unread. */
@@ -536,6 +549,7 @@ export function makeMessage(overrides: Partial<RawMessage> = {}): RawMessage {
   const isRemoved = overrides.is_removed ?? overrides.status === "deleted";
   return {
     id: overrides.id ?? "msg-e2e",
+    message_seq: overrides.message_seq,
     sender_id: overrides.sender_id ?? CURRENT_USER_ID,
     sender_display_name: overrides.sender_display_name ?? CURRENT_USER_NAME,
     sender_avatar_url: overrides.sender_avatar_url,
@@ -688,6 +702,7 @@ export function createScenario(options: MessagingScenarioOptions): MessagingScen
       unreads: [],
     },
     readCursors: new Map(),
+    messageSeqUnread: false,
     unreadEpochs: new Map(),
     forwardedByIdempotencyKey: new Map(),
     sidebarChannels,
@@ -886,6 +901,7 @@ export function messageCreatedEvent(options: {
     created_at: options.message.created_at,
     payload: {
       id: options.message.id,
+      message_seq: options.message.message_seq,
       workspace_id: "e2e-workspace",
       ...(options.kind === "channel"
         ? { channel_id: options.targetId }
@@ -1500,7 +1516,11 @@ async function installChannelDetailsMocks(
       await route.fulfill({ status: 404 });
       return;
     }
-    const details = scenario.channelDetails.get(channelId);
+    // A channel the reader has always has details; one no spec described has
+    // nobody to count.
+    const channel = scenario.sidebarChannels.find((item) => item.id === channelId);
+    const details =
+      scenario.channelDetails.get(channelId) ?? (channel && channelDetailsFixture(channel, []));
     if (!details) {
       await route.fulfill({ status: 404 });
       return;
@@ -1570,7 +1590,11 @@ async function installChannelDetailsMocks(
       await route.fulfill({ status: 404 });
       return;
     }
-    const details = scenario.groupDetails.get(conversationID);
+    const group = scenario.sidebarDMs.find(
+      (item) => item.id === conversationID && item.type === "group",
+    );
+    const details =
+      scenario.groupDetails.get(conversationID) ?? (group && groupDetailsFixture(group, []));
     if (!details) {
       // Mirrors the server: a 1:1 conversation and one the caller cannot reach
       // are the same 404, so a spec cannot mistake "no panel" for "denied".
@@ -2779,22 +2803,30 @@ function sidebarRowFor(
     : scenario.sidebarDMs.find((dm) => dm.id === id);
 }
 
+interface ReadRequestBody {
+  last_read_message_id?: string;
+  read_cursor?: string;
+  read_order?: string;
+}
+
 /**
  * A read request's body, or undefined when the server would refuse it: the
  * only read_cursor it knows is "message". No last_read_message_id means "the
  * whole conversation".
  */
-function readRequestBody(
-  raw: string | null,
-): { last_read_message_id?: string; read_cursor?: string } | undefined {
-  const body = raw
-    ? (JSON.parse(raw) as { last_read_message_id?: string; read_cursor?: string })
-    : {};
+function readRequestBody(raw: string | null): ReadRequestBody | undefined {
+  const body = raw ? (JSON.parse(raw) as ReadRequestBody) : {};
   return body.read_cursor === undefined || body.read_cursor === "message" ? body : undefined;
 }
 
 function positionOf(message: RawMessage | undefined): ReadPositionFixture {
-  return message ? { created_at: message.created_at, message_id: message.id } : null;
+  return message
+    ? {
+        created_at: message.created_at,
+        message_id: message.id,
+        message_seq: message.message_seq,
+      }
+    : null;
 }
 
 /** The read state a cursor at `cursor` (an index into `messages`) leaves. */
@@ -2807,8 +2839,10 @@ function readStateAt(
   const unread = messages
     .slice(cursor + 1)
     .filter((message) => message.status === "active" && message.sender_id !== CURRENT_USER_ID);
+  const first = unread[0]?.message_seq;
   return {
-    unread_count: unread.length,
+    unread_count: first === undefined ? unread.length : Math.min(unread.length, 100),
+    first_unread_seq: first,
     ...(scenario.countsMentions
       ? {
           unread_mention_count: unread.filter((message) =>
@@ -2841,6 +2875,7 @@ export function sidebarResponseBody(
       channels: scenario.sidebarChannels.map((row) => withReadState(scenario, "channel", row)),
       dm_conversations: scenario.sidebarDMs.map((row) => withReadState(scenario, "dm", row)),
       precise_read_cursor: true,
+      message_seq_unread: scenario.messageSeqUnread,
       mark_unread: true,
     },
   });

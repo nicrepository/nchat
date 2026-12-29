@@ -107,6 +107,9 @@ export function reduceHistory(state: MessagesState, action: Action): MessagesSta
         replyTo: null,
       };
     case "prepending":
+      // Asked for before a page or a replacement was committed: "none" here
+      // would erase the mutation the viewport is about to act on.
+      if (!continuesTimeline(state, action.cursor)) return state;
       return { ...state, loadingMore: true, lastMutation: "none" };
     case "prepended":
       return applyPrepended(state, action);

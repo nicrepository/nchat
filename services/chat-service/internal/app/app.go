@@ -790,6 +790,23 @@ func (b *hubBroadcaster) PublishConversationUnread(ctx context.Context, workspac
 	b.hub.PublishConversationUnread(ctx, workspaceID, ws.TargetType(targetType), targetID, userID)
 }
 
+// PublishReadCursorUpdated adapts the hub's user-scoped position event (issue
+// #1222): the stored position only, without the counts the state also holds.
+func (b *hubBroadcaster) PublishReadCursorUpdated(ctx context.Context, workspaceID, targetType, targetID, userID string, state domain.ConversationReadState) {
+	cursor := ws.ReadCursorPayload{UnreadEpoch: state.UnreadEpoch, ReadSeq: state.ReadSeq}
+	if point := state.ReadThrough; point != nil {
+		cursor.ReadThrough = &ws.ReadThroughPayload{
+			CreatedAt: point.CreatedAt.UTC(), MessageID: point.MessageID, MessageSeq: point.Seq,
+		}
+	}
+	b.hub.PublishReadCursorUpdated(ctx, workspaceID, ws.TargetType(targetType), targetID, userID, cursor)
+}
+
+// InvalidateReadCounts adapts the hub's conversation-wide hint (issue #1222).
+func (b *hubBroadcaster) InvalidateReadCounts(workspaceID, targetType, targetID string) {
+	b.hub.InvalidateReadCounts(workspaceID, ws.TargetType(targetType), targetID)
+}
+
 // wireAcknowledgements attaches the issue #824 endpoints when a database was
 // available to build them from, and leaves them answering 503 when it was not.
 //
@@ -843,6 +860,7 @@ func domainMessageToWSPayload(msg domain.Message) ws.MessagePayload {
 	}
 	return ws.MessagePayload{
 		ID:                msg.ID,
+		MessageSeq:        msg.Seq,
 		WorkspaceID:       msg.WorkspaceID,
 		ChannelID:         msg.ChannelID,
 		DMConversationID:  msg.DMConversationID,

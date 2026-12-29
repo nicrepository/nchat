@@ -45,7 +45,7 @@ type stubPool struct{ storage.Pool }
 
 // stubOpenDB swaps the bootstrap DB opener for the duration of the test.
 // Tests in this package must not use t.Parallel while a stub is installed.
-func stubOpenDB(t *testing.T, fn func(context.Context, string, int, *slog.Logger) (storage.Pool, error)) {
+func stubOpenDB(t *testing.T, fn func(context.Context, string, int, bool, *slog.Logger) (storage.Pool, error)) {
 	t.Helper()
 	previous := openDBWithRetry
 	openDBWithRetry = fn
@@ -63,6 +63,23 @@ func TestNewCreatesApp(t *testing.T) {
 	}
 }
 
+// The database learns from the connection which unread predicate this process
+// loaded, so the opener has to receive the configured one (issue #1221).
+func TestNew_TellsTheDatabaseWhichUnreadPredicateItLoaded(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		var got []bool
+		stubOpenDB(t, func(_ context.Context, _ string, _ int, sequenceUnread bool, _ *slog.Logger) (storage.Pool, error) {
+			got = append(got, sequenceUnread)
+			return nil, storage.ErrDBBootstrapFailed
+		})
+		_, err := New(config.Config{ServiceName: "chat-service", Env: "test", Port: 8082, ReadHeaderTimeoutSeconds: 5,
+			DatabaseURL: "postgresql://db.invalid/nchat", DBConnectTimeoutSeconds: 1, MessageSeqUnreadEnabled: enabled})
+		if !errors.Is(err, storage.ErrDBBootstrapFailed) || len(got) != 1 || got[0] != enabled {
+			t.Fatalf("enabled %v: opened with %v (%v)", enabled, got, err)
+		}
+	}
+}
+
 // TestNew_UnavailableDB_FailsFast verifies that when DATABASE_URL is set but
 // the DB stays unavailable through the whole bootstrap retry window, New
 // refuses to build a degraded server and returns a sanitized error. The
@@ -70,7 +87,7 @@ func TestNewCreatesApp(t *testing.T) {
 func TestNew_UnavailableDB_FailsFast(t *testing.T) {
 	const testDSN = "postgresql://nchat:sentinel-password@db.invalid:5432/nchat_test" //nolint:gosec
 	attempts := 0
-	stubOpenDB(t, func(context.Context, string, int, *slog.Logger) (storage.Pool, error) {
+	stubOpenDB(t, func(context.Context, string, int, bool, *slog.Logger) (storage.Pool, error) {
 		attempts++
 		return nil, storage.ErrDBBootstrapFailed
 	})
@@ -112,7 +129,7 @@ func TestNew_UnavailableDB_FailsFast(t *testing.T) {
 // real database: with a stubbed pool, valid JWT config, and a fake Valkey
 // server for the reaction limiter, the app boots and /readyz reports 200.
 func TestNewWithStubbedDB_ReadyzReportsReady(t *testing.T) {
-	stubOpenDB(t, func(context.Context, string, int, *slog.Logger) (storage.Pool, error) {
+	stubOpenDB(t, func(context.Context, string, int, bool, *slog.Logger) (storage.Pool, error) {
 		return stubPool{}, nil
 	})
 	cfg := config.Config{
@@ -1440,5 +1457,35 @@ func TestDomainMessageToWSPayloadCarriesAndRedactsWebhookAttachments(t *testing.
 	})
 	if !removed.IsRemoved || len(removed.WebhookAttachments) != 0 || len(removed.WebhookMentions) != 0 {
 		t.Fatalf("removed message must withhold webhook_attachments and webhook_mentions, got %+v %+v", removed.WebhookAttachments, removed.WebhookMentions)
+	}
+}
+
+// The adapter relays the stored position and none of the counts beside it
+// (issue #1222), and the read counts hint stays closed without its option.
+func TestHubBroadcasterPublishesTheReadCursorWithoutCounts(t *testing.T) {
+	bus := &captureBroadcastBus{published: make(chan ws.Event, 2)}
+	hub := ws.NewHub(ws.NopAuthorizer{}, slog.Default(), bus, "test-read-cursor")
+	t.Cleanup(hub.Shutdown)
+	messageID, seq, first := "message-1", int64(41), int64(42)
+	at := time.Date(2026, 7, 15, 7, 3, 0, 0, time.FixedZone("BRT", -3*3600))
+
+	broadcaster := &hubBroadcaster{hub: hub}
+	broadcaster.InvalidateReadCounts("workspace-1", "dm", "dm-1")
+	broadcaster.PublishReadCursorUpdated(t.Context(), "workspace-1", "dm", "dm-1", "user-1", domain.ConversationReadState{
+		UnreadCount: 7, UnreadMentionCount: 5, UnreadEpoch: 2, FirstUnreadSeq: &first, ReadSeq: &seq,
+		ReadThrough: &domain.ReadThrough{CreatedAt: at, MessageID: &messageID, Seq: &seq},
+	})
+
+	event := publishedEvents(t, bus, 1)[0]
+	if event.Type != ws.EventTypeReadCursorUpdated || event.TargetType != ws.TargetTypeDM || event.RecipientUserID != "user-1" {
+		t.Fatalf("published %+v", event)
+	}
+	encoded, err := json.Marshal(event.ReadCursor)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	want := `{"unread_epoch":2,"read_through":{"created_at":"2026-07-15T10:03:00Z","message_id":"message-1","message_seq":"41"},"read_seq":"41"}`
+	if string(encoded) != want {
+		t.Fatalf("read_cursor = %s, want %s", encoded, want)
 	}
 }

@@ -246,6 +246,10 @@ func (h *MessageHandler) Ready() bool {
 // body_text is suppressed for deleted messages; is_removed is set instead.
 type messageJSON struct {
 	ID string `json:"id"`
+	// MessageSeq is the message's place in a timeline ordered by it (issue
+	// #1221); absent from one in (created_at, id) order. A string: BIGINT does
+	// not fit a JavaScript number.
+	MessageSeq *int64 `json:"message_seq,string,omitempty"`
 	// CreatedConversationEventID identifies the membership event created in the
 	// same transaction as this message. It is returned only by that create
 	// operation, allowing the author to reconcile the event without relying on
@@ -706,6 +710,7 @@ func mapToMessageJSON(m domain.Message) messageJSON {
 	}
 	j := messageJSON{
 		ID:                         m.ID,
+		MessageSeq:                 m.Seq,
 		CreatedConversationEventID: m.CreatedConversationEventID,
 		SenderID:                   m.SenderID,
 		SenderDisplayName:          m.SenderDisplayName,

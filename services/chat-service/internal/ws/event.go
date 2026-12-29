@@ -181,6 +181,19 @@ const (
 	// withdrawing notifications or firing push/sound alerts.
 	EventTypeConversationUnread EventType = "conversation.unread"
 
+	// EventTypeReadCursorUpdated gives a reader's own sessions the position a
+	// committed read or mark-as-unread left stored (issue #1222).
+	//
+	// User-scoped like conversation.read, which is still sent beside it for the
+	// clients that only know that one. See ReadCursorPayload.
+	EventTypeReadCursorUpdated EventType = "read_cursor.updated"
+
+	// EventTypeReadCountsInvalidated tells a conversation's subscribers that its
+	// read counts may be out of date (issue #1222). Route-only: no reader, no
+	// count, no sequence. Gathered per window and off by default; see
+	// WithReadCountsInvalidation.
+	EventTypeReadCountsInvalidated EventType = "read_counts.invalidated"
+
 	// EventTypeConversationUpdated tells the subscribers of a channel or group
 	// that its metadata changed — today, that it was renamed (issue #527).
 	//
@@ -354,7 +367,9 @@ const (
 //   - All fields are server-populated from the authoritative DB record.
 //   - No tokens, secrets, credentials, or sender email may appear in any field.
 type MessagePayload struct {
-	ID                string `json:"id"`
+	ID string `json:"id"`
+	// MessageSeq mirrors the HTTP message contract's field (issue #1221).
+	MessageSeq        *int64 `json:"message_seq,string,omitempty"`
 	WorkspaceID       string `json:"workspace_id"`
 	ChannelID         string `json:"channel_id,omitempty"`
 	DMConversationID  string `json:"dm_conversation_id,omitempty"`
@@ -835,12 +850,16 @@ type Event struct {
 	LinkUpdate *MessageLinkUpdatePayload `json:"link_update,omitempty"`
 	// Typing carries one user's typing state in a channel or DM.
 	Typing *TypingEventPayload `json:"typing,omitempty"`
+	// ReadCursor carries the recipient's own read position (issue #1222). Set
+	// only for read_cursor.updated and stripped from every other type on arrival.
+	ReadCursor *ReadCursorPayload `json:"read_cursor,omitempty"`
 	// RecipientUserID routes a user-scoped event to exactly one user.
 	//
-	// Set only for conversation.available, which is not delivered by
-	// subscription: the person it concerns has just been added to a target they
-	// do not subscribe to. Every other event routes by (workspace, target) and
-	// leaves this empty.
+	// Set for conversation.available, which is not delivered by subscription
+	// (the person it concerns has just been added to a target they do not
+	// subscribe to), and for a reader's own conversation.read,
+	// conversation.unread and read_cursor.updated. Events for a conversation's
+	// subscribers route by (workspace, target) and leave this empty.
 	//
 	// It is the routing key across the distributed bus, so a receiving instance
 	// can find that user's local sessions without any shared subscription state.

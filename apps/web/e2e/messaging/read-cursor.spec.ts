@@ -505,3 +505,71 @@ test.describe("read cursor (#1082)", () => {
     await expect.poll(() => sidebarUnread(tabA)).toBe(0);
   });
 });
+
+/**
+ * #1221 — unread, its boundary and the timeline by message_seq, from a server
+ * that has the capability on. Off is every spec above.
+ */
+test.describe("unread by message_seq (#1221)", () => {
+  /** The same conversation, listed by message_seq. */
+  function sequenced(testInfo: TestInfo, label: string, read: number, unread: number) {
+    const made = conversation(testInfo, label, read, unread);
+    made.scenario.messageSeqUnread = true;
+    const messages = made.scenario.messagesByTarget.get(`channel:${made.targetId}`)!;
+    messages.forEach((message, i) => {
+      message.message_seq = String(i + 1);
+    });
+    return { ...made, messages };
+  }
+
+  test("opens on the first unread of more than the count can say", async ({ page }, testInfo) => {
+    const { targetId, scenario } = sequenced(testInfo, "seq-many", 20, 150);
+    await installMessagingMocks(page, scenario);
+    await page.goto(`/chat/channel/${targetId}`);
+    await expect(page.getByRole("separator", { name: "Novas mensagens" })).toBeInViewport();
+    await expect(page.getByText("Mensagem não lida 0", { exact: true })).toBeInViewport();
+  });
+
+  test("a message published late is unread at the tail, and reading it says so", async ({
+    page,
+  }, testInfo) => {
+    const { targetId, scenario, messages } = sequenced(testInfo, "seq-late", 20, 1);
+    // Written before everything that was read, and published after it.
+    const late = messages.at(-1)!;
+    late.created_at = new Date(Date.UTC(2026, 6, 15, 8, 0, 0)).toISOString();
+    await installMessagingMocks(page, scenario);
+    const orders: unknown[] = [];
+    page.on("request", (request) => {
+      if (/\/channels\/[^/]+\/read$/.test(request.url())) {
+        orders.push((request.postDataJSON() as { read_order?: string }).read_order);
+      }
+    });
+
+    await page.goto("/chat");
+    await expect.poll(() => sidebarUnread(page)).toBe(1);
+    await page.goto(`/chat/channel/${targetId}`);
+    await expect(page.getByText("Mensagem não lida 0", { exact: true })).toBeInViewport();
+    await expect.poll(() => cursorWrites(scenario).at(-1)).toBe(late.id);
+    await expect.poll(() => sidebarUnread(page)).toBe(0);
+    expect(new Set(orders)).toEqual(new Set(["message_seq"]));
+  });
+
+  test("an arrival older than what is on screen lands at the tail", async ({ page }, testInfo) => {
+    const { targetId, scenario, messages } = sequenced(testInfo, "seq-arrival", 20, 0);
+    await installMessagingMocks(page, scenario);
+    await page.goto(`/chat/channel/${targetId}`);
+    await landedOnTail(page);
+    const late = makeMessage({
+      id: `${targetId}-late`,
+      sender_id: OTHER_USER_ID,
+      sender_display_name: OTHER_USER_NAME,
+      body_text: "Publicada depois",
+      created_at: new Date(Date.UTC(2026, 6, 15, 8, 0, 0)).toISOString(),
+      message_seq: String(messages.length + 1),
+    });
+    await emitMessageCreated(page, scenario, { kind: "channel", targetId, message: late });
+    await expect(page.getByText("Publicada depois", { exact: true })).toBeInViewport();
+    await expect.poll(() => distanceFromTail(page)).toBeLessThanOrEqual(2);
+    await expect.poll(() => cursorWrites(scenario).at(-1)).toBe(late.id);
+  });
+});

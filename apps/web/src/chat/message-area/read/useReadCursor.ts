@@ -53,6 +53,8 @@ interface Params {
   currentUserId: string;
   /** The sidebar's unread_count for this target as of opening it. */
   unreadCountAtOpen: number;
+  /** Where those unread messages begin, from a server that says (issue #1221). */
+  firstUnreadSeqAtOpen?: string;
   /** The server's current read point for this conversation, live. */
   serverReadThrough: TimelinePosition | null | undefined;
   /** Issue #1316: the server's manual mark-as-unread epoch, live. */
@@ -113,7 +115,12 @@ export function useReadCursor(params: Params): { unreadCount: number } {
   }>(() => ({
     conversationKey: params.conversationKey,
     unreadCount: params.unreadCountAtOpen,
-    cursor: openingReadCursor(messages, currentUserId, params.unreadCountAtOpen),
+    cursor: openingReadCursor(
+      messages,
+      currentUserId,
+      params.unreadCountAtOpen,
+      params.firstUnreadSeqAtOpen,
+    ),
     tail: messages.at(-1) ?? null,
   }));
   const [remoteSuspended, setRemoteSuspended] = useState(false);

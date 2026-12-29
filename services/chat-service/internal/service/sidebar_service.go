@@ -49,6 +49,8 @@ type SidebarChannel struct {
 	ReadThrough *domain.ReadThrough
 	// UnreadEpoch increments on every manual mark-as-unread (issue #1316).
 	UnreadEpoch int64
+	// FirstUnreadSeq is domain.ConversationReadState's (issue #1221).
+	FirstUnreadSeq *int64
 	// CanRename is the server's own answer to "may this caller rename this
 	// channel" (issue #527), derived from the membership GetSidebar already
 	// loaded. It exists so the row's action menu can omit an item the server
@@ -97,6 +99,9 @@ type SidebarService struct {
 	// below: a build that was never told the gate is open has not been told to
 	// write granular rows.
 	notificationLevelsEnabled bool
+	// messageSeqUnread says unread is derived by message_seq (issue #1221). The
+	// read state store decides it; this only publishes it to clients.
+	messageSeqUnread bool
 	// readPublisher tells the reader's other sessions about a committed read.
 	// Optional: without it reads still commit, and other sessions converge on
 	// their next refetch.
@@ -107,6 +112,12 @@ type SidebarService struct {
 // other sessions (tabs and devices), so their badges and notifications follow.
 type ConversationReadPublisher interface {
 	PublishConversationRead(ctx context.Context, workspaceID, targetType, targetID, userID string)
+	// PublishReadCursorUpdated gives those same sessions the position the write
+	// left stored (issue #1222), and nobody else.
+	PublishReadCursorUpdated(ctx context.Context, workspaceID, targetType, targetID, userID string, state domain.ConversationReadState)
+	// InvalidateReadCounts tells the conversation, without saying who read, that
+	// its read counts may have changed (issue #1222). Inactive by default.
+	InvalidateReadCounts(workspaceID, targetType, targetID string)
 }
 
 // ConversationUnreadPublisher announces a manual mark-as-unread to the
@@ -211,6 +222,18 @@ func (s *SidebarService) ConversationNotificationLevelsEnabled() bool {
 	return s.notificationLevelsEnabled
 }
 
+// WithMessageSeqUnread says whether unread and the timeline are in message_seq
+// order (issue #1221). It must match the read state and message stores.
+func (s *SidebarService) WithMessageSeqUnread(enabled bool) *SidebarService {
+	s.messageSeqUnread = enabled
+	return s
+}
+
+// MessageSeqUnread reports it for the sidebar payload.
+func (s *SidebarService) MessageSeqUnread() bool {
+	return s.messageSeqUnread
+}
+
 // MuteConversation and UnmuteConversation resolve the workspace from the same
 // server-side sidebar context GET does. The client supplies only a target, and
 // the store re-checks visibility — and, for a channel, the general-channel
@@ -295,8 +318,13 @@ func (s *SidebarService) SetConversationNotificationPreference(
 // conversation's read state as it stands afterwards (issue #1082), so the
 // write itself is a point the client converges on. When expectedUnreadEpoch is
 // non-nil and the server's epoch moved past it, no conversation.read event is
-// emitted because the stale write did not win (#1316).
-func (s *SidebarService) MarkConversationRead(ctx context.Context, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64) (domain.ConversationReadState, error) {
+// emitted because the stale write did not win (#1316). sequenceOrder says the
+// caller's timeline is in message_seq order (#1221).
+//
+// read_cursor.updated follows the row instead (#1222): it is announced when the
+// write moved it, with the state read back after the commit, and a read that
+// changed nothing says nothing.
+func (s *SidebarService) MarkConversationRead(ctx context.Context, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64, sequenceOrder bool) (domain.ConversationReadState, error) {
 	workspace, _, err := s.authorizeWorkspaceMember(ctx, userID)
 	if err != nil {
 		return domain.ConversationReadState{}, err
@@ -304,16 +332,25 @@ func (s *SidebarService) MarkConversationRead(ctx context.Context, userID, targe
 	if s.readState == nil {
 		return domain.ConversationReadState{}, fmt.Errorf("conversation read state unavailable")
 	}
-	state, err := s.readState.MarkRead(ctx, workspace.ID, userID, targetType, targetID, lastReadMessageID, expectedUnreadEpoch)
-	epochStale := expectedUnreadEpoch != nil && state.UnreadEpoch != *expectedUnreadEpoch
-	if err == nil && s.readPublisher != nil && !epochStale {
+	state, err := s.readState.MarkRead(ctx, workspace.ID, userID, targetType, targetID, lastReadMessageID, expectedUnreadEpoch, sequenceOrder)
+	if err != nil || s.readPublisher == nil {
+		return state, err
+	}
+	if expectedUnreadEpoch == nil || state.UnreadEpoch == *expectedUnreadEpoch {
 		s.readPublisher.PublishConversationRead(ctx, workspace.ID, targetType, targetID, userID)
 	}
-	return state, err
+	if state.Moved {
+		s.readPublisher.PublishReadCursorUpdated(ctx, workspace.ID, targetType, targetID, userID, state)
+		s.readPublisher.InvalidateReadCounts(workspace.ID, targetType, targetID)
+	}
+	return state, nil
 }
 
 // MarkConversationUnread rewinds the caller's read cursor to just before
-// messageID and announces conversation.unread to their other sessions (#1316).
+// messageID and announces it to their other sessions: conversation.unread
+// (#1316) and read_cursor.updated (#1222). Read counts are not invalidated: the
+// rewind is private, and whether it touches a "read" already shown to somebody
+// else is undecided (ADR-0006 D-1).
 func (s *SidebarService) MarkConversationUnread(ctx context.Context, userID, targetType, targetID, messageID string) (domain.ConversationReadState, error) {
 	if messageID == "" {
 		return domain.ConversationReadState{}, fmt.Errorf("%w: message_id is required", domain.ErrInvalidInput)
@@ -329,6 +366,9 @@ func (s *SidebarService) MarkConversationUnread(ctx context.Context, userID, tar
 	if err == nil {
 		if pub, ok := s.readPublisher.(ConversationUnreadPublisher); ok {
 			pub.PublishConversationUnread(ctx, workspace.ID, targetType, targetID, userID)
+		}
+		if s.readPublisher != nil {
+			s.readPublisher.PublishReadCursorUpdated(ctx, workspace.ID, targetType, targetID, userID, state)
 		}
 	}
 	return state, err
@@ -569,6 +609,7 @@ func projectSidebarChannel(access storage.VisibleChannelAccess, member domain.Wo
 		UnreadMentionCount: readState.UnreadMentionCount,
 		ReadThrough:        readState.ReadThrough,
 		UnreadEpoch:        readState.UnreadEpoch,
+		FirstUnreadSeq:     readState.FirstUnreadSeq,
 	}
 }
 
@@ -585,6 +626,7 @@ func decorateSidebarDMs(dms []domain.DMConversationWithParticipantIDs, decoratio
 		dms[i].UnreadMentionCount = readState.UnreadMentionCount
 		dms[i].ReadThrough = readState.ReadThrough
 		dms[i].UnreadEpoch = readState.UnreadEpoch
+		dms[i].FirstUnreadSeq = readState.FirstUnreadSeq
 		notifPref := decorations.notifPrefs[storage.NotificationPrefTargetDM+"\x00"+dms[i].ID]
 		dms[i].Muted = notifPref.Muted
 		dms[i].NotificationLevel = notificationLevelOr(notifPref.Level)

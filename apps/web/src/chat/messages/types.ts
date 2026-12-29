@@ -176,12 +176,13 @@ export type Action =
    */
   | { type: "link_updated"; messageId: string; link: MessageLink }
   | { type: "security_snapshots_refreshed"; snapshots: MessageSecuritySnapshot[] }
-  | { type: "prepending" }
   /**
-   * `cursor` is the one the page was requested with. A page whose cursor is no
-   * longer the timeline's belongs to a timeline that has since been replaced
-   * (issue #947) and is ignored, whatever the transport did with the abort.
+   * `cursor` is the one the page was requested with. A request or a page whose
+   * cursor is no longer the timeline's belongs to a timeline that has since
+   * moved on (issue #947) and is ignored, whatever the transport did with the
+   * abort.
    */
+  | { type: "prepending"; cursor: string }
   | { type: "prepended"; page: MessagePage; cursor: string }
   | { type: "prepend_error"; cursor: string }
   | { type: "ws_received"; message: Message }

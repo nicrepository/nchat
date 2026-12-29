@@ -57,15 +57,17 @@ type readingSidebarProvider struct {
 	args        []string
 	message     *string
 	unreadEpoch *int64
+	inOrder     bool
 	unreadArgs  []string
 	state       domain.ConversationReadState
 	err         error
 }
 
-func (s *readingSidebarProvider) MarkConversationRead(_ context.Context, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64) (domain.ConversationReadState, error) {
+func (s *readingSidebarProvider) MarkConversationRead(_ context.Context, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64, sequenceOrder bool) (domain.ConversationReadState, error) {
 	s.args = []string{userID, targetType, targetID}
 	s.message = lastReadMessageID
 	s.unreadEpoch = expectedUnreadEpoch
+	s.inOrder = sequenceOrder
 	return s.state, s.err
 }
 

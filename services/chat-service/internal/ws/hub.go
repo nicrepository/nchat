@@ -453,6 +453,9 @@ type Hub struct {
 	// events were skipped, and it goes when the subscription does, so it is
 	// bounded by clientSubs. See sync_recovery.go.
 	pendingSync map[string]map[string]uint64
+	// readCounts gathers read_counts.invalidated signals (issue #1222). Nil, the
+	// default, is the closed gate. Set once by an option; see read_cursor.go.
+	readCounts *readCountsSignal
 	// typingActive tracks which targets each client is currently marked typing
 	// on, so a disconnect or a lost subscription can promptly broadcast
 	// typing.stop instead of waiting out typingTTL. clientID → set of
@@ -1057,7 +1060,10 @@ func (h *Hub) PublishConversationAvailable(
 func (h *Hub) PublishConversationRead(
 	ctx context.Context, workspaceID string, targetType TargetType, targetID, userID string,
 ) {
-	h.publishUserScopedConversationEvent(ctx, EventTypeConversationRead, workspaceID, targetType, targetID, userID)
+	h.publishUserScopedConversationEvent(ctx, Event{
+		Type: EventTypeConversationRead, WorkspaceID: workspaceID, TargetType: targetType, TargetID: targetID,
+		RecipientUserID: userID,
+	})
 }
 
 // PublishConversationUnread tells userID's other sessions, on every instance,
@@ -1065,31 +1071,31 @@ func (h *Hub) PublishConversationRead(
 func (h *Hub) PublishConversationUnread(
 	ctx context.Context, workspaceID string, targetType TargetType, targetID, userID string,
 ) {
-	h.publishUserScopedConversationEvent(ctx, EventTypeConversationUnread, workspaceID, targetType, targetID, userID)
+	h.publishUserScopedConversationEvent(ctx, Event{
+		Type: EventTypeConversationUnread, WorkspaceID: workspaceID, TargetType: targetType, TargetID: targetID,
+		RecipientUserID: userID,
+	})
 }
 
-func (h *Hub) publishUserScopedConversationEvent(
-	ctx context.Context, eventType EventType, workspaceID string, targetType TargetType, targetID, userID string,
-) {
-	if userID == "" || targetID == "" {
+// publishUserScopedConversationEvent completes the envelope of evt and delivers
+// it to its recipient's sessions here and, through the bus, everywhere else.
+func (h *Hub) publishUserScopedConversationEvent(ctx context.Context, evt Event) {
+	if evt.RecipientUserID == "" || evt.TargetID == "" {
 		return
 	}
-	evt := Event{
-		SchemaVersion: CurrentEventSchemaVersion, Type: eventType,
-		WorkspaceID: workspaceID, TargetType: targetType, TargetID: targetID,
-		RecipientUserID:  userID,
-		EventID:          uuid.New().String(),
-		SourceInstanceID: h.presenceInstanceID, CreatedAt: time.Now().UTC(),
-	}
+	evt.SchemaVersion = CurrentEventSchemaVersion
+	evt.EventID = uuid.New().String()
+	evt.SourceInstanceID = h.presenceInstanceID
+	evt.CreatedAt = time.Now().UTC()
 	data, err := json.Marshal(evt)
 	if err != nil {
-		h.logger.ErrorContext(ctx, "ws: marshal user-scoped conversation event", "event_type", string(eventType), "error", err)
+		h.logger.ErrorContext(ctx, "ws: marshal user-scoped conversation event", "event_type", string(evt.Type), "error", err)
 		return
 	}
 	h.deliverToLocalUserSessions(evt, data)
 	if err := h.bus.Publish(ctx, evt); err != nil {
 		h.logger.WarnContext(ctx, "ws: user-scoped conversation event bus publish failed",
-			"event_type", string(eventType), "target_type", string(targetType), "error", err)
+			"event_type", string(evt.Type), "target_type", string(evt.TargetType), "error", err)
 	}
 }
 
@@ -1487,6 +1493,10 @@ func (h *Hub) startBroadcastWorkers() {
 	go h.runDirectoryHeartbeat()
 	go h.runPresenceReconciler()
 	go h.runSyncRecovery()
+	if h.readCounts != nil {
+		h.broadcastWG.Add(1)
+		go h.runReadCountsSignal(readCountsWindow)
+	}
 	go func() {
 		h.broadcastWG.Wait()
 		close(h.broadcastDone)
@@ -2777,11 +2787,16 @@ func (h *Hub) handleRemoteBusEvent(evt Event) {
 	// Delivering here also closes the republication loop: this returns without
 	// ever calling bus.Publish, so an event received from the bus is never sent
 	// back to it.
-	if canonical.Type == EventTypeConversationAvailable || canonical.Type == EventTypeConversationRead || canonical.Type == EventTypeConversationUnread {
-		if !h.remoteRecipientMayAccess(canonical) {
+	if isUserScopedConversationEvent(canonical.Type) {
+		if !h.hasLocalUserSession(canonical.WorkspaceID, canonical.RecipientUserID) ||
+			!h.remoteRecipientMayAccess(canonical) {
 			return
 		}
 		h.deliverToLocalUserSessions(canonical, data)
+		return
+	}
+	// The gate is closed for signals from an instance where it is open, too.
+	if canonical.Type == EventTypeReadCountsInvalidated && h.readCounts == nil {
 		return
 	}
 	// The hint names only its own recipient, who is also its subject: there is
@@ -2890,6 +2905,9 @@ var typedPayloadCanonicalizers = map[EventType]func(Event) (Event, bool){
 	EventTypePresenceSettingsChanged: canonicalizePresenceSettingsEvent,
 	// A meeting or its roster changed (#1056); route plus meeting id only.
 	EventTypeMeetingUpdated: canonicalizeMeetingEvent,
+	// A reader's own position, and the conversation-wide hint beside it (#1222).
+	EventTypeReadCursorUpdated:     canonicalizeReadCursorEvent,
+	EventTypeReadCountsInvalidated: canonicalizeReadCountsEvent,
 }
 
 func canonicalizeTypedPayload(evt Event) (Event, bool) {
@@ -2918,6 +2936,9 @@ func stripUnrelatedBlocks(evt Event) Event {
 	}
 	if evt.Type != EventTypeMeetingUpdated {
 		evt.MeetingID = ""
+	}
+	if evt.Type != EventTypeReadCursorUpdated {
+		evt.ReadCursor = nil
 	}
 	return evt
 }
@@ -2966,7 +2987,7 @@ func canonicalizeRemoteEnvelope(evt Event) (Event, bool) {
 		EventTypePresenceUpdated, EventTypeTypingUpdated, EventTypePresenceSettingsChanged,
 		EventTypeCallRinging, EventTypeCallAccepted, EventTypeCallDeclined,
 		EventTypeCallCancelled, EventTypeCallTimedOut, EventTypeCallEnded,
-		EventTypeMeetingUpdated:
+		EventTypeMeetingUpdated, EventTypeReadCursorUpdated, EventTypeReadCountsInvalidated:
 		// OK
 	default:
 		return Event{}, false
@@ -3000,8 +3021,8 @@ func canonicalizeRemoteEnvelope(evt Event) (Event, bool) {
 // Three shapes exist in this protocol and they are checked by three different
 // rules, so this is a dispatcher over them rather than one flat sequence:
 //
-//   - recipient-scoped: conversation.available, the one event delivered to a
-//     user rather than to a target's subscribers;
+//   - recipient-scoped: the events delivered to a user rather than to a
+//     target's subscribers;
 //   - target-scoped without a message: events about the target itself;
 //   - message-scoped: everything else, plus the call family, which
 //     canonicalizeCallEvent has already validated in full.
@@ -3013,8 +3034,7 @@ func canonicalizeEventIDs(evt Event) (Event, bool) {
 	if !ok {
 		return Event{}, false
 	}
-	if evt.Type == EventTypeConversationAvailable || evt.Type == EventTypeConversationRead ||
-		evt.Type == EventTypeConversationUnread || evt.Type == EventTypePresenceSettingsChanged {
+	if isUserScopedConversationEvent(evt.Type) || evt.Type == EventTypePresenceSettingsChanged {
 		return canonicalizeRecipientScopedIDs(evt)
 	}
 	// No other event type may carry a recipient — that field is what makes
@@ -3105,7 +3125,7 @@ func isTargetScopedEventWithoutMessage(eventType EventType) bool {
 	switch eventType {
 	case EventTypeMembersAdded, EventTypeAttachmentStatus,
 		EventTypePresenceUpdated, EventTypeTypingUpdated, EventTypeConversationUpdated,
-		EventTypeMeetingUpdated:
+		EventTypeMeetingUpdated, EventTypeReadCountsInvalidated:
 		return true
 	default:
 		return false

@@ -1847,60 +1847,6 @@ describe("useMessages — WS message.created integration", () => {
     expect(result.current.state.messages).toHaveLength(0);
   });
 
-  // Issue #469: a removal publishes conversation.event and nothing else —
-  // there is no members.removed — so anything else that describes this
-  // conversation has to hear about it here or converge only on the next
-  // reload.
-  it("forwards a conversation event for the open target to the caller", async () => {
-    const onConversationEvent = vi.fn();
-    mockFetchChannelMessages.mockResolvedValue(emptyPage);
-    mockFetchChannelMessage.mockResolvedValue(
-      makeMessage({ id: "evt-removed", kind: "system", eventType: "conversation_member_removed" }),
-    );
-
-    const { result } = renderHook(() =>
-      useMessages({
-        kind: "channel",
-        targetId: "ch-evt",
-        currentUserId: "user-me",
-        onConversationEvent,
-      }),
-    );
-
-    await waitFor(() => expect(result.current.state.status).toBe("ready"));
-
-    act(() => {
-      fireWsConversationEvent("channel", "ch-evt", "evt-removed");
-    });
-
-    await waitFor(() => expect(onConversationEvent).toHaveBeenCalledTimes(1));
-    expect(onConversationEvent).toHaveBeenCalledWith(
-      expect.objectContaining({ target_id: "ch-evt", message_id: "evt-removed" }),
-    );
-  });
-
-  it("does not forward a conversation event for another conversation", async () => {
-    const onConversationEvent = vi.fn();
-    mockFetchChannelMessages.mockResolvedValue(emptyPage);
-
-    const { result } = renderHook(() =>
-      useMessages({
-        kind: "channel",
-        targetId: "ch-mine",
-        currentUserId: "user-me",
-        onConversationEvent,
-      }),
-    );
-
-    await waitFor(() => expect(result.current.state.status).toBe("ready"));
-
-    act(() => {
-      fireWsConversationEvent("channel", "ch-other", "evt-elsewhere");
-    });
-
-    expect(onConversationEvent).not.toHaveBeenCalled();
-  });
-
   it("does not duplicate a system event redelivered while already in the timeline", async () => {
     const evt = makeMessage({
       id: "evt-already-here",
@@ -3997,6 +3943,39 @@ describe("useMessages — message deletion", () => {
       isRemoved: true,
       status: "deleted",
     });
+  });
+
+  // The top sentinel can report again after a page settles and before React
+  // commits it, while the cursor on screen is still the previous one.
+  it("neither repeats a page nor loses its prepend when asked again before the commit", async () => {
+    let resolveOlderPage!: (page: MessagePage) => void;
+    mockFetchChannelMessages
+      .mockResolvedValueOnce({ messages: [makeMessage({ id: "msg-new" })], nextCursor: "older" })
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveOlderPage = resolve)))
+      .mockResolvedValue(emptyPage);
+    const { result } = renderHook(() =>
+      useMessages({ kind: "channel", targetId: "ch-1", currentUserId: "user-me" }),
+    );
+    await waitFor(() => expect(result.current.state.status).toBe("ready"));
+    act(() => result.current.loadMore());
+
+    // One act: React commits nothing until it ends.
+    await act(async () => {
+      resolveOlderPage({ messages: [makeMessage({ id: "msg-old" })], nextCursor: "oldest" });
+      await Promise.resolve();
+      result.current.loadMore();
+    });
+
+    expect(mockFetchChannelMessages).toHaveBeenCalledTimes(2);
+    expect(result.current.state).toMatchObject({
+      lastMutation: "prepend",
+      loadingMore: false,
+      nextCursor: "oldest",
+    });
+
+    // The guard was released by that commit: the next page is still reachable.
+    await act(async () => result.current.loadMore());
+    expect(mockFetchChannelMessages).toHaveBeenCalledTimes(3);
   });
 
   it("sanitizes a stale send response that resolves after a full delete", async () => {

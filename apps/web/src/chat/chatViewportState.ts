@@ -4,8 +4,10 @@
  * services/chat-service/internal/storage/conversation_read_state_store.go's
  * UnreadCounts SQL exactly: active, non-own, no kind exclusion (system
  * messages count too). Never infer order from UUID — callers must already
- * pass messages in the backend's own ascending (created_at, id) order.
+ * pass messages in the backend's own ascending order (see messageOrder.ts).
  */
+
+import { compareSequences } from "./messages/messageOrder";
 
 export type ViewportPhase =
   | "AT_BOTTOM"
@@ -59,12 +61,40 @@ export interface UnreadBoundary {
   index: number;
 }
 
+/** Whether the window reaches back to where the unread messages begin. */
+export function reachesSequence(
+  messages: readonly { messageSeq?: string }[],
+  seq: string | undefined,
+): seq is string {
+  const oldest = messages[0]?.messageSeq;
+  return seq !== undefined && oldest !== undefined && compareSequences(oldest, seq) <= 0;
+}
+
+/**
+ * The first unread message of the window, or null when it is not in it.
+ *
+ * In a window ordered by message_seq whose unread messages are known to begin
+ * at `firstUnreadSeq` (issue #1221), it is the first eligible message from there
+ * on: exact however many there are. Otherwise it is counted back from the
+ * newest message, which a capped count puts too far down (#1374).
+ */
 export function findFirstUnreadBoundary(
-  messages: readonly { id: string; status: string; senderId: string }[],
+  messages: readonly { id: string; status: string; senderId: string; messageSeq?: string }[],
   currentUserId: string,
   unreadCount: number,
+  firstUnreadSeq?: string,
 ): UnreadBoundary | null {
   if (unreadCount <= 0) return null;
+  if (firstUnreadSeq !== undefined && messages[0]?.messageSeq !== undefined) {
+    if (!reachesSequence(messages, firstUnreadSeq)) return null;
+    const index = messages.findIndex(
+      (message) =>
+        message.messageSeq !== undefined &&
+        compareSequences(message.messageSeq, firstUnreadSeq) >= 0 &&
+        isEligibleUnreadMessage(message, currentUserId),
+    );
+    return index < 0 ? null : { messageId: messages[index].id, index };
+  }
   let remaining = unreadCount;
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];

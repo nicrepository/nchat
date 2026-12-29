@@ -27,7 +27,7 @@
  */
 
 import type { ConversationReadState, RealtimeArrival, ServerReadSnapshot } from "./chatTypes";
-import type { TimelinePosition } from "./messages/messageOrder";
+import { compareSequences, type TimelinePosition } from "./messages/messageOrder";
 import {
   isReadStateAhead,
   isReadStateBehind,
@@ -87,6 +87,19 @@ function projectedMentions(row: ReadRow): number | undefined {
   if (base === undefined) return undefined;
   const arrived = unreadArrivals(row).filter((arrival) => arrival.isMention).length;
   return row.markAllSince === undefined ? base + arrived : arrived;
+}
+
+/**
+ * Where the row's unread messages begin, by message_seq (issue #1221): the
+ * base's, or the earliest arrival when the base had none — or when "Marcar como
+ * lida" took the base's away. Undefined when the row does not know.
+ */
+export function firstUnreadSeq(row: ReadRow): string | undefined {
+  const since = row.markAllSince;
+  if (since === undefined && row.serverRead?.unreadCount) return row.serverRead.firstUnreadSeq;
+  const unread = (row.arrivals ?? []).filter(({ at }) => since === undefined || at > since);
+  const sequences = unread.flatMap(({ messageSeq }) => messageSeq ?? []);
+  return sequences.length === unread.length ? sequences.sort(compareSequences)[0] : undefined;
 }
 
 function laterPoint(

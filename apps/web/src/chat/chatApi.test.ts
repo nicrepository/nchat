@@ -887,6 +887,39 @@ describe("fetchSidebarData", () => {
     expect((await fetchSidebarData()).preciseReadCursor).toBe(true);
   });
 
+  it("maps unread by message_seq, and only from its own strings (issue #1221)", async () => {
+    const row = (id: string, extra: object) => ({
+      id,
+      slug: id,
+      display_name: id,
+      type: "public",
+      unread_count: 1,
+      ...extra,
+    });
+    const point = { created_at: "2026-07-15T10:00:00Z", message_id: "m-1" };
+    const answer = sidebarResponse({
+      channels: [
+        row("ch-1", {
+          read_through: { ...point, message_seq: "9007199254740993" },
+          first_unread_seq: "9007199254740994",
+        }),
+        row("ch-2", { read_through: { ...point, message_seq: 7 }, first_unread_seq: "x" }),
+      ],
+    });
+    mockAuthFetch.mockResolvedValue({ data: { ...answer.data, message_seq_unread: true } });
+    const { channels, messageSeqUnread } = await fetchSidebarData();
+    expect(messageSeqUnread).toBe(true);
+    const readThrough = { createdAt: point.created_at, id: "m-1" };
+    expect(channels.map((channel) => channel.readState)).toEqual([
+      {
+        unreadCount: 1,
+        readThrough: { ...readThrough, messageSeq: "9007199254740993" },
+        firstUnreadSeq: "9007199254740994",
+      },
+      { unreadCount: 1, readThrough },
+    ]);
+  });
+
   it("maps the server's read state, and treats anything malformed as absent", async () => {
     const point = { created_at: "2026-07-15T10:00:00.123456Z", message_id: "m-1" };
     mockAuthFetch.mockResolvedValue(
@@ -1222,6 +1255,21 @@ describe("fetchSidebarData", () => {
     );
   });
 
+  it("declares message_seq order only for a position in it (issue #1221)", async () => {
+    mockAuthFetch.mockResolvedValue(undefined);
+    await markConversationRead("dm", "dm-1", "m-9", { sequenceOrder: true });
+    await markConversationRead("dm", "dm-1", undefined, { sequenceOrder: true });
+    const bodies = mockAuthFetch.mock.calls.map((call) => (call[1] as RequestInit).body);
+    expect(bodies).toEqual([
+      JSON.stringify({
+        last_read_message_id: "m-9",
+        read_cursor: "message",
+        read_order: "message_seq",
+      }),
+      undefined,
+    ]);
+  });
+
   // R1 (#1082 review): a cursor declares itself, so a server without the cursor
   // refuses it (strict body, 400) instead of reading "everything is read".
   it("marks target-specific conversations read with an optional, self-declaring cursor", async () => {
@@ -1422,6 +1470,7 @@ describe("partial sidebar compatibility", () => {
       // as shut and the settings page offers the binary control.
       notificationLevelsEnabled: false,
       preciseReadCursor: false,
+      messageSeqUnread: false,
       markUnread: false,
       channels: [],
       dms: [],
@@ -3185,6 +3234,7 @@ describe("fetchSidebarData", () => {
         maxBytes: Number.MAX_SAFE_INTEGER,
         notificationLevelsEnabled: false,
         preciseReadCursor: false,
+        messageSeqUnread: false,
         markUnread: false,
         channels: [],
         dms: [],
@@ -3205,6 +3255,7 @@ describe("fetchSidebarData", () => {
       // as shut and the settings page offers the binary control.
       notificationLevelsEnabled: false,
       preciseReadCursor: false,
+      messageSeqUnread: false,
       markUnread: false,
       channels: [],
       dms: [],

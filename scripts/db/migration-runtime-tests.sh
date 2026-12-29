@@ -264,7 +264,47 @@ test_lock_stops_on_failure() {
   [[ "$(cat "$marker.released" 2>/dev/null)" == released ]] || fail "the migration lock must be released after a failure"
 }
 
+# A down that states its own conditions is refused before the migration is marked
+# dirty: marked, a refusal would block every later deploy until a manual repair.
+test_down_guard() {
+  local record="$TEMP_DIR/down-guard" guard_status status
+  mkdir -p "$TEMP_DIR/guarded/chat"
+  printf '%s\n' 'BEGIN;' '-- @guard' 'SELECT guarded;' '-- @end-guard' 'SELECT dropped;' 'COMMIT;' \
+    >"$TEMP_DIR/guarded/chat/000001_guarded.down.sql"
+  for guard_status in 3 0; do
+    : >"$record"
+    set +e
+    (
+      source_migrate
+      set -e
+      MIGRATIONS_DIR="$TEMP_DIR/guarded"
+      db_exec() {
+        case "$*" in
+          *--set=steps*) echo 'chat|000001_guarded' ;;
+          *-f*) echo down >>"$record" ;;
+          *) sed 's/^/guard: /' >>"$record"; return "$guard_status" ;;
+        esac
+      }
+      record_rollback_started() { echo dirty >>"$record"; }
+      record_rollback_clean() { echo clean >>"$record"; }
+      run_down_steps 1
+    ) >/dev/null
+    status=$?
+    set -e
+    grep -Fxq 'guard: SELECT guarded;' "$record" || fail "the guard of a down did not run"
+    ! grep -Fq 'SELECT dropped' "$record" || fail "the guard ran more than the guard"
+    if [[ "$guard_status" -eq 0 ]]; then
+      [[ "$status" -eq 0 && "$(tail -n 3 "$record" | tr '\n' ' ')" == 'dirty down clean ' ]] ||
+        fail "a down whose guard passed did not run"
+    else
+      [[ "$status" -eq 3 ]] || fail "a refused down must return its status (got $status)"
+      ! grep -Eq '^(dirty|down|clean)$' "$record" || fail "a refused down touched the migration"
+    fi
+  done
+}
+
 test_dsn_resolution
+test_down_guard
 test_lock_stops_on_failure
 test_database_wait_retry
 test_internal_identifier_validation
