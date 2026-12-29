@@ -13,6 +13,7 @@ import {
   makeMessage,
   uniqueId,
 } from "../helpers/messagingApi";
+import { onlyCurrentLook, redesign } from "../helpers/look";
 
 /**
  * Issue #1025: canal privado com membros escolhidos na criação.
@@ -179,6 +180,7 @@ test.describe("canal privado — seletor de membros por teclado (#1025)", () => 
   test("escolhe, remove e cria só por teclado, sem criação prematura", async ({
     page,
   }, testInfo) => {
+    test.skip(redesign, onlyCurrentLook("canal privado só por teclado em redesign-dialogs"));
     const scenario = await prepareCreator(page, testInfo);
     const trigger = page.getByRole("button", { name: "Nova conversa" });
     await trigger.focus();

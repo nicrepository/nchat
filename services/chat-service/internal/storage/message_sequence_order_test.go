@@ -83,14 +83,14 @@ func TestPGXConversationReadStateStore_DerivesUnreadFromTheFrontier(t *testing.T
 	columns := append(append([]string{}, readStateColumns...), "unread_seq", "first_unread_seq")
 	mock.ExpectQuery(`(?s)SELECT 'channel'.*m\.message_seq > COALESCE\(rs\.unread_seq.*UNION ALL.*SELECT 'dm'`).WithArgs("ws-1", "user-1").
 		WillReturnRows(pgxmock.NewRows(columns).
-			AddRow("channel", "read", &at, &at, ptr("msg-1"), int64(1), int64(100), ptr(int64(40)), &at, ptr(int64(30)), ptr(int64(32))).
-			AddRow("dm", "unseeded", &at, &at, ptr("msg-1"), int64(0), int64(2), (*int64)(nil), (*time.Time)(nil), (*int64)(nil), ptr(int64(-2))))
+			AddRow("channel", "read", &at, &at, ptr("msg-1"), int64(1), int64(100), int64(7), ptr(int64(40)), &at, ptr(int64(30)), ptr(int64(32))).
+			AddRow("dm", "unseeded", &at, &at, ptr("msg-1"), int64(0), int64(2), int64(1), (*int64)(nil), (*time.Time)(nil), (*int64)(nil), ptr(int64(-2))))
 	states, err := storage.NewPGXConversationReadStateStore(mock).WithSequenceUnread(true).ReadStates(context.Background(), "ws-1", "user-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	read, unseeded := states["channel\x00read"], states["dm\x00unseeded"]
-	if read.UnreadCount != 100 || *read.ReadThrough.Seq != 30 || *read.FirstUnreadSeq != 32 {
+	if read.UnreadCount != 100 || read.UnreadMentionCount != 7 || *read.ReadThrough.Seq != 30 || *read.FirstUnreadSeq != 32 {
 		t.Fatalf("read = %+v", read)
 	}
 	// No frontier: nothing is read, whatever the legacy claims say.

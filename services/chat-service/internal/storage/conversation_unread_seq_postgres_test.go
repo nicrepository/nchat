@@ -21,7 +21,7 @@ import (
 )
 
 // The unread frontier in message_seq order (issue #1221, ADR-0006 D-8,
-// migration 000083). It is written whatever the capability says, and only a
+// migration 000084). It is written whatever the capability says, and only a
 // store built WithSequenceUnread(true) derives unread from it.
 
 // frontierOf is the stored frontier, nil when the row has none.
@@ -186,6 +186,66 @@ func TestMessageSequencePostgreSQL_SequenceUnreadCountsOnlyEligibleMessages(t *t
 		// The first unread message is the first eligible one, not frontier + 1.
 		w.sendNth(t, 4)
 		on.requireSeqState(t, "past both", 1, 1, 4)
+	})
+}
+
+// mention writes the outbox row a send that mentions the reader writes.
+func (w unreadWorld) mention(t *testing.T, n int) {
+	t.Helper()
+	sequenceExec(t, w.app, `INSERT INTO chat.notification_outbox (workspace_id, message_id, recipient_user_id, kind)
+		VALUES ($1, $2, $3, 'mention')`, sequenceW, sequenceID(n), sequenceUser2)
+}
+
+// requireMentioned requires the count and the mentions of the answer to a write,
+// if there was one, and of the sidebar.
+func (w unreadWorld) requireMentioned(t *testing.T, what string, answer *domain.ConversationReadState, unread, mentions int) {
+	t.Helper()
+	listed, err := w.store.ReadStates(t.Context(), sequenceW, sequenceUser2)
+	if err != nil {
+		t.Fatalf("%s: list: %v", what, err)
+	}
+	states := []domain.ConversationReadState{listed[w.kind+"\x00"+w.id]}
+	if answer != nil {
+		states = append(states, *answer)
+	}
+	for _, state := range states {
+		if state.UnreadCount != unread || state.UnreadMentionCount != mentions {
+			t.Fatalf("%s: %d unread, %d mentions; want %d, %d", what, state.UnreadCount, state.UnreadMentionCount, unread, mentions)
+		}
+	}
+}
+
+// The mentions (issue #1393) follow the predicate of the unread count, whichever
+// it is: message 2 is published last and dated first, message 3 is no mention.
+func TestMessageSequencePostgreSQL_MentionsFollowTheUnreadPredicate(t *testing.T) {
+	forEachSeqConversation(t, 0, func(t *testing.T, w unreadWorld) {
+		w.send(t, w.app, 1, "2025-01-02")
+		w.send(t, w.app, 2, "2025-01-01")
+		w.send(t, w.app, 3, "2025-01-03")
+		w.mention(t, 1)
+		w.mention(t, 2)
+		on := w.bySequence(t)
+		w.requireMentioned(t, "legacy, never read", nil, 3, 2)
+		on.requireMentioned(t, "by sequence, never read", nil, 3, 2)
+
+		// Reading 1 covers 2 by date and not by sequence.
+		state := w.read(t, 1, nil)
+		w.requireMentioned(t, "legacy", &state, 1, 0)
+		on.requireMentioned(t, "by sequence", nil, 2, 1)
+		on.requireSeqState(t, "the mention is the first unread", 2, 1, 2)
+
+		state = on.readInOrder(t, 2, nil)
+		on.requireMentioned(t, "after reading the mention", &state, 1, 0)
+		state = on.unread(t, 1)
+		on.requireMentioned(t, "marked unread from 1", &state, 3, 2)
+		// A read from before the rewind takes no mention away.
+		state = on.readInOrder(t, 3, ptr(int64(0)))
+		on.requireMentioned(t, "late read", &state, 3, 2)
+
+		sequenceExec(t, w.app, `UPDATE chat.messages SET status = 'deleted', deleted_at = now() WHERE id = $1`, sequenceID(1))
+		on.requireMentioned(t, "a deleted mention", nil, 2, 1)
+		state = on.readInOrder(t, 0, ptr(int64(1)))
+		on.requireMentioned(t, "mark all", &state, 0, 0)
 	})
 }
 
@@ -435,7 +495,7 @@ func TestMessageSequencePostgreSQL_TheGateRefusesWhatWouldHideOrLoseMessages(t *
 	forEachSeqConversation(t, 3, func(t *testing.T, w unreadWorld) {
 		owner := sequenceConnection(t, w.dsn, "nchat_migrator")
 		w.read(t, 1, nil)
-		// Written by a release from before 000083, after the seeding.
+		// Written by a release from before 000084, after the seeding.
 		setFrontier(t, w, nil)
 		sequenceError(t, verifyUnread(t, owner), "55000")
 		// A frontier over a message the legacy predicate calls unread.
@@ -498,7 +558,7 @@ func TestMessageSequencePostgreSQL_SeedingWritesOnlyTheRowsItLocked(t *testing.T
 		if _, err := tx.Exec(t.Context(), lock); err != nil {
 			t.Fatal(err)
 		}
-		// A release from before 000083, for the reader that sorts first.
+		// A release from before 000084, for the reader that sorts first.
 		sequenceExec(t, w.app, `INSERT INTO chat.conversation_read_state (user_id, workspace_id, `+w.column+`, last_read_at)
 			VALUES ($1, $2, $3, '2020-01-01')`, sequenceUser, sequenceW, w.id)
 		var last string
@@ -662,7 +722,7 @@ func TestMessageSequencePostgreSQL_TheFrontierMigrationDoesNotGoDownInUse(t *tes
 	dsn, owner, app := sequenceActivated(t)
 	refused := func(what string) {
 		t.Helper()
-		_, err := owner.Exec(t.Context(), readChatMigration(t, "000083_conversation_unread_seq.down.sql"))
+		_, err := owner.Exec(t.Context(), readChatMigration(t, "000084_conversation_unread_seq.down.sql"))
 		if err == nil {
 			t.Fatalf("%s: the down ran", what)
 		}
@@ -693,10 +753,10 @@ func TestMessageSequencePostgreSQL_TheFrontierMigrationDoesNotGoDownInUse(t *tes
 // sequenceDownGuard is the part of the down that migrate.sh runs beforehand.
 func sequenceDownGuard(t *testing.T) string {
 	t.Helper()
-	_, rest, _ := strings.Cut(readChatMigration(t, "000083_conversation_unread_seq.down.sql"), "-- @guard\n")
+	_, rest, _ := strings.Cut(readChatMigration(t, "000084_conversation_unread_seq.down.sql"), "-- @guard\n")
 	guard, _, found := strings.Cut(rest, "-- @end-guard\n")
 	if !found {
-		t.Fatal("the down of 000083 lost its guard markers")
+		t.Fatal("the down of 000084 lost its guard markers")
 	}
 	return guard
 }
@@ -707,11 +767,11 @@ func TestMessageSequencePostgreSQL_TheFrontierMigrationGoesDownAndUpAgain(t *tes
 	seqSend(t, app, 1, "2025-01-01")
 	requireMarkSeq(t, store, sequenceID(1))
 	sequenceExec(t, owner, `UPDATE chat.conversation_read_state SET unread_seq = NULL`)
-	sequenceExec(t, owner, readChatMigration(t, "000083_conversation_unread_seq.down.sql"))
+	sequenceExec(t, owner, readChatMigration(t, "000084_conversation_unread_seq.down.sql"))
 	if _, err := store.ReadStates(t.Context(), sequenceW, sequenceUser2); err != nil {
-		t.Fatalf("the sidebar with the capability off needs 000083: %v", err)
+		t.Fatalf("the sidebar with the capability off needs 000084: %v", err)
 	}
-	sequenceExec(t, owner, readChatMigration(t, "000083_conversation_unread_seq.up.sql"))
+	sequenceExec(t, owner, readChatMigration(t, "000084_conversation_unread_seq.up.sql"))
 	sequenceScalar(t, app, `SELECT unread_seq IS NULL AND read_seq = 1 FROM chat.conversation_read_state`, true)
 }
 

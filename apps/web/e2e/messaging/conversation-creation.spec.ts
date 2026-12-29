@@ -29,6 +29,15 @@ import {
   sidebarResponseBody,
   uniqueId,
 } from "../helpers/messagingApi";
+import {
+  chooseGroup,
+  groupPreview,
+  onlyCurrentLook,
+  redesign,
+  continueToGroupIdentity,
+  openConversationList,
+  openDirectWith,
+} from "../helpers/look";
 
 /**
  * Objetivo: criar DM 1:1 e grupo ad-hoc de ponta a ponta pelo diálogo "Nova
@@ -57,7 +66,7 @@ test.describe("criação de conversas — DM 1:1 e grupo ad-hoc", () => {
     await expect(dialog).toBeVisible();
 
     await dialog.getByLabel("Pesquisar pessoa").fill(SECOND_CANDIDATE_NAME);
-    await dialog.getByRole("button", { name: SECOND_CANDIDATE_NAME }).click();
+    await openDirectWith(dialog, SECOND_CANDIDATE_NAME);
 
     await expect(dialog).toBeHidden();
     await expect(page).toHaveURL(new RegExp(`/chat/dm/e2e-dm-with-${SECOND_CANDIDATE_ID}$`));
@@ -92,13 +101,13 @@ test.describe("criação de conversas — DM 1:1 e grupo ad-hoc", () => {
 
     await page.getByRole("button", { name: "Nova conversa" }).click();
     const dialog = page.getByRole("dialog", { name: "Nova conversa" });
-    await dialog.getByRole("radio", { name: "Grupo" }).check();
+    await chooseGroup(dialog);
 
     await dialog.getByLabel("Pesquisar pessoa").fill(SECOND_CANDIDATE_NAME);
     await dialog.getByRole("button", { name: SECOND_CANDIDATE_NAME }).click();
     await dialog.getByLabel("Pesquisar pessoa").fill(THIRD_CANDIDATE_NAME);
     await dialog.getByRole("button", { name: THIRD_CANDIDATE_NAME }).click();
-    await dialog.getByRole("button", { name: "Continuar" }).click();
+    await continueToGroupIdentity(dialog);
     await dialog.getByLabel("Nome do grupo (opcional)").fill("Infraestrutura E2E");
 
     await dialog.getByRole("button", { name: "Criar grupo" }).click();
@@ -150,7 +159,7 @@ test.describe("criação de conversas — DM 1:1 e grupo ad-hoc", () => {
     await page.getByRole("button", { name: "Nova conversa" }).click();
     const dialog = page.getByRole("dialog", { name: "Nova conversa" });
     await dialog.getByLabel("Pesquisar pessoa").fill(OTHER_USER_NAME);
-    await dialog.getByRole("button", { name: OTHER_USER_NAME }).click();
+    await openDirectWith(dialog, OTHER_USER_NAME);
 
     await expect(dialog.getByRole("alert")).toHaveText(
       "Esta pessoa não está disponível para mensagens.",
@@ -449,12 +458,12 @@ test.describe("descoberta em tempo real de um grupo recém-criado (#1103)", () =
     // 1. A cria o grupo pelo diálogo do produto.
     await a.page.getByRole("button", { name: "Nova conversa" }).click();
     const dialog = a.page.getByRole("dialog", { name: "Nova conversa" });
-    await dialog.getByRole("radio", { name: "Grupo" }).check();
+    await chooseGroup(dialog);
     for (const name of [SECOND_CANDIDATE_NAME, THIRD_CANDIDATE_NAME]) {
       await dialog.getByLabel("Pesquisar pessoa").fill(name);
       await dialog.getByRole("button", { name }).click();
     }
-    await dialog.getByRole("button", { name: "Continuar" }).click();
+    await continueToGroupIdentity(dialog);
     await dialog.getByLabel("Nome do grupo (opcional)").fill(groupName);
     await dialog.getByRole("button", { name: "Criar grupo" }).click();
     await expect(a.page).toHaveURL(new RegExp(`/chat/dm/${groupId}$`));
@@ -544,6 +553,7 @@ test.describe("nova conversa — fluxos Pessoa, Grupo e Canal (#1023)", () => {
   test("teclado: drafts de Grupo e Canal sobrevivem à troca de modo e o foco volta ao acionador", async ({
     page,
   }, testInfo) => {
+    test.skip(redesign, onlyCurrentLook("rascunhos entre modos em redesign-dialogs"));
     const scenario = await openWithTwoCandidates(page, testInfo);
     await expect(page.getByRole("heading", { name: "Canais" })).toBeVisible();
     const trigger = page.getByRole("button", { name: "Nova conversa" });
@@ -619,8 +629,8 @@ test.describe("nova conversa — fluxos Pessoa, Grupo e Canal (#1023)", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     const scenario = await openWithTwoCandidates(page, testInfo);
     // No celular a navegação é uma gaveta: "Nova conversa" mora nela.
-    await page.getByTestId("chat-nav-toggle").click();
-    await page.getByRole("button", { name: "Nova conversa" }).click();
+    await openConversationList(page);
+    await page.getByTestId("chat-sidebar").getByRole("button", { name: "Nova conversa" }).click();
     const dialog = page.getByRole("dialog", { name: "Nova conversa" });
 
     const overflow = () =>
@@ -639,12 +649,12 @@ test.describe("nova conversa — fluxos Pessoa, Grupo e Canal (#1023)", () => {
     await expect(createChannel).toBeInViewport();
     expect(await overflow()).toEqual({ page: 0, dialog: 0 });
 
-    await dialog.getByRole("radio", { name: "Grupo" }).check();
+    await chooseGroup(dialog);
     await dialog.getByRole("searchbox", { name: "Pesquisar pessoa" }).fill(SECOND_CANDIDATE_NAME);
     await dialog.getByRole("button", { name: SECOND_CANDIDATE_NAME }).click();
     await dialog.getByRole("button", { name: THIRD_CANDIDATE_NAME }).click();
     expect(await overflow()).toEqual({ page: 0, dialog: 0 });
-    await dialog.getByRole("button", { name: "Continuar" }).click();
+    await continueToGroupIdentity(dialog);
     // Identidade, with the emoji grid open: still no horizontal overflow.
     await dialog.getByRole("radio", { name: "Emoji" }).check();
     await expect(dialog.getByRole("searchbox", { name: "Buscar emoji" })).toBeVisible();
@@ -671,11 +681,11 @@ test.describe("identidade de grupo (#1026)", () => {
   async function openIdentityStep(page: Page) {
     await page.getByRole("button", { name: "Nova conversa" }).click();
     const dialog = page.getByRole("dialog", { name: "Nova conversa" });
-    await dialog.getByRole("radio", { name: "Grupo" }).check();
+    await chooseGroup(dialog);
     await dialog.getByRole("searchbox", { name: "Pesquisar pessoa" }).fill(SECOND_CANDIDATE_NAME);
     await dialog.getByRole("button", { name: SECOND_CANDIDATE_NAME }).click();
     await dialog.getByRole("button", { name: THIRD_CANDIDATE_NAME }).click();
-    await dialog.getByRole("button", { name: "Continuar" }).click();
+    await continueToGroupIdentity(dialog);
     return dialog;
   }
 
@@ -690,9 +700,7 @@ test.describe("identidade de grupo (#1026)", () => {
 
     await expect(dialog.getByRole("radio", { name: "Automático" })).toBeChecked();
     await dialog.getByLabel("Nome do grupo (opcional)").fill("Infra Plataforma");
-    await expect(
-      dialog.getByRole("img", { name: "Prévia da identidade: iniciais IP" }),
-    ).toBeVisible();
+    await expect(groupPreview(dialog, "iniciais", "IP")).toBeVisible();
     // Double submit: one group.
     await dialog.getByRole("button", { name: "Criar grupo" }).dblclick();
 
@@ -717,7 +725,7 @@ test.describe("identidade de grupo (#1026)", () => {
     await expect(dialog.getByRole("button", { name: "Criar grupo" })).toBeDisabled();
     await dialog.getByRole("searchbox", { name: "Buscar emoji" }).fill("foguete");
     await dialog.getByRole("button", { name: "foguete", exact: true }).click();
-    await expect(dialog.getByRole("img", { name: "Prévia da identidade: emoji 🚀" })).toBeVisible();
+    await expect(groupPreview(dialog, "emoji", "🚀")).toBeVisible();
     await dialog.getByRole("button", { name: "Criar grupo" }).click();
 
     await expect(dialog).toBeHidden();

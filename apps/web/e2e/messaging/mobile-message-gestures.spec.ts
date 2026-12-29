@@ -39,6 +39,7 @@ import {
   quiet,
   settledViewport,
 } from "../helpers/largeConversationFixture";
+import { redesign } from "../helpers/look";
 
 const WIDTHS = [320, 360, 390, 430] as const;
 /** Tablet em retrato (issue #1238): touch sem hover, com sobra ao lado das bolhas. */
@@ -861,7 +862,8 @@ for (const width of WIDTHS) {
 for (const [width, height, cramped] of [
   [320, 210, true],
   [320, 220, true],
-  [320, 320, false],
+  // The redesign's composer is shorter: menu and picker fit above it, compact.
+  [320, 320, redesign],
   [360, 440, false],
   [390, 740, false],
   [430, 740, false],
@@ -983,7 +985,15 @@ for (const [width, height, cramped] of [
       // Onde cabe acima da célula, continua acima dela, como antes: 6 px acima,
       // menos os 4% da altura que a medida pega no meio da animação de
       // abertura (scale 0.96), comportamento anterior a esta correção.
-      if (geometry.cell.top - geometry.palette.height - 6 >= geometry.viewTop + 8) {
+      // No redesenho o picker já cabe acima do compositor, e a faixa dele
+      // começa abaixo do header.
+      const bandTop =
+        redesign && cramped
+          ? await page
+              .getByTestId("chat-msg-header")
+              .evaluate((header) => header.getBoundingClientRect().bottom)
+          : geometry.viewTop;
+      if (geometry.cell.top - geometry.palette.height - 6 >= bandTop + 8) {
         expect(geometry.palette.bottom).toBeGreaterThanOrEqual(geometry.cell.top - 6 - 0.5);
         expect(geometry.palette.bottom).toBeLessThanOrEqual(geometry.cell.top);
       }
@@ -1191,9 +1201,13 @@ async function expectFillsColumn(target: Locator) {
     const bubble = shell.querySelector(".chat-msg-area__msg-bubble")!.getBoundingClientRect();
     return { column: right - left, right, bubble: { left: bubble.left, right: bubble.right } };
   });
-  const expected = Math.min(560, geometry.column);
+  // The redesign's row keeps 12px on each side for its own background, and the
+  // author's picture (32px and its gap) before the text.
+  const inset = redesign ? 12 : 0;
+  const picture = redesign ? 32 + 12 : 0;
+  const expected = Math.min(560, geometry.column - 2 * inset - picture);
   expect(geometry.bubble.right, "a bolha própria encosta no fim da coluna").toBeCloseTo(
-    geometry.right,
+    geometry.right - inset,
     0,
   );
   expect(
@@ -1627,7 +1641,7 @@ for (const viewport of [
       const controls = await headerControls(page);
       expect(controls).toEqual(expect.arrayContaining(["Agendar reunião", "Detalhes do canal"]));
       expect(controls.includes("Voltar"), "Voltar só na faixa de gaveta").toBe(
-        viewport.width < 1024,
+        viewport.width < (redesign ? 768 : 1024),
       );
       await expectHeaderControlsActionable(page, controls);
 
@@ -2650,8 +2664,9 @@ async function compactNeed(page: Page) {
 for (const [width, height, composerFree] of [
   [320, 210, false],
   [320, 220, false],
-  [320, 320, false],
-  [360, 350, false],
+  // The redesign's shorter composer leaves room above it from here on.
+  [320, 320, redesign],
+  [360, 350, redesign],
   [360, 375, true],
   [360, 385, true],
   [360, 400, true],
@@ -3478,8 +3493,9 @@ for (const fallback of FALLBACKS) {
       page,
     }, testInfo) => {
       // A 360×350 a paleta fica abaixo da célula e a busca, acima, livre.
+      // (No redesenho, a 360×260: o compositor é mais baixo.)
       const opened = await openPalette(page, testInfo);
-      await resize(page, 360, 350);
+      await resize(page, 360, redesign ? 260 : 350);
       await opened.search.tap();
       await expect(opened.palette).toHaveCount(0);
       await expect(opened.search).toBeFocused();

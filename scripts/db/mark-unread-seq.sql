@@ -1,7 +1,7 @@
 -- Records on the database whether unread by message_seq is open (issue #1221,
 -- ADR-0006 D-8), as a comment on the column it reads. message-seq-unread.sh runs
 -- it: before anything can load the capability, and after nothing has it loaded.
--- The seeding refuses to run while it says open, and the down of 000083 once it
+-- The seeding refuses to run while it says open, and the down of 000084 once it
 -- says anything. Elsewhere, as the migration owner:
 --
 --   psql "$MIGRATIONS_DATABASE_URL" -X -v ON_ERROR_STOP=1 -v state=open \

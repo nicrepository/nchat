@@ -223,7 +223,7 @@
   }
 
   /* The strip already says it, and this one would sit on the send button. */
-  &:has(.connection-notice[data-issue]) .call-global-error {
+  &[data-connection-issue] .call-global-error {
     display: none;
   }
 

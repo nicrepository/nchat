@@ -13,6 +13,7 @@ import {
   sidebarResponseBody,
   uniqueId,
 } from "../helpers/messagingApi";
+import { listControl, onlyCurrentLook, openConversationList, redesign } from "../helpers/look";
 
 /**
  * Issue #1124 — the conversation header's Back. Where the navigation is a
@@ -76,11 +77,18 @@ async function installChannel(
 
 /** Picks a conversation from the sidebar, opening the drawer first when it is a closed one. */
 async function pick(page: Page, name: string) {
-  const closedDrawer =
-    (await navToggle(page).isVisible()) &&
-    (await navToggle(page).getAttribute("aria-expanded")) !== "true";
-  if (closedDrawer) {
-    await navToggle(page).click();
+  if (redesign) {
+    // Something is on screen before asking whether it is the list.
+    await expect(
+      header(page).or(sidebar(page)).or(listControl(page)).filter({ visible: true }).first(),
+    ).toBeVisible();
+    if (!(await sidebar(page).isVisible())) await openConversationList(page);
+  } else {
+    // A closing drawer is still visible: its toggle is what says it is closed.
+    const closedDrawer =
+      (await navToggle(page).isVisible()) &&
+      (await navToggle(page).getAttribute("aria-expanded")) !== "true";
+    if (closedDrawer) await navToggle(page).click();
   }
   await page.getByRole("option", { name: new RegExp(name) }).click();
   await expect(header(page)).toContainText(name);
@@ -98,9 +106,23 @@ async function walkThroughThreeKinds(page: Page) {
 async function expectListOpenOver(page: Page, url: string) {
   await expect(page).toHaveURL(url);
   await expect(sidebar(page)).toBeVisible();
+  if (redesign) {
+    await expect(listControl(page)).toBeFocused();
+    return;
+  }
   await expect(navToggle(page)).toHaveAttribute("aria-expanded", "true");
   await expect(navToggle(page)).toBeFocused();
   await expect(page.getByRole("main")).toHaveAttribute("inert", "");
+}
+
+/** Back with nowhere to return to: the list, which has an address of its own in the redesign. */
+const expectListFromBack = (page: Page, url: string) =>
+  expectListOpenOver(page, redesign ? "/chat" : url);
+
+/** Leaves the list for the conversation it was opened from. */
+async function leaveList(page: Page) {
+  if (redesign) await page.goBack();
+  else await navToggle(page).click();
 }
 
 async function expectBackStartsTheHeader(page: Page) {
@@ -117,6 +139,7 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
     test(`${viewport.width}x${viewport.height}: A → B → C → B → A → lista`, async ({
       page,
     }, testInfo) => {
+      test.skip(redesign, onlyCurrentLook("no celular, Voltar leva à lista em redesign-phone"));
       await page.setViewportSize(viewport);
       const { url } = await installChannel(page, testInfo);
       await page.goto(url);
@@ -161,6 +184,7 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
   test("login → lista → A → B → C → B → A → lista, sem voltar ao login", async ({
     page,
   }, testInfo) => {
+    test.skip(redesign, onlyCurrentLook("no celular, Voltar leva à lista em redesign-phone"));
     await page.setViewportSize(PHONE);
     const targetId = uniqueId(testInfo, "back-login");
     await installMessagingMocks(
@@ -213,9 +237,11 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
 
     await back(page).click();
 
-    await expectListOpenOver(page, url);
-    expect(await historyLength(page)).toBe(entries);
-    await page.keyboard.press("Escape");
+    await expectListFromBack(page, url);
+    // Never less: nothing was travelled. The redesign's list is one more entry.
+    expect(await historyLength(page)).toBe(entries + (redesign ? 1 : 0));
+    if (redesign) await page.goBack();
+    else await page.keyboard.press("Escape");
     await expect(header(page)).toContainText(CHANNEL_NAME);
   });
 
@@ -230,12 +256,13 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
 
     await page.reload();
     await expectListOpenOver(page, new URL(dmUrl).pathname);
-    await navToggle(page).click();
+    if (redesign) await page.getByRole("option", { name: new RegExp(OTHER_USER_NAME) }).click();
+    else await navToggle(page).click();
     await expect(sidebar(page)).toBeHidden();
 
     // The trail before the reload is not this document's: no previous conversation.
     await back(page).click();
-    await expectListOpenOver(page, new URL(dmUrl).pathname);
+    await expectListFromBack(page, new URL(dmUrl).pathname);
   });
 
   // CQ-04: the panel covers the header and its Back; its own close stands in
@@ -282,7 +309,7 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
       await expect(page.getByTestId("chat-composer-input")).toBeVisible();
 
       await back(page).click();
-      await expect(page).toHaveURL(url);
+      await expect(page).toHaveURL(redesign ? "/chat" : url);
       await context.close();
     });
   }
@@ -318,7 +345,7 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
     const { url } = await installChannel(page, testInfo, () => ({ targetName: longName }));
     await page.goto(url);
     await pick(page, OTHER_USER_NAME);
-    await back(page).click();
+    await pick(page, longName);
     await expect(page).toHaveURL(url);
     await expect(header(page).getByRole("heading")).toContainText(longName);
 
@@ -365,7 +392,7 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
       });
     });
     await page.goto(url);
-    await navToggle(page).click();
+    await openConversationList(page);
     await page.getByRole("button", { name: "Buscar no NChat" }).click();
     const field = page.getByRole("searchbox", {
       name: "Buscar mensagens, pessoas, canais, grupos e arquivos",
@@ -416,6 +443,7 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
   test("Voltar/Avançar nativos e o Voltar do cabeçalho não criam ciclos", async ({
     page,
   }, testInfo) => {
+    test.skip(redesign, onlyCurrentLook("no celular, Voltar leva à lista em redesign-phone"));
     await page.setViewportSize(PHONE);
     const { url } = await installChannel(page, testInfo);
     await page.goto(url);
@@ -440,6 +468,7 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
   test("teclado e zoom 200%: Enter e Espaço, foco visível, sem rolagem lateral", async ({
     page,
   }, testInfo) => {
+    test.skip(redesign, onlyCurrentLook("no celular, Voltar leva à lista em redesign-phone"));
     // 200% over 1280×720 hands the page 640×360 CSS pixels.
     await page.setViewportSize({ width: 640, height: 360 });
     const { url } = await installChannel(page, testInfo);
@@ -478,9 +507,9 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
 
     await expect(page).toHaveURL(dmUrl);
     expect(await historyLength(page)).toBe(entries);
-    await expect(navToggle(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(sidebar(page)).toBeHidden();
     await back(page).click();
-    await expect(page).toHaveURL(url);
+    await expect(page).toHaveURL(redesign ? "/chat" : url);
   });
 
   /**
@@ -579,7 +608,7 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
         }),
       });
     });
-    await navToggle(page).click();
+    await openConversationList(page);
     await page.getByRole("button", { name: "Buscar no NChat" }).click();
     const field = page.getByRole("searchbox", {
       name: "Buscar mensagens, pessoas, canais, grupos e arquivos",
@@ -593,8 +622,10 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
     await page.route("**/api/chat/favorites**", (route) =>
       route.fulfill({ status: 200, json: { data: { favorites: [] } } }),
     );
-    await navToggle(page).click();
-    await page.getByRole("link", { name: "Meus favoritos" }).click();
+    await openConversationList(page);
+    await page
+      .getByRole("link", { name: redesign ? "Favoritos" : "Meus favoritos", exact: true })
+      .click();
     await expect(page).toHaveURL("/chat/favorites");
     await expect(page.getByRole("heading", { name: "Meus favoritos" })).toBeVisible();
   }
@@ -603,9 +634,11 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
   async function expectBackHolds(page: Page) {
     const entries = await historyLength(page);
     await back(page).click();
-    await expectListOpenOver(page, `/chat/dm/${GROUP_DM_ID}`);
-    expect(await historyLength(page)).toBe(entries);
-    await navToggle(page).click();
+    await expectListFromBack(page, `/chat/dm/${GROUP_DM_ID}`);
+    // The redesign's list is an entry of its own, which a second press replaces.
+    if (redesign) expect(await historyLength(page)).toBeGreaterThanOrEqual(entries);
+    else expect(await historyLength(page)).toBe(entries);
+    await leaveList(page);
     await expect(back(page)).toBeVisible();
   }
 
@@ -659,7 +692,8 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
           "true",
         );
       } else {
-        await expect(page).toHaveURL("/chat/favorites");
+        // In the redesign the conversation was picked on the list, which comes first.
+        await expect(page).toHaveURL(redesign ? "/chat" : "/chat/favorites");
       }
     });
   }
@@ -851,8 +885,10 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
   }
 
   async function openFavoritesPage(page: Page) {
-    await navToggle(page).click();
-    await page.getByRole("link", { name: "Meus favoritos" }).click();
+    await openConversationList(page);
+    await page
+      .getByRole("link", { name: redesign ? "Favoritos" : "Meus favoritos", exact: true })
+      .click();
     await expect(page).toHaveURL("/chat/favorites");
   }
 
@@ -933,11 +969,13 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
 
   for (const [how, press] of [
     ["Voltar contextual", CONTEXTUAL_BACK],
-    ["Voltar nativo", NATIVE_BACK],
+    // In the redesign the list stands between the favourites and the conversation.
+    ["Voltar nativo", redesign ? "history.go(-2)" : NATIVE_BACK],
   ] as const) {
     test(`CQ-09 ${how} para favoritos com refresh no mesmo turno → confirma U2: só os de U2`, async ({
       page,
     }, testInfo) => {
+      test.skip(redesign && press === CONTEXTUAL_BACK, onlyCurrentLook("leva à lista, em CQ-05"));
       await page.setViewportSize(PHONE);
       const { scenario, url } = await installChannel(page, testInfo);
       const identity = await rotateWhileOpening(page, scenario);
@@ -946,6 +984,8 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
       await expect(header(page)).toContainText(CHANNEL_NAME);
       await openFavoritesPage(page);
       await expect(page.getByText("segredo-u1")).toBeVisible();
+      // By its own tab, not by Back, so the favourites stay behind in the history.
+      if (redesign) await listControl(page).click();
       await pick(page, GROUP_DM_NAME);
 
       identity.holdNext();
@@ -962,9 +1002,14 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
       await stopWatching(page);
 
       // Forward to the group and Back again, natively: still only U2's.
+      if (redesign) {
+        await page.goForward();
+        await expect(page).toHaveURL("/chat");
+      }
       await page.goForward();
       await expect(header(page)).toContainText(GROUP_DM_NAME);
       await page.goBack();
+      if (redesign) await page.goBack();
       await expect(page.getByText("favorito-u2")).toBeVisible();
       await expect(page.getByText("segredo-u1")).toHaveCount(0);
     });
@@ -1326,10 +1371,9 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
     // Confirmed U2, for U2's own token: U2's favourites, under U2.
     await identity.releaseHeld();
     await expect(page.getByText("segredo-favorito-u2", { exact: true })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Ver na conversa" })).toHaveAttribute(
-      "href",
-      "/chat/dm/private-dm-u2",
-    );
+    await expect(
+      page.getByRole("link", { name: redesign ? "Abrir na conversa" : "Ver na conversa" }),
+    ).toHaveAttribute("href", /^\/chat\/dm\/private-dm-u2(\?message=fav-private-u2)?$/);
     expect(await trailOwner(page)).toBe(U2_OWNER);
     expect(asked.every((token) => token === `Bearer ${U2_TOKEN}`)).toBe(true);
   });

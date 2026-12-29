@@ -35,7 +35,7 @@ const (
 // moves back, a mark-as-unread included, so it says how far the reader ever got
 // and can never say what is unread.
 //
-// unread_seq (issue #1221, migration 000083) is that: the unread frontier in
+// unread_seq (issue #1221, migration 000084) is that: the unread frontier in
 // message_seq order. Every write maintains it, and it moves back with a
 // mark-as-unread. Unread and read_through are derived from it only by a store
 // built WithSequenceUnread(true); otherwise they stay on the two legacy claims.
@@ -293,9 +293,61 @@ func markUnreadQuery(target readTarget) string {
 const unreadPredicate = `m.created_at > COALESCE(rs.last_read_at, '-infinity'::timestamptz)
 		AND (rs.cursor_created_at IS NULL OR (m.created_at, m.id) > (rs.cursor_created_at, rs.cursor_message_id))`
 
+// sequenceUnreadPredicate is unreadPredicate by message_seq (issue #1221): m is
+// above the frontier. The unread count, the first unread message and the mention
+// count of one store all use the same one of the two.
+const sequenceUnreadPredicate = `m.message_seq > COALESCE(rs.unread_seq, ` + lowestSeq + `)`
+
+// mentionCounts opens a statement with the caller's unread mentions counted per
+// conversation, as one <kind>_mentions CTE per target (issue #1393): one pass
+// over their own mentions, never one query per conversation.
+//
+// A mention is a 'mention' row of the notification outbox, so the rule that
+// counts is the rule that notified, @all and webhooks included. It counts only
+// what the caller may still read because readStateSelect looks it up for the
+// conversations visible to them.
+//
+// Each kind joins the read state on its own column: the unique indexes are per
+// column, and a join on COALESCE of the two read the whole table per mention.
+//
+// A mention is unread by this store's own predicate (issue #1221), so it is
+// always one of the messages unread_count counted; message_seq is named only
+// when that is the predicate.
+func (s *PGXConversationReadStateStore) mentionCounts(scope string, targets ...readTarget) string {
+	position, unread := `m.id, m.created_at`, unreadPredicate
+	if s.sequenceUnread {
+		position, unread = `m.message_seq`, sequenceUnreadPredicate
+	}
+	query := `
+		WITH mentions AS MATERIALIZED (
+			SELECT ` + position + `, m.channel_id, m.dm_conversation_id
+			FROM chat.notification_outbox n
+			JOIN chat.messages m ON m.id = n.message_id AND m.workspace_id = n.workspace_id
+			WHERE n.recipient_user_id = $2 AND n.workspace_id = $1 AND n.kind = 'mention'
+			  AND m.status = 'active' AND m.sender_id <> $2` + scope + `
+		)`
+	for _, target := range targets {
+		query += fmt.Sprintf(`, %s_mentions AS MATERIALIZED (
+			SELECT m.%s AS conversation_id, COUNT(*) AS total
+			FROM mentions m
+			LEFT JOIN chat.conversation_read_state rs ON rs.user_id = $2 AND rs.workspace_id = $1 AND rs.%s = m.%s
+			WHERE m.%s IS NOT NULL AND %s
+			GROUP BY 1
+		)`, target.kind, target.column, target.column, target.column, target.column, unread)
+	}
+	return query
+}
+
+// mentionTotal is one conversation's count out of mentionCounts, capped.
+func mentionTotal(target readTarget) string {
+	return fmt.Sprintf(`COALESCE((SELECT LEAST(mc.total, %d) FROM %s_mentions mc WHERE mc.conversation_id = conv.id), 0)`,
+		domain.MaxUnreadCountCap, target.kind)
+}
+
 // readStateSelect lists the caller's read state for conversations of one kind
 // they may read: both claims, the unread epoch, and the unread count capped at
-// domain.MaxUnreadCountCap (100, rendered as "99+" by the client). Only the
+// domain.MaxUnreadCountCap (100, rendered as "99+" by the client). It reads
+// mentionCounts, which the statement must open with. Only the
 // answer to a read asks for the shadow columns (includeSeq); the sidebar and a
 // mark-as-unread keep working with migration 000080 rolled back.
 func readStateSelect(target readTarget, includeSeq bool) string {
@@ -311,8 +363,9 @@ func readStateSelect(target readTarget, includeSeq bool) string {
 				WHERE m.workspace_id = conv.workspace_id AND m.%s = conv.id AND m.status = 'active'
 				  AND m.sender_id <> $2 AND %s
 				LIMIT %d
-			) unread_bounded), %s%s`,
-		target.kind, target.column, unreadPredicate, domain.MaxUnreadCountCap, sequenceColumns, target.visible)
+			) unread_bounded),
+			%s, %s%s`,
+		target.kind, target.column, unreadPredicate, domain.MaxUnreadCountCap, mentionTotal(target), sequenceColumns, target.visible)
 }
 
 // sequenceReadStateSelect is readStateSelect with unread by message_seq (issue
@@ -324,15 +377,15 @@ func readStateSelect(target readTarget, includeSeq bool) string {
 func sequenceReadStateSelect(target readTarget) string {
 	unread := fmt.Sprintf(`FROM chat.messages m
 				WHERE m.workspace_id = conv.workspace_id AND m.%s = conv.id AND m.status = 'active'
-				  AND m.sender_id <> $2 AND m.message_seq > COALESCE(rs.unread_seq, %s)
-				ORDER BY m.message_seq`, target.column, lowestSeq)
+				  AND m.sender_id <> $2 AND %s
+				ORDER BY m.message_seq`, target.column, sequenceUnreadPredicate)
 	return fmt.Sprintf(`
 		SELECT '%s', conv.id::text, rs.last_read_at, rs.cursor_created_at, rs.cursor_message_id::text,
 			COALESCE(rs.unread_epoch, 0),
 			(SELECT COUNT(*) FROM (SELECT 1 %s LIMIT %d) unread_bounded),
-			rs.read_seq, rs.read_seq_advanced_at, rs.unread_seq,
+			%s, rs.read_seq, rs.read_seq_advanced_at, rs.unread_seq,
 			(SELECT m.message_seq %s LIMIT 1)%s`,
-		target.kind, unread, domain.MaxUnreadCountCap, unread, target.visible)
+		target.kind, unread, domain.MaxUnreadCountCap, mentionTotal(target), unread, target.visible)
 }
 
 // stateSelect is the read state projection of one kind under this store's
@@ -348,7 +401,9 @@ func (s *PGXConversationReadStateStore) readSingleConversationState(ctx context.
 	// A second statement, deliberately: the upsert's own effect is not visible
 	// to the rest of the statement that made it. Whatever another writer did in
 	// between is newer still, and equally the truth.
-	rows, err := s.pool.Query(ctx, s.stateSelect(target, includeSeq)+` AND conv.id = $3`, workspaceID, userID, targetID)
+	rows, err := s.pool.Query(ctx,
+		s.mentionCounts(` AND m.`+target.column+` = $3`, target)+s.stateSelect(target, includeSeq)+` AND conv.id = $3`,
+		workspaceID, userID, targetID)
 	if err != nil {
 		return domain.ConversationReadState{}, fmt.Errorf("read conversation read state: %w", err)
 	}
@@ -411,9 +466,10 @@ func (s *PGXConversationReadStateStore) MarkUnread(ctx context.Context, workspac
 // ReadStates returns the caller's read state for every conversation they may
 // read, keyed by target type and id joined by a NUL.
 func (s *PGXConversationReadStateStore) ReadStates(ctx context.Context, workspaceID, userID string) (map[string]domain.ConversationReadState, error) {
+	channel, dm := readTargets[ConversationReadTargetChannel], readTargets[ConversationReadTargetDM]
 	rows, err := s.pool.Query(ctx,
-		s.stateSelect(readTargets[ConversationReadTargetChannel], false)+`
-		UNION ALL`+s.stateSelect(readTargets[ConversationReadTargetDM], false),
+		s.mentionCounts("", channel, dm)+s.stateSelect(channel, false)+`
+		UNION ALL`+s.stateSelect(dm, false),
 		workspaceID, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list conversation read states: %w", err)
@@ -430,11 +486,11 @@ func collectReadStates(rows pgx.Rows, bySequence bool) (map[string]domain.Conver
 		var targetType, targetID string
 		var boundary, cursorAt *time.Time
 		var cursorID *string
-		var unreadEpoch, count int64
+		var unreadEpoch, count, mentions int64
 		var readSeq *int64
 		var readSeqAdvancedAt *time.Time
 		var frontier, firstUnread *int64
-		columns := []any{&targetType, &targetID, &boundary, &cursorAt, &cursorID, &unreadEpoch, &count, &readSeq, &readSeqAdvancedAt}
+		columns := []any{&targetType, &targetID, &boundary, &cursorAt, &cursorID, &unreadEpoch, &count, &mentions, &readSeq, &readSeqAdvancedAt}
 		if bySequence {
 			columns = append(columns, &frontier, &firstUnread)
 		}
@@ -446,12 +502,13 @@ func collectReadStates(rows pgx.Rows, bySequence bool) (map[string]domain.Conver
 			readThrough = readThroughFrontier(readThrough, frontier)
 		}
 		states[targetType+"\x00"+targetID] = domain.ConversationReadState{
-			UnreadCount:       int(count),
-			ReadThrough:       readThrough,
-			FirstUnreadSeq:    firstUnread,
-			UnreadEpoch:       unreadEpoch,
-			ReadSeq:           readSeq,
-			ReadSeqAdvancedAt: readSeqAdvancedAt,
+			UnreadCount:        int(count),
+			UnreadMentionCount: int(mentions),
+			ReadThrough:        readThrough,
+			UnreadEpoch:        unreadEpoch,
+			ReadSeq:            readSeq,
+			ReadSeqAdvancedAt:  readSeqAdvancedAt,
+			FirstUnreadSeq:     firstUnread,
 		}
 	}
 	if err := rows.Err(); err != nil {

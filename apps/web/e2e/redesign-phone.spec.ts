@@ -201,3 +201,36 @@ test("Back goes to the list from the second conversation too, not to the first",
   await expect(page).toHaveURL(/\/chat$/);
   await expect(row(page)).toBeVisible();
 });
+
+test("reloaded, the list opens over the conversation and gives it back", async ({
+  page,
+}, testInfo) => {
+  await open(page, testInfo, channel);
+  const back = page.getByRole("button", { name: "Voltar" });
+  await expect(back).toBeVisible();
+  await page.reload();
+  await expect(row(page)).toBeVisible();
+  // The conversation already open is picked: nothing changes in the address.
+  await row(page).tap();
+  await expect(row(page)).toBeHidden();
+  await expect(page.getByText("Bom dia")).toBeVisible();
+
+  await page.reload();
+  await expect(tab(page, "Conversas")).toBeFocused();
+  await expect(page.getByTestId("chat-header-back")).toBeAttached();
+  await page.keyboard.press("Escape");
+  await expect(row(page)).toBeHidden();
+  await expect(back).toBeFocused();
+});
+
+test("details opened from the list give the focus to the way back", async ({ page }, testInfo) => {
+  await open(page, testInfo, channel);
+  await expect(page.getByTestId("chat-header-back")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Mais opções para canal Redesenho" }).tap();
+  await page.getByRole("menuitem", { name: "Detalhes do canal" }).tap();
+  await expect(page.getByText("Bom dia")).toBeAttached();
+  await page.getByRole("button", { name: "Fechar detalhes do canal" }).tap();
+  await expect(page.getByTestId("chat-conversation-details")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Voltar" })).toBeFocused();
+});

@@ -313,13 +313,13 @@ func TestMessageSequencePostgreSQL_MarkUnreadHTTPKeepsBothContracts(t *testing.T
 		requireSeqBody(t, response, held, 3)
 
 		response = unread(`{"message_id":"` + sequenceID(2) + `"}`)
-		requireReadState(t, response, 1, 2, "unread_count", "read_through", "unread_epoch")
+		requireReadState(t, response, 1, 2, "unread_count", "unread_mention_count", "read_through", "unread_epoch")
 		rewound := w.row(t)
 		requireSeqKept(t, "POST …/unread", rewound, held)
 
 		// The reader's own late read: 200, the rewound state, and nothing moved.
 		response = read(`{` + through3 + `,"unread_epoch":0}`)
-		requireReadState(t, response, 1, 2, "unread_count", "read_through", "unread_epoch", "read_seq", "read_seq_advanced_at")
+		requireReadState(t, response, 1, 2, "unread_count", "unread_mention_count", "read_through", "unread_epoch", "read_seq", "read_seq_advanced_at")
 		requireSeqBody(t, response, held, 3)
 
 		for body, status := range map[string]int{

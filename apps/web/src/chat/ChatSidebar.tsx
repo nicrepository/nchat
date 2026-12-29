@@ -327,6 +327,58 @@ function unreadBadgeLabel(count: number, hasMentionUnread?: boolean): string {
   return hasMentionUnread ? `${count} não lidas, incluindo menção` : `${count} não lidas`;
 }
 
+/**
+ * The unread badges of a row. A server that counts mentions (#1393) gets them
+ * in a badge of their own, "@2", before the total; the total is left out when
+ * every unread message is a mention, since it would repeat the number. One that
+ * does not keeps the single badge, marked with the "@".
+ */
+function UnreadBadges({
+  row,
+}: {
+  row: Pick<Channel, "unreadCount" | "unreadMentionCount" | "hasMentionUnread">;
+}) {
+  const total = row.unreadCount ?? 0;
+  if (total <= 0) return null;
+  const mentions = row.unreadMentionCount;
+  const marked = mentions === undefined && row.hasMentionUnread;
+  return (
+    <>
+      {mentions !== undefined && mentions > 0 && (
+        <span
+          className="chat-sidebar__unread-badge chat-sidebar__unread-badge--mention"
+          aria-label={mentionBadgeLabel(mentions)}
+        >
+          <MentionMark />
+          {formatPendingCount(mentions)}
+        </span>
+      )}
+      {total > (mentions ?? 0) && (
+        <span
+          className={`chat-sidebar__unread-badge${marked ? " chat-sidebar__unread-badge--mention" : ""}`}
+          aria-label={unreadBadgeLabel(total, marked)}
+        >
+          {marked && <MentionMark />}
+          {formatPendingCount(total)}
+        </span>
+      )}
+    </>
+  );
+}
+
+function mentionBadgeLabel(count: number): string {
+  if (count > 99) return "Mais de 99 menções não lidas";
+  return count === 1 ? "1 menção não lida" : `${count} menções não lidas`;
+}
+
+function MentionMark() {
+  return (
+    <span aria-hidden="true" className="chat-sidebar__unread-badge-mention-mark">
+      @
+    </span>
+  );
+}
+
 // ── Draft indicator (issue #769) ────────────────────────────────────────────
 
 /**
@@ -491,22 +543,7 @@ function ChannelList({ channels, activeChannelId, onSelect, labelId, actions }: 
               <span className="chat-sidebar__row-lines">
                 <span className="chat-sidebar__row-line">
                   <span className="chat-sidebar__nav-item-name">{ch.name}</span>
-                  {ch.unreadCount != null && ch.unreadCount > 0 && (
-                    <span
-                      className={`chat-sidebar__unread-badge${ch.hasMentionUnread ? " chat-sidebar__unread-badge--mention" : ""}`}
-                      aria-label={unreadBadgeLabel(ch.unreadCount, ch.hasMentionUnread)}
-                    >
-                      {ch.hasMentionUnread && (
-                        <span
-                          aria-hidden="true"
-                          className="chat-sidebar__unread-badge-mention-mark"
-                        >
-                          @
-                        </span>
-                      )}
-                      {formatPendingCount(ch.unreadCount)}
-                    </span>
-                  )}
+                  <UnreadBadges row={ch} />
                 </span>
                 <DraftIndicator
                   summary={draftSummaries.get(draftKeyFor("channel", ch.id))}
@@ -620,19 +657,7 @@ function DMRow({
             {isGroup && (
               <span className="chat-sidebar__badge chat-sidebar__badge--group sr-only">grupo</span>
             )}
-            {dm.unreadCount != null && dm.unreadCount > 0 && (
-              <span
-                className={`chat-sidebar__unread-badge${dm.hasMentionUnread ? " chat-sidebar__unread-badge--mention" : ""}`}
-                aria-label={unreadBadgeLabel(dm.unreadCount, dm.hasMentionUnread)}
-              >
-                {dm.hasMentionUnread && (
-                  <span aria-hidden="true" className="chat-sidebar__unread-badge-mention-mark">
-                    @
-                  </span>
-                )}
-                {formatPendingCount(dm.unreadCount)}
-              </span>
-            )}
+            <UnreadBadges row={dm} />
           </span>
           <DraftIndicator
             summary={draftSummaries.get(draftKeyFor("dm", dm.id))}
@@ -1185,6 +1210,8 @@ interface ChatSidebarProps {
   conversationOpenerRef?: RefObject<HTMLElement | null>;
   /** Publishes this sidebar's visual-row selection flow to the command layer. */
   onNavigateRelativeChange?: (navigate: (direction: -1 | 1) => void) => void;
+  /** A conversation was picked, the one already open included: no route change tells of that one. */
+  onSelected?: () => void;
   /**
    * Which conversations have a draft, and a coarse summary of what kind
    * (issue #769) — keyed the same way as everywhere else in the chat
@@ -1231,6 +1258,7 @@ export default function ChatSidebar({
   newConversationButtonRef: sharedNewConversationButtonRef,
   conversationOpenerRef,
   onNavigateRelativeChange,
+  onSelected,
   draftSummaries = EMPTY_DRAFT_SUMMARIES,
   compact = false,
 }: ChatSidebarProps) {
@@ -1418,8 +1446,9 @@ export default function ChatSidebar({
   const selectConversation = useCallback(
     (target: SidebarConversationTarget) => {
       navigate(`/chat/${target.kind}/${encodeURIComponent(target.id)}`);
+      onSelected?.();
     },
-    [navigate],
+    [navigate, onSelected],
   );
 
   function handleChannelSelect(id: string) {

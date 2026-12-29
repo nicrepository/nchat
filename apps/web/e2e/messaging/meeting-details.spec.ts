@@ -14,6 +14,7 @@ import {
   makeMessage,
   OTHER_USER_ID,
 } from "../helpers/messagingApi";
+import { meetingTitle } from "../helpers/look";
 
 const conversationId = "10580000-0000-4000-8000-000000000001";
 const meetingId = "10580000-0000-4000-8000-000000000002";
@@ -165,7 +166,7 @@ test.describe("meeting details", () => {
     await expect(details(page).getByRole("list")).toContainText("Bruno Lima");
 
     await details(page).getByRole("button", { name: "Editar" }).click();
-    const title = details(page).getByLabel("Título (obrigatório)");
+    const title = details(page).getByLabel(meetingTitle);
     await expect(title).toBeFocused();
     await title.fill("Planejamento Q4");
     // A double click sends one request.
@@ -188,11 +189,11 @@ test.describe("meeting details", () => {
     server.concurrentEdit = { description: "Pauta revisada por outra pessoa" };
     await openDetails(page);
     await details(page).getByRole("button", { name: "Editar" }).click();
-    await details(page).getByLabel("Título (obrigatório)").fill("Planejamento Q4");
+    await details(page).getByLabel(meetingTitle).fill("Planejamento Q4");
     await details(page).getByRole("button", { name: "Salvar alterações" }).click();
 
     await expect(details(page).getByRole("alert")).toContainText("Outra pessoa alterou");
-    await expect(details(page).getByLabel("Título (obrigatório)")).toHaveValue("Planejamento Q4");
+    await expect(details(page).getByLabel(meetingTitle)).toHaveValue("Planejamento Q4");
     await details(page).getByRole("button", { name: "Salvar mesmo assim" }).click();
     await expect(details(page).getByText("Alterações salvas.")).toBeVisible();
     expect(server.patches.map((write) => write.ifMatch)).toEqual(['"1"', '"2"']);

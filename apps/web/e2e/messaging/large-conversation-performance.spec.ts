@@ -64,6 +64,7 @@ import {
 } from "../helpers/largeConversationFixture";
 import { MAX_CONCURRENT_PREVIEWS } from "../../src/chat/previewScheduler";
 import { NEAR_DEBOUNCE_MS } from "../../src/chat/lazyAttachment";
+import { redesign } from "../helpers/look";
 
 /**
  * Quanto a mensagem que está sendo lida pode escorregar num prepend.
@@ -192,7 +193,7 @@ async function readingPositionBelowAVideo(page: Page): Promise<number | null> {
       async () => {
         found = await list(page).evaluate(
           (element, sizes) => {
-            const [clearancePx, marginPx] = sizes;
+            const { clearancePx, marginPx, denser } = sizes;
             const rows = [...element.querySelectorAll<HTMLElement>("[data-message-id]")];
             const foldTop = element.getBoundingClientRect().top;
             for (const button of element.querySelectorAll<HTMLElement>(
@@ -204,10 +205,15 @@ async function readingPositionBelowAVideo(page: Page): Promise<number | null> {
               // precisa ser alta o bastante para deixar o vídeo inteiramente fora
               // do campo de visão com folga. Encostado na dobra, "acima do leitor"
               // vira uma comparação de subpixel.
-              const between = rows[rows.indexOf(video) + 1];
-              const anchor = rows[rows.indexOf(video) + 2];
-              if (!between || !anchor) continue;
-              if (between.getBoundingClientRect().height < clearancePx + marginPx) continue;
+              // No redesenho as linhas são mais baixas: até três somam essa altura.
+              const next = rows.slice(rows.indexOf(video) + 1);
+              const height = (row: HTMLElement) =>
+                row.getBoundingClientRect().bottom - next[0].getBoundingClientRect().top;
+              const last = next
+                .slice(0, denser ? 3 : 1)
+                .findIndex((row) => height(row) >= clearancePx + marginPx);
+              const between = next[last];
+              if (!between || !next[last + 1]) continue;
               // Põe a borda de baixo da linha do meio `clearancePx` abaixo da
               // dobra: a âncora começa exatamente aí, longe de qualquer fronteira,
               // e o vídeo fica pelo menos `marginPx` acima dela.
@@ -217,7 +223,11 @@ async function readingPositionBelowAVideo(page: Page): Promise<number | null> {
             element.scrollTop += element.clientHeight * 0.75;
             return null;
           },
-          [ANCHOR_CLEARANCE_PX, VIDEO_ABOVE_FOLD_MARGIN_PX],
+          {
+            clearancePx: ANCHOR_CLEARANCE_PX,
+            marginPx: VIDEO_ABOVE_FOLD_MARGIN_PX,
+            denser: redesign,
+          },
         );
         return found !== null;
       },

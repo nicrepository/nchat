@@ -1,8 +1,12 @@
 import type { AvatarColor, Message } from "./chatTypes";
 
+// Built once: making one per message was a third of the cost of scrolling.
+const clock = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
+
+/** "09:05", or "" when the value is not a usable date. */
 export function formatTime(iso: string): string {
   try {
-    return new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    return clock.format(new Date(iso));
   } catch {
     return "";
   }

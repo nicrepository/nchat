@@ -52,7 +52,7 @@ Os defeitos herdados que bloqueiam produção estão no §14.4.
 
 **Atualização da #1221 (28/12/2026).** O código da #1221 traz uma implementação
 **inativa** da proposta do §14.3.4: a fronteira de unread `unread_seq`
-(migration 000083), o predicado e a timeline por `message_seq` atrás de
+(migration 000084), o predicado e a timeline por `message_seq` atrás de
 `CHAT_MESSAGE_SEQ_UNREAD_ENABLED` (desligada por padrão), os tokens com ordem, o
 seeding e o gate. **D-3, D-8 e D-9 continuam pendentes**: nem a representação nem
 a ordem foram aprovadas, e abrir a capability exige essa aprovação registrada.
@@ -1254,7 +1254,7 @@ A #1218 **não está concluída**: segue aberta até o merge, a validação em
 #### 14.3.4 D-3, D-8 e D-9: proposta implementada na #1221 (não aprovada, inativa)
 
 **Representação (D-8).** `chat.conversation_read_state.unread_seq BIGINT NULL`
-(000083): nenhuma mensagem da conversa com `message_seq` menor ou igual a ela é
+(000084): nenhuma mensagem da conversa com `message_seq` menor ou igual a ela é
 não lida para aquele leitor. É uma fronteira, não um cursor cumulativo. Fica na
 mesma linha e é gravada no mesmo statement das reivindicações legadas.
 
@@ -1324,7 +1324,7 @@ medição concluída: divergência medida não impede, medição que falhou impe
 **Piso de rollback.** Antes da ativação: #1218 (SEC-02). Voltar para antes da
 #1221 depois do seeding deixa a fronteira para trás (e um `/unread` antigo não a
 reduz), então o seeding precisa ser repetido. Depois da primeira ativação: a
-release da #1221, imposta por `cutover.sh` e `rollback.sh`. O down da 000083
+release da #1221, imposta por `cutover.sh` e `rollback.sh`. O down da 000084
 recusa rodar se a capability já foi aberta, se há um chat-service da #1221 ou
 posterior conectado, ou enquanto `unread_seq` tiver valores.
 

@@ -839,7 +839,7 @@ From #1217 on, chat-service reads `message_seq` to keep a shadow read claim,
 
 1. Remove every incompatible consumer: no slot, idle ones included, runs #1217 or
    later (which covers #1316 and #1218), and no client depends on the values.
-2. Run the down of any chat migration newer than 000081. For 000083
+2. Run the down of any chat migration newer than 000081. For 000084
    (`unread_seq`, #1221), every slot must first run a release before #1221, and
    the capability of section 16h must never have been opened: after that, the
    floor is #1221 and the frontier is not disposable. The down enforces it: it

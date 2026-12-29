@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { redesign } from "./helpers/look";
 
 /**
  * The redesign switch and its theme, in a real browser (issue #1383): what jsdom
@@ -41,6 +42,7 @@ async function mockAccount(page: Page) {
 }
 
 test("the current look is untouched until the switch is on", async ({ page }) => {
+  test.skip(redesign, "the switch is already on");
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/login");
   await expect(page.getByRole("button", { name: "Entrar", exact: true })).toBeVisible();

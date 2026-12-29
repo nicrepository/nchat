@@ -14,6 +14,7 @@ import {
   messageBubble,
   uniqueId,
 } from "../helpers/messagingApi";
+import { openConversationList } from "../helpers/look";
 
 /**
  * Issue #900 — the global search's results. The search-service is mocked here:
@@ -645,7 +646,7 @@ test.describe("busca global — resultados categorizados (#900)", () => {
     await installSearch(page, (category) => everyCategory(targetId)[category] ?? []);
     await page.goto(`/chat/channel/${targetId}`);
 
-    await page.getByTestId("chat-nav-toggle").click();
+    await openConversationList(page);
     await openSearch(page, "backup");
     await expect(section(page, "Mensagens")).toBeVisible();
 
@@ -896,7 +897,7 @@ test.describe("busca global — links (#1081)", () => {
     );
     await page.goto(`/chat/channel/${targetId}`);
 
-    await page.getByTestId("chat-nav-toggle").click();
+    await openConversationList(page);
     await openSearch(page, "docs");
     await page.getByRole("tab", { name: "Links" }).click();
     const card = results(page).getByRole("button", { name: /docs\.example\.com/ });

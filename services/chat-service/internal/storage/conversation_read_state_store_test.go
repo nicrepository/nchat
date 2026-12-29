@@ -19,7 +19,7 @@ const (
 	readStateDMID      = "33333333-3333-4333-8333-333333333333"
 )
 
-var readStateColumns = []string{"target_type", "target_id", "last_read_at", "cursor_created_at", "cursor_message_id", "unread_epoch", "unread_count", "read_seq", "read_seq_advanced_at"}
+var readStateColumns = []string{"target_type", "target_id", "last_read_at", "cursor_created_at", "cursor_message_id", "unread_epoch", "unread_count", "unread_mention_count", "read_seq", "read_seq_advanced_at"}
 
 func expectReadStateOf(mock pgxmock.PgxPoolIface, targetType, targetID string, rows *pgxmock.Rows) {
 	mock.ExpectQuery(`(?s)SELECT '`+targetType+`', conv\.id::text, rs\.last_read_at, rs\.cursor_created_at.*AND conv\.id = \$3`).
@@ -56,7 +56,7 @@ func TestPGXConversationReadStateStore_MarkReadResolvesTheMessageAndAdvancesMono
 	readAt := time.Date(2026, 7, 15, 10, 0, 0, 0, time.UTC)
 	boundary := readAt.Add(-time.Microsecond)
 	expectReadStateOf(mock, "channel", readStateChannelID, pgxmock.NewRows(readStateColumns).
-		AddRow("channel", readStateChannelID, &boundary, &readAt, &messageID, int64(3), int64(2), ptr(int64(-1)), &readAt))
+		AddRow("channel", readStateChannelID, &boundary, &readAt, &messageID, int64(3), int64(2), int64(0), ptr(int64(-1)), &readAt))
 
 	state, err := storage.NewPGXConversationReadStateStore(mock).MarkRead(
 		context.Background(), "ws-1", "user-1", storage.ConversationReadTargetChannel, readStateChannelID, &messageID, nil, false,
@@ -81,7 +81,7 @@ func TestPGXConversationReadStateStore_MarkReadDMIsIdempotentAndNonEnumerating(t
 			WillReturnRows(pgxmock.NewRows([]string{"allowed", "resolved"}).AddRow(allowed, allowed))
 		if allowed {
 			expectReadStateOf(mock, "dm", readStateDMID, pgxmock.NewRows(readStateColumns).
-				AddRow("dm", readStateDMID, (*time.Time)(nil), (*time.Time)(nil), (*string)(nil), int64(0), int64(0), (*int64)(nil), (*time.Time)(nil)))
+				AddRow("dm", readStateDMID, (*time.Time)(nil), (*time.Time)(nil), (*string)(nil), int64(0), int64(0), int64(0), (*int64)(nil), (*time.Time)(nil)))
 		}
 	}
 	store := storage.NewPGXConversationReadStateStore(mock)
@@ -101,7 +101,7 @@ func TestPGXConversationReadStateStore_MarkReadDMIsIdempotentAndNonEnumerating(t
 func readBackRows(listed bool) *pgxmock.Rows {
 	rows := pgxmock.NewRows(readStateColumns)
 	if listed {
-		rows.AddRow("channel", readStateChannelID, (*time.Time)(nil), (*time.Time)(nil), (*string)(nil), int64(0), int64(0), (*int64)(nil), (*time.Time)(nil))
+		rows.AddRow("channel", readStateChannelID, (*time.Time)(nil), (*time.Time)(nil), (*string)(nil), int64(0), int64(0), int64(0), (*int64)(nil), (*time.Time)(nil))
 	}
 	return rows
 }
@@ -159,12 +159,12 @@ func TestPGXConversationReadStateStore_ReadStatesCountWhatNeitherClaimCovers(t *
 		WithArgs("ws-1", "user-1").
 		WillReturnRows(pgxmock.NewRows(readStateColumns).
 			// The cursor reaches past the boundary: it is the read point.
-			AddRow("channel", "channel-1", ptr(at(9, 0)), ptr(at(10, 0)), ptr("msg-1"), int64(1), int64(2), (*int64)(nil), (*time.Time)(nil)).
+			AddRow("channel", "channel-1", ptr(at(9, 0)), ptr(at(10, 0)), ptr("msg-1"), int64(1), int64(2), int64(0), (*int64)(nil), (*time.Time)(nil)).
 			// The boundary reaches past the cursor: an instant, no id.
-			AddRow("dm", "dm-1", ptr(at(12, 0)), ptr(at(10, 0)), ptr("msg-2"), int64(0), int64(1), (*int64)(nil), (*time.Time)(nil)).
+			AddRow("dm", "dm-1", ptr(at(12, 0)), ptr(at(10, 0)), ptr("msg-2"), int64(0), int64(1), int64(0), (*int64)(nil), (*time.Time)(nil)).
 			// Legacy only: an instant; the informational id never surfaces.
-			AddRow("dm", "dm-2", ptr(at(9, 0)), (*time.Time)(nil), (*string)(nil), int64(0), int64(3), (*int64)(nil), (*time.Time)(nil)).
-			AddRow("dm", "dm-3", (*time.Time)(nil), (*time.Time)(nil), (*string)(nil), int64(0), int64(5), (*int64)(nil), (*time.Time)(nil)))
+			AddRow("dm", "dm-2", ptr(at(9, 0)), (*time.Time)(nil), (*string)(nil), int64(0), int64(3), int64(0), (*int64)(nil), (*time.Time)(nil)).
+			AddRow("dm", "dm-3", (*time.Time)(nil), (*time.Time)(nil), (*string)(nil), int64(0), int64(5), int64(0), (*int64)(nil), (*time.Time)(nil)))
 
 	states, err := storage.NewPGXConversationReadStateStore(mock).ReadStates(context.Background(), "ws-1", "user-1")
 	if err != nil {
@@ -252,7 +252,7 @@ func TestPGXConversationReadStateStore_MarkUnreadRewindsAndHandlesErrors(t *test
 		WithArgs("ws-1", "user-1", readStateChannelID, readStateMessageID, false).
 		WillReturnRows(pgxmock.NewRows([]string{"allowed", "resolved"}).AddRow(true, true))
 	expectReadStateOf(mock, "channel", readStateChannelID, pgxmock.NewRows(readStateColumns).
-		AddRow("channel", readStateChannelID, &boundary, &readAt, &prevID, int64(2), int64(4), (*int64)(nil), (*time.Time)(nil)))
+		AddRow("channel", readStateChannelID, &boundary, &readAt, &prevID, int64(2), int64(4), int64(0), (*int64)(nil), (*time.Time)(nil)))
 
 	state, err := storage.NewPGXConversationReadStateStore(mock).MarkUnread(
 		context.Background(), "ws-1", "user-1", storage.ConversationReadTargetChannel, readStateChannelID, readStateMessageID,

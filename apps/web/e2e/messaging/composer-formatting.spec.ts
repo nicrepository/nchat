@@ -9,6 +9,7 @@ import {
   type MessagingScenario,
   revealActions,
 } from "../helpers/messagingApi";
+import { openFormatting, redesign } from "../helpers/look";
 
 async function openComposer(page: Page, target: "dm" | "channel" | "group" = "dm") {
   const kind = target === "channel" ? "channel" : "dm";
@@ -87,7 +88,7 @@ for (const [width, height] of [
     await capture(box, info, "rest");
     await selectLastWord(page);
     await capture(box, info, "selected");
-    const italic = box.getByTestId("fmt-italic");
+    const italic = (await openFormatting(page)).getByTestId("fmt-italic");
     await italic.hover();
     await capture(box, info, "hover");
     await italic.click();
@@ -142,7 +143,8 @@ test("itálico visível no editor, na mensagem, resposta e edição", async ({ p
 });
 
 test("dicas por teclado e mouse sem deslocamento ou corte", async ({ page }, info) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  // On a phone the redesign spells the tools out in a sheet; the row is a tablet's.
+  await page.setViewportSize({ width: redesign ? 1024 : 390, height: 844 });
   await openComposer(page);
   await fillComposer(page, "teste");
   const box = page.getByTestId("chat-composer-box");
@@ -313,10 +315,10 @@ test("seleção por mouse e texto grande em tela estreita", async ({ page }, inf
     .poll(() => page.evaluate(() => window.getSelection()?.toString().trim()))
     .toBe("selecionar");
   await capture(box, info, "large-selected");
-  await box.getByTestId("fmt-bold").click();
+  await (await openFormatting(page)).getByTestId("fmt-bold").click();
   await expect(input.locator("strong")).toHaveText("selecionar");
   await expect(input).toBeFocused();
-  await box.getByTestId("fmt-ol").click();
+  await (await openFormatting(page)).getByTestId("fmt-ol").click();
   await expect(input.locator("ol li strong")).toHaveText("selecionar");
   await expect(input).toBeFocused();
   await input.locator("ol li strong").click();

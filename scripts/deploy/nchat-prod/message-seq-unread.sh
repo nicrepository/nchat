@@ -20,7 +20,7 @@
 # The first opening is recorded, and from then on cutover and rollback refuse a
 # slot from before #1221 (require_seq_unread_capable_target, lib.sh). It is also
 # recorded on the database (mark-unread-seq.sql) before any pod can load it, which
-# is what stops the seeding and the down of chat/000083.
+# is what stops the seeding and the down of chat/000084.
 #
 # Closing is not a way back to how things were: what was published out of order
 # after the opening is read again by its creation date, so some of it may leave

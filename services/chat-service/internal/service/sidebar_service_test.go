@@ -728,8 +728,8 @@ func TestSidebarService_GetSidebarAppliesOnlyVisiblePins(t *testing.T) {
 func TestSidebarService_GetSidebarAppliesAuthoritativeUnreadCountsWithoutCreatingRows(t *testing.T) {
 	channelPoint := &domain.ReadThrough{CreatedAt: time.Date(2026, 7, 15, 10, 0, 0, 123456000, time.UTC)}
 	readState := &sidebarFakeReadStateStore{states: map[string]domain.ConversationReadState{
-		storage.ConversationReadTargetChannel + "\x00channel-1": {UnreadCount: 4, ReadThrough: channelPoint},
-		storage.ConversationReadTargetDM + "\x00dm-1":           {UnreadCount: 2},
+		storage.ConversationReadTargetChannel + "\x00channel-1": {UnreadCount: 4, UnreadMentionCount: 3, ReadThrough: channelPoint},
+		storage.ConversationReadTargetDM + "\x00dm-1":           {UnreadCount: 2, UnreadMentionCount: 1},
 		storage.ConversationReadTargetChannel + "\x00removed":   {UnreadCount: 99},
 	}}
 	svc, _, _ := newPinnedSidebarService(nil)
@@ -741,6 +741,9 @@ func TestSidebarService_GetSidebarAppliesAuthoritativeUnreadCountsWithoutCreatin
 	}
 	if data.Channels[0].UnreadCount != 4 || data.DMs[0].UnreadCount != 2 {
 		t.Fatalf("unread counts not applied: %+v", data)
+	}
+	if data.Channels[0].UnreadMentionCount != 3 || data.DMs[0].UnreadMentionCount != 1 {
+		t.Fatalf("mention counts not applied: %+v", data)
 	}
 	// The point each count is counted from travels with it (#1082).
 	if data.Channels[0].ReadThrough != channelPoint || data.DMs[0].ReadThrough != nil {

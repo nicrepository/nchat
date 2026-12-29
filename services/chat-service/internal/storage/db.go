@@ -27,7 +27,7 @@ var ErrDBBootstrapFailed = errors.New("database bootstrap failed: retries exhaus
 // The application_name of this service's connections, whatever the DSN says. It
 // tells the database which unread predicate each process has loaded, and that it
 // writes unread_seq at all: scripts/db/seed-unread-seq-batch.sql and the down of
-// chat/000083 refuse to run beside the wrong one (issue #1221).
+// chat/000084 refuse to run beside the wrong one (issue #1221).
 const (
 	appNameUnreadLegacy   = "chat-service unread=created_at"
 	appNameUnreadSequence = "chat-service unread=message_seq"

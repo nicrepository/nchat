@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Seeds the unread frontier (chat/000083, issue #1221) from the legacy read
+# Seeds the unread frontier (chat/000084, issue #1221) from the legacy read
 # state, before the capability is ever opened. Runs as the migration owner,
 # outside any deploy, after the message history was backfilled and once no
 # release older than #1221 writes read state.

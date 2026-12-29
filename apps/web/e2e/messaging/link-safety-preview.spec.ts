@@ -13,6 +13,7 @@ import {
   uniqueId,
   type RawLink,
 } from "../helpers/messagingApi";
+import { redesign } from "../helpers/look";
 
 /**
  * Link Safety per URL and rich previews (issue #807), through the real
@@ -385,7 +386,9 @@ test.describe("links por alvo e previews (issue #807)", () => {
     await page.keyboard.press("Enter");
 
     const dialog = page.getByRole("dialog");
-    await expect(dialog).toContainText("Não foi possível verificar este link");
+    await expect(dialog).toContainText(
+      redesign ? "Este link ainda não foi verificado" : "Não foi possível verificar este link",
+    );
     await expect(page.getByTestId("chat-link-interstitial-host")).toHaveText(
       "desconhecido.example.test",
     );

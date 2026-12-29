@@ -6,6 +6,7 @@ import {
   makeMessage,
   sidebarResponseBody,
 } from "../helpers/messagingApi";
+import { listControl } from "../helpers/look";
 
 test.use({ screenshot: "only-on-failure" });
 
@@ -130,7 +131,7 @@ for (const width of [390, 1440]) {
         expect(calls.filter((call) => call.fresh && call.cursor === null)).toEqual([]);
         const outside =
           width < 1024
-            ? page.getByTestId("chat-nav-toggle")
+            ? listControl(page)
             : page.getByRole("button", { name: "Buscar no NChat", exact: true });
         if (moveFocus) await outside.focus();
         releaseIdentity();

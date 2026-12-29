@@ -18,12 +18,12 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_attribute
                WHERE attrelid = 'chat.conversation_read_state'::regclass AND attname = 'unread_seq'
                  AND col_description(attrelid, attnum) LIKE 'unread by message_seq: %') THEN
-        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'unread by message_seq was opened on this database; 000083 does not go down';
+        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'unread by message_seq was opened on this database; 000084 does not go down';
     ELSIF EXISTS (SELECT 1 FROM pg_stat_activity
                   WHERE datname = current_database() AND application_name LIKE 'chat-service unread=%') THEN
-        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'a chat-service that uses unread_seq is connected; 000083 does not go down';
+        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'a chat-service that uses unread_seq is connected; 000084 does not go down';
     ELSIF EXISTS (SELECT 1 FROM chat.conversation_read_state WHERE unread_seq IS NOT NULL) THEN
-        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'unread_seq holds read state; 000083 does not go down';
+        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'unread_seq holds read state; 000084 does not go down';
     END IF;
 END;
 $$;

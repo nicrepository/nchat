@@ -34,6 +34,7 @@ import {
   quiet,
   settledViewport,
 } from "../helpers/largeConversationFixture";
+import { redesign } from "../helpers/look";
 
 /** Quatro páginas: o suficiente para dois prepends com folga. */
 const MESSAGE_COUNT = PAGE_SIZE * 4;
@@ -184,9 +185,22 @@ async function hoverAndRead(page: Page, id: string): Promise<Boxes> {
  * O alinhamento é devolvido para ser comparado com a leitura saudável, não
  * contra uma regra escrita aqui.
  */
-async function hoverAndMeasure(page: Page, id: string, mine: boolean): Promise<Placement> {
+async function hoverAndMeasure(page: Page, id: string, own: boolean): Promise<Placement> {
+  // In the redesign everyone's messages start on the same side.
+  const mine = own && !redesign;
   const { bubble, bar } = await hoverAndRead(page, id);
   const mode = classifyPlacement(bubble, bar);
+  if (redesign && mode === "beside" && bar.x < bubble.x + bubble.width) {
+    // A text that takes the whole line leaves no room after it: the toolbar
+    // rests on the line's top edge, at its end, over the author's own row.
+    const over = bar.y + bar.height - bubble.y;
+    expect(over, `toolbar só na borda da linha ${id}`).toBeLessThanOrEqual(SMALL_GAP_PX / 2);
+    expect(bar.x + bar.width, `toolbar no fim da linha ${id}`).toBeCloseTo(
+      bubble.x + bubble.width,
+      0,
+    );
+    return { mode: "above", gap: over, align: bar.x + bar.width - bubble.x };
+  }
   if (mode === "beside") {
     const gap = mine ? bubble.x - (bar.x + bar.width) : bar.x - (bubble.x + bubble.width);
     expect(gap, `toolbar ao lado da bolha ${id}, sem encostar`).toBeGreaterThan(0);
@@ -289,7 +303,11 @@ async function expectKeyboardReach(page: Page, id: string) {
   } else if (mode === "below") {
     expect(bar.y - (bubble.y + bubble.height), "sem sobrepor a bolha").toBeGreaterThanOrEqual(0);
   } else {
-    expect(bar.x < bubble.x || bar.x >= bubble.x + bubble.width, "sem sobrepor a bolha").toBe(true);
+    // No redesenho o texto toma a linha toda: ela fica no fim da própria linha.
+    const clear = redesign
+      ? Math.abs(bar.x + bar.width - (bubble.x + bubble.width)) <= 1
+      : bar.x < bubble.x || bar.x >= bubble.x + bubble.width;
+    expect(clear, "sem sobrepor a bolha").toBe(true);
   }
 }
 

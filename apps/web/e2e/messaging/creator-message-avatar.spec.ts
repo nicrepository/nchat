@@ -27,6 +27,7 @@ import {
   sidebarResponseBody,
   uniqueId,
 } from "../helpers/messagingApi";
+import { chooseGroup, continueToGroupIdentity } from "../helpers/look";
 
 /**
  * Issue #1104 — whoever creates a group or channel shows their avatar on their
@@ -234,12 +235,12 @@ async function createGroupAs(creator: Session, room: Room, invitee: Person) {
   const { page } = creator;
   await page.getByRole("button", { name: "Nova conversa" }).click();
   const dialog = page.getByRole("dialog", { name: "Nova conversa" });
-  await dialog.getByRole("radio", { name: "Grupo" }).check();
+  await chooseGroup(dialog);
   for (const { name } of [invitee, C]) {
     await dialog.getByLabel("Pesquisar pessoa").fill(name);
     await dialog.getByRole("button", { name }).click();
   }
-  await dialog.getByRole("button", { name: "Continuar" }).click();
+  await continueToGroupIdentity(dialog);
   await dialog.getByLabel("Nome do grupo (opcional)").fill(room.name);
   await dialog.getByRole("button", { name: "Criar grupo" }).click();
   await expect(dialog).toBeHidden();

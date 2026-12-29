@@ -10,6 +10,7 @@ import {
   installMessagingMocks,
   makeMessage,
 } from "../helpers/messagingApi";
+import { listControl, openConversationList, redesign } from "../helpers/look";
 
 test.use({ screenshot: "only-on-failure" });
 
@@ -130,13 +131,21 @@ test("external local predecessor: search Escape stays inside NChat and opens the
   await expect(page.getByRole("searchbox")).toBeFocused();
   const entries = await page.evaluate(() => history.length);
   await page.keyboard.press("Escape");
+  if (redesign) {
+    // The redesign's list is a page of its own, still inside NChat.
+    await expect(page).toHaveURL("http://localhost:5173/chat");
+    await expect(page.getByTestId("chat-sidebar")).toBeVisible();
+    await expect(listControl(page)).toBeFocused();
+    expect(await page.evaluate(() => history.length)).toBeGreaterThanOrEqual(entries);
+    return;
+  }
   await expect(page).toHaveURL("http://localhost:5173/chat/search");
   await expect(page.getByTestId("chat-sidebar")).toBeVisible();
-  await expect(page.getByTestId("chat-nav-toggle")).toBeFocused();
+  await expect(listControl(page)).toBeFocused();
   expect(await page.evaluate(() => history.length)).toBe(entries);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("chat-sidebar")).toBeHidden();
-  await expect(page.getByTestId("chat-nav-toggle")).toBeFocused();
+  await expect(listControl(page)).toBeFocused();
   await page.getByRole("searchbox").focus();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("chat-sidebar")).toBeVisible();
@@ -216,12 +225,17 @@ test("navigation preserves drafts, untouched unread, socket and an active signal
     { user: CURRENT_USER_ID, caller: OTHER_USER_ID, now },
   );
   await expect(page.getByRole("button", { name: "Encerrar chamada", exact: true })).toBeVisible();
-  await page.getByTestId("chat-nav-toggle").click();
+  await openConversationList(page);
   const untouched = page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) });
   await expect(untouched.getByLabel("4 não lidas")).toBeVisible();
   await page.getByRole("option", { name: new RegExp(OTHER_USER_NAME) }).click();
   await expect(page).toHaveURL(/\/chat\/dm\//);
   await page.getByRole("button", { name: "Voltar", exact: true }).click();
+  if (redesign) {
+    // The list is a page of its own there, and Back returns to it.
+    await expect(page).toHaveURL(/\/chat$/);
+    await page.getByRole("option", { name: /Origem/ }).click();
+  }
   await expect(page).toHaveURL(/\/chat\/channel\/continuity$/);
   await expect(page.getByTestId("chat-composer-input")).toContainText(
     "Rascunho preservado na origem",
@@ -230,6 +244,6 @@ test("navigation preserves drafts, untouched unread, socket and an active signal
   expect(await lifecycle()).toEqual(socket);
   expect(await commands()).toBe(1);
   expect(scenario.requests.reads.filter((read) => read.targetId === unread.id)).toEqual([]);
-  await page.getByTestId("chat-nav-toggle").click();
+  await openConversationList(page);
   await expect(untouched.getByLabel("4 não lidas")).toBeVisible();
 });
