@@ -1,9 +1,9 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { createPortal } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 
-import { docksAsSheet, useBackClosesOverlay } from "./phone";
+import { docksAsSheet, useBackClosesOverlay, useSheetVeil } from "./phone";
 import { setRedesign } from "./appearance";
 
 /** The platform's Back: only the last watcher alive answers it. */
@@ -131,4 +131,23 @@ it("docks a menu only on a phone in the redesign", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   expect(place()).toBe(false);
   expect(menu.style.top).toBe("10px");
+});
+
+it("marks the page while a menu is docked over it", async () => {
+  function Veil({ active }: { active: boolean }) {
+    useSheetVeil(active);
+    return null;
+  }
+  const { rerender } = render(<Veil active />);
+  const menu = document.createElement("div");
+  menu.className = "chat-sidebar__actions-menu";
+  document.body.append(menu);
+  await waitFor(() => expect(document.body).toHaveAttribute("data-sheet-open"));
+  menu.remove();
+  await waitFor(() => expect(document.body).not.toHaveAttribute("data-sheet-open"));
+  document.body.append(menu);
+  await waitFor(() => expect(document.body).toHaveAttribute("data-sheet-open"));
+  rerender(<Veil active={false} />);
+  expect(document.body).not.toHaveAttribute("data-sheet-open");
+  menu.remove();
 });

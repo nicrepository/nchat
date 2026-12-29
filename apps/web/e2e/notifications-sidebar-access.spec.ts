@@ -12,6 +12,7 @@ import {
   messageBubble,
   uniqueId,
 } from "./helpers/messagingApi";
+import { openConversationList, redesign } from "./helpers/look";
 
 const COMPACT_DESKTOP = { width: 1080, height: 800 };
 const PHONE = { width: 390, height: 844 };
@@ -316,10 +317,18 @@ test.describe("acesso permanente a notificacoes na sidebar (#796)", () => {
     // Mobile drawer: open drawer, tap Notifications, navigate and close drawer.
     await page.setViewportSize(PHONE);
     await page.goto(`/chat/dm/${targetId}`);
-    await page.getByTestId("chat-nav-toggle").click();
-    await expect(bellLink).toBeVisible();
-    await expect(page.getByTestId("sidebar-notifications-badge")).toHaveText("1");
-    await bellLink.click();
+    await openConversationList(page);
+    if (redesign) {
+      // On a phone the redesign keeps them in the bottom bar.
+      await page
+        .getByTestId("phone-tabs")
+        .getByRole("link", { name: /^Avisos.*1/ })
+        .click();
+    } else {
+      await expect(bellLink).toBeVisible();
+      await expect(page.getByTestId("sidebar-notifications-badge")).toHaveText("1");
+      await bellLink.click();
+    }
     await expect(page).toHaveURL(/\/notifications$/);
     await expect(page.getByTestId("chat-sidebar")).toBeHidden();
   });

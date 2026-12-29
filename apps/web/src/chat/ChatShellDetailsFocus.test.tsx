@@ -363,3 +363,15 @@ describe("ChatShell — detalhes abertos pela sidebar convergem após rename (#8
     expect(detailsReads()).toBe(0);
   });
 });
+
+describe("ChatShell — a gaveta sobre a conversa aberta", () => {
+  it("fecha ao escolher a conversa que já está aberta", async () => {
+    stubViewport(true);
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(await screen.findByTestId("chat-nav-toggle"));
+    expect(navToggle()).toHaveAttribute("aria-expanded", "true");
+    await user.click(await screen.findByRole("option", { name: /Plataforma/ }));
+    await waitFor(() => expect(navToggle()).toHaveAttribute("aria-expanded", "false"));
+  });
+});

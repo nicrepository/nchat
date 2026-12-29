@@ -177,3 +177,55 @@ test("a private channel is created with the keyboard alone, and only by its butt
     initial_member_ids: [SECOND_CANDIDATE_ID],
   });
 });
+
+test("people and channel keep a draft each, and Escape creates nothing", async ({
+  page,
+}, testInfo) => {
+  const targetId = uniqueId(testInfo, "drafts");
+  const scenario = createScenario({
+    kind: "channel",
+    targetId,
+    targetName: "Geral",
+    messages: [makeMessage({ id: `${targetId}-m1`, body_text: "olá" })],
+    dmCandidates: [
+      { userId: SECOND_CANDIDATE_ID, displayName: SECOND_CANDIDATE_NAME },
+      { userId: OTHER_USER_ID, displayName: OTHER_USER_NAME },
+    ],
+  });
+  await installMessagingMocks(page, scenario);
+  await page.goto(`/chat/channel/${targetId}?visual=novo`);
+  const opener = page.getByRole("button", { name: "Nova conversa" });
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Nova conversa" });
+  const search = dialog.getByRole("searchbox", { name: "Pesquisar pessoa" });
+  await expect(search).toBeFocused();
+  for (const name of [SECOND_CANDIDATE_NAME, OTHER_USER_NAME]) {
+    await search.fill(name);
+    await dialog.getByRole("button", { name }).press("Enter");
+  }
+  await dialog.getByLabel("Nome do grupo (opcional)").fill("Infra 🚀");
+
+  await dialog.getByRole("radio", { name: "Pessoas" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await dialog.getByLabel("Nome do canal").fill("Operações");
+  await dialog.getByRole("radio", { name: "Privado" }).check();
+
+  await dialog.getByRole("radio", { name: "Canal" }).focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(dialog.getByLabel("Nome do grupo (opcional)")).toHaveValue("Infra 🚀");
+  const chosen = dialog.getByRole("list", { name: "Pessoas selecionadas" });
+  await expect(chosen).toContainText(SECOND_CANDIDATE_NAME);
+  await expect(chosen).toContainText(OTHER_USER_NAME);
+
+  await page.keyboard.press("ArrowRight");
+  await expect(dialog.getByLabel("Nome do canal")).toHaveValue("Operações");
+  await expect(dialog.getByRole("radio", { name: "Privado" })).toBeChecked();
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+  expect(scenario.requests.groupCreates).toEqual([]);
+  expect(scenario.requests.dmCreates).toEqual([]);
+  expect(scenario.requests.channelCreates).toHaveLength(0);
+});

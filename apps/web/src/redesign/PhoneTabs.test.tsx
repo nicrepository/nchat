@@ -1,5 +1,5 @@
 import { createRef } from "react";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -66,4 +66,22 @@ it("shows no number when there is nothing unread", () => {
   vi.mocked(useNotificationBadge).mockReturnValue({ unreadCount: 0, status: "ready" } as never);
   renderAt("/chat");
   expect(screen.queryByText("0")).toBeNull();
+});
+
+it("steps aside while a field of the page has the keyboard", () => {
+  render(
+    <MemoryRouter initialEntries={["/chat"]}>
+      <div className="chat-app">
+        <input aria-label="Buscar" />
+        <input type="checkbox" aria-label="Marcar" />
+        <PhoneTabs listOpen={false} listRef={createRef()} />
+      </div>
+    </MemoryRouter>,
+  );
+  const bar = screen.getByTestId("phone-tabs");
+  expect(bar).not.toHaveAttribute("data-typing");
+  act(() => screen.getByRole("textbox").focus());
+  expect(bar).toHaveAttribute("data-typing");
+  act(() => screen.getByRole("checkbox").focus());
+  expect(bar).not.toHaveAttribute("data-typing");
 });

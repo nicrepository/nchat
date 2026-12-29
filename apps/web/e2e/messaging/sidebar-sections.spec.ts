@@ -17,6 +17,7 @@ import {
   uniqueId,
   type MessagingScenario,
 } from "../helpers/messagingApi";
+import { openConversationList, redesign } from "../helpers/look";
 
 /**
  * ISSUE #396 — Canais, Mensagens Diretas and Grupos are three distinct product
@@ -268,6 +269,11 @@ test.describe("sidebar — ordenação por atividade", () => {
     await openOrderedSidebar(page, testInfo);
 
     await page.getByRole("button", { name: "Nova conversa" }).focus();
+    if (redesign) {
+      // The search sits between the header and the list there.
+      await page.keyboard.press("Tab");
+      await expect(page.getByRole("button", { name: "Buscar no NChat" })).toBeFocused();
+    }
     // Since issue #779 the section's own collapse button is the first stop,
     // ahead of its rows (issue #1005 removed the "show unread" switch stop).
     await page.keyboard.press("Tab");
@@ -630,7 +636,7 @@ test.describe("sidebar — rodapé do usuário autenticado", () => {
     // permanent column, so it is opened before the footer inside it can be
     // asserted on. Narrowing after the load also exercises the resize itself.
     await page.setViewportSize({ width: 360, height: 720 });
-    await page.getByTestId("chat-nav-toggle").click();
+    await openConversationList(page);
 
     const settings = page.getByRole("button", { name: /menu da conta/i });
     await expect(settings).toBeVisible();

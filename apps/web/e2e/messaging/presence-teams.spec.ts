@@ -23,6 +23,7 @@ import {
   sentFrames,
   type PresenceSettingsServer,
 } from "../helpers/presenceSettingsMock";
+import { openConversationList } from "../helpers/look";
 
 /**
  * Issue #798 — presence modelled on Teams, from the browser's side.
@@ -427,8 +428,8 @@ test.describe("presença em tela de toque (#798)", () => {
     const server = createPresenceSettingsServer();
     await openDM(page, testInfo, server);
 
-    // On a phone the sidebar is a drawer behind the "Conversas" toggle.
-    await page.getByRole("button", { name: "Conversas" }).tap();
+    // On a phone the sidebar is not beside the conversation.
+    await openConversationList(page);
     const trigger = statusTrigger(page);
     await trigger.tap();
     const sheet = page.getByRole("menu", { name: "Status" });
@@ -456,8 +457,8 @@ test.describe("ícones de status acessíveis (#1300)", () => {
     const server = createPresenceSettingsServer();
     await openDM(page, testInfo, server);
 
-    // On a phone the sidebar is a drawer behind the "Conversas" toggle.
-    await page.getByRole("button", { name: "Conversas" }).tap();
+    // On a phone the sidebar is not beside the conversation.
+    await openConversationList(page);
     const row = dmRow(page);
     const badge = row.getByTestId("presence-dot");
     await expect(badge.locator("svg.presence-dot__glyph")).toHaveCount(1);

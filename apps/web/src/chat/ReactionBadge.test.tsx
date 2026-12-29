@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -207,6 +207,17 @@ describe("reaction authors tooltip", () => {
     );
 
     expect(tooltip()).toBeNull();
+  });
+
+  // Crossing a layout band re-renders the shell after the event itself.
+  it("is placed again in the frame after a resize", async () => {
+    renderBadge(withAuthors);
+    fireEvent.mouseEnter(slot());
+    const measured = vi.spyOn(slot(), "getBoundingClientRect");
+    fireEvent(window, new Event("resize"));
+    const atOnce = measured.mock.calls.length;
+    expect(atOnce).toBeGreaterThan(0);
+    await waitFor(() => expect(measured.mock.calls.length).toBeGreaterThan(atOnce));
   });
 
   // The tooltip is fixed, so it has to be told when its badge moves. Those

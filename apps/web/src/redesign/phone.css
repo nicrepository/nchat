@@ -87,12 +87,19 @@
       animation: phone-tabs-return 300ms step-end;
     }
 
-    /* The keyboard takes half the screen; the bar would ride on top of it. */
-    .chat-app:has(
-        :is(input:not([type="checkbox"], [type="radio"]), textarea, [contenteditable="true"]):focus
-      )
-      > .phone-tabs {
+    .chat-sidebar__search-keys {
       display: none;
+    }
+
+    /* The keyboard takes half the screen; the bar would ride on top of it.
+       Folded, not removed: leaving the search gives focus to one of its tabs. */
+    .phone-tabs[data-typing] {
+      max-height: 0;
+      margin-block: 0;
+      padding-block: 0;
+      overflow: hidden;
+      opacity: 0;
+      animation: none;
     }
 
     /* ── Composer: one row for the thumb ────────────────────────────────── */
@@ -306,11 +313,11 @@
     }
 
     /* A tap outside closes the sheet, and must not also press what is under it. */
-    &:has(.chat-sidebar__actions-menu, .presence-status__popup) #root {
+    body[data-sheet-open] > #root {
       pointer-events: none;
     }
 
-    &:has(.chat-sidebar__actions-menu, .presence-status__popup) body::after {
+    body[data-sheet-open]::after {
       content: "";
       position: fixed;
       inset: 0;

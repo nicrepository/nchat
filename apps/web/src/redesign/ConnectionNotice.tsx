@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
 import { retryConnection, useConnectionIssue, type ConnectionIssue } from "./connection";
 import { useAppearance } from "./useAppearance";
@@ -15,6 +15,12 @@ export function ConnectionNotice() {
   const { redesign } = useAppearance();
   const issue = useConnectionIssue();
   const strip = useRef<HTMLDivElement>(null);
+  // On <html>, where a rule can read it without watching the whole page: a
+  // :has() from there is looked at again for every message that scrolls in.
+  useEffect(() => {
+    document.documentElement.toggleAttribute("data-connection-issue", issue !== null);
+    return () => document.documentElement.removeAttribute("data-connection-issue");
+  }, [issue]);
   if (!redesign) return null;
   return (
     <div

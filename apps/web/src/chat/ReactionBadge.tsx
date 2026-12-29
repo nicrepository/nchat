@@ -57,6 +57,12 @@ function ReactionAuthors({
       placeAgainstAnchor(tooltip, anchor, box, centred, authorsGap, authorsGap);
     };
     place();
+    // Crossing a layout band re-renders the shell after this event: the badge
+    // is only where it stays by the next frame.
+    const resized = () => {
+      place();
+      requestAnimationFrame(place);
+    };
 
     // The tooltip is fixed, so it does not travel with the badge on its own: a
     // conversation scrolled under an open tooltip would leave it behind. Capture
@@ -67,10 +73,10 @@ function ReactionAuthors({
     // Registered only while a tooltip is open, which is at most one at a time —
     // an idle badge costs nothing.
     window.addEventListener("scroll", place, true);
-    window.addEventListener("resize", place);
+    window.addEventListener("resize", resized);
     return () => {
       window.removeEventListener("scroll", place, true);
-      window.removeEventListener("resize", place);
+      window.removeEventListener("resize", resized);
     };
   }, [anchorRef, children]);
 
