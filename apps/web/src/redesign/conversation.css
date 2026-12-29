@@ -137,30 +137,34 @@
     color: var(--text-brand);
   }
 
-  /* A line, not a bubble. Everyone's are on the same side; the reader's own
-     carry the lavender. */
+  /* The reader's own on the right, in lavender; everyone else's on the left
+     (issue #1421). The row still takes the whole line, so the actions open and
+     the swipe works from anywhere on it. */
   .chat-msg-area__msg {
     box-sizing: border-box;
     align-self: stretch;
     flex-direction: row;
     gap: 12px;
     max-width: none;
-    padding: 7px 12px;
-    border-radius: var(--radius-control);
+    padding: 6px 12px 2px;
   }
 
   .chat-msg-area__msg--mine {
-    background: var(--surface-own);
+    justify-content: flex-end;
   }
 
   .chat-msg-area__msg:focus-visible {
+    outline: none;
+  }
+
+  .chat-msg-area__msg:focus-visible .chat-msg-area__msg-bubble {
     outline: 2px solid var(--focus-ring);
-    outline-offset: -2px;
+    outline-offset: 1px;
   }
 
   .chat-msg-area__msg--grouped {
     margin-top: 0;
-    padding-block: 2px;
+    padding-block: 0 2px;
   }
 
   .chat-msg-area__msg-avatar {
@@ -179,17 +183,20 @@
     display: none;
   }
 
-  .chat-msg-area__msg-body,
+  .chat-msg-area__msg-body {
+    align-items: flex-start;
+    max-width: min(680px, calc(100% - 44px));
+  }
+
   .chat-msg-area__msg--mine .chat-msg-area__msg-body {
-    align-items: stretch;
-    max-width: min(1064px, calc(100% - 44px));
+    align-items: flex-end;
   }
 
   .chat-msg-area__msg-meta,
   .chat-msg-area__msg--mine .chat-msg-area__msg-meta {
     flex-direction: row;
     gap: 8px;
-    margin-bottom: 1px;
+    margin-bottom: 3px;
   }
 
   .chat-msg-area__msg-sender {
@@ -224,32 +231,35 @@
 
   .chat-msg-area__msg-bubble,
   .chat-msg-area__msg--mine .chat-msg-area__msg-bubble {
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: none;
+    padding: 7px 12px;
+    border: 1px solid var(--border-hairline);
+    border-radius: 4px 14px 14px;
+    background: var(--surface-raised);
     font-size: 14px;
     line-height: 20px;
+  }
+
+  .chat-msg-area__msg--mine .chat-msg-area__msg-bubble {
+    border-color: transparent;
+    border-radius: 14px 4px 14px 14px;
+    background: var(--surface-own);
+  }
+
+  .chat-msg-area__msg .chat-msg-area__msg-bubble--removed {
+    border: 1px dashed var(--border-field);
+    background: none;
   }
 
   .chat-msg-area__msg-bubble--pending-scan {
     opacity: 1;
   }
 
-  .chat-msg-area__msg--selected {
-    box-shadow: inset 0 0 0 2px var(--text-brand);
-  }
-
   .chat-msg-area__msg--selected .chat-msg-area__msg-bubble {
-    box-shadow: none;
-  }
-
-  .chat-msg-area__msg--highlight {
-    animation: redesign-message-highlight 1.2s ease-out;
+    box-shadow: 0 0 0 2px var(--text-brand);
   }
 
   .chat-msg-area__msg--highlight .chat-msg-area__msg-bubble {
-    animation: none;
+    animation: redesign-message-highlight 1.2s ease-out;
   }
 
   .chat-msg-area__msg[data-swipe-armed]::before {
@@ -596,12 +606,6 @@
     background: var(--surface-base);
   }
 
-  /* The skeleton keeps the shape of what it stands for. */
-  .chat-msg-area__skel-row--right {
-    align-self: flex-start;
-    flex-direction: row;
-  }
-
   .chat-msg-area__skel-avatar,
   .chat-msg-area__skel-bubble {
     background: var(--surface-inset);
@@ -758,6 +762,26 @@
       padding-inline: 4px;
     }
 
+    /* No picture before it: a long one has the whole column. */
+    .chat-msg-area__msg--mine .chat-msg-area__msg-body {
+      max-width: min(680px, 100%);
+    }
+
+    /* The file's name needs the room the words would take; they stay the
+       buttons' accessible names. */
+    .chat-msg-area__attachment-row > .chat-msg-area__attachment-action {
+      justify-content: center;
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      gap: 0;
+      font-size: 0;
+    }
+
+    .chat-msg-area__attachment-row > .chat-msg-area__attachment-action .material-symbols-outlined {
+      font-size: 20px;
+    }
+
     .chat-msg-area__header,
     .chat-msg-area__call-actions,
     .chat-msg-area__header-actions {
@@ -800,19 +824,19 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .chat-msg-area__msg--highlight {
+    .chat-msg-area__msg--highlight .chat-msg-area__msg-bubble {
       animation: none;
-      box-shadow: inset 0 0 0 2px var(--text-brand);
+      box-shadow: 0 0 0 2px var(--text-brand);
     }
   }
 }
 
 @keyframes redesign-message-highlight {
   from {
-    box-shadow: inset 0 0 0 2px var(--text-brand);
+    box-shadow: 0 0 0 2px var(--text-brand);
   }
 
   to {
-    box-shadow: inset 0 0 0 2px transparent;
+    box-shadow: 0 0 0 2px transparent;
   }
 }
