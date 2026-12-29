@@ -918,6 +918,21 @@ func TestSidebarService_CanRenameIsFalseForTheGeneralChannel(t *testing.T) {
 type recordingReadPublisher struct {
 	calls       [][5]string
 	unreadCalls [][4]string
+	cursors     []announcedCursor
+	invalidated [][3]string
+}
+
+type announcedCursor struct {
+	route [4]string
+	state domain.ConversationReadState
+}
+
+func (p *recordingReadPublisher) PublishReadCursorUpdated(_ context.Context, workspaceID, targetType, targetID, userID string, state domain.ConversationReadState) {
+	p.cursors = append(p.cursors, announcedCursor{[4]string{workspaceID, targetType, targetID, userID}, state})
+}
+
+func (p *recordingReadPublisher) InvalidateReadCounts(workspaceID, targetType, targetID string) {
+	p.invalidated = append(p.invalidated, [3]string{workspaceID, targetType, targetID})
 }
 
 func (p *recordingReadPublisher) PublishConversationRead(_ context.Context, workspaceID, targetType, targetID, userID string) {
@@ -1002,5 +1017,67 @@ func TestSidebarService_MarkConversationUnreadAnnouncesCommittedOnly(t *testing.
 	}
 	if len(publisher.unreadCalls) != 1 {
 		t.Fatalf("failed unread announced: %#v", publisher.unreadCalls)
+	}
+}
+
+// read_cursor.updated and the read counts hint follow the row (issue #1222):
+// announced only for a write that moved it, with the stored state.
+func TestSidebarService_ReadCursorIsAnnouncedOnlyWhenTheRowMoved(t *testing.T) {
+	epoch := int64(1)
+	moved := domain.ConversationReadState{Moved: true, UnreadEpoch: 1, ReadThrough: &domain.ReadThrough{}}
+	overtaken := domain.ConversationReadState{Moved: true, UnreadEpoch: 2}
+	for _, tc := range []struct {
+		name                 string
+		state                domain.ConversationReadState
+		err                  error
+		wantRead, wantCursor int
+	}{
+		{name: "advance", state: moved, wantRead: 1, wantCursor: 1},
+		{name: "nothing changed", state: domain.ConversationReadState{UnreadEpoch: 1}, wantRead: 1},
+		{name: "refused for its older epoch", state: domain.ConversationReadState{UnreadEpoch: 2}},
+		// Stored, then overtaken by a mark-as-unread before the read-back: the
+		// state announced is the newer one.
+		{name: "moved and overtaken", state: overtaken, wantCursor: 1},
+		{name: "write failed", err: errors.New("write failed")},
+		{name: "access lost after the write", err: domain.ErrNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			publisher := &recordingReadPublisher{}
+			svc, _, _ := newPinnedSidebarService(nil)
+			svc.WithReadState(&sidebarFakeReadStateStore{markState: tc.state, markErr: tc.err}).WithConversationReadPublisher(publisher)
+			if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil, &epoch, false); !errors.Is(err, tc.err) {
+				t.Fatalf("err = %v, want %v", err, tc.err)
+			}
+			if len(publisher.calls) != tc.wantRead || len(publisher.cursors) != tc.wantCursor || len(publisher.invalidated) != tc.wantCursor {
+				t.Fatalf("announced %d read, %d cursor, %d counts; want %d, %d, %d", len(publisher.calls),
+					len(publisher.cursors), len(publisher.invalidated), tc.wantRead, tc.wantCursor, tc.wantCursor)
+			}
+			if tc.wantCursor == 0 {
+				return
+			}
+			want := announcedCursor{[4]string{sidebarWsID, service.ReadTargetDM, "dm-1", sidebarUserID}, tc.state}
+			if publisher.cursors[0] != want || publisher.invalidated[0] != [3]string{sidebarWsID, service.ReadTargetDM, "dm-1"} {
+				t.Fatalf("announced %+v and %v", publisher.cursors[0], publisher.invalidated[0])
+			}
+		})
+	}
+}
+
+// A mark-as-unread is the reader's own business: their sessions get the new
+// epoch and position, and nobody is told the counts may have changed.
+func TestSidebarService_MarkUnreadAnnouncesTheRewoundCursorPrivately(t *testing.T) {
+	publisher := &recordingReadPublisher{}
+	readState := &sidebarFakeReadStateStore{unreadState: domain.ConversationReadState{UnreadEpoch: 4}}
+	svc, _, _ := newPinnedSidebarService(nil)
+	svc.WithReadState(readState).WithConversationReadPublisher(publisher)
+	if _, err := svc.MarkConversationUnread(context.Background(), sidebarUserID, service.ReadTargetChannel, "ch-1", "msg-1"); err != nil {
+		t.Fatalf("MarkConversationUnread: %v", err)
+	}
+	readState.unreadErr = domain.ErrNotFound
+	if _, err := svc.MarkConversationUnread(context.Background(), sidebarUserID, service.ReadTargetChannel, "ch-1", "msg-1"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+	if len(publisher.cursors) != 1 || publisher.cursors[0].state.UnreadEpoch != 4 || len(publisher.invalidated) != 0 {
+		t.Fatalf("announced %+v, invalidated %v", publisher.cursors, publisher.invalidated)
 	}
 }

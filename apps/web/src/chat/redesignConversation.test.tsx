@@ -81,18 +81,19 @@ function renderBubble(overrides: Partial<MessageBubbleProps> = {}) {
 }
 
 describe("messages", () => {
-  it("signs the reader's own message without offering a conversation with oneself", () => {
+  it("says the reader's own message is theirs to who cannot see the side it is on", () => {
     presence.state = "online";
     const row = renderBubble({ isMine: true });
-    expect(within(row).getByTestId("chat-msg-sender")).toHaveTextContent("Marina");
+    expect(within(row).getByText("Você")).toHaveClass("sr-only");
+    expect(within(row).queryByTestId("chat-msg-sender")).not.toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: /Abrir conversa/ })).not.toBeInTheDocument();
     expect(within(row).queryByTestId("chat-msg-sender-presence")).not.toBeInTheDocument();
-    expect(row.querySelector(".chat-msg-area__msg-avatar")).not.toBeNull();
+    expect(row.querySelector(".chat-msg-area__msg-avatar")).toBeNull();
   });
 
-  it("does not sign a grouped message again", () => {
+  it("does not repeat it on a grouped message", () => {
     const row = renderBubble({ isMine: true, isGrouped: true });
-    expect(within(row).queryByTestId("chat-msg-sender")).not.toBeInTheDocument();
+    expect(within(row).queryByText("Você")).not.toBeInTheDocument();
   });
 
   it("keeps the way to someone else's conversation", () => {
@@ -105,6 +106,7 @@ describe("messages", () => {
   it("leaves the reader's own message unsigned with the switch off", () => {
     setRedesign(false);
     const row = renderBubble({ isMine: true });
+    expect(within(row).queryByText("Você")).not.toBeInTheDocument();
     expect(within(row).queryByTestId("chat-msg-sender")).not.toBeInTheDocument();
     expect(row.querySelector(".chat-msg-area__msg-avatar")).toBeNull();
   });
@@ -183,17 +185,14 @@ describe("message toolbar", () => {
   const box = (left: number, top: number, width: number, height: number) =>
     new DOMRect(left, top, width, height);
   let bubble: DOMRect;
-  let edited: DOMRect;
 
   beforeEach(() => {
     bubble = box(100, 200, 300, 20);
-    edited = box(0, 0, 0, 0);
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
       this: Element,
     ) {
       if (this.classList.contains("chat-msg-area__list")) return box(0, 60, 1000, 540);
       if (this.classList.contains("chat-msg-area__msg-bubble")) return bubble;
-      if (this.classList.contains("chat-msg-area__msg-time")) return edited;
       if (this.getAttribute("role") === "toolbar") return box(0, 0, 300, 36);
       return box(0, 0, 0, 0);
     });
@@ -218,22 +217,26 @@ describe("message toolbar", () => {
 
   const toolbar = () => screen.getByRole("toolbar", { name: "Reagir à mensagem" });
 
-  it.each([true, false])("follows the text, whoever wrote it (own: %s)", (isMine) => {
+  it.each([
+    [true, "97px"],
+    [false, "603px"],
+  ])("opens on the side the message leaves free (own: %s)", (isMine, left) => {
+    bubble = box(400, 200, 200, 20);
     show({ isMine });
-    expect(toolbar()).toHaveStyle({ left: "403px", top: "192px", visibility: "visible" });
-  });
-
-  it("clears what is written above a text shorter than it", () => {
-    edited = box(300, 180, 200, 16);
-    show();
-    expect(toolbar()).toHaveStyle({ left: "503px" });
+    expect(toolbar()).toHaveStyle({ left, top: "192px", visibility: "visible" });
   });
 
   it("rests on the end of a line that leaves no room beside it", () => {
     bubble = box(100, 200, 890, 60);
-    const onVisibleChange = show({ isMine: true });
+    const onVisibleChange = show();
     expect(toolbar()).toHaveStyle({ left: "690px", top: "167px", visibility: "visible" });
     expect(onVisibleChange).not.toHaveBeenCalledWith("msg-1", false);
+  });
+
+  it("rests on the start of the reader's own", () => {
+    bubble = box(100, 200, 890, 60);
+    show({ isMine: true });
+    expect(toolbar()).toHaveStyle({ left: "100px", top: "167px", visibility: "visible" });
   });
 
   it("closes once its line has left the reader's view", () => {

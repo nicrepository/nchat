@@ -273,6 +273,14 @@ type Config struct {
 	// 16h); the frontier itself is written whatever this says.
 	MessageSeqUnreadEnabled bool
 
+	// ReadCountsInvalidationEnabled opens read_counts.invalidated, the hint that
+	// a conversation's read counts may have changed (issue #1222).
+	//
+	// Off by default, and to stay off until ADR-0006 D-1, D-2 and D-5 are
+	// decided: it names no reader, but in a direct conversation there is only one
+	// it can be. The reader's own read_cursor.updated does not depend on it.
+	ReadCountsInvalidationEnabled bool
+
 	linkSafetyEnabledInvalid                     bool
 	linkPreviewEnabledInvalid                    bool
 	conversationNotificationLevelsEnabledInvalid bool
@@ -281,6 +289,7 @@ type Config struct {
 	meetingTimelineCardsEnabledInvalid           bool
 	meetingCallsEnabledInvalid                   bool
 	messageSeqUnreadEnabledInvalid               bool
+	readCountsInvalidationEnabledInvalid         bool
 }
 
 func Load() Config {
@@ -294,6 +303,7 @@ func Load() Config {
 	meetingCardsEnabled, meetingCardsInvalid := configuredBool("CHAT_MEETING_TIMELINE_CARDS_ENABLED", false)
 	meetingCallsEnabled, meetingCallsInvalid := configuredBool("CHAT_MEETING_CALLS_ENABLED", false)
 	messageSeqUnreadEnabled, messageSeqUnreadInvalid := configuredBool("CHAT_MESSAGE_SEQ_UNREAD_ENABLED", false)
+	readCountsEnabled, readCountsInvalid := configuredBool("CHAT_READ_COUNTS_INVALIDATION_ENABLED", false)
 	return Config{
 		ServiceName:                 serviceName,
 		Env:                         platformconfig.GetString("APP_ENV", "development"),
@@ -356,6 +366,9 @@ func Load() Config {
 
 		MessageSeqUnreadEnabled:        messageSeqUnreadEnabled,
 		messageSeqUnreadEnabledInvalid: messageSeqUnreadInvalid,
+
+		ReadCountsInvalidationEnabled:        readCountsEnabled,
+		readCountsInvalidationEnabledInvalid: readCountsInvalid,
 
 		linkSafetyEnabledInvalid:                     linkSafetyEnabledInvalid,
 		linkPreviewEnabledInvalid:                    linkPreviewEnabledInvalid,
@@ -452,6 +465,9 @@ func (c Config) validateLinkSafety() error {
 	}
 	if c.messageSeqUnreadEnabledInvalid {
 		return errors.New("CHAT_MESSAGE_SEQ_UNREAD_ENABLED must be a valid boolean")
+	}
+	if c.readCountsInvalidationEnabledInvalid {
+		return errors.New("CHAT_READ_COUNTS_INVALIDATION_ENABLED must be a valid boolean")
 	}
 	if c.manualPresenceEnabledInvalid {
 		return errors.New("CHAT_MANUAL_PRESENCE_ENABLED must be a valid boolean")

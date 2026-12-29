@@ -50,8 +50,8 @@ database instant of its last strict advance (both or neither). The same write
 sets them from the resolved message, or for a mark-all from the greatest
 `message_seq` the caller can see, and leaves them alone when that message has
 no sequence yet. The read write response exposes this cumulative shadow claim
-to the authenticated reader (#1218). `unread_count`, `read_through` and the
-events below are defined by the two legacy claims alone.
+to the authenticated reader (#1218), and so does `read_cursor.updated` (#1222).
+`unread_count` and `read_through` are defined by the two legacy claims alone.
 `read_seq` is a cumulative claim, not proof that any message was seen, and its
 instant is not a read receipt time (ADR-0006 §6.2.1).
 
@@ -447,6 +447,98 @@ on the others. It crosses chat-service instances on the Valkey bus like
 `conversation.available`, and a remote instance re-checks that the reader can
 still access the conversation before delivering it. Best-effort: a session that
 misses it converges on its next refetch.
+
+### The reader's cursor: `read_cursor.updated` (issue #1222)
+
+Beside the two events above, a write that **changed the stored row** sends the
+resulting position to the reader's own sessions, and to nobody else:
+
+```json
+{
+  "type": "read_cursor.updated",
+  "workspace_id": "…",
+  "target_type": "channel",
+  "target_id": "…",
+  "recipient_user_id": "…",
+  "read_cursor": {
+    "unread_epoch": 3,
+    "read_through": { "created_at": "2026-07-15T10:03:00.123456Z", "message_id": "…" },
+    "read_seq": "1547"
+  }
+}
+```
+
+The envelope also has `schema_version`, `event_id`, `source_instance_id` and
+`created_at`, like every event. `recipient_user_id` is the receiving user.
+
+| Field          | Meaning                                                                                                                                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unread_epoch` | The epoch of this position                                                                                                                                                                                                |
+| `read_through` | Same contract as in the HTTP answers; `null` means nothing is read. With `message_seq`, the position is that sequence ([#1221](#unread-by-message_seq-issue-1221-off-by-default)); without it, `(created_at, message_id)` |
+| `read_seq`     | The cumulative claim, a base-10 string. Absent means "not said here", as in the answer to `POST …/unread`, never "none"                                                                                                   |
+
+**When.** After the write committed, from the state read back from the database:
+never the requested position, and never a write that failed or was answered
+`404`. If another write landed in between, the event carries that newer state.
+
+| Operation                                                                              | `read_cursor.updated` | Legacy event                   |
+| -------------------------------------------------------------------------------------- | --------------------- | ------------------------------ |
+| Read or mark-all that advances any claim                                               | Yes                   | `conversation.read`            |
+| Duplicate or late read, mark-all with nothing left, empty conversation                 | No                    | `conversation.read`, as before |
+| Read refused for its older `unread_epoch`                                              | No                    | None                           |
+| Read stored, but answered under another epoch (no row before, or a rewind overtook it) | Yes                   | None                           |
+| `POST …/unread`, repeated or not (every accepted call raises the epoch)                | Yes                   | `conversation.unread`          |
+
+**Applying it.** Events can be repeated, late, out of order or lost. Compare
+`(unread_epoch, read_through)`: the higher epoch wins even with an earlier
+position, and within one epoch the later position wins. `read_seq` is compared
+by itself and never moves back. Positions with and without `message_seq` are in
+different orders and do not compare: refetch the sidebar. The event carries no
+count, so it never changes a badge by itself, and a client never answers it with a
+write. There is no replay: a missed event is repaired by the next refetch or
+reconnect, and a failed publish leaves the stored state alone.
+
+**Delivery.** All the reader's sessions in that workspace: directly on the
+instance that wrote, and through the Valkey bus on the others, which check the
+reader's access again before delivering. An instance where the reader has no
+session drops the event without that query.
+
+**Mixed versions.** The legacy events are unchanged. The current web client
+ignores this type, so it causes no refetch; consuming it is #1223. An instance
+before #1222 does not relay it (it logs `dropped invalid remote bus event`), and
+sessions there still get the legacy event.
+
+### Read counts hint: `read_counts.invalidated` (issue #1222, off by default)
+
+Tells the subscribers of a conversation that its read counts may be out of date.
+It carries the route and nothing else — no reader, no count, no sequence range:
+
+```json
+{
+  "type": "read_counts.invalidated",
+  "workspace_id": "…",
+  "target_type": "channel",
+  "target_id": "…"
+}
+```
+
+`CHAT_READ_COUNTS_INVALIDATION_ENABLED` opens it, and it is **off by default,
+with nothing consuming it yet**. It must stay off until ADR-0006 D-1, D-2 and
+D-5 are decided: without a name it still tells the other person in a direct
+conversation who has just read, and when. Closed, an instance neither publishes
+the signal nor delivers one from another instance.
+
+- **Source.** A read that changed the row. A mark as unread never sends it.
+- **Coalescing.** Each instance gathers conversations and sends at most one signal
+  per conversation per 2 s window, after the reads it stands for. The bound is
+  **per instance**: with R instances a subscriber can get R signals per window.
+- **Limits.** At most 4096 conversations wait at once; others are skipped until
+  their next read. What is waiting at shutdown is dropped, and the bus half of a
+  flush has 5 s and stops at the first failure.
+- **Authorization.** Only subscribers get it, and each one's access is checked
+  again at delivery on every instance, as for `message.acknowledgement_updated`.
+- **Applying it.** Fetch the counts again; never increment. It has no version, and
+  how to order the answers is D-6, still open.
 
 ## Web client
 
