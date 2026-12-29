@@ -172,6 +172,23 @@ func TestMessageHandler_ListFavorites_ForwardsCursorToService(t *testing.T) {
 	}
 }
 
+func TestMessageHandler_ListFavorites_ForwardsTheFilter(t *testing.T) {
+	for query, want := range map[string]service.ListFavoritesInput{
+		"":                           {},
+		"?q=caf%C3%A9+da&kind=dm":    {Query: "café da", Kind: "dm"},
+		"?has_attachment=true":       {WithAttachment: true},
+		"?has_attachment=0&kind=any": {Kind: "any"},
+	} {
+		fav := &fakeFavoriteProvider{}
+		favoriteHandler(fav).ListFavorites(httptest.NewRecorder(),
+			requestWithUser(http.MethodGet, "/api/chat/favorites"+query, nil))
+		got := fav.lastListInput
+		if got.Query != want.Query || got.Kind != want.Kind || got.WithAttachment != want.WithAttachment {
+			t.Fatalf("%q forwarded as %+v", query, got)
+		}
+	}
+}
+
 func TestMessageHandler_ListFavorites_SuccessReturnsCallerScopedPage(t *testing.T) {
 	deleted := testMessage()
 	deleted.ID = "66666666-6666-6666-6666-666666666666"

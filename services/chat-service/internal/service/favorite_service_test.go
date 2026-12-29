@@ -3,6 +3,8 @@ package service_test
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,6 +139,35 @@ func TestFavoriteService_ListFavorites_DecodesCursorAndEncodesNext(t *testing.T)
 	}
 	if len(out.Favorites) != 1 || out.Favorites[0].Message.ID != "m1" {
 		t.Fatalf("unexpected favorites: %+v", out.Favorites)
+	}
+}
+
+func TestFavoriteService_ListFavorites_PassesTheFilterOn(t *testing.T) {
+	store := &fakeFavoriteStore{}
+	_, err := service.NewFavoriteService(store).ListFavorites(context.Background(), service.ListFavoritesInput{
+		WorkspaceID: "ws-1", UserID: "user-1", Query: `  Ana  a\_b \ `, Kind: "dm", WithAttachment: true,
+	})
+	if err != nil {
+		t.Fatalf("ListFavorites: %v", err)
+	}
+	filter := store.lastList.Filter
+	if !slices.Equal(filter.Words, []string{"Ana", "a_b"}) || filter.Kind != storage.FavoriteKindDM || !filter.WithAttachment {
+		t.Fatalf("filter = %+v", filter)
+	}
+}
+
+func TestFavoriteService_ListFavorites_RefusesAFilterItDoesNotKnow(t *testing.T) {
+	svc := service.NewFavoriteService(&fakeFavoriteStore{})
+	for name, input := range map[string]service.ListFavoritesInput{
+		"kind":     {Kind: "everything"},
+		"too long": {Query: strings.Repeat("é", 101)},
+		"nul":      {Query: "a\x00b"},
+		"not text": {Query: "\xff"},
+	} {
+		input.WorkspaceID, input.UserID = "ws-1", "user-1"
+		if _, err := svc.ListFavorites(context.Background(), input); !errors.Is(err, domain.ErrInvalidInput) {
+			t.Fatalf("%s: expected ErrInvalidInput, got %v", name, err)
+		}
 	}
 }
 

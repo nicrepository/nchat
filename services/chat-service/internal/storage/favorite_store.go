@@ -93,6 +93,7 @@ type ListFavoritesInput struct {
 	// BeforeCursor, when non-nil, restricts results to favorites older than the
 	// cursor (cursor CreatedAt/ID refer to favorited_at/message_id).
 	BeforeCursor *MessageCursor
+	Filter       FavoriteFilter
 	// Limit is the maximum number of entries to return. 0 uses the default (50);
 	// values above the maximum (100) are capped.
 	Limit int
@@ -208,6 +209,8 @@ func (s *PGXFavoriteStore) ListFavorites(ctx context.Context, input ListFavorite
 		  AND (f.created_at, f.message_id) < ($3, $4::uuid)`
 		args = append(args, input.BeforeCursor.CreatedAt, input.BeforeCursor.ID)
 	}
+	conditions, args := input.Filter.conditions(args)
+	query += conditions
 	query += fmt.Sprintf(`
 		ORDER BY f.created_at DESC, f.message_id DESC
 		LIMIT $%d`, len(args)+1)

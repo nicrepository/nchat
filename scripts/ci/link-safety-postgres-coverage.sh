@@ -129,6 +129,9 @@ case "$MODULE" in
       # code points, and a LEFT JOIN that has to answer "nobody to name" without
       # losing the row. None of the three can be held by a fake.
       TestConversationAboutPostgreSQL
+      # Issue #1398. What a word of the favorites search matches, and that the
+      # cursor and the read access hold under every filter.
+      TestFavoriteFilterPostgreSQL
       TestNotificationOutboxMigrationDownRefusesUnrepresentableStatePostgreSQL
       # Issue #136. The first three read the migrated schema and the fixture the
       # outbox suite above already seeds; the fourth creates and drops a database
