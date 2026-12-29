@@ -1459,3 +1459,33 @@ func TestDomainMessageToWSPayloadCarriesAndRedactsWebhookAttachments(t *testing.
 		t.Fatalf("removed message must withhold webhook_attachments and webhook_mentions, got %+v %+v", removed.WebhookAttachments, removed.WebhookMentions)
 	}
 }
+
+// The adapter relays the stored position and none of the counts beside it
+// (issue #1222), and the read counts hint stays closed without its option.
+func TestHubBroadcasterPublishesTheReadCursorWithoutCounts(t *testing.T) {
+	bus := &captureBroadcastBus{published: make(chan ws.Event, 2)}
+	hub := ws.NewHub(ws.NopAuthorizer{}, slog.Default(), bus, "test-read-cursor")
+	t.Cleanup(hub.Shutdown)
+	messageID, seq, first := "message-1", int64(41), int64(42)
+	at := time.Date(2026, 7, 15, 7, 3, 0, 0, time.FixedZone("BRT", -3*3600))
+
+	broadcaster := &hubBroadcaster{hub: hub}
+	broadcaster.InvalidateReadCounts("workspace-1", "dm", "dm-1")
+	broadcaster.PublishReadCursorUpdated(t.Context(), "workspace-1", "dm", "dm-1", "user-1", domain.ConversationReadState{
+		UnreadCount: 7, UnreadMentionCount: 5, UnreadEpoch: 2, FirstUnreadSeq: &first, ReadSeq: &seq,
+		ReadThrough: &domain.ReadThrough{CreatedAt: at, MessageID: &messageID, Seq: &seq},
+	})
+
+	event := publishedEvents(t, bus, 1)[0]
+	if event.Type != ws.EventTypeReadCursorUpdated || event.TargetType != ws.TargetTypeDM || event.RecipientUserID != "user-1" {
+		t.Fatalf("published %+v", event)
+	}
+	encoded, err := json.Marshal(event.ReadCursor)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	want := `{"unread_epoch":2,"read_through":{"created_at":"2026-07-15T10:03:00Z","message_id":"message-1","message_seq":"41"},"read_seq":"41"}`
+	if string(encoded) != want {
+		t.Fatalf("read_cursor = %s, want %s", encoded, want)
+	}
+}
