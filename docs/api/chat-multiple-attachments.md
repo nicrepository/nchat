@@ -25,6 +25,11 @@ can cancel it, associated attachments cannot be cancelled, and all denied
 outcomes use the same non-enumerating response. A bounded worker expires stale
 drafts and queues their objects for durable cleanup.
 
+Until its message is sent, an attachment belongs to its uploader alone: nobody
+else can read its metadata, content or previews (`404`), and the destination's
+attachment list leaves it out. Sending the message clears `draft_expires_at`,
+and from then on the destination's own access rules apply.
+
 For idempotency, zero or one attachment retains the `create.v1` request
 fingerprint. Ordered batches use `create.v2`; changing either the caption or
 the attachment order requires a new `Idempotency-Key`.

@@ -861,3 +861,28 @@ func TestMessageSequencePostgreSQL_MessageSequenceIsScopedToTheWorkspace(t *test
 		t.Fatal("read the sequence of another workspace's message")
 	}
 }
+
+// Moved (issue #1222) covers the frontier too: a read whose legacy position and
+// read_seq are already stored still moves the row when only the frontier does.
+func TestMessageSequencePostgreSQL_MovedFollowsEveryClaim(t *testing.T) {
+	forEachSeqConversation(t, 0, func(t *testing.T, w unreadWorld) {
+		w.send(t, w.app, 1, "2025-01-01")
+		w.send(t, w.app, 2, "2025-01-09")
+		w.send(t, w.app, 3, "2025-01-02")
+		on := w.bySequence(t)
+		for _, step := range []struct {
+			what  string
+			state domain.ConversationReadState
+			moved bool
+		}{
+			{"legacy order", on.read(t, 3, nil), true},
+			{"legacy order again", on.read(t, 3, nil), false},
+			{"only the frontier", on.readInOrder(t, 3, nil), true},
+			{"nothing left", on.readInOrder(t, 3, nil), false},
+		} {
+			if step.state.Moved != step.moved {
+				t.Fatalf("%s: moved = %v, want %v", step.what, step.state.Moved, step.moved)
+			}
+		}
+	})
+}

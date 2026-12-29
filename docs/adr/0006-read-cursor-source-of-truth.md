@@ -59,6 +59,14 @@ a ordem foram aprovadas, e abrir a capability exige essa aprovação registrada.
 Com ela desligada, tudo o que este ADR descreve como comportamento atual
 continua valendo.
 
+**Atualização da #1222 (29/12/2026).** Entrega parcial. `read_cursor.updated`
+está ativo: leva a posição gravada só às sessões do próprio leitor.
+`read_counts.invalidated`, o sinal agregado do §10.2, está implementado e
+**inativo** atrás de `CHAT_READ_COUNTS_INVALIDATION_ENABLED`, porque publicá-lo
+depende de D-1, D-2 e D-5 (§10.4). Nenhuma decisão pendente foi tomada, D-6
+inclusive. Onde a tabela da #1218 acima diz que os eventos não levam `read_seq`,
+leia-se: `conversation.read` e `conversation.unread` não levam.
+
 **Como ler.** Cada afirmação pertence a uma destas categorias:
 
 - **Fato:** comportamento atual, com evidência no código (arquivo e função ou
@@ -147,7 +155,7 @@ pode ser uma segunda fonte independente.
 | #1219 detecção na viewport    | **Existe** (`readVisibility`, `useReadCursor`) | Cobertura de linhas puladas, saltos e deep links, conforme D-1 (§7)                              |
 | #1220 coalescer/retry/offline | **Existe** em grande parte                     | Entregue: retry, reconnect e posição pendente entre reloads da mesma aba (§14.2)                 |
 | #1221 unread/FIRST_UNREAD     | **Existe**                                     | Ordem e paginação (§6, D-9), boundary pela fronteira + predicado de elegibilidade (§9.2)         |
-| #1222 realtime                | **Inexistente**                                | §10                                                                                              |
+| #1222 realtime                | Parcial                                        | Evento do próprio cursor ativo; sinal agregado implementado e inativo (§10.4)                    |
 | #1223 multi-tab/reconnect     | Parcial: converge só por refetch/reload        | §10                                                                                              |
 | #1224/#1225 counts/readers    | Inexistente                                    | Versão de snapshot batch (§10.3, D-6), índices (§12)                                             |
 | #1226 membership/policy       | Inexistente                                    | Modelo de elegibilidade (§8, D-2)                                                                |
@@ -864,7 +872,8 @@ descarta pendências quando a sessão muda. Callbacks de outra conversa são
 descartados por `conversationKey`/`scope.isCurrent`. `conversation.read` e
 `conversation.unread` chegam só às sessões do próprio leitor, não levam posição,
 época nem contagem, e apenas pedem um refetch da sidebar. Quem os perde converge
-em refetch, reconnect, `pageshow` ou reload.
+em refetch, reconnect, `pageshow` ou reload. Desde a #1222, `read_cursor.updated`
+leva a posição às mesmas sessões (§10.4); o web ainda não o consome (#1223).
 
 ### 10.2 Propriedades que o realtime futuro precisa separar
 
@@ -918,6 +927,40 @@ derivada de todas as entradas, um contador incrementado por toda transição
 relevante ou nenhuma comparação de versão, com refetch após invalidação. Antes
 da escolha, é preciso demonstrar consistência e custo. Nenhum mecanismo é
 imposto aqui.
+
+### 10.4 O que a #1222 entrega
+
+O contrato está em
+[`chat-conversation-read-state.md`](../api/chat-conversation-read-state.md#other-sessions-of-the-reader).
+
+| Evento                    | Destinatários                                    | Conteúdo                                   | Estado                                                     |
+| ------------------------- | ------------------------------------------------ | ------------------------------------------ | ---------------------------------------------------------- |
+| `read_cursor.updated`     | Sessões do próprio leitor                        | `unread_epoch`, `read_through`, `read_seq` | Ativo                                                      |
+| `read_counts.invalidated` | Assinantes da conversa, reautorizados na entrega | Só a rota                                  | Inativo: `CHAT_READ_COUNTS_INVALIDATION_ENABLED` desligada |
+
+- **Origem.** O próprio upsert informa se mudou a linha (`RETURNING`), e o evento
+  leva o estado relido depois do commit. Uma leitura repetida ou recusada não
+  publica o cursor.
+- **Por que o sinal agregado fica inativo.** Sem identidade ele ainda revela
+  comportamento: numa conversa direta só existe um outro leitor possível. O que
+  "Lido" pode afirmar a terceiros (D-1), sobre quem (D-2) e desde quando (D-5) não
+  está decidido, e não há consumidor antes da #1224.
+- **Faixa de seq.** O §10.2 a permite; a #1222 não a envia, porque ela diria até
+  onde alguém leu. Sem ela, o cliente invalida todos os counts visíveis.
+- **Coalescência por réplica.** Um sinal por conversa, por janela de 2 s e por
+  réplica. **Não é uma garantia global:** com R réplicas, um assinante pode receber
+  R sinais por janela. Um limite global pediria estado compartilhado no Valkey, e
+  a necessidade não foi demonstrada.
+- **Se D-1 escolher exposição (D).** O sinal parte de escritas que mudam a linha
+  atual. Uma exposição que não mova nenhuma reivindicação precisará acioná-lo.
+
+**D-6 continua pendente.** Os dois eventos não levam versão de snapshot.
+`unread_epoch` e `read_seq` ordenam a posição de um leitor, não counts. Uma opção a
+avaliar, **não aprovada**, é não comparar versões: manter uma busca em voo e no
+máximo uma pendente por conversa e descartar a resposta pedida antes da última
+invalidação. Ela dispensa contador no servidor, mas não ordena respostas de
+réplicas com snapshots diferentes nem cobre mudanças que não emitem sinal, como
+exclusão e membership.
 
 ## 11. Segurança e privacidade (threat model proporcional)
 
@@ -1057,8 +1100,10 @@ Registrados aqui, sem alterar issues remotas:
    capability; política de tokens (D-9); FIRST_UNREAD como primeira elegível
    acima da fronteira, com seus testes (§6.6, §9.2). Implementado e inativo; o
    que falta aprovar e as pendências estão no §14.3.4.
-7. **#1222/#1223:** evento por usuário para o próprio cursor; invalidação sem
-   identidade para remetentes; coalescência; resync no reconnect (§10.2); D-6.
+7. **#1222/#1223:** a #1222 entregou o evento por usuário do próprio cursor e a
+   invalidação sem identidade, coalescida por réplica e inativa (§10.4). Pendentes:
+   ativá-la (D-1, D-2, D-5), consumir os eventos e o resync no reconnect (#1223,
+   §10.2) e D-6.
 8. **#1224/#1225:** batch com teto; versão conforme D-6 (§10.3); índices
    conforme D-1/D-2; policy. A #1224 não consome `read_seq` como receipt
    antes de D-1, D-2 e D-5 e dos contratos da #1221 e da #1226 (H4).

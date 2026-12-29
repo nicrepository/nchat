@@ -139,8 +139,6 @@ export interface ChatComposerProps {
    */
   schedule?: ComposerScheduleOptions;
   attachmentLimits?: WorkspaceAttachmentLimits;
-  /** Called after a successful upload so the caller can refresh its file list. */
-  onAttachmentUploaded?: () => void;
   /**
    * Typing indicator: real, content-changing composer activity. See
    * UseChatEditorOptions.onActivity — this is a straight passthrough, so the
@@ -1017,7 +1015,6 @@ export default function ChatComposer({
   uploadTarget = null,
   schedule,
   attachmentLimits,
-  onAttachmentUploaded,
   onActivity,
   emoji,
   drafts: draftsProp,
@@ -1035,13 +1032,7 @@ export default function ChatComposer({
   // composer by target and the whole subtree — picker included — is remounted.
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const { drafts, draftKey, textOptions } = composerDraft(draftsProp, uploadTarget);
-  const upload = useAttachmentUpload(
-    uploadTarget,
-    attachmentLimits,
-    onAttachmentUploaded,
-    draftsProp,
-    draftKey,
-  );
+  const upload = useAttachmentUpload(uploadTarget, attachmentLimits, draftsProp, draftKey);
   const attachEnabled = Boolean(uploadTarget) && !disabled;
   const uploading = upload.busy;
   // Whether any attachment — queued, uploading, ready or even failed-but-not-

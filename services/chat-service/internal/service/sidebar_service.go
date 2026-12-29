@@ -112,6 +112,12 @@ type SidebarService struct {
 // other sessions (tabs and devices), so their badges and notifications follow.
 type ConversationReadPublisher interface {
 	PublishConversationRead(ctx context.Context, workspaceID, targetType, targetID, userID string)
+	// PublishReadCursorUpdated gives those same sessions the position the write
+	// left stored (issue #1222), and nobody else.
+	PublishReadCursorUpdated(ctx context.Context, workspaceID, targetType, targetID, userID string, state domain.ConversationReadState)
+	// InvalidateReadCounts tells the conversation, without saying who read, that
+	// its read counts may have changed (issue #1222). Inactive by default.
+	InvalidateReadCounts(workspaceID, targetType, targetID string)
 }
 
 // ConversationUnreadPublisher announces a manual mark-as-unread to the
@@ -314,6 +320,10 @@ func (s *SidebarService) SetConversationNotificationPreference(
 // non-nil and the server's epoch moved past it, no conversation.read event is
 // emitted because the stale write did not win (#1316). sequenceOrder says the
 // caller's timeline is in message_seq order (#1221).
+//
+// read_cursor.updated follows the row instead (#1222): it is announced when the
+// write moved it, with the state read back after the commit, and a read that
+// changed nothing says nothing.
 func (s *SidebarService) MarkConversationRead(ctx context.Context, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64, sequenceOrder bool) (domain.ConversationReadState, error) {
 	workspace, _, err := s.authorizeWorkspaceMember(ctx, userID)
 	if err != nil {
@@ -323,15 +333,24 @@ func (s *SidebarService) MarkConversationRead(ctx context.Context, userID, targe
 		return domain.ConversationReadState{}, fmt.Errorf("conversation read state unavailable")
 	}
 	state, err := s.readState.MarkRead(ctx, workspace.ID, userID, targetType, targetID, lastReadMessageID, expectedUnreadEpoch, sequenceOrder)
-	epochStale := expectedUnreadEpoch != nil && state.UnreadEpoch != *expectedUnreadEpoch
-	if err == nil && s.readPublisher != nil && !epochStale {
+	if err != nil || s.readPublisher == nil {
+		return state, err
+	}
+	if expectedUnreadEpoch == nil || state.UnreadEpoch == *expectedUnreadEpoch {
 		s.readPublisher.PublishConversationRead(ctx, workspace.ID, targetType, targetID, userID)
 	}
-	return state, err
+	if state.Moved {
+		s.readPublisher.PublishReadCursorUpdated(ctx, workspace.ID, targetType, targetID, userID, state)
+		s.readPublisher.InvalidateReadCounts(workspace.ID, targetType, targetID)
+	}
+	return state, nil
 }
 
 // MarkConversationUnread rewinds the caller's read cursor to just before
-// messageID and announces conversation.unread to their other sessions (#1316).
+// messageID and announces it to their other sessions: conversation.unread
+// (#1316) and read_cursor.updated (#1222). Read counts are not invalidated: the
+// rewind is private, and whether it touches a "read" already shown to somebody
+// else is undecided (ADR-0006 D-1).
 func (s *SidebarService) MarkConversationUnread(ctx context.Context, userID, targetType, targetID, messageID string) (domain.ConversationReadState, error) {
 	if messageID == "" {
 		return domain.ConversationReadState{}, fmt.Errorf("%w: message_id is required", domain.ErrInvalidInput)
@@ -347,6 +366,9 @@ func (s *SidebarService) MarkConversationUnread(ctx context.Context, userID, tar
 	if err == nil {
 		if pub, ok := s.readPublisher.(ConversationUnreadPublisher); ok {
 			pub.PublishConversationUnread(ctx, workspace.ID, targetType, targetID, userID)
+		}
+		if s.readPublisher != nil {
+			s.readPublisher.PublishReadCursorUpdated(ctx, workspace.ID, targetType, targetID, userID, state)
 		}
 	}
 	return state, err

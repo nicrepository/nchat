@@ -387,9 +387,10 @@ const wayToList = (page: Page) =>
 
 /**
  * The redesign's list is another page, so the conversation is drawn again and
- * put back by its message, whose neighbours are measured anew: a few pixels.
+ * put back by the message that was at its top, not by the pixel: less than one
+ * message, whose bubble is 41px tall.
  */
-const SCROLL_DRIFT = redesign ? 8 : 0;
+const SCROLL_DRIFT = redesign ? 40 : 0;
 
 /** Out of the list opened from a conversation: a page of its own in the redesign, a drawer before. */
 async function leaveList(page: Page) {

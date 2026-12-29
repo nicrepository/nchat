@@ -805,10 +805,6 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
           // be posted to the destination the user just navigated away from.
           uploadTarget={target.uploadTarget}
           attachmentLimits={ctx.attachmentLimits}
-          // An upload adds a file to the destination without creating a message
-          // — the message comes later, when the user presses Enviar (RF-32) —
-          // so the details panel's file list still has to reconcile here.
-          onAttachmentUploaded={reloadOpenDetails}
         />
         <ConversationDialogs
           kind={kind}
