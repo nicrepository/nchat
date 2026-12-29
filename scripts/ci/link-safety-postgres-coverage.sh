@@ -562,13 +562,16 @@ fi
 # Ownership resets auth/chat schemas, so it must use a different database from
 # Link Safety. Measure its existing integration tests here instead of running
 # them again in the integration job and leaving their statements uncovered.
+# The scheduled message suite (issues #1367, #1395) resets the chat schema too
+# and shares that database: one `go test` run, one test after the other.
 if [ "$MODULE" = "services/chat-service" ] && [ -n "${OWNERSHIP_COVERAGE_DATABASE_URL:-}" ]; then
   ownership_profile="${PROFILE%.out}.ownership.out"
   ownership_merged="${PROFILE%.out}.ownership-merged.out"
   (
     cd "$ROOT_DIR/$MODULE"
     env OWNERSHIP_TEST_DATABASE_URL="$OWNERSHIP_COVERAGE_DATABASE_URL" \
-      go test ./internal/storage -run '^TestOwnership.*PostgreSQL$' -count=1 \
+      CHAT_TEST_DATABASE_URL="$OWNERSHIP_COVERAGE_DATABASE_URL" \
+      go test ./internal/storage -run '^(TestOwnership.*PostgreSQL$|TestScheduledStorePostgreSQL_)' -count=1 \
       -covermode=atomic -coverprofile="$ownership_profile"
   )
   if ! awk 'NR > 1 && $3 > 0 { found = 1 } END { exit found ? 0 : 1 }' "$ownership_profile"; then

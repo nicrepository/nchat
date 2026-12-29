@@ -86,6 +86,8 @@ func scheduledPostgres(t *testing.T) (*pgxpool.Pool, context.Context) {
 		t.Fatalf("seed channel: %v", err)
 	}
 	if _, err := tx.Exec(ctx, `ALTER TABLE auth.users
+		ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '',
+		ADD COLUMN IF NOT EXISTS display_name TEXT NOT NULL DEFAULT '',
 		ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active',
 		ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ,
 		ADD COLUMN IF NOT EXISTS full_name TEXT,
