@@ -5,7 +5,7 @@ import { getAppearance } from "./appearance";
 import { useAppearance } from "./useAppearance";
 
 /** Mirrors the `phone` band documented in AppShell.css. */
-const PHONE_QUERY = "(max-width: 767.98px)";
+export const PHONE_QUERY = "(max-width: 767.98px)";
 
 /** The redesign on a phone (issue #1390): one-handed navigation and bottom sheets. */
 export function usePhone(): boolean {

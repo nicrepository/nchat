@@ -33,7 +33,20 @@ export function SheetTitle({ children }: { children: string }) {
  * browser's. Its content stays mounted while closed, because the file field in
  * it is also what a drop and "Adicionar" use.
  */
-export function ComposerSheet({ disabled, children }: { disabled: boolean; children: ReactNode }) {
+export function ComposerSheet({
+  disabled,
+  label = "Mais opções da mensagem",
+  icon = "add",
+  anchored = false,
+  children,
+}: {
+  disabled: boolean;
+  label?: string;
+  icon?: string;
+  /** Opens over its own button, where there is room for it: a tablet (issue #1391). */
+  anchored?: boolean;
+  children: ReactNode;
+}) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const openerRef = useRef<HTMLButtonElement>(null);
   const api = useMemo(
@@ -47,27 +60,37 @@ export function ComposerSheet({ disabled, children }: { disabled: boolean; child
     }),
     [],
   );
+  function open() {
+    const dialog = dialogRef.current;
+    const button = openerRef.current?.getBoundingClientRect();
+    if (!dialog || !button) return;
+    if (anchored) {
+      dialog.style.left = `${button.left}px`;
+      dialog.style.bottom = `${window.innerHeight - button.top + 8}px`;
+    }
+    dialog.showModal();
+  }
   return (
     <SheetContext value={api}>
       <ComposerButton
         ref={openerRef}
         type="button"
         className="composer-toolbar__btn composer-sheet__opener"
-        aria-label="Mais opções da mensagem"
+        aria-label={label}
         aria-haspopup="dialog"
         disabled={disabled}
         data-testid="chat-composer-more-btn"
-        onClick={() => dialogRef.current?.showModal()}
+        onClick={open}
       >
         <span className="material-symbols-outlined" aria-hidden="true">
-          add
+          {icon}
         </span>
       </ComposerButton>
       {/* A tap on the backdrop is a tap on the dialog itself: its content covers the rest. */}
       <dialog
         ref={dialogRef}
-        className="composer-sheet"
-        aria-label="Mais opções da mensagem"
+        className={`composer-sheet${anchored ? " composer-sheet--anchored" : ""}`}
+        aria-label={label}
         onClick={(event) => {
           if (event.target === event.currentTarget) event.currentTarget.close();
         }}
