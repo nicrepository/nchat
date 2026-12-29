@@ -1516,7 +1516,11 @@ async function installChannelDetailsMocks(
       await route.fulfill({ status: 404 });
       return;
     }
-    const details = scenario.channelDetails.get(channelId);
+    // A channel the reader has always has details; one no spec described has
+    // nobody to count.
+    const channel = scenario.sidebarChannels.find((item) => item.id === channelId);
+    const details =
+      scenario.channelDetails.get(channelId) ?? (channel && channelDetailsFixture(channel, []));
     if (!details) {
       await route.fulfill({ status: 404 });
       return;
@@ -1586,7 +1590,11 @@ async function installChannelDetailsMocks(
       await route.fulfill({ status: 404 });
       return;
     }
-    const details = scenario.groupDetails.get(conversationID);
+    const group = scenario.sidebarDMs.find(
+      (item) => item.id === conversationID && item.type === "group",
+    );
+    const details =
+      scenario.groupDetails.get(conversationID) ?? (group && groupDetailsFixture(group, []));
     if (!details) {
       // Mirrors the server: a 1:1 conversation and one the caller cannot reach
       // are the same 404, so a spec cannot mistake "no panel" for "denied".
