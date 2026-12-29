@@ -22,6 +22,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type RefObject,
+  type ReactNode,
 } from "react";
 import type { UploadProgress } from "../lib/api";
 import {
@@ -59,10 +60,14 @@ import { senderLabel } from "./messageDisplay";
 import RichTextRenderer from "./RichTextRenderer";
 import { uploadPercent, uploadStateLabel } from "./uploadDisplay";
 import { ComposerFiles } from "../redesign/ComposerFiles";
+import { ComposerSheet, SheetLabel } from "../redesign/ComposerSheet";
+import { useComposerSheet } from "../redesign/composerSheetContext";
+import { usePhone } from "../redesign/phone";
+import { useTablet } from "../redesign/tablet";
 import { useAppearance } from "../redesign/useAppearance";
 import "../redesign/composer.css";
-import { NAV_DRAWER_QUERY } from "./useNavDrawer";
 import { useMediaQuery } from "./useMediaQuery";
+import { useNarrow } from "./useNavDrawer";
 
 // ── Icons ─────────────────────────────────────────────────────────────────────
 
@@ -402,6 +407,7 @@ function ComposerAttachButton({
   enabled: boolean;
   onPick: (event: ChangeEvent<HTMLInputElement>) => void;
 }) {
+  const sheet = useComposerSheet();
   return (
     <>
       <input
@@ -421,11 +427,15 @@ function ComposerAttachButton({
         disabled={!enabled}
         hint={enabled ? undefined : `Limite de ${maxComposerFiles} arquivos por mensagem`}
         data-testid="chat-composer-attach-btn"
-        onClick={() => inputRef.current?.click()}
+        onClick={() => {
+          sheet?.leave();
+          inputRef.current?.click();
+        }}
       >
         <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 18 }}>
           attach_file
         </span>
+        <SheetLabel>Foto ou arquivo</SheetLabel>
       </ComposerButton>
     </>
   );
@@ -701,9 +711,6 @@ function ComposerPrioritySummary({
   );
 }
 
-/** Where one thumb reaches a single button at the end of the row. */
-const phoneQuery = "(max-width: 767.98px)";
-
 /**
  * On a phone, in the redesign, the last button is one (issue #1385): the
  * microphone while there is nothing to send, Enviar as soon as there is — and
@@ -714,11 +721,9 @@ function useVoiceInPlaceOfSend(
   voice: ComposerVoiceOptions | null,
   canSend: boolean,
 ) {
-  const { redesign } = useAppearance();
-  const phone = useMediaQuery(phoneQuery);
   const empty = useEditorState({ editor, selector: () => editor?.isEmpty ?? true });
   return {
-    swap: redesign && phone,
+    swap: usePhone(),
     speaks: Boolean(voice && !voice.disabled && empty && !canSend),
   };
 }
@@ -784,9 +789,28 @@ function ComposerBar({
     selector: () => editor && enterSubmits(editor),
   });
   const { swap, speaks } = useVoiceInPlaceOfSend(editor, voice, canSend);
+  const tablet = useTablet();
+  const attachButton = attach && <ComposerAttachButton {...attach} />;
+  const scheduleButton = canSchedule && (
+    <ComposerScheduleButton
+      disabled={disabled}
+      disabledReason={scheduleDisabledReason}
+      onPick={onSchedulePick}
+    />
+  );
+  // One thumb, one row (issue #1390): the rest of the tools share a sheet.
+  const inSheet = (tools: ReactNode) => (
+    <ComposerSheet disabled={disabled}>
+      {tools}
+      {attachButton}
+      {scheduleButton}
+    </ComposerSheet>
+  );
   return (
     <div className="chat-msg-area__composer-bar">
       <ComposerToolbar
+        more={swap ? inSheet : undefined}
+        overflow={tablet}
         editor={editor}
         disabled={disabled}
         emoji={emoji}
@@ -795,15 +819,9 @@ function ComposerBar({
         priority={priority}
         onPriorityChange={onPriorityChange}
       />
-      {attach && <ComposerAttachButton {...attach} />}
+      {!swap && attachButton}
       {voice && !swap && <ComposerVoiceButton {...voice} />}
-      {canSchedule && (
-        <ComposerScheduleButton
-          disabled={disabled}
-          disabledReason={scheduleDisabledReason}
-          onPick={onSchedulePick}
-        />
-      )}
+      {!swap && scheduleButton}
       {voice && swap && speaks ? (
         <ComposerVoiceButton {...voice} />
       ) : (
@@ -1003,7 +1021,9 @@ export default function ChatComposer({
   const initialFocusOwnerRef = useRef(document.activeElement);
   const initialFocusHandledRef = useRef(false);
   const { redesign } = useAppearance();
-  const suppressInitialFocus = useMediaQuery(`${NAV_DRAWER_QUERY}, (pointer: coarse)`);
+  const narrow = useNarrow();
+  const coarse = useMediaQuery("(pointer: coarse)");
+  const suppressInitialFocus = narrow || coarse;
   // A picker left hanging over a sent message is noise. Closing on a confirmed
   // send is the only case the toolbar cannot see for itself; a change of
   // conversation needs no code at all, because ChatMessageArea keys this

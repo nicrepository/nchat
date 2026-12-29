@@ -18,9 +18,8 @@ import {
 import { createPortal } from "react-dom";
 
 import { placeAgainstAnchor } from "../chat/emoji/useAnchoredPicker";
-import { useMediaQuery } from "../chat/useMediaQuery";
+import { useNarrow } from "../chat/useNavDrawer";
 
-const sheetQuery = "(max-width: 1023.98px)";
 const anchorGap = 8;
 
 function trapTab(event: KeyboardEvent<HTMLDivElement>, panel: HTMLDivElement | null): void {
@@ -44,7 +43,7 @@ function useAnchored(
   panelRef: RefObject<HTMLDivElement | null>,
   popover: boolean,
 ) {
-  const compact = useMediaQuery(sheetQuery);
+  const compact = useNarrow();
   const wanted = !compact && popover;
   // Anchored from the first frame, so the panel is measured at the width it
   // will have against the button, not at the sheet's.

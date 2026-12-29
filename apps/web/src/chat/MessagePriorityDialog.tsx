@@ -36,7 +36,7 @@ import { createPortal } from "react-dom";
 
 import "./MessagePriorityDialog.css";
 import { placeAgainstAnchor, viewportPadding } from "./emoji/useAnchoredPicker";
-import { useMediaQuery } from "./useMediaQuery";
+import { useNarrow } from "./useNavDrawer";
 import { useAppearance } from "../redesign/useAppearance";
 import type { MessagePriority } from "./chatTypes";
 import {
@@ -49,13 +49,6 @@ import {
 const titleId = "composer-priority-title";
 const acknowledgementHintId = "composer-priority-acknowledgement-hint";
 const persistentHintId = "composer-priority-persistent-hint";
-
-/**
- * Below this the popover becomes a sheet. The same breakpoint the navigation
- * drawer uses, evaluated by matchMedia through the app's own hook — no width is
- * measured here, and nothing re-renders on resize that the query did not change.
- */
-const sheetQuery = "(max-width: 1023.98px)";
 
 /** Distance kept between the popover and the button it belongs to. */
 const anchorGap = 7;
@@ -296,7 +289,8 @@ export default function MessagePriorityDialog({
 }: MessagePriorityDialogProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const { redesign } = useAppearance();
-  const compact = useMediaQuery(sheetQuery);
+  // Where the navigation is a drawer the popover is a sheet.
+  const compact = useNarrow();
   const anchored = useAnchoredPlacement(compact, anchorRef, panelRef);
   const [draft, setDraft] = useState(() => normalizePriorityIntent(intent));
 

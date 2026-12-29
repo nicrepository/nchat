@@ -1,0 +1,185 @@
+/* The tablet, redesigned (issue #1391): the list is a column beside the
+   conversation, as on a desktop, with targets for a finger. The width is
+   AppShell.css's tablet band, where the current look has a drawer. */
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  :root[data-ui="redesign"] {
+    .chat-app {
+      --chat-nav-w: 248px;
+      grid-template-columns: var(--chat-nav-w) minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
+      grid-template-areas: "nav main";
+      padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+        max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    }
+
+    .chat-app__nav-bar {
+      display: none;
+    }
+
+    .chat-app > .chat-sidebar {
+      grid-area: nav;
+      justify-self: stretch;
+      z-index: auto;
+      width: 100%;
+      padding-left: 10px;
+      border-radius: var(--radius-panel);
+      box-shadow: var(--relief-panel);
+      transform: none;
+      visibility: visible;
+      transition: none;
+    }
+
+    .chat-app__main {
+      margin-left: 16px;
+    }
+
+    /* ── Conversation: the shell already pads the page ────────────────────
+       Under .chat-app, because the conversation's own sheets load after this. */
+    .chat-app .chat-msg-area__header,
+    .chat-app .chat-msg-area__list,
+    .chat-app .chat-msg-area__composer {
+      padding-inline: 0;
+    }
+
+    .chat-app .chat-msg-area__header {
+      min-height: 52px;
+      padding-block: 0 8px;
+    }
+
+    /* The list it led to is on screen. */
+    .chat-app .chat-msg-area__header-back {
+      display: none;
+    }
+
+    .chat-app .chat-msg-area__composer {
+      padding-bottom: 0;
+    }
+
+    .chat-app .chat-msg-area__pins,
+    .chat-app .chat-msg-area__typing-indicator {
+      margin-inline: 0;
+    }
+
+    /* ── Composer: every tool a finger wide, in one row ─────────────────── */
+    .chat-app .chat-msg-area__composer-bar {
+      gap: 0;
+      padding: 0 4px 4px;
+    }
+
+    .chat-app .chat-msg-area__composer-bar .composer-toolbar {
+      gap: 0;
+    }
+
+    .chat-app .chat-msg-area__composer-bar .composer-toolbar__btn,
+    .chat-app .chat-msg-area__composer-bar .chat-msg-area__send-btn {
+      width: 44px;
+      height: 44px;
+    }
+
+    .chat-app .composer-toolbar__btn[data-testid="toolbar-priority-btn"] {
+      margin-left: 5px;
+    }
+
+    .chat-app .composer-toolbar__btn[data-testid="toolbar-priority-btn"]::before {
+      inset-block: 13px;
+      left: -3px;
+    }
+
+    .chat-app .composer-sheet--anchored {
+      margin: 0;
+      padding: 6px;
+      inset: auto;
+      border: 1px solid var(--overlay-edge);
+      border-radius: var(--radius-panel);
+      background: var(--overlay-glass);
+      backdrop-filter: blur(var(--overlay-blur));
+      box-shadow: var(--overlay-shadow);
+      color: var(--text-ink);
+    }
+
+    .chat-app .composer-sheet--anchored::backdrop {
+      background: none;
+    }
+
+    .chat-app .composer-sheet--anchored .composer-toolbar__btn {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 12px;
+      width: 100%;
+      min-width: 220px;
+      margin: 0;
+      padding: 0 12px;
+      color: var(--text-ink);
+      font-size: 14px;
+    }
+
+    /* ── Details: glass over the page, which stays where it was ─────────── */
+    .chat-app[data-details-open="true"] > .chat-app__main,
+    .chat-msg-area--with-details .chat-msg-area__conversation {
+      visibility: visible;
+    }
+
+    .chat-app > .chat-details,
+    .chat-msg-area--with-details .chat-details {
+      position: fixed;
+      top: max(16px, env(safe-area-inset-top));
+      right: max(16px, env(safe-area-inset-right));
+      bottom: max(16px, env(safe-area-inset-bottom));
+      z-index: 45;
+      width: 340px;
+      overflow: visible;
+      border: 1px solid var(--overlay-edge);
+      border-radius: var(--radius-panel);
+      background: var(--overlay-glass);
+      backdrop-filter: blur(var(--overlay-blur));
+      box-shadow: 0 0 0 200vmax var(--overlay-veil);
+    }
+
+    /* Takes the tap on the veiled page, which closes the panel. */
+    .chat-app .chat-details::before {
+      content: "";
+      position: absolute;
+      inset: -200vmax;
+      z-index: -1;
+    }
+
+    .chat-app .chat-details__head {
+      justify-content: space-between;
+      background: none;
+    }
+
+    .chat-app .chat-details__close {
+      order: 0;
+    }
+
+    .chat-app .chat-details__close-icon--close {
+      display: inline;
+    }
+
+    .chat-app .chat-details__close-icon--back {
+      display: none;
+    }
+
+    .chat-sidebar__actions-item {
+      min-height: 44px;
+    }
+
+    /* ── Mensagens agendadas: a dialog, not a sheet ─────────────────────── */
+    .scheduled-shell__backdrop:not(.scheduled-shell__backdrop--anchored) {
+      align-items: center;
+    }
+
+    .scheduled-shell:not(.scheduled-shell--anchored) {
+      width: min(560px, calc(100vw - 48px));
+      max-height: min(720px, calc(100dvh - 64px));
+      padding: 18px 20px 20px;
+      border-radius: var(--radius-panel);
+      animation-name: scheduled-pop;
+    }
+
+    .scheduled-shell:not(.scheduled-shell--anchored) .scheduled-shell__handle {
+      display: none;
+    }
+  }
+}

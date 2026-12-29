@@ -3,6 +3,8 @@ import "./scheduled.css";
 import { lazy, Suspense, useRef, useState } from "react";
 
 import ComposerButton from "../chat/ComposerButton";
+import { SheetLabel } from "../redesign/ComposerSheet";
+import { useComposerSheet } from "../redesign/composerSheetContext";
 
 const ScheduleDialog = lazy(() =>
   import("./ScheduleDialog").then((m) => ({ default: m.ScheduleDialog })),
@@ -21,11 +23,13 @@ export function ComposerScheduleButton({
   onPick,
 }: ComposerScheduleButtonProps) {
   const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const sheet = useComposerSheet();
+  const triggerRef = sheet?.openerRef ?? buttonRef;
   return (
     <>
       <ComposerButton
-        ref={triggerRef}
+        ref={buttonRef}
         type="button"
         className="composer-toolbar__btn chat-msg-area__schedule-btn"
         aria-label="Agendar envio"
@@ -34,11 +38,15 @@ export function ComposerScheduleButton({
         hint={disabled ? undefined : (disabledReason ?? "Agendar envio")}
         disabled={disabled || Boolean(disabledReason)}
         data-testid="chat-schedule-btn"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          sheet?.leave();
+          setOpen(true);
+        }}
       >
         <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 18 }}>
           schedule_send
         </span>
+        <SheetLabel>Agendar envio</SheetLabel>
       </ComposerButton>
       {open && (
         <Suspense fallback={null}>
