@@ -63,10 +63,11 @@ import { ComposerFiles } from "../redesign/ComposerFiles";
 import { ComposerSheet, SheetLabel } from "../redesign/ComposerSheet";
 import { useComposerSheet } from "../redesign/composerSheetContext";
 import { usePhone } from "../redesign/phone";
+import { useTablet } from "../redesign/tablet";
 import { useAppearance } from "../redesign/useAppearance";
 import "../redesign/composer.css";
-import { NAV_DRAWER_QUERY } from "./useNavDrawer";
 import { useMediaQuery } from "./useMediaQuery";
+import { useNarrow } from "./useNavDrawer";
 
 // ── Icons ─────────────────────────────────────────────────────────────────────
 
@@ -788,6 +789,7 @@ function ComposerBar({
     selector: () => editor && enterSubmits(editor),
   });
   const { swap, speaks } = useVoiceInPlaceOfSend(editor, voice, canSend);
+  const tablet = useTablet();
   const attachButton = attach && <ComposerAttachButton {...attach} />;
   const scheduleButton = canSchedule && (
     <ComposerScheduleButton
@@ -808,6 +810,7 @@ function ComposerBar({
     <div className="chat-msg-area__composer-bar">
       <ComposerToolbar
         more={swap ? inSheet : undefined}
+        overflow={tablet}
         editor={editor}
         disabled={disabled}
         emoji={emoji}
@@ -1018,7 +1021,9 @@ export default function ChatComposer({
   const initialFocusOwnerRef = useRef(document.activeElement);
   const initialFocusHandledRef = useRef(false);
   const { redesign } = useAppearance();
-  const suppressInitialFocus = useMediaQuery(`${NAV_DRAWER_QUERY}, (pointer: coarse)`);
+  const narrow = useNarrow();
+  const coarse = useMediaQuery("(pointer: coarse)");
+  const suppressInitialFocus = narrow || coarse;
   // A picker left hanging over a sent message is noise. Closing on a confirmed
   // send is the only case the toolbar cannot see for itself; a change of
   // conversation needs no code at all, because ChatMessageArea keys this

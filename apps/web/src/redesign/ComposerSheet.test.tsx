@@ -71,3 +71,18 @@ it("spells controls out only inside the sheet", async () => {
   expect(screen.getByText("Prioridade")).toBeInTheDocument();
   expect(screen.getByText("Urgente")).toBeInTheDocument();
 });
+
+it("opens over its own button where it is anchored", async () => {
+  const user = userEvent.setup();
+  render(
+    <ComposerSheet disabled={false} label="Mais opções de formatação" icon="more_vert" anchored>
+      <p>dentro</p>
+    </ComposerSheet>,
+  );
+  const button = screen.getByRole("button", { name: "Mais opções de formatação" });
+  button.getBoundingClientRect = () => new DOMRect(300, window.innerHeight - 60, 44, 44);
+  await user.click(button);
+  const sheet = screen.getByRole("dialog", { name: "Mais opções de formatação" });
+  expect(sheet).toHaveAttribute("open");
+  expect([sheet.style.left, sheet.style.bottom]).toEqual(["300px", "68px"]);
+});

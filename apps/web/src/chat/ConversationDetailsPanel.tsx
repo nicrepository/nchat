@@ -84,6 +84,7 @@ import {
   type RosterParticipant,
 } from "./participantRosterOrder";
 import type { DirectMessageAccess } from "./directMessage";
+import { useCoversPage } from "../redesign/tablet";
 import { avatarColorFor, formatLongDate } from "./messageDisplay";
 import RecentFileRow from "./RecentFileRow";
 import { presenceTargetKey, usePresenceDetail, usePresenceTarget } from "./presence";
@@ -1719,9 +1720,12 @@ export default function ConversationDetailsPanel({
     event.stopPropagation();
     onClose();
   }
+  const panelRef = useRef<HTMLElement>(null);
+  useCoversPage(panelRef, onClose);
 
   return (
     <aside
+      ref={panelRef}
       id={conversationDetailsPanelId}
       className="chat-details"
       aria-labelledby={conversationDetailsTitleId}

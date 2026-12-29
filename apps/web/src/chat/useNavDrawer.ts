@@ -15,6 +15,8 @@
 
 import { useCallback, useState } from "react";
 
+import { PHONE_QUERY } from "../redesign/phone";
+import { useAppearance } from "../redesign/useAppearance";
 import { useMediaQuery } from "./useMediaQuery";
 
 /**
@@ -23,8 +25,18 @@ import { useMediaQuery } from "./useMediaQuery";
  * Mirrors the `drawer` band documented at the top of ChatShell.css. CSS media
  * queries cannot read a custom property, so this is the one value stated in
  * both places; changing the band means changing both, and nothing else.
+ * The redesign has a band of its own: `useNarrow`.
  */
 export const NAV_DRAWER_QUERY = "(max-width: 1023.98px)";
+
+/**
+ * Whether the navigation is a drawer. The redesign keeps it a column from the
+ * tablet up (issue #1391), so only the phone is left with one.
+ */
+export function useNarrow(): boolean {
+  const { redesign } = useAppearance();
+  return useMediaQuery(redesign ? PHONE_QUERY : NAV_DRAWER_QUERY);
+}
 
 export interface NavDrawer {
   /** Open — meaningful only while the navigation is a drawer. */
@@ -52,7 +64,7 @@ export interface NavDrawer {
  * screen itself: it stays open whatever the drawer's own state says.
  */
 export function useNavDrawer(pathname: string, openOnEntry = false, pinned = false): NavDrawer {
-  const isDrawer = useMediaQuery(NAV_DRAWER_QUERY);
+  const isDrawer = useNarrow();
   const [open, setOpen] = useState(() => openOnEntry && isDrawer);
 
   // Two structural reasons to close, both handled the way React documents an

@@ -54,6 +54,7 @@ import { useShortcutManager } from "../commands/useShortcutManager";
 import { WhatsNewHost } from "../whatsNew/WhatsNewHost";
 // Last, so a phone has the final word over the parts it docks.
 import "../redesign/phone.css";
+import "../redesign/tablet.css";
 
 /**
  * Resolves a row menu's target to the details panel's own vocabulary.

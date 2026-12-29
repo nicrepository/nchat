@@ -18,7 +18,7 @@ import { createPortal } from "react-dom";
 import { findParentNode, isMacOS, isiOS, type Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
 
-import { SheetLabel, SheetTitle } from "../redesign/ComposerSheet";
+import { ComposerSheet, SheetLabel, SheetTitle } from "../redesign/ComposerSheet";
 import { useComposerSheet } from "../redesign/composerSheetContext";
 import { useAnchoredPicker } from "./emoji/useAnchoredPicker";
 import { emptyEmojiUsage, type EmojiUsage } from "./emoji/emojiUsage";
@@ -186,6 +186,8 @@ export interface ComposerToolbarProps {
   onPriorityChange?: (intent: MessagePriorityIntent) => void;
   /** Where the formatting and the priority go instead of the row: the phone's sheet (#1390). */
   more?: (tools: ReactNode) => ReactNode;
+  /** A tablet's row (issue #1391): the formats used least wait behind a button. */
+  overflow?: boolean;
 }
 
 const noEmojiUse = () => undefined;
@@ -283,11 +285,21 @@ function ComposerPriorityControl({
   );
 }
 
+/** What a tablet's row has no room for at a finger's width. */
+const overflowFormats = new Set(["fmt-code", "fmt-codeblock", "fmt-ol"]);
+const rowFormats = FORMAT_ITEMS.filter((item) => !overflowFormats.has(item.testId));
+const otherFormats = FORMAT_ITEMS.filter((item) => overflowFormats.has(item.testId));
+
 function FormatButtons({
+  items = FORMAT_ITEMS,
+  labelled = false,
   editor,
   disabled,
   onUsed,
 }: {
+  items?: ToolbarItem[];
+  /** One per line, with its name, instead of a row of icons. */
+  labelled?: boolean;
   editor: Editor | null;
   disabled: boolean;
   onUsed: () => void;
@@ -295,7 +307,7 @@ function FormatButtons({
   const sheet = useComposerSheet();
   const formats = useEditorState({
     editor,
-    selector: () => FORMAT_ITEMS.map((item) => formatState(editor, item)),
+    selector: () => items.map((item) => formatState(editor, item)),
   });
 
   function handleFormat(item: ToolbarItem) {
@@ -305,7 +317,7 @@ function FormatButtons({
     onUsed();
   }
 
-  return FORMAT_ITEMS.map((item, index) => {
+  return items.map((item, index) => {
     const { active, available } = formats?.[index] ?? formatState(editor, item);
     return (
       <ComposerButton
@@ -323,6 +335,7 @@ function FormatButtons({
         <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 18 }}>
           {item.icon}
         </span>
+        {labelled && <SheetLabel>{item.label}</SheetLabel>}
       </ComposerButton>
     );
   });
@@ -369,10 +382,21 @@ export default function ComposerToolbar(props: ComposerToolbarProps) {
     onUsed(emoji);
   }
 
+  const formatting = { editor, disabled, onUsed: () => setOpen(false) };
   const tools = (
     <>
       <SheetTitle>Formatar</SheetTitle>
-      <FormatButtons editor={editor} disabled={disabled} onUsed={() => setOpen(false)} />
+      <FormatButtons {...formatting} items={props.overflow ? rowFormats : undefined} />
+      {props.overflow && (
+        <ComposerSheet
+          disabled={disabled}
+          label="Mais opções de formatação"
+          icon="more_vert"
+          anchored
+        >
+          <FormatButtons {...formatting} items={otherFormats} labelled />
+        </ComposerSheet>
+      )}
 
       <SheetTitle>Adicionar à mensagem</SheetTitle>
       {/*
