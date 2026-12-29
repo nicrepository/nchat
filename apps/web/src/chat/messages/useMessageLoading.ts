@@ -197,7 +197,8 @@ export function useMessageLoading({
     if (!cursor || paging.current.loadingMore) return;
 
     // Set before any async work, so the guard above refuses a second call in
-    // the same tick. Cleared in both the success and the error path.
+    // the same tick. Released by the commit that applies the answer, never by
+    // the answer itself: until then the cursor above is still the previous one.
     paging.current.loadingMore = true;
 
     const loadKey = scope.key;
@@ -205,20 +206,17 @@ export function useMessageLoading({
     const controller = new AbortController();
     olderPageAbort.current = controller;
 
-    dispatch({ type: "prepending" });
+    dispatch({ type: "prepending", cursor });
 
     // The cursor travels with the answer: the reducer applies it only while the
     // timeline still continues from that cursor (issue #947).
-    const settle = () => {
-      if (olderPageAbort.current === controller) paging.current.loadingMore = false;
-      return scope.isCurrent(loadKey);
-    };
     gateway.fetchPage(cursor, controller.signal).then(
       (page) => {
-        if (settle()) dispatch({ type: "prepended", page: sanitizePage(page), cursor });
+        if (scope.isCurrent(loadKey))
+          dispatch({ type: "prepended", page: sanitizePage(page), cursor });
       },
       (error: unknown) => {
-        if (!settle() || isAbortError(error)) return;
+        if (!scope.isCurrent(loadKey) || isAbortError(error)) return;
         if (isCursorRefused(error)) load();
         else dispatch({ type: "prepend_error", cursor });
       },
