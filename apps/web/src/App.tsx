@@ -16,6 +16,7 @@ import ResetPasswordPage from "./auth/ResetPasswordPage";
 import AppShell from "./chat/AppShell";
 import ChatPlaceholder from "./chat/ChatPlaceholder";
 import ChatShell from "./chat/ChatShell";
+import "./redesign/pages.css";
 import MeetingLinkPage from "./meetings/MeetingLinkPage";
 import { DocumentRouter } from "./lib/DocumentRouter";
 import ProfileSettingsShell from "./profile/ProfileSettingsShell";

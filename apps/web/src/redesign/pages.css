@@ -1,0 +1,877 @@
+/*
+ * The pages outside the conversation in the redesign (issue #1388): search,
+ * notifications, account, admin and access. Nothing here applies without the
+ * switch: every rule is nested in [data-ui="redesign"].
+ */
+:root[data-ui="redesign"] {
+  /* ── One look for what these pages share ────────────────────────────── */
+
+  .notifications-settings__card,
+  .sessions-settings__card,
+  .profile-identity,
+  .profile-info,
+  .security-settings__card,
+  .admin-antispam__card,
+  .admin-users__table-wrap {
+    border: 0;
+    border-radius: var(--radius-panel);
+    background: var(--surface-raised);
+    box-shadow: var(--relief-low);
+  }
+
+  .profile-identity__btn,
+  .security-settings__manage-btn,
+  .notifications-settings__button,
+  .notifications-center__mark-all-btn,
+  .notifications-center__retry-btn,
+  .notifications-center__empty-link,
+  .global-search__load-more,
+  .admin-users__load-more-btn,
+  .profile-overview__error button,
+  .sessions-settings__error button {
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid var(--border-field);
+    border-radius: var(--radius-control);
+    background: var(--surface-raised);
+    color: var(--text-ink);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: var(--surface-inset);
+    }
+  }
+
+  .security-settings__manage-btn {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .profile-identity__btn--primary,
+  .notifications-settings__button--primary,
+  .admin-users__invite-btn,
+  .admin-users__retry-btn,
+  .admin-antispam__submit {
+    min-height: 36px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: var(--brand-violet);
+    box-shadow: var(--relief-brand);
+    color: var(--text-on-brand);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+
+    &:hover:not(:disabled) {
+      background: var(--brand-hover);
+    }
+
+    &:active:not(:disabled) {
+      background: var(--brand-pressed);
+      box-shadow: none;
+    }
+  }
+
+  .notifications-settings__select,
+  .notifications-settings__time,
+  .admin-antispam__input,
+  .admin-users__search-input,
+  .auth-input {
+    border: 1px solid var(--border-field);
+    border-radius: var(--radius-control);
+    background: var(--surface-inset);
+    color: var(--text-ink);
+  }
+
+  :is(
+    .profile-identity__btn,
+    .security-settings__manage-btn,
+    .profile-tabs__link,
+    .admin-users__invite-btn,
+    .admin-users__retry-btn,
+    .admin-users__chip,
+    .admin-users__load-more-btn,
+    .admin-antispam__submit,
+    .admin-tabnav__item,
+    .admin-sidebar__nav-item,
+    .admin-back,
+    .auth-btn,
+    .auth-link,
+    .profile-overview__error button
+  ):focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  :is(
+    .notifications-settings__title,
+    .sessions-settings__title,
+    .profile-overview__title,
+    .security-settings__title,
+    .profile-info__title
+  ) {
+    margin: 0;
+    color: var(--text-ink);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+
+  :is(
+    .notifications-settings__description,
+    .sessions-settings__scope,
+    .profile-overview__description,
+    .security-settings__note,
+    .security-settings__unavailable
+  ) {
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    :is(
+      .profile-identity__btn,
+      .security-settings__manage-btn,
+      .notifications-center__mark-all-btn,
+      .notifications-center__retry-btn,
+      .notifications-center__empty-link,
+      .global-search__load-more,
+      .admin-users__load-more-btn,
+      .admin-users__invite-btn,
+      .admin-users__retry-btn,
+      .admin-users__chip,
+      .admin-antispam__submit,
+      .admin-sidebar__nav-item,
+      .session-row__revoke,
+      .sessions-settings__revoke-all,
+      .profile-overview__error button,
+      .sessions-settings__error button
+    ) {
+      min-height: 44px;
+    }
+  }
+
+  /* Its own styles load with the conversation; these pages open without one. */
+  :is(.notifications-center, .global-search) .chat-msg-area__header-back {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--text-ink);
+    cursor: pointer;
+
+    &:hover {
+      background: var(--surface-inset);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: -2px;
+    }
+  }
+
+  /* ── Search ──────────────────────────────────────────────────────────── */
+
+  .global-search__field {
+    border: 1px solid var(--border-field);
+    border-radius: var(--radius-control);
+    background: var(--surface-inset);
+    box-shadow: var(--relief-inset);
+
+    &:focus-within {
+      border-color: var(--focus-ring);
+      box-shadow: 0 0 0 1px var(--focus-ring);
+    }
+  }
+
+  .global-search__field input {
+    font-size: 14px;
+
+    /* The page has its own button for this, with a name. */
+    &::-webkit-search-cancel-button {
+      display: none;
+    }
+  }
+
+  .global-search__tab {
+    font-size: 13px;
+  }
+
+  .global-search__section-title {
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .global-search__item {
+    border-color: var(--border-hairline);
+    border-radius: 12px;
+    background: var(--surface-raised);
+  }
+
+  .global-search__item--skeleton {
+    background: var(--surface-inset);
+  }
+
+  .global-search__result {
+    border-radius: 12px;
+
+    &:hover:not(:disabled) {
+      background: var(--surface-inset);
+    }
+  }
+
+  .global-search__result-title {
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .global-search__result-snippet,
+  .global-search__result-url {
+    color: var(--text-ink);
+  }
+
+  .search-hl {
+    background: var(--surface-own);
+    color: var(--text-brand);
+  }
+
+  /* A file's verdict is a word and an icon. */
+  .global-search__scan::before {
+    margin-right: 4px;
+    content: "schedule" / "";
+    font-family: "Material Symbols Outlined";
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1;
+    vertical-align: -2px;
+    font-feature-settings: "liga";
+  }
+
+  .global-search__scan--pending_scan {
+    background: var(--attention-soft);
+    color: var(--attention-text);
+  }
+
+  .global-search__scan--clean::before {
+    content: "verified_user" / "";
+  }
+
+  .global-search__scan--rejected::before {
+    content: "block" / "";
+  }
+
+  /* ── Notifications ───────────────────────────────────────────────────── */
+
+  .notifications-center__title {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+
+  .notifications-center__sub {
+    margin: 0;
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .notifications-center__tabs {
+    border: 0;
+    border-radius: 12px;
+    background: var(--surface-inset);
+    box-shadow: var(--relief-inset);
+  }
+
+  .notifications-center__tab--active {
+    border-radius: 9px;
+    background: var(--surface-raised);
+    box-shadow: var(--relief-low);
+    color: var(--text-brand);
+  }
+
+  .notifications-center__list,
+  .notifications-center__empty,
+  .notifications-center__skeleton {
+    border: 0;
+    border-radius: var(--radius-panel);
+    background: var(--surface-base);
+    box-shadow: var(--relief-panel);
+  }
+
+  .notifications-center__item {
+    border-color: var(--border-hairline);
+    background: none;
+    box-shadow: none;
+
+    &:hover {
+      background: var(--surface-inset);
+    }
+  }
+
+  /* Unread is a lighter row, a heavier line and the dot; urgent, its icon. */
+  .notifications-center__item--unread {
+    background: var(--surface-raised);
+  }
+
+  .notifications-center__item--unread .notifications-center__preview {
+    font-weight: 500;
+  }
+
+  .notifications-center__preview {
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  @media (max-width: 640px) {
+    .notifications-center__row-top {
+      align-items: stretch;
+    }
+
+    .notifications-center__row-summary {
+      white-space: normal;
+    }
+  }
+
+  .notifications-center__skeleton-avatar,
+  .notifications-center__skeleton-line {
+    background: var(--surface-inset);
+  }
+
+  /* ── Account ─────────────────────────────────────────────────────────── */
+
+  .profile-settings__title {
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 24px;
+  }
+
+  .profile-tabs__link {
+    border-radius: var(--radius-control) var(--radius-control) 0 0;
+    font-size: 13px;
+  }
+
+  .profile-tabs__link--active {
+    color: var(--text-brand);
+  }
+
+  .profile-identity__name {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+
+  .profile-identity__info {
+    gap: 4px;
+  }
+
+  .profile-identity__job-title,
+  .profile-identity__custom-status,
+  .profile-identity__bio {
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .profile-info {
+    display: grid;
+    gap: 12px;
+    padding: 20px;
+  }
+
+  .profile-info__grid {
+    gap: 12px 24px;
+    margin: 0;
+  }
+
+  .profile-info__label {
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+  }
+
+  .profile-info__value {
+    margin: 0;
+    color: var(--text-ink);
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .notifications-settings__card-head,
+  .sessions-settings__card-head {
+    border-color: var(--border-hairline);
+    background: none;
+  }
+
+  .notifications-settings__card-title,
+  .sessions-settings__card-title,
+  .notifications-settings__row-title,
+  .session-row__name {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+  }
+
+  .notifications-settings__row-sub,
+  .notifications-settings__diagnostics,
+  .notifications-settings__hint,
+  .sessions-settings__card-sub,
+  .session-row__meta {
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  /* The line would run through the legend: the space already separates them. */
+  .notifications-settings__fieldset {
+    border: 0;
+  }
+
+  .notifications-settings__switch-track {
+    background: var(--border-field);
+  }
+
+  .notifications-settings__switch-track::after {
+    background: #ffffff;
+  }
+
+  .security-settings {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .security-settings__header {
+    margin-bottom: 16px;
+  }
+
+  .security-settings__card {
+    padding: 20px;
+  }
+
+  .session-row__icon--current {
+    color: var(--text-brand);
+  }
+
+  .session-row__dot {
+    opacity: 1;
+  }
+
+  .session-row__revoke,
+  .sessions-settings__revoke-all {
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid currentColor;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--status-danger-text);
+    font-size: 13px;
+
+    &:hover {
+      background: var(--status-danger-soft);
+    }
+  }
+
+  /* ── Admin ───────────────────────────────────────────────────────────── */
+
+  .admin-sidebar {
+    margin: 16px 0 16px 16px;
+    padding: 16px 12px 12px;
+    border: 0;
+    border-radius: var(--radius-panel);
+    background: var(--surface-base);
+    box-shadow: var(--relief-panel);
+    color: var(--text-ink);
+  }
+
+  .admin-sidebar__brand {
+    gap: 8px;
+    padding: 0 0 14px;
+  }
+
+  .admin-sidebar__brand-img {
+    width: 32px;
+    height: 32px;
+  }
+
+  .admin-sidebar__brand-title {
+    color: var(--text-ink);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+
+  .admin-sidebar__nav {
+    gap: 2px;
+    padding: 0;
+    /* Room for the focus outline inside the scroller. */
+    margin: -3px;
+    padding: 3px;
+  }
+
+  .admin-sidebar__nav-item,
+  .admin-sidebar__footer {
+    min-height: 34px;
+    padding: 0 10px;
+    border-radius: var(--radius-control);
+    color: var(--text-ink);
+    font-size: 13px;
+    font-weight: 500;
+
+    .material-symbols-outlined {
+      font-size: 18px;
+    }
+  }
+
+  .admin-sidebar__nav-item:hover {
+    background: var(--surface-inset);
+    color: var(--text-ink);
+  }
+
+  .admin-sidebar__footer {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    margin: auto 0 0;
+    border: 0;
+    background: var(--surface-inset);
+    box-shadow: var(--relief-inset);
+    color: var(--text-brand);
+    font-weight: 600;
+  }
+
+  .admin-tabnav {
+    border-color: var(--border-hairline);
+    background: var(--surface-base);
+  }
+
+  .admin-tabnav__item:not(.admin-tabnav__item--active, .admin-tabnav__item--unavailable) {
+    color: var(--text-ink);
+  }
+
+  .admin-tabnav__item--active {
+    color: var(--text-brand);
+    /* On a phone the bar scrolls: it opens on the page the reader is in. */
+    scroll-initial-target: nearest;
+  }
+
+  .admin-back {
+    display: none;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-control);
+    color: var(--text-ink);
+    text-decoration: none;
+  }
+
+  .admin-users__title,
+  .admin-antispam__title {
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 24px;
+    letter-spacing: 0;
+  }
+
+  .admin-users__subtitle,
+  .admin-antispam__subtitle,
+  .admin-antispam__hint {
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  /* The live region stays in the tree; without a message it takes no room. */
+  .admin-users__notice:empty {
+    height: 0;
+    min-height: 0;
+    margin: 0;
+  }
+
+  .admin-users__search-input {
+    box-shadow: var(--relief-inset);
+
+    &:focus {
+      border-color: var(--focus-ring);
+      box-shadow: 0 0 0 1px var(--focus-ring);
+    }
+  }
+
+  .admin-users__chip {
+    border-color: var(--border-field);
+    background: var(--surface-raised);
+    color: var(--text-ink);
+    font-weight: 600;
+
+    &:hover {
+      background: var(--surface-inset);
+    }
+  }
+
+  .admin-users__chip--active {
+    border-color: var(--brand-violet);
+    background: var(--surface-own);
+    color: var(--text-brand);
+  }
+
+  .admin-users__table thead th {
+    border-color: var(--border-hairline);
+    background: none;
+    font-size: 12px;
+    letter-spacing: 0;
+    line-height: 16px;
+    text-transform: none;
+  }
+
+  .admin-users__table tbody td {
+    padding-block: 10px;
+    border-color: var(--border-hairline);
+  }
+
+  .admin-users__table tbody tr:hover td {
+    background: var(--surface-inset);
+  }
+
+  .admin-users__avatar {
+    border: 0;
+  }
+
+  .admin-users__badge {
+    padding: 4px 9px;
+    font-size: 12px;
+
+    .material-symbols-outlined {
+      font-size: 14px;
+    }
+  }
+
+  .admin-users__badge--neutral {
+    border-color: var(--border-hairline);
+    background: none;
+  }
+
+  .admin-users__skel,
+  .admin-antispam__skeleton {
+    background: var(--surface-inset);
+    animation: none;
+  }
+
+  .admin-antispam__message--error {
+    color: var(--status-danger-text);
+  }
+
+  .admin-antispam__message--success {
+    color: var(--status-online-text);
+  }
+
+  @media (max-width: 767px) {
+    .admin-back {
+      display: grid;
+    }
+
+    .admin-tabnav__right {
+      order: -1;
+      margin: 0;
+    }
+  }
+
+  /* From the tablet down the table is a list: who, how to reach them and since
+     when on the left; the state on the right. */
+  @media (max-width: 1023px) {
+    .admin-users__table-wrap {
+      overflow: visible;
+      border-radius: var(--radius-panel);
+      background: var(--surface-raised);
+      box-shadow: var(--relief-low);
+    }
+
+    .admin-users__table,
+    .admin-users__table tbody {
+      display: block;
+    }
+
+    .admin-users__table thead {
+      display: none;
+    }
+
+    .admin-users__table tbody tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 2px 12px;
+      margin: 0;
+      padding: 12px 16px;
+      border: 0;
+      border-radius: 0;
+      background: none;
+      box-shadow: none;
+    }
+
+    .admin-users__table tbody tr + tr {
+      border-top: 1px solid var(--border-hairline);
+    }
+
+    .admin-users__table tbody tr:has(td[colspan]) {
+      display: block;
+    }
+
+    .admin-users__table tbody td {
+      display: block;
+      padding: 0;
+      border: 0;
+      background: none;
+      overflow-wrap: anywhere;
+    }
+
+    .admin-users__table tbody tr:hover td {
+      background: none;
+    }
+
+    .admin-users__table tbody td:not(:first-child, [colspan]) {
+      grid-column: 1;
+      padding-left: 44px;
+    }
+
+    .admin-users__table tbody td:nth-child(3) {
+      grid-area: 1 / 2;
+      place-self: center end;
+      padding-left: 0;
+    }
+
+    .admin-users__table tbody td:nth-child(4):not([colspan]),
+    .admin-users__table tbody td:nth-child(6):not([colspan]) {
+      grid-column: 2;
+      padding-left: 0;
+      text-align: right;
+    }
+
+    .admin-users__table tbody td:nth-child(4):not([colspan]) {
+      grid-row: 2;
+    }
+
+    .admin-users__table tbody td:nth-child(6):not([colspan]) {
+      grid-row: 3;
+    }
+
+    .admin-users__col-created {
+      color: var(--text-muted);
+      font-size: 12px;
+      line-height: 16px;
+    }
+  }
+
+  /* ── Access ──────────────────────────────────────────────────────────── */
+
+  .auth-root {
+    background:
+      radial-gradient(
+        42vw 42vw at 30% 20%,
+        color-mix(in srgb, var(--brand-violet) 26%, transparent),
+        transparent 70%
+      ),
+      radial-gradient(
+        38vw 38vw at 74% 78%,
+        color-mix(in srgb, var(--brand-violet) 18%, transparent),
+        transparent 70%
+      ),
+      var(--surface-base);
+  }
+
+  .auth-card {
+    border: 1px solid var(--overlay-edge);
+    border-radius: var(--radius-panel);
+    background: var(--overlay-glass);
+    box-shadow: var(--overlay-shadow);
+    backdrop-filter: blur(var(--overlay-blur));
+  }
+
+  .auth-title {
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 28px;
+  }
+
+  .auth-subtitle {
+    color: var(--text-on-glass);
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .auth-label {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+  }
+
+  .auth-label-note,
+  .auth-footer {
+    color: var(--text-on-glass);
+  }
+
+  .auth-input {
+    background: var(--surface-raised);
+
+    &:focus {
+      border-color: var(--focus-ring);
+      background: var(--surface-raised);
+      box-shadow: 0 0 0 1px var(--focus-ring);
+    }
+  }
+
+  .auth-input[aria-invalid="true"] {
+    border-color: var(--status-danger-text);
+  }
+
+  .auth-btn {
+    border-radius: var(--radius-control);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .auth-btn--primary {
+    background: var(--brand-violet);
+    box-shadow: var(--relief-brand);
+
+    &:hover:not(:disabled) {
+      background: var(--brand-hover);
+    }
+  }
+
+  .auth-btn--secondary {
+    border-color: var(--border-on-glass);
+    background: var(--surface-raised);
+    color: var(--text-brand);
+  }
+
+  .auth-link {
+    border-radius: 6px;
+    font-weight: 600;
+  }
+
+  /* An alert is a word and an icon, not a colour alone. */
+  .auth-alert {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    border: 0;
+    border-radius: var(--radius-control);
+
+    &::before {
+      flex: none;
+      content: "error" / "";
+      font-family: "Material Symbols Outlined";
+      font-size: 18px;
+      line-height: 20px;
+      font-feature-settings: "liga";
+    }
+  }
+
+  .auth-alert--success::before {
+    content: "check_circle" / "";
+  }
+}

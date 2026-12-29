@@ -1,4 +1,6 @@
 import "./AdminShell.css";
+import { AdminSidebar, BackToChat } from "../redesign/AdminSidebar";
+import { useAppearance } from "../redesign/useAppearance";
 
 // ── Inline SVG icons ────────────────────────────────────────────────────────
 
@@ -108,6 +110,66 @@ const ADMIN_TABS: { id: AdminTab; label: string; href?: string }[] = [
   { id: "audit", label: "Auditoria" },
 ];
 
+function CurrentSidebar() {
+  return (
+    <aside className="admin-sidebar" aria-label="NIC Chat" data-testid="admin-sidebar">
+      <div className="admin-sidebar__brand" aria-label="NIC Chat — Workspace NIC-Labs">
+        <div className="admin-sidebar__brand-mark" aria-hidden="true">
+          <img src="/assets/nic-labs-logo.png" alt="" className="admin-sidebar__brand-img" />
+        </div>
+        <div>
+          <p className="admin-sidebar__brand-title">NIC Chat</p>
+          <p className="admin-sidebar__brand-sub">Workspace NIC-Labs</p>
+        </div>
+      </div>
+
+      <nav className="admin-sidebar__nav" aria-label="Navegação do workspace">
+        <div className="admin-sidebar__section-label">Canais</div>
+        <a href="#" className="admin-sidebar__nav-item" aria-label="Canais">
+          <IconHash />
+          <span>Canais</span>
+        </a>
+
+        <div className="admin-sidebar__section-label" style={{ marginTop: "12px" }}>
+          Mensagens diretas
+        </div>
+        <a href="#" className="admin-sidebar__nav-item" aria-label="Mensagens diretas">
+          <IconForum />
+          <span>Mensagens diretas</span>
+        </a>
+
+        <div className="admin-sidebar__section-label" style={{ marginTop: "12px" }}>
+          Arquivos
+        </div>
+        <a href="#" className="admin-sidebar__nav-item" aria-label="Arquivos">
+          <IconFolder />
+          <span>Arquivos</span>
+        </a>
+      </nav>
+
+      <div className="admin-sidebar__footer">
+        <a
+          href="/admin"
+          className="admin-sidebar__nav-item admin-sidebar__nav-item--settings-active"
+          aria-current="page"
+        >
+          <IconSettings />
+          <span>Configurações</span>
+        </a>
+        <div className="admin-sidebar__user">
+          <span className="admin-sidebar__avatar" aria-hidden="true">
+            AN
+          </span>
+          <div className="admin-sidebar__user-info">
+            <div className="admin-sidebar__user-name">Workspace NIC-Labs</div>
+            <div className="admin-sidebar__user-role">Administrador</div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
 // ── Shell component ─────────────────────────────────────────────────────────
 
 interface AdminShellProps {
@@ -116,64 +178,10 @@ interface AdminShellProps {
 }
 
 export default function AdminShell({ activeTab, children }: AdminShellProps) {
+  const { redesign } = useAppearance();
   return (
     <div className="admin-app" data-testid="admin-shell">
-      {/* ── Dark sidebar ──────────────────────────────────────────────── */}
-      <aside className="admin-sidebar" aria-label="NIC Chat" data-testid="admin-sidebar">
-        <div className="admin-sidebar__brand" aria-label="NIC Chat — Workspace NIC-Labs">
-          <div className="admin-sidebar__brand-mark" aria-hidden="true">
-            <img src="/assets/nic-labs-logo.png" alt="" className="admin-sidebar__brand-img" />
-          </div>
-          <div>
-            <p className="admin-sidebar__brand-title">NIC Chat</p>
-            <p className="admin-sidebar__brand-sub">Workspace NIC-Labs</p>
-          </div>
-        </div>
-
-        <nav className="admin-sidebar__nav" aria-label="Navegação do workspace">
-          <div className="admin-sidebar__section-label">Canais</div>
-          <a href="#" className="admin-sidebar__nav-item" aria-label="Canais">
-            <IconHash />
-            <span>Canais</span>
-          </a>
-
-          <div className="admin-sidebar__section-label" style={{ marginTop: "12px" }}>
-            Mensagens diretas
-          </div>
-          <a href="#" className="admin-sidebar__nav-item" aria-label="Mensagens diretas">
-            <IconForum />
-            <span>Mensagens diretas</span>
-          </a>
-
-          <div className="admin-sidebar__section-label" style={{ marginTop: "12px" }}>
-            Arquivos
-          </div>
-          <a href="#" className="admin-sidebar__nav-item" aria-label="Arquivos">
-            <IconFolder />
-            <span>Arquivos</span>
-          </a>
-        </nav>
-
-        <div className="admin-sidebar__footer">
-          <a
-            href="/admin"
-            className="admin-sidebar__nav-item admin-sidebar__nav-item--settings-active"
-            aria-current="page"
-          >
-            <IconSettings />
-            <span>Configurações</span>
-          </a>
-          <div className="admin-sidebar__user">
-            <span className="admin-sidebar__avatar" aria-hidden="true">
-              AN
-            </span>
-            <div className="admin-sidebar__user-info">
-              <div className="admin-sidebar__user-name">Workspace NIC-Labs</div>
-              <div className="admin-sidebar__user-role">Administrador</div>
-            </div>
-          </div>
-        </div>
-      </aside>
+      {redesign ? <AdminSidebar /> : <CurrentSidebar />}
 
       {/* ── Main area (tabnav + scaffold) ─────────────────────────────── */}
       <div className="admin-main">
@@ -199,12 +207,18 @@ export default function AdminShell({ activeTab, children }: AdminShellProps) {
             })}
           </div>
           <div className="admin-tabnav__right">
-            <button className="admin-icon-btn" aria-label="Notificações" type="button">
-              <IconBell />
-            </button>
-            <span className="admin-tabnav__avatar" aria-hidden="true">
-              AN
-            </span>
+            {redesign ? (
+              <BackToChat compact />
+            ) : (
+              <>
+                <button className="admin-icon-btn" aria-label="Notificações" type="button">
+                  <IconBell />
+                </button>
+                <span className="admin-tabnav__avatar" aria-hidden="true">
+                  AN
+                </span>
+              </>
+            )}
           </div>
         </nav>
 
