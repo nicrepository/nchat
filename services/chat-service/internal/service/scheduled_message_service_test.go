@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -21,6 +22,9 @@ type fakeScheduledStore struct {
 	failed    map[string]string
 	inactive  bool
 	lost      bool
+	current   domain.ScheduledMessage
+	getErr    error
+	updated   []storage.UpdateScheduledInput
 	claims    int
 }
 
@@ -75,9 +79,11 @@ func (f *fakeScheduledSender) CreateDMMessage(_ context.Context, in CreateDMMess
 	return domain.Message{ID: "m-" + in.IdempotencyKey}, f.sendErr
 }
 
-func (f *fakeScheduledSender) CheckSendTarget(context.Context, string, string, string, string) error {
+func (f *fakeScheduledSender) CheckScheduled(context.Context, ScheduleMessageInput) error {
 	return f.targetErr
 }
+
+func (f *fakeScheduledSender) AttachmentLimits() (int, int64) { return 10, 1 << 20 }
 
 var scheduledNow = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 
@@ -224,5 +230,128 @@ func TestDispatchDrainsABurstInOneTick(t *testing.T) {
 	newTestScheduled(store, sender, nil).DispatchDue(t.Context())
 	if len(sender.channel) != scheduledBatchSize*2+3 || store.claims != 3 {
 		t.Fatalf("sent %d in %d claims, want all %d in 3", len(sender.channel), store.claims, scheduledBatchSize*2+3)
+	}
+}
+
+func (f *fakeScheduledStore) GetScheduled(context.Context, string, string) (domain.ScheduledMessage, error) {
+	return f.current, f.getErr
+}
+
+func (f *fakeScheduledStore) UpdateScheduled(_ context.Context, in storage.UpdateScheduledInput) (domain.ScheduledMessage, error) {
+	f.updated = append(f.updated, in)
+	return domain.ScheduledMessage{ID: in.ID}, nil
+}
+
+const (
+	extraFileA = "a1000000-0000-4000-8000-00000000000a"
+	extraFileB = "a1000000-0000-4000-8000-00000000000b"
+)
+
+// Issue #1395: a message may be only its files, and the reminders follow the
+// send's own rule.
+func TestScheduleAppliesTheSendRulesToTheExtras(t *testing.T) {
+	in := validSchedule(scheduledNow.Add(time.Hour))
+	in.BodyText, in.ParentMessageID = "", " p "
+	in.AttachmentIDs = []string{extraFileA}
+	store := &fakeScheduledStore{}
+	if _, err := newTestScheduled(store, &fakeScheduledSender{}, nil).Schedule(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	got := store.created[0]
+	if want := (domain.ScheduledExtras{ParentMessageID: "p", AttachmentIDs: []string{extraFileA}}); !reflect.DeepEqual(got.ScheduledExtras, want) {
+		t.Fatalf("stored %+v", got)
+	}
+	if got.MaxAttachmentBytes != 1<<20 || !got.KeepAttachmentsUntil.Equal(in.SendAt.Add(scheduledAttachmentGrace)) {
+		t.Fatalf("files bounded by %d, kept until %s", got.MaxAttachmentBytes, got.KeepAttachmentsUntil)
+	}
+	for name, change := range map[string]func(*ScheduleMessageInput){
+		"reminders without urgency": func(in *ScheduleMessageInput) { in.PersistentNotifications = true },
+		"not a file id":             func(in *ScheduleMessageInput) { in.AttachmentIDs = []string{"x"} },
+		"the same file twice":       func(in *ScheduleMessageInput) { in.AttachmentIDs = []string{extraFileA, extraFileA} },
+	} {
+		bad := in
+		change(&bad)
+		if _, err := newTestScheduled(store, &fakeScheduledSender{}, nil).Schedule(t.Context(), bad); !errors.Is(err, domain.ErrInvalidInput) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestUpdateTakesOffOnlyWhatItNames(t *testing.T) {
+	store := &fakeScheduledStore{current: domain.ScheduledMessage{WorkspaceID: "w", TargetID: "c", ScheduledExtras: domain.ScheduledExtras{
+		ParentMessageID: "p", AttachmentIDs: []string{extraFileA, extraFileB},
+		AcknowledgementRequired: true, PersistentNotifications: true}}}
+	svc := newTestScheduled(store, &fakeScheduledSender{}, nil)
+	edit := UpdateScheduledMessageInput{ID: "s", SenderID: "u", Priority: domain.MessagePriorityUrgent, BodyFormat: "v3",
+		SendAt: scheduledNow.Add(time.Hour)}
+	for _, tc := range []struct {
+		name      string
+		priority  domain.MessagePriority
+		reference bool
+		files     []string
+		want      domain.ScheduledExtras
+		err       error
+	}{
+		{"one file", domain.MessagePriorityUrgent, false, []string{extraFileA}, domain.ScheduledExtras{
+			ParentMessageID: "p", AttachmentIDs: []string{extraFileB}, AcknowledgementRequired: true, PersistentNotifications: true}, nil},
+		{"the reply and the urgency", domain.MessagePriorityStandard, true, nil,
+			domain.ScheduledExtras{AttachmentIDs: []string{extraFileA, extraFileB}}, nil},
+		{"everything there was", domain.MessagePriorityUrgent, true, []string{extraFileA, extraFileB}, domain.ScheduledExtras{}, domain.ErrInvalidInput},
+	} {
+		in := edit
+		in.Priority, in.RemoveReference, in.RemoveAttachmentIDs = tc.priority, tc.reference, tc.files
+		store.updated = []storage.UpdateScheduledInput{{}}
+		if _, err := svc.Update(t.Context(), in); !errors.Is(err, tc.err) {
+			t.Errorf("%s: %v, want %v", tc.name, err, tc.err)
+		}
+		if got := store.updated[len(store.updated)-1].ScheduledExtras; !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: left %+v", tc.name, got)
+		}
+	}
+	store.getErr = domain.ErrNotFound
+	if _, err := svc.Update(t.Context(), edit); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("someone else's: %v", err)
+	}
+}
+
+var dispatchedExtras = domain.ScheduledExtras{ReferencedMessageID: "r", AttachmentIDs: []string{extraFileA}, AcknowledgementRequired: true}
+
+func TestDispatchCarriesTheExtras(t *testing.T) {
+	extras := dispatchedExtras
+	for _, targetType := range []string{domain.ScheduledTargetChannel, domain.ScheduledTargetDM} {
+		sender := &fakeScheduledSender{}
+		newTestScheduled(&fakeScheduledStore{due: []domain.ScheduledMessage{{ID: "a", TargetType: targetType, Attempts: 1, ScheduledExtras: extras}}},
+			sender, nil).DispatchDue(t.Context())
+		var got domain.ScheduledExtras
+		for _, in := range sender.channel {
+			got = domain.ScheduledExtras{ReferencedMessageID: in.ReferencedMessageID, AttachmentIDs: in.AttachmentIDs, AcknowledgementRequired: in.AcknowledgementRequired}
+		}
+		for _, in := range sender.dm {
+			got = domain.ScheduledExtras{ReferencedMessageID: in.ReferencedMessageID, AttachmentIDs: in.AttachmentIDs, AcknowledgementRequired: in.AcknowledgementRequired}
+		}
+		if !reflect.DeepEqual(got, extras) {
+			t.Errorf("%s sent %+v", targetType, got)
+		}
+	}
+}
+
+func TestDispatchNamesWhichExtraFailed(t *testing.T) {
+	extras := dispatchedExtras
+	for name, tc := range map[string]struct {
+		extras   domain.ScheduledExtras
+		checkErr error
+		want     string
+	}{
+		"a file":                          {extras, nil, domain.ScheduledFailureAttachment},
+		"the message it quotes":           {extras, domain.ErrInvalidMessageReference, domain.ScheduledFailureReference},
+		"the conversation":                {extras, domain.ErrNotFound, domain.ScheduledFailureNoAccess},
+		"unknown for now":                 {extras, errors.New("database"), ""},
+		"the conversation, without files": {domain.ScheduledExtras{AcknowledgementRequired: true}, nil, domain.ScheduledFailureNoAccess},
+	} {
+		store := &fakeScheduledStore{due: []domain.ScheduledMessage{{ID: "a", TargetType: domain.ScheduledTargetChannel, Attempts: 1, ScheduledExtras: tc.extras}}}
+		newTestScheduled(store, &fakeScheduledSender{sendErr: domain.ErrNotFound, targetErr: tc.checkErr}, nil).DispatchDue(t.Context())
+		if store.failed["a"] != tc.want {
+			t.Errorf("%s: failed as %q, want %q", name, store.failed["a"], tc.want)
+		}
 	}
 }

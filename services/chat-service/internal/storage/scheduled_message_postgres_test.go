@@ -43,11 +43,11 @@ func scheduledPostgres(t *testing.T) (*pgxpool.Pool, context.Context) {
 	if !strings.HasSuffix(name, "_test") {
 		t.Fatalf("refusing destructive test against non-test database %q", name)
 	}
-	if _, err := pool.Exec(ctx, `DROP SCHEMA IF EXISTS chat CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `DROP SCHEMA IF EXISTS chat CASCADE; DROP SCHEMA IF EXISTS files CASCADE`); err != nil {
 		t.Fatalf("reset chat schema: %v", err)
 	}
 	t.Cleanup(func() {
-		if _, err := pool.Exec(context.Background(), `DROP SCHEMA IF EXISTS chat CASCADE`); err != nil {
+		if _, err := pool.Exec(context.Background(), `DROP SCHEMA IF EXISTS chat CASCADE; DROP SCHEMA IF EXISTS files CASCADE`); err != nil {
 			t.Errorf("cleanup chat schema: %v", err)
 		}
 	})
@@ -60,6 +60,18 @@ func scheduledPostgres(t *testing.T) (*pgxpool.Pool, context.Context) {
 	}
 	if _, err := pool.Exec(ctx, readAllChatUpMigrations(t)); err != nil {
 		t.Fatalf("apply chat migrations: %v", err)
+	}
+	// Only what chat-service reads of file-service's table.
+	if _, err := pool.Exec(ctx, `
+		CREATE SCHEMA files;
+		CREATE TABLE files.attachments (
+			id UUID PRIMARY KEY, workspace_id UUID NOT NULL, uploader_id UUID NOT NULL, destination_kind TEXT NOT NULL,
+			channel_id UUID, conversation_id UUID, original_filename TEXT NOT NULL,
+			declared_mime TEXT NOT NULL DEFAULT 'image/png', detected_mime TEXT, size_bytes BIGINT NOT NULL DEFAULT 10,
+			status TEXT NOT NULL, preview_status TEXT NOT NULL DEFAULT 'pending', audio_kind TEXT,
+			declared_duration_ms BIGINT, deleted_at TIMESTAMPTZ, draft_expires_at TIMESTAMPTZ,
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
+		t.Fatalf("prepare files schema: %v", err)
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -75,7 +87,9 @@ func scheduledPostgres(t *testing.T) (*pgxpool.Pool, context.Context) {
 	}
 	if _, err := tx.Exec(ctx, `ALTER TABLE auth.users
 		ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active',
-		ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ`); err != nil {
+		ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ,
+		ADD COLUMN IF NOT EXISTS full_name TEXT,
+		ADD COLUMN IF NOT EXISTS avatar_url TEXT`); err != nil {
 		t.Fatalf("align auth.users: %v", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO auth.users (id, email, display_name, status) VALUES

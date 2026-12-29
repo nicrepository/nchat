@@ -45,11 +45,28 @@ func NewScheduledMessageHandler(
 	return &ScheduledMessageHandler{workspaces: workspaces, manager: manager, limiter: limiter}
 }
 
-type scheduledMessageRequest struct {
+type scheduledContentRequest struct {
 	BodyText   string `json:"body_text"`
 	BodyFormat string `json:"body_format"`
 	Priority   string `json:"priority"`
 	SendAt     string `json:"send_at"`
+}
+
+type scheduledCreateRequest struct {
+	scheduledContentRequest
+	ParentMessageID         string   `json:"parent_message_id"`
+	ReferencedMessageID     string   `json:"referenced_message_id"`
+	AttachmentIDs           []string `json:"attachment_ids"`
+	AcknowledgementRequired bool     `json:"acknowledgement_required"`
+	PersistentNotifications bool     `json:"persistent_notifications"`
+}
+
+// scheduledUpdateRequest leaves what the message carries as it is, except for
+// what it names to take off.
+type scheduledUpdateRequest struct {
+	scheduledContentRequest
+	RemoveReference     bool     `json:"remove_reference"`
+	RemoveAttachmentIDs []string `json:"remove_attachment_ids"`
 }
 
 type scheduledMessageJSON struct {
@@ -64,6 +81,17 @@ type scheduledMessageJSON struct {
 	FailureReason string `json:"failure_reason,omitempty"`
 	CreatedAt     string `json:"created_at"`
 	UpdatedAt     string `json:"updated_at"`
+
+	ParentMessageID         string   `json:"parent_message_id,omitempty"`
+	ReferencedMessageID     string   `json:"referenced_message_id,omitempty"`
+	AttachmentIDs           []string `json:"attachment_ids,omitempty"`
+	AcknowledgementRequired bool     `json:"acknowledgement_required,omitempty"`
+	PersistentNotifications bool     `json:"persistent_notifications,omitempty"`
+	// What those ids name now. A file that is gone is in attachment_ids and
+	// not here; a message the author can no longer read is not available.
+	Attachments []messageAttachmentJSON `json:"attachments,omitempty"`
+	Parent      *referenceJSON          `json:"parent,omitempty"`
+	Reference   *referenceJSON          `json:"reference,omitempty"`
 }
 
 type scheduledListJSON struct {
@@ -76,6 +104,11 @@ func mapScheduledJSON(m domain.ScheduledMessage) scheduledMessageJSON {
 		BodyText: m.BodyText, BodyFormat: string(m.BodyFormat), Priority: string(m.Priority),
 		SendAt: m.SendAt.UTC().Format(time.RFC3339), Status: m.Status, FailureReason: m.FailureReason,
 		CreatedAt: m.CreatedAt.UTC().Format(time.RFC3339), UpdatedAt: m.UpdatedAt.UTC().Format(time.RFC3339),
+		ParentMessageID: m.ParentMessageID, ReferencedMessageID: m.ReferencedMessageID, AttachmentIDs: m.AttachmentIDs,
+		AcknowledgementRequired: m.AcknowledgementRequired, PersistentNotifications: m.PersistentNotifications,
+		Attachments: mapAttachmentsJSON(m.Attachments),
+		Parent:      mapReferenceJSON(domain.Message{Reference: m.Parent, ReferencedMessageID: m.ParentMessageID}),
+		Reference:   mapReferenceJSON(domain.Message{Reference: m.Referenced, ReferencedMessageID: m.ReferencedMessageID}),
 	}
 }
 
@@ -138,7 +171,8 @@ func (h *ScheduledMessageHandler) create(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
-	req, sendAt, ok := decodeScheduledRequest(w, r)
+	var req scheduledCreateRequest
+	sendAt, ok := decodeScheduledRequest(w, r, &req, &req.SendAt)
 	if !ok {
 		return
 	}
@@ -146,6 +180,11 @@ func (h *ScheduledMessageHandler) create(w http.ResponseWriter, r *http.Request,
 		WorkspaceID: workspaceID, SenderID: userID, TargetType: targetType, TargetID: targetID,
 		BodyText: req.BodyText, BodyFormat: domain.MessageBodyFormat(req.BodyFormat),
 		Priority: domain.MessagePriority(req.Priority), SendAt: sendAt,
+		ScheduledExtras: domain.ScheduledExtras{
+			ParentMessageID: req.ParentMessageID, ReferencedMessageID: req.ReferencedMessageID,
+			AttachmentIDs: req.AttachmentIDs, AcknowledgementRequired: req.AcknowledgementRequired,
+			PersistentNotifications: req.PersistentNotifications,
+		},
 	})
 	if err != nil {
 		writeScheduledError(w, err)
@@ -162,13 +201,15 @@ func (h *ScheduledMessageHandler) Update(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	req, sendAt, ok := decodeScheduledRequest(w, r)
+	var req scheduledUpdateRequest
+	sendAt, ok := decodeScheduledRequest(w, r, &req, &req.SendAt)
 	if !ok {
 		return
 	}
 	m, err := h.manager.Update(r.Context(), service.UpdateScheduledMessageInput{
 		ID: id, SenderID: userID, BodyText: req.BodyText, BodyFormat: domain.MessageBodyFormat(req.BodyFormat),
 		Priority: domain.MessagePriority(req.Priority), SendAt: sendAt,
+		RemoveReference: req.RemoveReference, RemoveAttachmentIDs: req.RemoveAttachmentIDs,
 	})
 	if err != nil {
 		writeScheduledError(w, err)
@@ -255,20 +296,17 @@ func (h *ScheduledMessageHandler) admitWrite(w http.ResponseWriter, r *http.Requ
 	return true
 }
 
-func decodeScheduledRequest(w http.ResponseWriter, r *http.Request) (scheduledMessageRequest, time.Time, bool) {
-	var req scheduledMessageRequest
-	if !requireJSONContentType(w, r) {
-		return req, time.Time{}, false
+// decodeScheduledRequest reads the body into dst, whose send_at is sendAt.
+func decodeScheduledRequest(w http.ResponseWriter, r *http.Request, dst any, sendAt *string) (time.Time, bool) {
+	if !requireJSONContentType(w, r) || !decodeStrictJSON(w, r, dst) {
+		return time.Time{}, false
 	}
-	if !decodeStrictJSON(w, r, &req) {
-		return req, time.Time{}, false
-	}
-	sendAt, err := time.Parse(time.RFC3339, strings.TrimSpace(req.SendAt))
+	at, err := time.Parse(time.RFC3339, strings.TrimSpace(*sendAt))
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, httputil.ErrCodeBadRequest, "invalid send_at")
-		return req, time.Time{}, false
+		return time.Time{}, false
 	}
-	return req, sendAt, true
+	return at, true
 }
 
 func writeScheduledError(w http.ResponseWriter, err error) {
@@ -277,7 +315,7 @@ func writeScheduledError(w http.ResponseWriter, err error) {
 		httputil.WriteError(w, http.StatusConflict, errCodeScheduledLimit, "scheduled message limit reached")
 	case errors.Is(err, domain.ErrScheduledSending):
 		httputil.WriteError(w, http.StatusConflict, errCodeScheduledSending, "scheduled message is being sent")
-	case errors.Is(err, domain.ErrInvalidInput):
+	case errors.Is(err, domain.ErrInvalidInput), errors.Is(err, domain.ErrInvalidMessageReference):
 		httputil.WriteError(w, http.StatusBadRequest, httputil.ErrCodeBadRequest, "invalid request")
 	case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrForbidden), errors.Is(err, domain.ErrMemberInactive):
 		httputil.WriteError(w, http.StatusNotFound, httputil.ErrCodeNotFound, "not found")
