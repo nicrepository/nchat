@@ -49,6 +49,8 @@ type SidebarChannel struct {
 	ReadThrough *domain.ReadThrough
 	// UnreadEpoch increments on every manual mark-as-unread (issue #1316).
 	UnreadEpoch int64
+	// FirstUnreadSeq is domain.ConversationReadState's (issue #1221).
+	FirstUnreadSeq *int64
 	// CanRename is the server's own answer to "may this caller rename this
 	// channel" (issue #527), derived from the membership GetSidebar already
 	// loaded. It exists so the row's action menu can omit an item the server
@@ -97,6 +99,9 @@ type SidebarService struct {
 	// below: a build that was never told the gate is open has not been told to
 	// write granular rows.
 	notificationLevelsEnabled bool
+	// messageSeqUnread says unread is derived by message_seq (issue #1221). The
+	// read state store decides it; this only publishes it to clients.
+	messageSeqUnread bool
 	// readPublisher tells the reader's other sessions about a committed read.
 	// Optional: without it reads still commit, and other sessions converge on
 	// their next refetch.
@@ -211,6 +216,18 @@ func (s *SidebarService) ConversationNotificationLevelsEnabled() bool {
 	return s.notificationLevelsEnabled
 }
 
+// WithMessageSeqUnread says whether unread and the timeline are in message_seq
+// order (issue #1221). It must match the read state and message stores.
+func (s *SidebarService) WithMessageSeqUnread(enabled bool) *SidebarService {
+	s.messageSeqUnread = enabled
+	return s
+}
+
+// MessageSeqUnread reports it for the sidebar payload.
+func (s *SidebarService) MessageSeqUnread() bool {
+	return s.messageSeqUnread
+}
+
 // MuteConversation and UnmuteConversation resolve the workspace from the same
 // server-side sidebar context GET does. The client supplies only a target, and
 // the store re-checks visibility — and, for a channel, the general-channel
@@ -295,8 +312,9 @@ func (s *SidebarService) SetConversationNotificationPreference(
 // conversation's read state as it stands afterwards (issue #1082), so the
 // write itself is a point the client converges on. When expectedUnreadEpoch is
 // non-nil and the server's epoch moved past it, no conversation.read event is
-// emitted because the stale write did not win (#1316).
-func (s *SidebarService) MarkConversationRead(ctx context.Context, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64) (domain.ConversationReadState, error) {
+// emitted because the stale write did not win (#1316). sequenceOrder says the
+// caller's timeline is in message_seq order (#1221).
+func (s *SidebarService) MarkConversationRead(ctx context.Context, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64, sequenceOrder bool) (domain.ConversationReadState, error) {
 	workspace, _, err := s.authorizeWorkspaceMember(ctx, userID)
 	if err != nil {
 		return domain.ConversationReadState{}, err
@@ -304,7 +322,7 @@ func (s *SidebarService) MarkConversationRead(ctx context.Context, userID, targe
 	if s.readState == nil {
 		return domain.ConversationReadState{}, fmt.Errorf("conversation read state unavailable")
 	}
-	state, err := s.readState.MarkRead(ctx, workspace.ID, userID, targetType, targetID, lastReadMessageID, expectedUnreadEpoch)
+	state, err := s.readState.MarkRead(ctx, workspace.ID, userID, targetType, targetID, lastReadMessageID, expectedUnreadEpoch, sequenceOrder)
 	epochStale := expectedUnreadEpoch != nil && state.UnreadEpoch != *expectedUnreadEpoch
 	if err == nil && s.readPublisher != nil && !epochStale {
 		s.readPublisher.PublishConversationRead(ctx, workspace.ID, targetType, targetID, userID)
@@ -569,6 +587,7 @@ func projectSidebarChannel(access storage.VisibleChannelAccess, member domain.Wo
 		UnreadMentionCount: readState.UnreadMentionCount,
 		ReadThrough:        readState.ReadThrough,
 		UnreadEpoch:        readState.UnreadEpoch,
+		FirstUnreadSeq:     readState.FirstUnreadSeq,
 	}
 }
 
@@ -585,6 +604,7 @@ func decorateSidebarDMs(dms []domain.DMConversationWithParticipantIDs, decoratio
 		dms[i].UnreadMentionCount = readState.UnreadMentionCount
 		dms[i].ReadThrough = readState.ReadThrough
 		dms[i].UnreadEpoch = readState.UnreadEpoch
+		dms[i].FirstUnreadSeq = readState.FirstUnreadSeq
 		notifPref := decorations.notifPrefs[storage.NotificationPrefTargetDM+"\x00"+dms[i].ID]
 		dms[i].Muted = notifPref.Muted
 		dms[i].NotificationLevel = notificationLevelOr(notifPref.Level)

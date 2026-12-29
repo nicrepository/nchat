@@ -61,11 +61,11 @@ func TestConversationReadStatePostgreSQL_ReadingAndMarkingUnreadMoveTheMentions(
 	notify(t, pool, rsReader, "mention", rsC2, rsC5)
 	notify(t, pool, rsReader, "mention", rsG1)
 
-	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC2), nil)
+	state, err := store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, ptr(rsC2), nil, false)
 	if err != nil || state.UnreadMentionCount != 1 {
 		t.Fatalf("after reading to c2: %+v, %v; want 1 mention", state, err)
 	}
-	if state, err = store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, nil, nil); err != nil || state.UnreadMentionCount != 0 {
+	if state, err = store.MarkRead(t.Context(), rsWorkspace, rsReader, channel, rsChannel, nil, nil, false); err != nil || state.UnreadMentionCount != 0 {
 		t.Fatalf("after reading everything: %+v, %v; want none", state, err)
 	}
 	if state, err = store.MarkUnread(t.Context(), rsWorkspace, rsReader, channel, rsChannel, rsC2); err != nil || state.UnreadMentionCount != 2 {

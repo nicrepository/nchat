@@ -52,8 +52,14 @@ type sidebarCapabilityProvider interface {
 	ConversationNotificationLevelsEnabled() bool
 }
 
+// sidebarMessageOrderProvider is the service's answer to "are unread and the
+// timeline in message_seq order" (issue #1221). A service without it is not.
+type sidebarMessageOrderProvider interface {
+	MessageSeqUnread() bool
+}
+
 type sidebarReadProvider interface {
-	MarkConversationRead(ctx context.Context, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64) (domain.ConversationReadState, error)
+	MarkConversationRead(ctx context.Context, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64, sequenceOrder bool) (domain.ConversationReadState, error)
 }
 
 type sidebarUnreadProvider interface {
@@ -64,17 +70,19 @@ type sidebarUnreadProvider interface {
 // that message's (created_at, id) position, or — with message_id null — an
 // instant, everything created at or before it. created_at keeps its full
 // fraction for the same reason formatSidebarTime explains: the client orders
-// by it.
+// by it. message_seq is present only while unread is derived by it (issue #1221)
+// and is then the read point: everything numbered at or below it is read.
 type readThroughJSON struct {
-	CreatedAt string  `json:"created_at"`
-	MessageID *string `json:"message_id"`
+	CreatedAt  string  `json:"created_at"`
+	MessageID  *string `json:"message_id"`
+	MessageSeq *int64  `json:"message_seq,string,omitempty"`
 }
 
 func mapReadThrough(point *domain.ReadThrough) *readThroughJSON {
 	if point == nil {
 		return nil
 	}
-	return &readThroughJSON{CreatedAt: formatSidebarTime(point.CreatedAt), MessageID: point.MessageID}
+	return &readThroughJSON{CreatedAt: formatSidebarTime(point.CreatedAt), MessageID: point.MessageID, MessageSeq: point.Seq}
 }
 
 // conversationReadStateJSON answers POST …/unread, and is the base of the
@@ -86,6 +94,9 @@ type conversationReadStateJSON struct {
 	UnreadMentionCount int              `json:"unread_mention_count"`
 	ReadThrough        *readThroughJSON `json:"read_through"`
 	UnreadEpoch        int64            `json:"unread_epoch"`
+	// FirstUnreadSeq is the first eligible unread message's message_seq, absent
+	// when nothing is unread or while unread is not derived by it (issue #1221).
+	FirstUnreadSeq *int64 `json:"first_unread_seq,string,omitempty"`
 }
 
 func mapConversationReadState(state domain.ConversationReadState) conversationReadStateJSON {
@@ -94,6 +105,7 @@ func mapConversationReadState(state domain.ConversationReadState) conversationRe
 		UnreadMentionCount: state.UnreadMentionCount,
 		ReadThrough:        mapReadThrough(state.ReadThrough),
 		UnreadEpoch:        state.UnreadEpoch,
+		FirstUnreadSeq:     state.FirstUnreadSeq,
 	}
 }
 
@@ -184,6 +196,8 @@ type sidebarChannelJSON struct {
 	ReadThrough *readThroughJSON `json:"read_through"`
 	// UnreadEpoch increments on every manual mark-as-unread (issue #1316).
 	UnreadEpoch int64 `json:"unread_epoch"`
+	// Same contract as conversationReadStateJSON's first_unread_seq (issue #1221).
+	FirstUnreadSeq *int64 `json:"first_unread_seq,string,omitempty"`
 }
 
 // sidebarDMCounterpartJSON is the identity of the other participant of a 1:1
@@ -226,6 +240,8 @@ type sidebarDMJSON struct {
 	ReadThrough *readThroughJSON `json:"read_through"`
 	// Same contract as sidebarChannelJSON's unread_epoch (issue #1316).
 	UnreadEpoch int64 `json:"unread_epoch"`
+	// Same contract as conversationReadStateJSON's first_unread_seq (issue #1221).
+	FirstUnreadSeq *int64 `json:"first_unread_seq,string,omitempty"`
 	// Muted is this viewer's own notification preference (issue #527), and
 	// NotificationLevel its other, independent half (issue #136). Same contract
 	// and same reasoning as sidebarChannelJSON's pair.
@@ -263,6 +279,10 @@ type sidebarResponseBody struct {
 	// MarkUnread says this server implements POST .../unread and unread_epoch
 	// ordering (issue #1316). Never omitempty: absent means "no".
 	MarkUnread bool `json:"mark_unread"`
+	// MessageSeqUnread says unread, read_through and the message listing are in
+	// message_seq order (issue #1221), and POST …/read accepts read_order. Never
+	// omitempty: absent means "no".
+	MessageSeqUnread bool `json:"message_seq_unread"`
 	// Deprecated: retained for compatibility with older clients. Active
 	// workspace members can create channels (BUG #393), so a 200 here already
 	// implies true. Never omitempty — a client that predates the change reads a
@@ -306,6 +326,11 @@ func (h *SidebarHandler) WithMessageAttachmentLimits(count int, bytes int64) *Si
 func (h *SidebarHandler) conversationNotificationLevelsEnabled() bool {
 	capabilities, ok := h.svc.(sidebarCapabilityProvider)
 	return ok && capabilities.ConversationNotificationLevelsEnabled()
+}
+
+func (h *SidebarHandler) messageSeqUnread() bool {
+	order, ok := h.svc.(sidebarMessageOrderProvider)
+	return ok && order.MessageSeqUnread()
 }
 
 // Ready reports whether the handler is wired to a real sidebar service.
@@ -355,6 +380,7 @@ func (h *SidebarHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ConversationNotificationLevelsEnabled: h.conversationNotificationLevelsEnabled(),
 		PreciseReadCursor:                     true,
 		MarkUnread:                            true,
+		MessageSeqUnread:                      h.messageSeqUnread(),
 	}
 	// Ensure arrays are never null in JSON output.
 	if body.Channels == nil {
@@ -387,6 +413,7 @@ func mapChannels(channels []service.SidebarChannel) []sidebarChannelJSON {
 			UnreadMentionCount: &unreadMentions,
 			ReadThrough:        mapReadThrough(sidebarChannel.ReadThrough),
 			UnreadEpoch:        sidebarChannel.UnreadEpoch,
+			FirstUnreadSeq:     sidebarChannel.FirstUnreadSeq,
 			Muted:              sidebarChannel.Muted,
 			NotificationLevel:  sidebarChannel.NotificationLevel,
 		})
@@ -412,6 +439,7 @@ func mapDMs(dms []domain.DMConversationWithParticipantIDs) []sidebarDMJSON {
 			UnreadMentionCount: dm.UnreadMentionCount,
 			ReadThrough:        mapReadThrough(dm.ReadThrough),
 			UnreadEpoch:        dm.UnreadEpoch,
+			FirstUnreadSeq:     dm.FirstUnreadSeq,
 			Muted:              dm.Muted,
 			NotificationLevel:  dm.NotificationLevel,
 		})
@@ -553,10 +581,16 @@ func (h *SidebarHandler) setNotificationPreference(
 // would consume messages the reader never saw.
 const readCursorMessage = "message"
 
+// readOrderSequence declares that the reader's timeline is in message_seq order
+// (issue #1221). Without it a position is one of the (created_at, id) order —
+// an older client, or a position saved before the change — and the server marks
+// read only what that order also puts at or before it.
+const readOrderSequence = "message_seq"
+
 // markReadBody is the optional body of POST …/read. A nil field was absent.
 type markReadBody struct {
-	messageID, cursor *string
-	unreadEpoch       *int64
+	messageID, cursor, order *string
+	unreadEpoch              *int64
 }
 
 type markConversationUnreadRequest struct {
@@ -597,7 +631,7 @@ func (h *SidebarHandler) markConversationRead(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	state, err := reads.MarkConversationRead(r.Context(), userID, targetType, targetID, body.messageID, body.unreadEpoch)
+	state, err := reads.MarkConversationRead(r.Context(), userID, targetType, targetID, body.messageID, body.unreadEpoch, body.order != nil)
 	if err != nil {
 		mapServiceError(w, err)
 		return
@@ -669,6 +703,10 @@ func validateMarkReadBody(w http.ResponseWriter, body markReadBody) bool {
 	if !validateReadCursor(w, body.cursor, body.messageID) {
 		return false
 	}
+	if body.order != nil && *body.order != readOrderSequence {
+		httputil.WriteError(w, http.StatusBadRequest, httputil.ErrCodeBadRequest, "read_order must be \"message_seq\"")
+		return false
+	}
 	if body.unreadEpoch != nil && *body.unreadEpoch < 0 {
 		httputil.WriteError(w, http.StatusBadRequest, httputil.ErrCodeBadRequest, "unread_epoch must be non-negative")
 		return false
@@ -708,6 +746,7 @@ func decodeMarkReadFields(raw []byte) (markReadBody, bool) {
 	fields := map[string]any{
 		"last_read_message_id": &body.messageID,
 		"read_cursor":          &body.cursor,
+		"read_order":           &body.order,
 		"unread_epoch":         &body.unreadEpoch,
 	}
 	for dec.More() {

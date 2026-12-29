@@ -78,7 +78,7 @@ func (w unreadWorld) read(t *testing.T, n int, epoch *int64) domain.Conversation
 	if n != 0 {
 		id = ptr(sequenceID(n))
 	}
-	state, err := w.store.MarkRead(t.Context(), sequenceW, sequenceUser2, w.kind, w.id, id, epoch)
+	state, err := w.store.MarkRead(t.Context(), sequenceW, sequenceUser2, w.kind, w.id, id, epoch, false)
 	if err != nil {
 		t.Fatalf("mark read through %d: %v", n, err)
 	}
@@ -291,7 +291,7 @@ func requireNoErrors(t *testing.T, errs <-chan error) {
 func (w unreadWorld) readWithoutGoingBack(last seqClaim) error {
 	epoch := int64(0)
 	for _, n := range []int{3, 6, 1, 5, 4, 2} {
-		state, err := w.store.MarkRead(context.Background(), sequenceW, sequenceUser2, w.kind, w.id, ptr(sequenceID(n)), &epoch)
+		state, err := w.store.MarkRead(context.Background(), sequenceW, sequenceUser2, w.kind, w.id, ptr(sequenceID(n)), &epoch, false)
 		if err != nil {
 			return err
 		}

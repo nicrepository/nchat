@@ -467,6 +467,11 @@ export interface ConversationReadState {
   readThrough: TimelinePosition | null;
   /** Manual mark-as-unread epoch (issue #1316); defaults to 0 when absent. */
   unreadEpoch?: number;
+  /**
+   * Where the unread messages begin, from a server that derives them from
+   * message_seq (issue #1221). Exact whatever the count, which is capped.
+   */
+  firstUnreadSeq?: string;
   /** How many of the unread mention this user (#1393); absent on older servers. */
   unreadMentionCount?: number;
 }
@@ -555,6 +560,8 @@ export interface WebhookAttachment {
 
 export interface Message {
   id: string;
+  /** Issue #1221: its place in a timeline ordered by message_seq; else absent. */
+  messageSeq?: string;
   /** Server-created side-effect event to reconcile after this message is posted. */
   createdConversationEventId?: string;
   senderId: string;

@@ -96,6 +96,7 @@ vi.mock("./chatApi", async (importOriginal) => ({
 
 import { catchUpMaxPages, catchUpRetryDelaysMs } from "./messages/useTimelineCatchUp";
 import { useMessages } from "./useMessages";
+import { ApiRequestError } from "../lib/api";
 
 function message(n: number, overrides: Partial<Message> = {}): Message {
   const at = new Date(Date.UTC(2026, 9, 1, 12, 0, n)).toISOString();
@@ -1556,5 +1557,60 @@ describe("useMessages — a message read back during the catch-up keeps its reac
     expect(state.messages).toHaveLength(50 * catchUpMaxPages);
     expect(byId(state.messages, 1000).reactions[0]).toMatchObject({ emoji: "👍", count: 1 });
     expect(syncNotice(state)).toBeFalsy();
+  });
+});
+
+describe("useMessages — a timeline that changes order (issue #1221)", () => {
+  /** The same messages listed by message_seq, m-0001 published last. */
+  const sequenced = () =>
+    [message(2), message(3), message(1)].map((m, i) => ({ ...m, messageSeq: String(i + 1) }));
+  const refused = new ApiRequestError(400, "invalid_cursor", "");
+
+  it("is replaced, cursor included, when the server starts listing by message_seq", async () => {
+    const { result } = await loadedWith(range(1, 3), "legacy");
+    mockFetchChannelMessages.mockResolvedValueOnce(page(sequenced(), "seq"));
+    mockFetchChannelMessages.mockResolvedValue(page([], ""));
+    resubscribe();
+    await waitFor(() =>
+      expect(ids(result.current.state.messages)).toEqual(["m-0002", "m-0003", "m-0001"]),
+    );
+    expect(result.current.state.nextCursor).not.toBe("legacy");
+  });
+
+  it("is replaced when the server goes back to (created_at, id)", async () => {
+    const { result } = await loadedWith(sequenced(), "seq");
+    mockFetchChannelMessages.mockResolvedValueOnce(page(range(1, 3)));
+    resubscribe();
+    await waitFor(() =>
+      expect(ids(result.current.state.messages)).toEqual(["m-0001", "m-0002", "m-0003"]),
+    );
+    expect(result.current.state.messages.every((m) => m.messageSeq === undefined)).toBe(true);
+  });
+
+  it("starts over when an older server refuses the page's cursor", async () => {
+    const { result } = await loadedWith(sequenced(), "seq");
+    mockFetchChannelMessages.mockRejectedValueOnce(refused);
+    mockFetchChannelMessages.mockResolvedValueOnce(page(range(1, 3)));
+    act(() => result.current.loadMore());
+    await waitFor(() =>
+      expect(ids(result.current.state.messages)).toEqual(["m-0001", "m-0002", "m-0003"]),
+    );
+    expect(result.current.state.status).toBe("ready");
+  });
+
+  it("reads back an arrival that does not say its place", async () => {
+    const { result } = await loadedWith(sequenced());
+    const late = { ...message(0), messageSeq: "4" };
+    mockFetchChannelMessage.mockResolvedValueOnce(late);
+    act(() =>
+      capturedOnMessageCreated?.({
+        type: "message.created",
+        message_id: late.id,
+        event_id: "e-late",
+        target_id: "ch-1",
+        payload: payloadOf(late),
+      } as unknown as WSMessageCreatedEvent),
+    );
+    await waitFor(() => expect(result.current.state.messages.at(-1)?.id).toBe(late.id));
   });
 });

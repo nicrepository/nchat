@@ -293,7 +293,10 @@ const (
 // string when NULL (no reference). EditedAt and DeletedAt are zero time.Time
 // when NULL.
 type Message struct {
-	ID               string
+	ID string
+	// Seq is the message's position in its conversation (issue #1216), loaded
+	// only for a timeline ordered by it (issue #1221): nil in any other read.
+	Seq              *int64
 	WorkspaceID      string
 	ChannelID        string
 	DMConversationID string

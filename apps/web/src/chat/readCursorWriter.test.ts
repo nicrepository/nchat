@@ -1254,3 +1254,28 @@ describe("createReadCursorWriter — what outlives the page (#1220)", () => {
     });
   });
 });
+
+describe("the order a position is sent in (#1221)", () => {
+  const optionsOf = (send: ReturnType<typeof controlledSend>["send"], n: number) =>
+    send.mock.calls[n][2] as { sequenceOrder?: boolean };
+
+  it("says when it is by message_seq, and sends a later one whatever its date", async () => {
+    const { send, calls } = controlledSend();
+    const { writer } = writerWith(send);
+    writer.advance(A, { ...at(9), messageSeq: "11" });
+    await elapse();
+    calls[0].resolve();
+    await elapse(0);
+    writer.advance(A, { ...at(1), messageSeq: "12" });
+    await elapse();
+    expect(ids(calls)).toEqual(["m9", "m1"]);
+    expect(optionsOf(send, 0).sequenceOrder).toBe(true);
+  });
+
+  it("does not for one without", async () => {
+    const { send } = controlledSend();
+    writerWith(send).writer.advance(A, at(1));
+    await elapse();
+    expect(optionsOf(send, 0).sequenceOrder).toBeUndefined();
+  });
+});

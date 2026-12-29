@@ -68,6 +68,9 @@
 #                        carries (issue #798); absent is a build without it
 #   pod-capability/<component>-<slot>  the capability every rendered pod of
 #                        that workload carries; absent is pods without it
+#   capability-seq-unread/<deployment>, pod-capability-seq-unread/
+#                        <component>-<slot>  the same two for the unread
+#                        frontier writer (issue #1221)
 #   configmap-annotation/<annotation>  an annotation of nchat-config, its "/"
 #                        written as "%", read by jsonpath and written by
 #                        `annotate configmap`
@@ -409,6 +412,7 @@ if [[ "${1:-}" == "get" && "${2:-}" == "deployment" ]]; then
         "$updated" "$ready" "$available" "$unavailable"
       ;;
     *"capability-manual-presence"*) read_state "capability/$deployment" ;;
+    *"capability-message-seq-unread"*) read_state "capability-seq-unread/$deployment" ;;
     *"capability-message-sequence-writer"*) read_state "capability-message-sequence/$deployment" ;;
     *"matchLabels"*) read_state "component/$deployment" ;;
     *".spec.replicas"*) printf '%s' "$desired" ;;
@@ -460,6 +464,7 @@ if [[ "${1:-}" == "get" && "${2:-}" == "pods" && "$*" == *"-o json"* && "$*" != 
   fi
   read_state "observed/$component-$slot" | jq -R -s --arg component "$component" --arg slot "$slot" \
     --arg capability "$(read_state "pod-capability/$component-$slot")" \
+    --arg seqUnread "$(read_state "pod-capability-seq-unread/$component-$slot")" \
     --arg sequence "$(read_state "pod-capability-message-sequence/$component-$slot")" \
     --arg image "$(read_state "image/chat-service-$slot")" \
     --arg imageID "$(read_state "runtime-image/chat-service-$slot")" '
@@ -473,6 +478,7 @@ if [[ "${1:-}" == "get" && "${2:-}" == "pods" && "$*" == *"-o json"* && "$*" != 
               annotations: (present("nchat.io/release-sha"; .value[:$colon])
                 + present("nchat.io/release-id"; .value[$colon + 1:])
                 + present("nchat.io/capability-manual-presence"; $capability)
+                + present("nchat.io/capability-message-seq-unread"; $seqUnread)
                 + present("nchat.io/capability-message-sequence-writer"; $sequence)) },
             spec: {containers: [{name: "chat-service", image: $image}]},
             status: { conditions: [{ type: "Ready", status: "True" }],

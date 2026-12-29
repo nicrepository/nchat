@@ -84,6 +84,14 @@ describe("pendingReadPersistence (#1220)", () => {
     expect(loadPendingReads(OWNER)).toEqual([pending()]);
   });
 
+  // #1221: a position keeps the order it was read in across a reload.
+  it("gives a message_seq back as it was, and refuses a malformed one", () => {
+    const seq = (messageSeq: unknown) =>
+      pending({ position: { ...pending().position!, messageSeq } as never });
+    savePendingReads(OWNER, [seq("-9007199254740993"), seq("1e3"), seq(7)]);
+    expect(loadPendingReads(OWNER)).toEqual([seq("-9007199254740993")]);
+  });
+
   it("never throws when storage is unavailable", () => {
     for (const method of ["getItem", "setItem", "removeItem"] as const) {
       vi.spyOn(Storage.prototype, method).mockImplementation(() => {

@@ -4,9 +4,9 @@
  * Read state is not viewport state. The viewport answers "where is the
  * timeline"; the read cursor answers "how far has this reader actually read",
  * and it only ever moves forward. Its unit is a position in the timeline's
- * canonical (created_at, id) order — messageOrder's, the same one the server
- * resolves POST …/read in — so the client and the server never disagree about
- * which of two messages comes later.
+ * own order — messageOrder's, the same one the server resolves POST …/read in —
+ * so the client and the server never disagree about which of two messages comes
+ * later.
  *
  * Unread is derived from the cursor, never counted on the side: the messages
  * after it that isEligibleUnreadMessage accepts, which is the server's own
@@ -20,6 +20,8 @@ import { compareTimelinePositions, type TimelinePosition } from "./messages/mess
 export interface ReadPosition {
   id: string;
   createdAt: string;
+  /** Present on a position in message_seq order (issue #1221). */
+  messageSeq?: string;
 }
 
 /**
@@ -49,12 +51,18 @@ export function laterReadPosition<T extends TimelinePosition>(
   return incoming;
 }
 
-/** Whether `position` has been read by a reader whose cursor is `cursor`. */
+/**
+ * Whether `position` has been read by a reader whose cursor is `cursor`. A
+ * cursor by message_seq says nothing about a position without one (issue
+ * #1221), so that one is not known read.
+ */
 export function isReadThrough(
   cursor: TimelinePosition | null | undefined,
   position: TimelinePosition,
 ): boolean {
-  return cursor != null && compareTimelinePositions(position, cursor) <= 0;
+  if (cursor == null) return false;
+  if (cursor.messageSeq !== undefined && position.messageSeq === undefined) return false;
+  return compareTimelinePositions(position, cursor) <= 0;
 }
 
 /**
@@ -138,9 +146,15 @@ export function openingReadCursor(
   messages: readonly PositionedMessage[],
   currentUserId: string,
   unreadCountAtOpen: number,
+  firstUnreadSeqAtOpen?: string,
 ): ReadPosition | null {
   if (unreadCountAtOpen <= 0) return messages.at(-1) ?? null;
-  const boundary = findFirstUnreadBoundary(messages, currentUserId, unreadCountAtOpen);
+  const boundary = findFirstUnreadBoundary(
+    messages,
+    currentUserId,
+    unreadCountAtOpen,
+    firstUnreadSeqAtOpen,
+  );
   return boundary && boundary.index > 0 ? messages[boundary.index - 1] : null;
 }
 

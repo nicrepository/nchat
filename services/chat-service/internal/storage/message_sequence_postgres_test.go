@@ -714,7 +714,8 @@ func TestMessageSequencePostgreSQL_GrantsAndDown(t *testing.T) {
 	sequenceExec(t, owner, sequenceScript(t, "grant-runtime.sql"))
 	sequenceExec(t, app, "UPDATE chat.messages SET status='deleted',body_text='edited'")
 	sequenceScalar(t, app, "SELECT message_seq FROM chat.messages", int64(1))
-	// The runbook's order: newer chat migrations (000083, 000082, 000081, 000080) go down first.
+	// The runbook's order: newer chat migrations (000084, 000083, 000082, 000081, 000080) go down first.
+	sequenceExec(t, owner, readChatMigration(t, "000084_conversation_unread_seq.down.sql"))
 	sequenceExec(t, owner, readChatMigration(t, "000083_unread_mention_index.down.sql"))
 	sequenceExec(t, owner, readChatMigration(t, "000082_scheduled_messages.down.sql"))
 	sequenceExec(t, owner, readChatMigration(t, "000081_conversation_read_unread_epoch.down.sql"))

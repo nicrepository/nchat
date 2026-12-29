@@ -41,17 +41,17 @@ func TestPGXConversationReadStateStore_MarkReadResolvesTheMessageAndAdvancesMono
 		`\$4::uuid IS NULL OR m\.id = \$4::uuid.*pending_link_scan.*ORDER BY m\.created_at DESC, m\.id DESC.*`+
 		`claim AS MATERIALIZED.*max\(m\.message_seq\) FROM chat\.messages m\s*WHERE m\.workspace_id = \$1 AND m\.channel_id = \$3\s*`+
 		`AND m\.message_seq IS NOT NULL AND .*pending_link_scan.*ELSE t\.message_seq END AS read_seq\s*FROM target t.*`+
-		`INSERT INTO chat\.conversation_read_state AS rs.*last_read_at, cursor_created_at, cursor_message_id,\s*read_seq, read_seq_advanced_at\).*`+
+		`INSERT INTO chat\.conversation_read_state AS rs.*last_read_at, cursor_created_at, cursor_message_id,\s*read_seq, read_seq_advanced_at, unread_seq\).*`+
 		`SELECT \$2, a\.workspace_id, a\.id, t\.created_at - interval '1 microsecond', t\.created_at, t\.id.*`+
-		`FROM authorized a CROSS JOIN target t CROSS JOIN claim s.*`+
+		`FROM authorized a CROSS JOIN target t CROSS JOIN claim s CROSS JOIN frontier f.*`+
 		`ON CONFLICT \(user_id, channel_id\).*DO UPDATE.*`+
 		`THEN GREATEST\(rs\.last_read_at, EXCLUDED\.last_read_at\) ELSE rs\.last_read_at END.*`+
 		`read_seq = GREATEST\(rs\.read_seq, EXCLUDED\.read_seq\).*`+
 		`THEN GREATEST\(rs\.read_seq_advanced_at, clock_timestamp\(\)\) ELSE rs\.read_seq_advanced_at END.*`+
 		`WHERE \(\(\$5::bigint IS NULL OR rs\.unread_epoch = \$5::bigint\)\) AND \(\(rs\.cursor_created_at IS NULL\s*OR \(rs\.cursor_created_at, rs\.cursor_message_id\) < \(EXCLUDED\.cursor_created_at, EXCLUDED\.cursor_message_id\)\)`+
-		`\s*OR \(EXCLUDED\.read_seq IS NOT NULL AND \(rs\.read_seq IS NULL OR EXCLUDED\.read_seq > rs\.read_seq\)\)\).*`+
+		`\s*OR \(EXCLUDED\.read_seq IS NOT NULL AND \(rs\.read_seq IS NULL OR EXCLUDED\.read_seq > rs\.read_seq\)\)\s*OR \(EXCLUDED\.unread_seq IS NOT NULL.*`+
 		`SELECT EXISTS \(SELECT 1 FROM authorized\), EXISTS \(SELECT 1 FROM target\)`).
-		WithArgs("ws-1", "user-1", readStateChannelID, &messageID, (*int64)(nil)).
+		WithArgs("ws-1", "user-1", readStateChannelID, &messageID, (*int64)(nil), false).
 		WillReturnRows(pgxmock.NewRows([]string{"allowed", "resolved"}).AddRow(true, true))
 	readAt := time.Date(2026, 7, 15, 10, 0, 0, 0, time.UTC)
 	boundary := readAt.Add(-time.Microsecond)
@@ -59,7 +59,7 @@ func TestPGXConversationReadStateStore_MarkReadResolvesTheMessageAndAdvancesMono
 		AddRow("channel", readStateChannelID, &boundary, &readAt, &messageID, int64(3), int64(2), int64(0), ptr(int64(-1)), &readAt))
 
 	state, err := storage.NewPGXConversationReadStateStore(mock).MarkRead(
-		context.Background(), "ws-1", "user-1", storage.ConversationReadTargetChannel, readStateChannelID, &messageID, nil,
+		context.Background(), "ws-1", "user-1", storage.ConversationReadTargetChannel, readStateChannelID, &messageID, nil, false,
 	)
 	if err != nil {
 		t.Fatalf("MarkRead: %v", err)
@@ -77,7 +77,7 @@ func TestPGXConversationReadStateStore_MarkReadDMIsIdempotentAndNonEnumerating(t
 	mock := newMock(t)
 	for _, allowed := range []bool{true, true, false} {
 		mock.ExpectQuery(`(?s)FROM chat\.dm_conversations dc.*chat\.dm_members dm.*a\.id = m\.dm_conversation_id.*INSERT INTO chat\.conversation_read_state.*ON CONFLICT \(user_id, dm_conversation_id\).*DO UPDATE.*SELECT EXISTS`).
-			WithArgs("ws-1", "user-1", readStateDMID, (*string)(nil), (*int64)(nil)).
+			WithArgs("ws-1", "user-1", readStateDMID, (*string)(nil), (*int64)(nil), false).
 			WillReturnRows(pgxmock.NewRows([]string{"allowed", "resolved"}).AddRow(allowed, allowed))
 		if allowed {
 			expectReadStateOf(mock, "dm", readStateDMID, pgxmock.NewRows(readStateColumns).
@@ -86,11 +86,11 @@ func TestPGXConversationReadStateStore_MarkReadDMIsIdempotentAndNonEnumerating(t
 	}
 	store := storage.NewPGXConversationReadStateStore(mock)
 	for range 2 {
-		if _, err := store.MarkRead(context.Background(), "ws-1", "user-1", storage.ConversationReadTargetDM, readStateDMID, nil, nil); err != nil {
+		if _, err := store.MarkRead(context.Background(), "ws-1", "user-1", storage.ConversationReadTargetDM, readStateDMID, nil, nil, false); err != nil {
 			t.Fatalf("idempotent MarkRead: %v", err)
 		}
 	}
-	if _, err := store.MarkRead(context.Background(), "ws-1", "user-1", storage.ConversationReadTargetDM, readStateDMID, nil, nil); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := store.MarkRead(context.Background(), "ws-1", "user-1", storage.ConversationReadTargetDM, readStateDMID, nil, nil, false); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
 	checkExpectations(t, mock)
@@ -132,13 +132,13 @@ func TestPGXConversationReadStateStore_MarkReadOutcomes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			mock := newMock(t)
 			mock.ExpectQuery(`(?s)WITH authorized AS.*SELECT EXISTS`).
-				WithArgs("ws-1", "user-1", readStateChannelID, tc.lastReadMessageID, (*int64)(nil)).
+				WithArgs("ws-1", "user-1", readStateChannelID, tc.lastReadMessageID, (*int64)(nil), false).
 				WillReturnRows(pgxmock.NewRows([]string{"allowed", "resolved"}).AddRow(tc.allowed, tc.resolved))
 			if tc.readsBack {
 				expectReadStateOf(mock, "channel", readStateChannelID, readBackRows(tc.listed))
 			}
 			_, err := storage.NewPGXConversationReadStateStore(mock).MarkRead(
-				context.Background(), "ws-1", "user-1", storage.ConversationReadTargetChannel, readStateChannelID, tc.lastReadMessageID, nil,
+				context.Background(), "ws-1", "user-1", storage.ConversationReadTargetChannel, readStateChannelID, tc.lastReadMessageID, nil, false,
 			)
 			if got := errors.Is(err, domain.ErrNotFound); got != tc.wantNotFound || (!tc.wantNotFound && err != nil) {
 				t.Fatalf("MarkRead error = %v, want not-found=%v", err, tc.wantNotFound)
@@ -199,22 +199,22 @@ func at(hour, minute int) time.Time { return time.Date(2026, 7, 15, hour, minute
 
 func TestPGXConversationReadStateStore_RejectsInvalidTargetAndWrapsDatabaseErrors(t *testing.T) {
 	store := storage.NewPGXConversationReadStateStore(newMock(t))
-	if _, err := store.MarkRead(context.Background(), "ws-1", "user-1", "group", "group-1", nil, nil); !errors.Is(err, domain.ErrInvalidInput) {
+	if _, err := store.MarkRead(context.Background(), "ws-1", "user-1", "group", "group-1", nil, nil, false); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("expected ErrInvalidInput, got %v", err)
 	}
 
 	mock := newMock(t)
-	mock.ExpectQuery(`(?s)WITH authorized AS`).WithArgs("ws-1", "user-1", readStateChannelID, (*string)(nil), (*int64)(nil)).WillReturnError(errors.New("database unavailable"))
-	_, err := storage.NewPGXConversationReadStateStore(mock).MarkRead(context.Background(), "ws-1", "user-1", storage.ConversationReadTargetChannel, readStateChannelID, nil, nil)
+	mock.ExpectQuery(`(?s)WITH authorized AS`).WithArgs("ws-1", "user-1", readStateChannelID, (*string)(nil), (*int64)(nil), false).WillReturnError(errors.New("database unavailable"))
+	_, err := storage.NewPGXConversationReadStateStore(mock).MarkRead(context.Background(), "ws-1", "user-1", storage.ConversationReadTargetChannel, readStateChannelID, nil, nil, false)
 	if err == nil || !strings.Contains(err.Error(), "mark conversation read") {
 		t.Fatalf("expected wrapped mark-read error, got %v", err)
 	}
 
 	mock = newMock(t)
-	mock.ExpectQuery(`(?s)WITH authorized AS`).WithArgs("ws-1", "user-1", readStateChannelID, (*string)(nil), (*int64)(nil)).
+	mock.ExpectQuery(`(?s)WITH authorized AS`).WithArgs("ws-1", "user-1", readStateChannelID, (*string)(nil), (*int64)(nil), false).
 		WillReturnRows(pgxmock.NewRows([]string{"allowed", "resolved"}).AddRow(true, true))
 	mock.ExpectQuery(`(?s)AND conv\.id = \$3`).WithArgs("ws-1", "user-1", readStateChannelID).WillReturnError(errors.New("database unavailable"))
-	_, err = storage.NewPGXConversationReadStateStore(mock).MarkRead(context.Background(), "ws-1", "user-1", storage.ConversationReadTargetChannel, readStateChannelID, nil, nil)
+	_, err = storage.NewPGXConversationReadStateStore(mock).MarkRead(context.Background(), "ws-1", "user-1", storage.ConversationReadTargetChannel, readStateChannelID, nil, nil, false)
 	if err == nil || !strings.Contains(err.Error(), "read conversation read state") {
 		t.Fatalf("expected wrapped post-write read error, got %v", err)
 	}
@@ -249,7 +249,7 @@ func TestPGXConversationReadStateStore_MarkUnreadRewindsAndHandlesErrors(t *test
 	boundary := readAt.Add(-time.Microsecond)
 	prevID := "44444444-4444-4444-8444-444444444444"
 	mock.ExpectQuery(`(?s)WITH authorized AS.*previous AS.*rewound AS.*unread_epoch = rs\.unread_epoch \+ 1.*SELECT EXISTS`).
-		WithArgs("ws-1", "user-1", readStateChannelID, readStateMessageID).
+		WithArgs("ws-1", "user-1", readStateChannelID, readStateMessageID, false).
 		WillReturnRows(pgxmock.NewRows([]string{"allowed", "resolved"}).AddRow(true, true))
 	expectReadStateOf(mock, "channel", readStateChannelID, pgxmock.NewRows(readStateColumns).
 		AddRow("channel", readStateChannelID, &boundary, &readAt, &prevID, int64(2), int64(4), int64(0), (*int64)(nil), (*time.Time)(nil)))
@@ -267,7 +267,7 @@ func TestPGXConversationReadStateStore_MarkUnreadRewindsAndHandlesErrors(t *test
 
 	mock = newMock(t)
 	mock.ExpectQuery(`(?s)WITH authorized AS.*rewound AS`).
-		WithArgs("ws-1", "user-1", readStateDMID, readStateMessageID).
+		WithArgs("ws-1", "user-1", readStateDMID, readStateMessageID, false).
 		WillReturnRows(pgxmock.NewRows([]string{"allowed", "resolved"}).AddRow(true, false))
 	if _, err := storage.NewPGXConversationReadStateStore(mock).MarkUnread(context.Background(), "ws-1", "user-1", storage.ConversationReadTargetDM, readStateDMID, readStateMessageID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("unresolved message: expected ErrNotFound, got %v", err)
@@ -276,7 +276,7 @@ func TestPGXConversationReadStateStore_MarkUnreadRewindsAndHandlesErrors(t *test
 
 	mock = newMock(t)
 	mock.ExpectQuery(`(?s)WITH authorized AS.*rewound AS`).
-		WithArgs("ws-1", "user-1", readStateDMID, readStateMessageID).
+		WithArgs("ws-1", "user-1", readStateDMID, readStateMessageID, false).
 		WillReturnError(errors.New("db down"))
 	if _, err := storage.NewPGXConversationReadStateStore(mock).MarkUnread(context.Background(), "ws-1", "user-1", storage.ConversationReadTargetDM, readStateDMID, readStateMessageID); err == nil || !strings.Contains(err.Error(), "mark conversation unread") {
 		t.Fatalf("expected wrapped mark-unread error, got %v", err)

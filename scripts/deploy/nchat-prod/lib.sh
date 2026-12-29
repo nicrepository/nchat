@@ -48,6 +48,11 @@ NCHAT_PROD_PRESENCE_READERS=(chat-service notification-service)
 # removed by a script: from then on stored states may exist that a build
 # without the capability would ignore, gate open or not.
 NCHAT_PROD_PRESENCE_ACTIVATED_ANNOTATION='nchat.io/manual-presence-activated'
+
+# Unread by message_seq (issue #1221): what a chat-service that writes the unread
+# frontier carries, and when, and on whose approval, the capability was opened.
+NCHAT_PROD_SEQ_UNREAD_CAPABILITY_ANNOTATION='nchat.io/capability-message-seq-unread'
+NCHAT_PROD_SEQ_UNREAD_ACTIVATED_ANNOTATION='nchat.io/message-seq-unread-activated'
 # The slot the first production release is established in. Blue is the baseline
 # by definition; bootstrap.sh and the baseline smoke both read it from here so
 # the two cannot disagree about which slot that is.
@@ -817,6 +822,66 @@ require_presence_capable_target() {
   [[ -n "$gaps" ]] || return 0
   report_presence_gaps "$target" "$gaps"
   prod_fail "manual presence has been enabled in production (since $activated) and slot $target runs a build from before issue #798: people who chose Appear offline would be shown online and Do Not Disturb would stop silencing notifications. Promote a release from #798 on. Closing the gate (make prod-manual-presence ARGS=\"--set false\") does not make this safe: states already chosen stay stored until they expire. Runbook, section 16c."
+}
+
+# ── unread by message_seq (issue #1221) ─────────────────────────────────────
+
+# One line per way a slot's chat-service could run without writing the unread
+# frontier. The modes are slot_presence_gaps'.
+slot_seq_unread_gaps() {
+  local slot="$1" mode="$2" deployment="chat-service-$1" component capability replicas pods
+  component="$(deployment_component "$deployment")" || return 1
+  [[ -n "$component" ]] || return 0
+  capability="$(deployment_template_annotation "$deployment" "$NCHAT_PROD_SEQ_UNREAD_CAPABILITY_ANNOTATION")" || return 1
+  replicas="$(deployment_replicas "$deployment")" || return 1
+  if [[ "$capability" != v1 && ("$mode" == promotable || "${replicas:-0}" != 0) ]]; then
+    echo "deployment $deployment: its pod template does not carry $NCHAT_PROD_SEQ_UNREAD_CAPABILITY_ANNOTATION=v1"
+  fi
+  pods="$(pods_lacking_annotation "$component" "$slot" "$NCHAT_PROD_SEQ_UNREAD_CAPABILITY_ANNOTATION" v1)" || return 1
+  sed -n 's/^\(..*\)$/pod \1 ('"$deployment"'): does not write the unread frontier/p' <<<"$pods"
+}
+
+require_seq_unread_capable_cluster() {
+  local slot gaps
+  for slot in "${NCHAT_PROD_SLOTS[@]}"; do
+    gaps="$(slot_seq_unread_gaps "$slot" serving)" ||
+      prod_fail "could not read the chat-service of slot $slot; nothing proves which releases write read state"
+    [[ -z "$gaps" ]] || {
+      echo "$gaps" >&2
+      prod_fail "a chat-service from before issue #1221 is still running in slot $slot; drain it (make prod-blue-green-drain-old), then seed and verify again"
+    }
+  done
+}
+
+# When, and with which approval, unread by message_seq was first opened.
+seq_unread_activated() {
+  kubectl get configmap "$NCHAT_PROD_CONFIGMAP" -n "$NCHAT_PROD_NAMESPACE" \
+    -o "jsonpath=$(annotation_jsonpath .metadata "$NCHAT_PROD_SEQ_UNREAD_ACTIVATED_ANNOTATION")"
+}
+
+# Before the gate is opened, for the reason of mark_manual_presence_activated.
+mark_seq_unread_activated() {
+  local existing
+  existing="$(seq_unread_activated)" ||
+    prod_fail "could not read $NCHAT_PROD_CONFIGMAP; nothing was changed"
+  [[ -z "$existing" ]] || return 0
+  kubectl annotate configmap "$NCHAT_PROD_CONFIGMAP" -n "$NCHAT_PROD_NAMESPACE" \
+    "$NCHAT_PROD_SEQ_UNREAD_ACTIVATED_ANNOTATION=$(date -u +%Y-%m-%dT%H:%M:%SZ) $1" ||
+    prod_fail "could not record the activation on $NCHAT_PROD_CONFIGMAP; nothing was changed"
+}
+
+# The promotion guard, for cutover and rollback: the rollback floor after the
+# first opening is the release that writes the frontier, open or closed.
+require_seq_unread_capable_target() {
+  local target="$1" activated gaps
+  activated="$(seq_unread_activated)" ||
+    prod_fail "could not read whether unread by message_seq was ever opened ($NCHAT_PROD_CONFIGMAP); slot $target is not promoted without knowing"
+  [[ -n "$activated" ]] || return 0
+  gaps="$(slot_seq_unread_gaps "$target" promotable)" ||
+    prod_fail "could not read the chat-service of slot $target; it is not promoted without knowing"
+  [[ -n "$gaps" ]] || return 0
+  echo "$gaps" >&2
+  prod_fail "unread by message_seq has been opened in production ($activated) and slot $target runs a build from before issue #1221: it does not write the unread frontier, so a message marked as unread there would stay hidden. Promote a release from #1221 on. Closing the capability does not make this safe. Runbook, section 16h."
 }
 
 # The manual presence readers a rendered release would start without the
