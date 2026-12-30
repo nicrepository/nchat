@@ -69,6 +69,7 @@ const (
 	ODF         Strategy = "odf"
 	Unavailable Strategy = "unavailable"
 	RFC822      Strategy = "rfc822"
+	RTF         Strategy = "rtf"
 )
 
 type FormatID string
@@ -89,6 +90,7 @@ const (
 	IDODT     FormatID = "odt"
 	IDODS     FormatID = "ods"
 	IDODP     FormatID = "odp"
+	IDRTF     FormatID = "rtf"
 	IDZIP     FormatID = "zip"
 	IDJPEG    FormatID = "jpeg"
 	IDPNG     FormatID = "png"
@@ -156,6 +158,8 @@ var catalog = []Format{
 	{ID: IDODT, Family: Office, Extensions: []string{".odt"}, MIME: "application/vnd.oasis.opendocument.text", Strategy: ODF, Risk: RiskContainer, Preview: true, Enterprise: true, Decision: Allow},
 	{ID: IDODS, Family: Office, Extensions: []string{".ods"}, MIME: "application/vnd.oasis.opendocument.spreadsheet", Strategy: ODF, Risk: RiskContainer, Preview: true, Enterprise: true, Decision: Allow},
 	{ID: IDODP, Family: Office, Extensions: []string{".odp"}, MIME: "application/vnd.oasis.opendocument.presentation", Strategy: ODF, Risk: RiskContainer, Preview: false, Enterprise: true, Decision: Allow},
+	// Windows registers .rtf as application/msword once Word is installed.
+	{ID: IDRTF, Family: Office, Extensions: []string{".rtf"}, MIME: "application/rtf", Aliases: []string{"text/rtf", "text/richtext", "application/x-rtf", "application/msword"}, Strategy: RTF, Risk: RiskDocument, Preview: true, Enterprise: true, Decision: Allow},
 	{ID: IDZIP, Family: Archive, Extensions: []string{".zip"}, MIME: "application/zip", Aliases: []string{"application/x-zip-compressed"}, Strategy: ZIP, Risk: RiskContainer, Enterprise: true, Decision: Allow},
 	{ID: IDJPEG, Family: Image, Extensions: []string{".jpg", ".jpeg"}, MIME: "image/jpeg", Aliases: []string{"image/pjpeg"}, Strategy: Signature, Preview: true, Decision: Allow},
 	{ID: IDPNG, Family: Image, Extensions: []string{".png"}, MIME: "image/png", Strategy: Signature, Preview: true, Decision: Allow},
@@ -172,7 +176,7 @@ var catalog = []Format{
 
 var restricted = map[string]Family{
 	".doc": Office, ".xls": Office, ".ppt": Office, ".msg": Email,
-	".xlsb": Office, ".rtf": Document,
+	".xlsb": Office,
 	".yaml": Data, ".yml": Data, ".bmp": Image, ".tif": Image, ".tiff": Image,
 	".tar": Archive, ".gz": Archive, ".tgz": Archive, ".rar": Archive, ".7z": Archive,
 	".dwg": CAD, ".dxf": CAD, ".step": CAD, ".stp": CAD, ".iges": CAD, ".igs": CAD, ".dwf": CAD,

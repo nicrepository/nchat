@@ -31,6 +31,7 @@ const (
 	FormatODT  Format = "odt"
 	FormatPPT  Format = "ppt"
 	FormatPPTX Format = "pptx"
+	FormatRTF  Format = "rtf"
 )
 
 // AudioFormat is the input container the sidecar's /v1/convert-audio route

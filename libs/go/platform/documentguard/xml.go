@@ -21,6 +21,8 @@ const (
 	RelationshipsNS = "http://schemas.openxmlformats.org/package/2006/relationships"
 	SpreadsheetNS   = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 	officeNS        = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+	odfTextNS       = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+	odfDrawingNS    = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
 )
 
 func RelationshipPart(name string) bool { return strings.HasSuffix(strings.ToLower(name), ".rels") }
@@ -166,14 +168,14 @@ func (s *xmlState) attributes(e xml.StartElement) error {
 			return ErrUnsafe
 		}
 		seen[a.Name] = true
-		if err := s.attribute(a); err != nil {
+		if err := s.attribute(e, a); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *xmlState) attribute(a xml.Attr) error {
+func (s *xmlState) attribute(e xml.StartElement, a xml.Attr) error {
 	name := strings.ToLower(a.Name.Local)
 	if strings.HasPrefix(name, "on") {
 		return unsafe("event attribute")
@@ -191,12 +193,22 @@ func (s *xmlState) attribute(a xml.Attr) error {
 		if a.Name.Space != XLinkNS {
 			return unsafe("href namespace")
 		}
+		if openDocumentAnchor(e) && clickableAddress(a.Value) {
+			return nil
+		}
 		if _, err := Resolve(s.part, a.Value, true, s.exists); err != nil {
 			return unsafe("href target")
 		}
 		return nil
 	}
 	return nil
+}
+
+// openDocumentAnchor reports the elements OpenDocument writes a link with. Like a
+// hyperlink relationship, they are followed on a click and never when the
+// document opens; an image or an object with the same address is another element.
+func openDocumentAnchor(e xml.StartElement) bool {
+	return e.Name.Local == "a" && (e.Name.Space == odfTextNS || e.Name.Space == odfDrawingNS)
 }
 
 func (s *xmlState) relationship(e xml.StartElement) error {
@@ -363,7 +375,11 @@ func (s *xmlState) embeddedPackage(e xml.StartElement) error {
 // or mail link. Viewers follow it only when the user clicks; nothing is fetched
 // when the document opens, unlike external images, templates or frames.
 func ExternalHyperlink(kind, target string) bool {
-	if kind != hyperlinkType && kind != strictHyperlinkType || strings.TrimSpace(target) != target || strings.IndexFunc(target, unicode.IsControl) >= 0 {
+	return (kind == hyperlinkType || kind == strictHyperlinkType) && clickableAddress(target)
+}
+
+func clickableAddress(target string) bool {
+	if strings.TrimSpace(target) != target || strings.IndexFunc(target, unicode.IsControl) >= 0 {
 		return false
 	}
 	u, err := url.Parse(target)

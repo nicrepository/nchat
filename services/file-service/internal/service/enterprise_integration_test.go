@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -249,7 +251,7 @@ func enterpriseCorpus(t *testing.T, name string) []byte {
 
 func TestIntegrationEnterpriseNativeOriginalRoundTrip(t *testing.T) {
 	e := newEnterpriseEnv(t)
-	names := []string{"notes.txt", "notes.md", "data.csv", "data.tsv", "data.json", "data.xml", "message.eml", "document.pdf", "document.docx", "document.xlsx", "document.pptx", "document.odt", "document.ods", "document.odp", "bundle.zip", "image.png", "image.jpg", "image.gif", "image.webp", "silence.mp3", "silence.ogg", "silence.wav", "video.mp4", "video.webm", "video.mov", "video.avi"}
+	names := []string{"notes.txt", "notes.md", "data.csv", "data.tsv", "data.json", "data.xml", "message.eml", "document.pdf", "document.docx", "document.xlsx", "document.pptx", "document.odt", "document.ods", "document.odp", "document.rtf", "bundle.zip", "image.png", "image.jpg", "image.gif", "image.webp", "silence.mp3", "silence.ogg", "silence.wav", "video.mp4", "video.webm", "video.mov", "video.avi"}
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			b := enterpriseCorpus(t, name)
@@ -282,7 +284,7 @@ func enterprisePreviewWorker(t *testing.T, e *enterpriseEnv) *service.PreviewSer
 func TestIntegrationEnterprisePreviewKeepsNativeOriginal(t *testing.T) {
 	e := newEnterpriseEnv(t)
 	worker := enterprisePreviewWorker(t, e)
-	for _, name := range []string{"image.png", "document.pdf", "data.csv", "document.xlsx", "document.ods", "document.docx", "document.odt", "document.pptx"} {
+	for _, name := range []string{"image.png", "document.pdf", "data.csv", "document.xlsx", "document.ods", "document.docx", "document.odt", "document.pptx", "document.rtf"} {
 		t.Run(name, func(t *testing.T) {
 			b := enterpriseCorpus(t, name)
 			view := e.uploadHTTP(t, name, b)
@@ -293,6 +295,60 @@ func TestIntegrationEnterprisePreviewKeepsNativeOriginal(t *testing.T) {
 			e.generatePreview(t, worker, view.ID, name, b)
 
 		})
+	}
+}
+
+// Issue #1210: a presentation is read slide by slide, in order and in landscape.
+// What its author kept from the audience, a hidden slide or a speaker note, stays
+// out, and each slide is refused to whoever cannot see the message.
+func TestIntegrationEnterprisePresentationSlides(t *testing.T) {
+	e := newEnterpriseEnv(t)
+	other := newEnterpriseEnv(t)
+	worker := enterprisePreviewWorker(t, e)
+	const name = "document-slides.pptx"
+	b := enterpriseCorpus(t, name)
+	view := e.uploadHTTP(t, name, b)
+	e.scanClean(t, view.ID)
+	e.generatePreview(t, worker, view.ID, name, b)
+
+	var manifest struct {
+		Data struct {
+			Kind      string
+			PageCount int
+			Pages     []struct{ Number, Width, Height int }
+		}
+	}
+	base := "/attachments/" + view.ID + "/document-preview"
+	if err := json.Unmarshal(e.read(t, base), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Data.Kind != "pages" || manifest.Data.PageCount != 3 || len(manifest.Data.Pages) != 3 {
+		t.Fatalf("manifest: %+v", manifest.Data)
+	}
+	slides := map[string]bool{}
+	for _, page := range manifest.Data.Pages {
+		if page.Width <= page.Height {
+			t.Fatalf("slide %d is not landscape: %dx%d", page.Number, page.Width, page.Height)
+		}
+		slides[string(e.read(t, fmt.Sprintf("%s/pages/%d", base, page.Number)))] = true
+	}
+	if len(slides) != 3 {
+		t.Fatalf("%d different slides, want 3", len(slides))
+	}
+
+	text := string(e.read(t, base+"/text"))
+	titles := regexp.MustCompile(`Etapa \d`).FindAllString(text, -1)
+	if !slices.Equal(titles, []string{"Etapa 1", "Etapa 2", "Etapa 4"}) || strings.Contains(text, "Lembrete") {
+		t.Fatalf("text of the slides: %s", text)
+	}
+
+	e.token = other.token
+	for _, suffix := range []string{"", "/pages/1", "/pages/2", "/pages/3", "/text"} {
+		r := e.request(t, http.MethodGet, base+suffix, nil, nil)
+		_ = r.Body.Close()
+		if r.StatusCode != http.StatusNotFound {
+			t.Fatalf("another tenant read %q: %d", suffix, r.StatusCode)
+		}
 	}
 }
 
@@ -369,6 +425,20 @@ func TestIntegrationEnterpriseScannerOutageAndEICAR(t *testing.T) {
 	}
 }
 
+func (e *enterpriseEnv) read(t *testing.T, path string) []byte {
+	t.Helper()
+	r := e.request(t, http.MethodGet, path, nil, nil)
+	defer func() { _ = r.Body.Close() }()
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("%s: %d", path, r.StatusCode)
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
 func (e *enterpriseEnv) generatePreview(t *testing.T, worker *service.PreviewService, id, name string, b []byte) {
 	t.Helper()
 	if _, err := worker.ProcessDue(context.Background()); err != nil {
@@ -393,18 +463,14 @@ func (e *enterpriseEnv) assertEndpointStatus(t *testing.T, id string, status int
 	}
 }
 
-// Simulate the existing expiry contract, then use the real regeneration route.
-// Delete only this fixture's expired derived object, never its original.
+// Expire the preview the way the worker does, which also takes the rows of its
+// other pages and of its text, then use the real regeneration route.
 func (e *enterpriseEnv) expireAndRegeneratePreview(t *testing.T, id string) {
 	t.Helper()
-	var previewID string
-	if err := e.pool.QueryRow(context.Background(), `SELECT preview_object_id::text FROM files.attachments WHERE id=$1`, id).Scan(&previewID); err != nil {
-		t.Fatal(err)
+	enterpriseExec(t, e.integrationEnv, `UPDATE files.attachments SET preview_expires_at=now() WHERE id=$1`, id)
+	if expired, err := storage.NewPGXObjectCleanupStore(e.pool).ExpireDuePreviews(context.Background(), 1); err != nil || expired != 1 {
+		t.Fatalf("expired %d previews: %v", expired, err)
 	}
-	if err := e.objects.Delete(context.Background(), domain.PreviewObjectKey(uuid.MustParse(previewID))); err != nil {
-		t.Fatal(err)
-	}
-	enterpriseExec(t, e.integrationEnv, `UPDATE files.attachments SET preview_lifecycle_status='expired' WHERE id=$1`, id)
 	r := e.request(t, http.MethodPost, "/attachments/"+id+"/document-preview/regenerate", nil, nil)
 	defer func() { _ = r.Body.Close() }()
 	if r.StatusCode != http.StatusNoContent {

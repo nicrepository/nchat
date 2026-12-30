@@ -1,0 +1,157 @@
+/*
+ * "Pesquisar no documento" over the pages (issue #1208): at the top, away from
+ * the controls, which are on the right on a desktop and at the bottom on a phone.
+ */
+
+.document-find {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 5;
+  width: min(440px, calc(100% - 24px));
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  padding: 6px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 14px;
+  background: rgb(17 20 28 / 92%);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 44%);
+  color: #f3f4f6;
+  font-size: 13px;
+  text-align: left;
+}
+
+/* Room above the first page, so that the bar never covers a result there. */
+.document-preview__pdf-shell:has(> .document-find) .document-preview__pdf {
+  padding-top: 76px;
+}
+
+.document-preview__pdf-shell:has(> .document-find > .document-find__note) .document-preview__pdf {
+  padding-top: 128px;
+}
+
+.document-find__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.document-find__icon {
+  flex-shrink: 0;
+  margin-inline: 8px 4px;
+  color: #9ca3af;
+  font-size: 20px;
+}
+
+.document-find__input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+}
+
+.document-find__input::placeholder {
+  color: #9ca3af;
+  opacity: 1;
+}
+
+.document-find__count {
+  flex-shrink: 0;
+  padding-inline: 6px;
+  color: #d1d5db;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.document-find__button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.document-find__button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 14%);
+}
+
+.document-find__button:disabled {
+  color: rgb(255 255 255 / 38%);
+  cursor: default;
+}
+
+.document-find__button .material-symbols-outlined {
+  font-size: 20px;
+}
+
+.document-find__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 8px;
+  border-top: 1px solid rgb(255 255 255 / 12%);
+  color: #d1d5db;
+  line-height: 18px;
+}
+
+.document-find__note .material-symbols-outlined {
+  flex-shrink: 0;
+  font-size: 18px;
+}
+
+.document-find__retry {
+  margin-left: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.document-find :is(button, input):focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
+.document-find__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  /* 16px keeps iOS from zooming the page when the field takes focus. */
+  .document-find__input {
+    font-size: 16px;
+  }
+
+  .document-find__button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .document-find__icon {
+    display: none;
+  }
+}

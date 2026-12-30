@@ -12,6 +12,8 @@ import {
   findDominantPdfPage,
   parsePdfPageDimensions,
   tierForPdfPage,
+  scrollToReveal,
+  scrollTopForPage,
 } from "./pdfPageLayout";
 
 describe("parsePdfPageDimensions", () => {
@@ -161,5 +163,37 @@ describe("dominant page and render window", () => {
   it("falls back to first visible page when viewport height is zero", () => {
     const page3Top = 20 + layout.offsets[2];
     expect(findDominantPdfPage(page3Top, 0, 20, layout, 1)).toBe(3);
+  });
+});
+
+describe("scrollTopForPage", () => {
+  const landscape = new Map([1, 2, 3].map((page) => [page, { width: 1280, height: 720 }]));
+  const layout = buildPdfPageLayout(3, 960, landscape);
+  const second = 20 + 540 + PDF_PAGE_GAP_PX;
+
+  it("starts a page that does not fit at its top", () => {
+    const viewport = { height: 400, paddingTop: 20, margin: 20 };
+    expect(scrollTopForPage(1, layout, viewport)).toBe(0);
+    expect(scrollTopForPage(2, layout, viewport)).toBe(second);
+  });
+
+  it("centres a page that fits, below an open search", () => {
+    expect(scrollTopForPage(2, layout, { height: 740, paddingTop: 20, margin: 20 })).toBe(
+      second - 100,
+    );
+    // The search takes 56px: the page is centred in the 684px under it.
+    expect(scrollTopForPage(2, layout, { height: 740, paddingTop: 76, margin: 20 })).toBe(
+      second + 56 - 56 - 72,
+    );
+  });
+});
+
+describe("scrollToReveal", () => {
+  it("stays while the target is comfortably in view and otherwise brings it there", () => {
+    expect(scrollToReveal(1000, 800, 1400)).toBe(1000);
+    // Behind the search bar, below the screen and above it.
+    expect(scrollToReveal(1000, 800, 1100)).toBe(820);
+    expect(scrollToReveal(1000, 800, 5000)).toBe(4720);
+    expect(scrollToReveal(1000, 800, 100)).toBe(0);
   });
 });

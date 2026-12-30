@@ -99,11 +99,11 @@ Todas as rotas exigem `Authorization: Bearer <access-token>` e sessão ativa
 
 ### 2.2 Rotas internas de `document-converter`
 
-| Método | Rota (`handler.go`)   | Limites e contrato                                                                                                                                                                                                                       |
-| ------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST` | `/v1/convert`         | Cabeçalho `X-Document-Format` (`docx`, `odt`, `ppt`, `pptx`). Lê no máximo `MaxInputBytes = 20 MiB`; devolve PDF (`%PDF-`) até `MaxOutputBytes = 50 MiB`. Rejeita conteúdo ativo/inválido antes de executar LibreOffice (`422 blocked`). |
-| `POST` | `/v1/convert-audio`   | Cabeçalho `X-Audio-Format` (`ogg`, `wav`, `webm`, `mp4`); 1 conversão simultânea (`maxConcurrentAudioConversions`); valida magic bytes antes e frame MP3 na saída.                                                                       |
-| `GET`  | `/healthz`, `/readyz` | Probes sem conteúdo (`204`).                                                                                                                                                                                                             |
+| Método | Rota (`handler.go`)   | Limites e contrato                                                                                                                                                                                                                                               |
+| ------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST` | `/v1/convert`         | Cabeçalho `X-Document-Format` (`docx`, `odt`, `ppt`, `pptx` e, desde a #1209, `rtf`). Lê no máximo `MaxInputBytes = 20 MiB`; devolve PDF (`%PDF-`) até `MaxOutputBytes = 50 MiB`. Rejeita conteúdo ativo/inválido antes de executar LibreOffice (`422 blocked`). |
+| `POST` | `/v1/convert-audio`   | Cabeçalho `X-Audio-Format` (`ogg`, `wav`, `webm`, `mp4`); 1 conversão simultânea (`maxConcurrentAudioConversions`); valida magic bytes antes e frame MP3 na saída.                                                                                               |
+| `GET`  | `/healthz`, `/readyz` | Probes sem conteúdo (`204`).                                                                                                                                                                                                                                     |
 
 ## 3. Inventário de MIME, Política v1 e Elegibilidade de Preview
 
@@ -262,10 +262,23 @@ A fonte de verdade de admissão e classificação é `services/file-service/inte
 - **D-4 (#1208) — Text layer e busca em PDF:** escolher entre extração de texto
   bounded no `file-service` (via PDFium WASM) vs renderização client-side com
   PDF.js sobre `/content` (avaliando risco de memória em dispositivos móveis e
-  isolamento de conteúdo não confiável).
+  isolamento de conteúdo não confiável). **Decidido (#1208):** extração no
+  `file-service`, pelo PDFium isolado que já desenha as páginas. O original não
+  chega ao navegador, o celular não carrega um segundo leitor de PDF e DOCX, ODT e
+  PPTX ganham busca pelo mesmo caminho. Contrato em `docs/api/file-attachments.md`.
 - **D-5 (#1209) — Suporte a RTF:** remover `.rtf` de `restricted` no
   `filepolicy` apenas após definir inspector dedicado de estrutura e suporte no
-  `document-converter`, mantendo bloqueio de conteúdo ativo/OLE.
+  `document-converter`, mantendo bloqueio de conteúdo ativo/OLE. **Decidido (#1209):**
+  `documentguard.InspectRTF` lê todas as palavras de controle numa passada e a
+  admissão, o worker de scan e o conversor aplicam a mesma regra. A versão da
+  política não muda: um serviço antigo não conhece o formato e o recusa, enquanto
+  subir a versão pararia todos os uploads até o worker de scan ser atualizado.
+- **PPTX (#1210) — Slides:** o renderer é o mesmo dos documentos paginados, sem
+  modo de apresentação. A leitura abre com o slide inteiro na área visível e chama
+  as páginas de slides; o tipo do anexo decide, não o manifest. Slide oculto e
+  anotação do orador não saem do conversor, e o teste de integração garante isso.
+  Quando o arquivo tem mais páginas do que o teto de 20, a leitura termina com o
+  aviso de quantas foram mostradas, em qualquer documento paginado.
 - **D-6 (#1211) — Multi-aba em planilhas:** definir se `PreviewContentTypeSheet`
   passa a suportar seleção de abas via `attachment_preview_pages` (1 página por
   aba) ou metadados no manifest.

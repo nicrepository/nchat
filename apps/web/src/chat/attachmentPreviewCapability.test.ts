@@ -108,7 +108,6 @@ describe("resolvePreviewCapability", () => {
     "image/svg+xml",
     "text/html",
     "application/javascript",
-    "application/rtf",
     "image/vnd.dwg",
   ])("resolves %s to NO_PREVIEW without trusting filename extensions", (contentType) => {
     const attachment = {

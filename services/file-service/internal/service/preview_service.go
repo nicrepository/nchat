@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -175,9 +176,9 @@ type PreviewResult struct {
 	// preview.renderPDFPages) — a preview always describes exactly what was
 	// published, never what was attempted.
 	PageCount int
-	// ExtraPages holds pages 2..PageCount. Empty for every image and every
-	// one-page PDF, which is every preview this service produced before this
-	// field existed.
+	// ExtraPages holds pages 2..PageCount, and the document's text layer under
+	// domain.PreviewTextLayerSlot when there is one (issue #1208). Empty for
+	// every image.
 	ExtraPages []PreviewPage
 	// ContentType is what every page in this result decodes to — the same
 	// value for page one and every extra page, since a render never mixes
@@ -256,7 +257,7 @@ type PreviewRenderer interface {
 }
 
 type documentPreviewRenderer interface {
-	RenderDocument(ctx context.Context, detectedMIME, originalFilename string, src io.Reader) (pages [][]byte, contentType string, err error)
+	RenderDocument(ctx context.Context, detectedMIME, originalFilename string, src io.Reader) (preview.Document, error)
 }
 
 // PreviewObserver counts preview outcomes. It carries no labels beyond the
@@ -413,12 +414,12 @@ func (s *PreviewService) process(ctx context.Context, job PreviewJob) {
 		return
 	}
 
-	rendered, contentType, err := s.render(jobCtx, job)
+	rendered, err := s.render(jobCtx, job)
 	if err != nil {
 		s.finishFailed(ctx, job, err, started)
 		return
 	}
-	outcome, err := s.persist(jobCtx, job, rendered, contentType)
+	outcome, err := s.persist(jobCtx, job, rendered)
 	if err != nil {
 		s.finishFailed(ctx, job, err, started)
 		return
@@ -485,16 +486,16 @@ func (s *PreviewService) finalizeExhausted(ctx context.Context, job PreviewJob, 
 // service's own code and must keep failing loudly.
 func (s *PreviewService) render(
 	ctx context.Context, job PreviewJob,
-) (pages [][]byte, contentType string, err error) {
+) (rendered preview.Document, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			pages, contentType = nil, ""
+			rendered = preview.Document{}
 			err = s.renderPanicked(ctx, job, recovered)
 		}
 	}()
 
 	if job.PolicyVersion != 0 && domain.InitialPolicyPreviewStatus(job.DetectedMIME, job.Size, filepolicy.FormatID(job.FormatID), job.PolicyVersion) != domain.PreviewStatusPending {
-		return nil, "", fmt.Errorf("%w: catalog has no preview renderer", preview.ErrUnsupported)
+		return preview.Document{}, fmt.Errorf("%w: catalog has no preview renderer", preview.ErrUnsupported)
 	}
 
 	content, err := openEncryptedObject(ctx, s.keys, s.objects, s.logger, encryptedObject{
@@ -510,14 +511,15 @@ func (s *PreviewService) render(
 		requireIntegrity: job.IntegrityRequired,
 	})
 	if err != nil {
-		return nil, "", err
+		return preview.Document{}, err
 	}
 	defer func() { _ = content.Close() }()
 
 	if renderer, ok := s.renderer.(documentPreviewRenderer); ok {
 		return renderer.RenderDocument(ctx, job.DetectedMIME, job.OriginalFilename, content)
 	}
-	return s.renderer.Render(ctx, job.DetectedMIME, content)
+	rendered.Pages, rendered.ContentType, err = s.renderer.Render(ctx, job.DetectedMIME, content)
+	return rendered, err
 }
 
 // renderPanicked reports a recovered renderer panic and states it as the
@@ -582,65 +584,27 @@ func jpegDimensions(data []byte) (int, int) {
 // at objects that are already durable, so no state is reachable in which a
 // preview is servable but some of its pages are absent.
 func (s *PreviewService) persist(
-	ctx context.Context, job PreviewJob, images [][]byte, contentType string,
+	ctx context.Context, job PreviewJob, rendered preview.Document,
 ) (previewPersistOutcome, error) {
 	workspaceID, err := uuid.Parse(job.WorkspaceID)
 	if err != nil {
 		return previewPersistSuperseded, fmt.Errorf("invalid stored workspace id")
 	}
+	contentType := rendered.ContentType
 	if contentType == "" {
 		// Every renderer built before this field existed produces JPEG and
 		// nothing else.
 		contentType = domain.PreviewContentTypeJPEG
 	}
 
-	pages := make([]persistedPage, 0, len(images))
-	for _, image := range images {
-		page, err := s.persistPage(ctx, workspaceID, image)
-		if err != nil {
-			// page may itself name an object that reached storage before the
-			// failure, so it joins the pages already persisted for cleanup.
-			s.discardPersistedPages(ctx, job, append(pages, page))
-			return previewPersistSuperseded, err
-		}
-		if contentType == domain.PreviewContentTypeJPEG {
-			page.width, page.height = jpegDimensions(image)
-		}
-		pages = append(pages, page)
+	pages, err := s.persistObjects(ctx, workspaceID, rendered)
+	if err != nil {
+		s.discardPersistedPages(ctx, job, pages)
+		return previewPersistSuperseded, err
 	}
 
-	first := pages[0]
-	extra := make([]PreviewPage, 0, len(pages)-1)
-	for i, page := range pages[1:] {
-		extra = append(extra, PreviewPage{
-			PageNumber:      i + 2,
-			ObjectID:        page.objectID.String(),
-			Size:            page.size,
-			WrappedDEK:      page.wrappedDEK,
-			KEKKeyID:        page.kekKeyID,
-			EnvelopeVersion: crypto.EnvelopeVersion,
-			KeyWrapVersion:  crypto.KeyWrapVersion,
-			ContentType:     contentType,
-			Width:           page.width,
-			Height:          page.height,
-		})
-	}
-
-	recorded, err := s.store.MarkPreviewReady(ctx, PreviewResult{
-		AttachmentID:    job.AttachmentID,
-		ClaimAttempt:    job.Attempts,
-		PreviewObjectID: first.objectID.String(),
-		Size:            first.size,
-		WrappedDEK:      first.wrappedDEK,
-		KEKKeyID:        first.kekKeyID,
-		EnvelopeVersion: crypto.EnvelopeVersion,
-		KeyWrapVersion:  crypto.KeyWrapVersion,
-		PageCount:       len(pages),
-		ExtraPages:      extra,
-		ContentType:     contentType,
-		Width:           first.width,
-		Height:          first.height,
-	})
+	recorded, err := s.store.MarkPreviewReady(
+		ctx, previewResult(job, pages, len(rendered.Pages), contentType))
 	if err != nil {
 		s.discardPersistedPages(ctx, job, pages)
 		return previewPersistSuperseded, fmt.Errorf("record preview: %w", err)
@@ -659,6 +623,69 @@ func (s *PreviewService) persist(
 		return previewPersistSuperseded, nil
 	}
 	return previewPersistPublished, nil
+}
+
+// persistObjects stores every page in order and then the text layer, if any. On
+// failure it returns what reached storage, including the object that failed, for
+// the caller to discard.
+func (s *PreviewService) persistObjects(
+	ctx context.Context, workspaceID uuid.UUID, rendered preview.Document,
+) ([]persistedPage, error) {
+	objects := rendered.Pages
+	if len(rendered.TextLayer) > 0 {
+		objects = append(slices.Clip(objects), rendered.TextLayer)
+	}
+	stored := make([]persistedPage, 0, len(objects))
+	for _, object := range objects {
+		page, err := s.persistPage(ctx, workspaceID, object)
+		if err != nil {
+			return append(stored, page), err
+		}
+		// Zero for anything that is not a JPEG.
+		page.width, page.height = jpegDimensions(object)
+		stored = append(stored, page)
+	}
+	return stored, nil
+}
+
+// previewResult describes what was stored: pageCount pages and, past them, the
+// text layer.
+func previewResult(job PreviewJob, stored []persistedPage, pageCount int, contentType string) PreviewResult {
+	first := stored[0]
+	extra := make([]PreviewPage, 0, len(stored)-1)
+	for i, page := range stored[1:] {
+		number, pageType := i+2, contentType
+		if number > pageCount {
+			number, pageType = domain.PreviewTextLayerSlot, domain.PreviewContentTypeTextLayer
+		}
+		extra = append(extra, PreviewPage{
+			PageNumber:      number,
+			ObjectID:        page.objectID.String(),
+			Size:            page.size,
+			WrappedDEK:      page.wrappedDEK,
+			KEKKeyID:        page.kekKeyID,
+			EnvelopeVersion: crypto.EnvelopeVersion,
+			KeyWrapVersion:  crypto.KeyWrapVersion,
+			ContentType:     pageType,
+			Width:           page.width,
+			Height:          page.height,
+		})
+	}
+	return PreviewResult{
+		AttachmentID:    job.AttachmentID,
+		ClaimAttempt:    job.Attempts,
+		PreviewObjectID: first.objectID.String(),
+		Size:            first.size,
+		WrappedDEK:      first.wrappedDEK,
+		KEKKeyID:        first.kekKeyID,
+		EnvelopeVersion: crypto.EnvelopeVersion,
+		KeyWrapVersion:  crypto.KeyWrapVersion,
+		PageCount:       pageCount,
+		ExtraPages:      extra,
+		ContentType:     contentType,
+		Width:           first.width,
+		Height:          first.height,
+	}
 }
 
 // persistPage encrypts and stores one rendered page. It does not record

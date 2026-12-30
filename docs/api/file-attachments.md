@@ -695,6 +695,43 @@ de páginas distantes. Em prévias legadas sem dimensões no banco, o cliente us
 proporção A4 padrão e compensa `scrollTop` ao medir páginas acima do viewport.
 O download autorizado continua disponível separadamente.
 
+### Texto e busca no documento (#1208)
+
+O mesmo PDFium isolado que desenha as páginas lê o texto delas. O navegador
+continua sem receber o original: recebe um JSON limitado, só com texto e
+posições, em `GET /attachments/{attachmentID}/document-preview/text`.
+
+| Aspecto    | Contrato                                                                                                                                                          |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Descoberta | `/document-preview` inclui `textLayer: true` quando o texto existe. Sem o campo, o cliente não pede.                                                              |
+| Acesso     | Mesma autorização, mesmo controle de varredura, mesmo selo do original e mesmos cabeçalhos das páginas (`inline`, `nosniff`, `private, no-store`).                |
+| Tipo       | `application/vnd.nchat.preview-text-layer+json`                                                                                                                   |
+| Ausência   | `404`. Prévias geradas antes desta versão não têm texto até serem geradas de novo.                                                                                |
+| Guarda     | Objeto cifrado próprio, na linha `page_number = 0` de `files.attachment_preview_pages` (migration `000029`), para ser apagado por tudo o que já apaga as páginas. |
+
+```json
+{
+  "version": 1,
+  "sourcePages": 52,
+  "pages": [[[{ "t": "Contrato de serviço", "b": [1000, 800, 4200, 200] }]]]
+}
+```
+
+`pages` traz uma entrada por página, com as linhas e, em cada linha, os trechos.
+`b` é esquerda, topo, largura e altura em décimos de milésimo da página, então
+serve em qualquer zoom. `j: true` marca o resto de uma palavra dividida por hífen
+no fim da linha. `sourcePages` é o total do original: quando é maior que o número
+de páginas com texto, a busca avisa até onde alcança.
+
+Limites: 20.000 caracteres por página, 4 MiB por documento e 10 s de extração, que
+só começa se sobrarem 15 s do prazo do trabalho para guardar as páginas. O texto
+nunca impede a prévia: se faltar tempo ou a leitura falhar, o documento fica sem
+busca. Uma página digitalizada não tem texto, porque não há OCR.
+
+No visualizador, `Ctrl/Cmd+F` abre "Pesquisar no documento" (só com o documento
+aberto), `Enter` e `Shift+Enter` percorrem os resultados e `Esc` fecha primeiro a
+busca. A comparação ignora maiúsculas, acentos e quebras de linha.
+
 ### Navegação entre imagens da mensagem (#1204)
 
 O visualizador web abre a imagem selecionada e conta apenas as imagens que a

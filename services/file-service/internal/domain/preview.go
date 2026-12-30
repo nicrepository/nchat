@@ -118,7 +118,15 @@ const (
 	// versioned type rather than a bare application/json, so a client
 	// dispatches on it without ambiguity about whose shape it is.
 	PreviewContentTypeSheet = "application/vnd.nchat.preview-sheet+json"
+	// PreviewContentTypeTextLayer is the text of a rendered document, positioned
+	// over its pages (issue #1208). It never is a page: it accompanies them, in
+	// its own slot, so PreviewContentTypeValid does not list it.
+	PreviewContentTypeTextLayer = "application/vnd.nchat.preview-text-layer+json"
 )
+
+// PreviewTextLayerSlot is the page_number the text layer is stored under. Pages
+// start at 1, so it can never be asked for as a page.
+const PreviewTextLayerSlot = 0
 
 // PreviewContentTypeValid reports whether t is one of the two content types the
 // preview_content_type/content_type CHECK constraints allow.
@@ -206,6 +214,10 @@ const (
 // A plain-text file that is not delimited data similarly renders as a
 // (possibly single-column) table rather than being pre-filtered — see
 // internal/preview/csv.go's own comment on that trade-off.
+//
+// application/rtf is the exception: the coarse sniff reads RTF as text/plain, and
+// it only gets here from the format policy, which names the type after
+// inspecting the document (issue #1209).
 var previewableMIMEs = map[string]struct{}{
 	"image/jpeg":      {},
 	"image/png":       {},
@@ -213,6 +225,7 @@ var previewableMIMEs = map[string]struct{}{
 	"application/pdf": {},
 	"text/plain":      {},
 	"application/zip": {},
+	"application/rtf": {},
 }
 
 // NormalizeDetectedMIME reduces a stored detected type to the bare type for

@@ -26,6 +26,7 @@ const ICON_MATCHERS: ReadonlyArray<readonly [(mime: string) => boolean, string]>
       mime.startsWith("text/") ||
       mime.includes("wordprocessing") ||
       mime.includes("opendocument.text") ||
+      mime === "application/rtf" ||
       mime === "application/json" ||
       mime === "application/xml",
     "description",

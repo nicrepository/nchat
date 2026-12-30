@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { resolveShortcut, shouldIgnoreShortcutTarget } from "./shortcutManager";
+import {
+  isViewerFindShortcut,
+  resolveShortcut,
+  shouldIgnoreShortcutTarget,
+} from "./shortcutManager";
 
 describe("ShortcutManager", () => {
   it("resolves Mod shortcuts for either Ctrl or Cmd", () => {
@@ -32,5 +36,16 @@ describe("ShortcutManager", () => {
     const editable = document.createElement("div");
     editable.contentEditable = "true";
     expect(shouldIgnoreShortcutTarget(editable)).toBe(true);
+  });
+
+  it("takes only Ctrl/Cmd+F for the search of the open viewer", () => {
+    const find = (init: KeyboardEventInit) =>
+      isViewerFindShortcut(new KeyboardEvent("keydown", init));
+    expect(find({ key: "f", ctrlKey: true })).toBe(true);
+    expect(find({ key: "F", metaKey: true })).toBe(true);
+    expect(find({ key: "f" })).toBe(false);
+    expect(find({ key: "f", ctrlKey: true, shiftKey: true })).toBe(false);
+    expect(find({ key: "f", ctrlKey: true, altKey: true })).toBe(false);
+    expect(find({ key: "g", ctrlKey: true })).toBe(false);
   });
 });

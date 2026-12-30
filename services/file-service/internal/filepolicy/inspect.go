@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/nicrepository/nchat/libs/go/platform/documentguard"
 )
 
 // Inspection budgets fit inside the 512 MiB process memory limit. Plain text
@@ -197,6 +199,8 @@ func inspectFormat(ctx context.Context, r io.ReadSeeker, size int64, head []byte
 		return inspectEmail(ctx, r, size)
 	case ZIP, OOXML, ODF:
 		return inspectZIP(ctx, r, size, f, p)
+	case RTF:
+		return inspectRTF(ctx, r, size, head)
 	case Text, JSON, XML, Delimited:
 		if !textSignature(head, f.Strategy) {
 			return errStructure
@@ -207,6 +211,22 @@ func inspectFormat(ctx context.Context, r io.ReadSeeker, size int64, head []byte
 	default:
 		return errOpaque
 	}
+}
+
+// inspectRTF accepts the Office container ceiling: the pictures of an RTF are
+// written as text, so it is as large as a package and not as a text file.
+func inspectRTF(ctx context.Context, r io.Reader, size int64, head []byte) error {
+	if !bytes.HasPrefix(head, []byte(documentguard.RTFHeader)) {
+		return errStructure
+	}
+	if size > MaxOfficeContainerBytes {
+		return errBudget
+	}
+	err := documentguard.InspectRTF(ctx, r)
+	if errors.Is(err, documentguard.ErrUnsafe) {
+		return fmt.Errorf("%w: %w", errActive, err)
+	}
+	return err
 }
 
 func textSignature(head []byte, strategy Strategy) bool {

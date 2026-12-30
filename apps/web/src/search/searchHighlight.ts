@@ -18,13 +18,18 @@ function foldPiece(value: string): string {
   return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase();
 }
 
+export interface FoldedText {
+  folded: string;
+  origin: number[];
+}
+
 /**
  * `text` folded, with `origin[i]` the index in `text` of the character the
  * folded unit `i` came from, and one more entry for the end. Folding changes
  * lengths (a precomposed "ã" stays one unit, a decomposed one loses its mark),
  * so a match found in the folded text is mapped back through this.
  */
-function foldWithOrigin(text: string): { folded: string; origin: number[] } {
+export function foldWithOrigin(text: string): FoldedText {
   let folded = "";
   const origin: number[] = [];
   let index = 0;
@@ -40,9 +45,16 @@ function foldWithOrigin(text: string): { folded: string; origin: number[] } {
 
 /** Every [start, end) range of `text` that matches `query`, ignoring case and accents. */
 function findMatches(text: string, query: string): Array<[number, number]> {
+  return query.trim() ? findFoldedMatches(foldWithOrigin(text), query) : [];
+}
+
+/** The same, over a text that was folded once to be searched many times. */
+export function findFoldedMatches(
+  { folded, origin }: FoldedText,
+  query: string,
+): Array<[number, number]> {
   const needle = foldPiece(query.trim());
   if (!needle) return [];
-  const { folded, origin } = foldWithOrigin(text);
   const ranges: Array<[number, number]> = [];
   for (
     let at = folded.indexOf(needle);

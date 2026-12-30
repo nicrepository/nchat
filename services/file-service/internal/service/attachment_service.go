@@ -366,7 +366,8 @@ type AttachmentStore interface {
 	MarkFailed(ctx context.Context, attachmentID, failureCode string) error
 	GetAuthorized(ctx context.Context, input AttachmentAuthInput) (StoredAttachment, error)
 	ListDestinationAttachments(ctx context.Context, query ListDestinationAttachmentsQuery) (ListedAttachmentPage, error)
-	// GetPreviewPage reads one preview page beyond the first (page >= 2).
+	// GetPreviewPage reads one preview page beyond the first (page >= 2), or the
+	// text layer (domain.PreviewTextLayerSlot).
 	// Page one is never read through this — it lives on the attachment row
 	// and is served by the existing Preview path. Implementations answer
 	// domain.ErrNotFound for a page that does not exist, non-enumerating like
@@ -1296,6 +1297,28 @@ func (s *AttachmentService) Preview(ctx context.Context, input AttachmentAuthInp
 func (s *AttachmentService) DocumentPreviewPage(
 	ctx context.Context, input AttachmentAuthInput, page int,
 ) (Download, error) {
+	return s.previewSlot(ctx, input, func(record StoredAttachment) (int, error) {
+		if page < 2 || page > record.PreviewPageCount {
+			return 0, domain.ErrNotFound
+		}
+		return page, nil
+	})
+}
+
+// DocumentPreviewText returns the text layer of a rendered document (issue
+// #1208). It is the document's content, so it is behind exactly what its pages
+// are behind. A document without one is domain.ErrNotFound.
+func (s *AttachmentService) DocumentPreviewText(ctx context.Context, input AttachmentAuthInput) (Download, error) {
+	return s.previewSlot(ctx, input, func(StoredAttachment) (int, error) {
+		return domain.PreviewTextLayerSlot, nil
+	})
+}
+
+// previewSlot delivers one object of files.attachment_preview_pages, chosen only
+// after the caller is authorized and the attachment cleared.
+func (s *AttachmentService) previewSlot(
+	ctx context.Context, input AttachmentAuthInput, choose func(StoredAttachment) (int, error),
+) (Download, error) {
 	if !s.Ready() {
 		return Download{}, domain.ErrDependenciesUnavailable
 	}
@@ -1306,10 +1329,11 @@ func (s *AttachmentService) DocumentPreviewPage(
 	if !record.PreviewStatus.Servable() {
 		return Download{}, domain.ErrPreviewUnavailable
 	}
-	if page < 2 || page > record.PreviewPageCount {
-		return Download{}, domain.ErrNotFound
+	slot, err := choose(record)
+	if err != nil {
+		return Download{}, err
 	}
-	pageRecord, err := s.store.GetPreviewPage(ctx, record.ID, page)
+	pageRecord, err := s.store.GetPreviewPage(ctx, record.ID, slot)
 	if err != nil {
 		return Download{}, err
 	}

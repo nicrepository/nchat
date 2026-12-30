@@ -80,7 +80,9 @@ export function computeFitPageZoom(
 
   const availableHeight = Math.max(1, viewportHeight - Math.max(0, paddingTop) * 2);
   const heightScale = availableHeight / baseHeight;
-  const maxWidthScale = contentWidth > 0 ? Math.max(1, contentWidth / baseWidth) : 1;
+  // Past its own pixels a page only gets blurred, so it stops growing there.
+  const sharpWidth = Math.min(contentWidth, pageDimension?.width ?? contentWidth);
+  const maxWidthScale = Math.max(1, sharpWidth / baseWidth);
   return clampDocumentZoom(Math.min(heightScale, maxWidthScale));
 }
 

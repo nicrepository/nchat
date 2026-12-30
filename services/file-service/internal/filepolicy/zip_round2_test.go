@@ -80,7 +80,7 @@ func TestZIPRound2UnknownMembersJudgedByContent(t *testing.T) {
 		"script.unknown":    "#!/bin/sh\nrm -rf /\n",
 		"inner/archive.zip": "PK\x03\x04container",
 		// Restricted or unknown extensions stay opaque even with text content.
-		"legacy.rtf":   "{\\rtf1 plain}",
+		"active.rtf":   "{\\rtf1{\\object\\objemb}}",
 		"legacy.doc":   "plain words",
 		"sheet.xls":    "a,b\n1,2\n",
 		"config.yaml":  "key: value\n",
@@ -105,7 +105,7 @@ func TestZIPRound2UnknownMembersJudgedByContent(t *testing.T) {
 }
 
 func TestZIPRound2NestedOfficeDocuments(t *testing.T) {
-	for _, ext := range []string{"docx", "xlsx", "pptx", "odt"} {
+	for _, ext := range []string{"docx", "xlsx", "pptx", "odt", "rtf"} {
 		t.Run(ext, func(t *testing.T) {
 			doc := mustReadCorpus(t, "document."+ext)
 			b := zipBytesOf(t, map[string][]byte{"evidencias/relatorio." + ext: doc}, []string{"evidencias/relatorio." + ext})

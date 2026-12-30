@@ -177,6 +177,25 @@ serviços já dependiam de platform; não há dependência runtime ou schema nov
 O worker AV continua revalidando pela mesma política de admissão. O conversor
 inspeciona independentemente o pacote antes de chamar LibreOffice.
 
+RTF não é um pacote, então tem o próprio inspetor no mesmo lugar (`InspectRTF`, #1209).
+Ele lê as palavras de controle em streaming, sem montar o documento, e recusa objetos
+incorporados, templates, subdocumentos, mala direta, dados binários, imagens vinculadas
+e qualquer campo fora da lista passiva que DOCX já usa. Enquanto o nome de um campo está
+sendo lido, só formatação conhecida pode aparecer no meio: escapes e textos alternativos
+fariam dois leitores enxergarem nomes diferentes. Grupo aberto, conteúdo depois do fim e
+aninhamento acima de 128 níveis também são recusados.
+
+O Word guarda o XML próprio do documento no `datastore`, como um objeto OLE do seu leitor
+de XML. É o único objeto aceito, e tanto a classe escrita no envelope quanto o CLSID da
+raiz do arquivo composto precisam ser desse leitor (`rtfstore.go`).
+
+Links de um ODT seguem a regra dos hyperlinks de OPC: só `http`, `https` e `mailto`, que
+dependem de um clique. As demais referências externas de ODF continuam recusadas.
+
+Implantação: conversor e workers de arquivos (scan e prévia) sobem antes da API ou junto
+com ela. Um worker de scan antigo rejeita o RTF que a API nova aceitou, e o de prévia
+antigo o marca como sem prévia.
+
 Todas as variantes de caixa de `.rels` recebem o parser específico, com namespace,
 atributos OPC não qualificados, tipo de relação e destino. O Type deve ser URI
 HTTP(S) canônica, sem escaping, whitespace ou sufixos de query/fragmento; tipos

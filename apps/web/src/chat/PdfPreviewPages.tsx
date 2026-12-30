@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
 import { AttachmentViewerContent } from "./AttachmentViewerShell";
+import { useDocumentPageWords } from "./documentPageWords";
+import type { DocumentText, DocumentTextMatch } from "./documentText";
 import { fetchDocumentPreviewPage } from "./filesApi";
 import { NEAR_DEBOUNCE_MS } from "./lazyAttachment";
+import { PdfTextLayer } from "./PdfTextLayer";
 import {
   tierForPdfPage,
   type PdfPageDimension,
@@ -17,6 +20,21 @@ interface Props {
   layout: PdfPageLayout;
   window: PdfRenderWindow;
   onMeasurePage: (page: number, dimension: PdfPageDimension) => void;
+  text: DocumentText | null;
+  matches: readonly DocumentTextMatch[];
+  currentMatch: DocumentTextMatch | undefined;
+}
+
+const NO_MATCHES: readonly DocumentTextMatch[] = [];
+
+function groupByPage(matches: readonly DocumentTextMatch[]) {
+  const pages = new Map<number, DocumentTextMatch[]>();
+  for (const match of matches) {
+    const found = pages.get(match.page);
+    if (found) found.push(match);
+    else pages.set(match.page, [match]);
+  }
+  return pages;
 }
 
 /**
@@ -42,7 +60,17 @@ function gateForTier(
   return { active: false, priority: 1 };
 }
 
-export function PdfPreviewPages({ attachmentId, canvas, layout, window, onMeasurePage }: Props) {
+export function PdfPreviewPages({
+  attachmentId,
+  canvas,
+  layout,
+  window,
+  onMeasurePage,
+  text,
+  matches,
+  currentMatch,
+}: Props) {
+  const matchesByPage = useMemo(() => groupByPage(matches), [matches]);
   const prefetchKey = `${window.prefetchStart}-${window.prefetchEnd}`;
   const prefetchArmed = usePrefetchArmed(prefetchKey);
   const pages: number[] = [];
@@ -59,6 +87,7 @@ export function PdfPreviewPages({ attachmentId, canvas, layout, window, onMeasur
       {pages.map((page) => {
         const index = page - 1;
         const gate = gateForTier(tierForPdfPage(page, window), prefetchArmed);
+        const runs = text?.pages[index];
         return (
           <PdfPage
             key={page}
@@ -69,7 +98,16 @@ export function PdfPreviewPages({ attachmentId, canvas, layout, window, onMeasur
             height={layout.heights[index]}
             gate={gate}
             onMeasurePage={onMeasurePage}
-          />
+          >
+            {runs && runs.length > 0 && (
+              <PdfTextLayer
+                runs={runs}
+                aspectRatio={layout.pageWidth / layout.heights[index]}
+                matches={matchesByPage.get(page) ?? NO_MATCHES}
+                current={currentMatch?.page === page ? currentMatch : undefined}
+              />
+            )}
+          </PdfPage>
         );
       })}
     </div>
@@ -84,9 +122,19 @@ interface PageProps {
   height: number;
   gate: AttachmentBlobOptions;
   onMeasurePage: (page: number, dimension: PdfPageDimension) => void;
+  children: ReactNode;
 }
 
-function PdfPage({ attachmentId, canvas, page, top, height, gate, onMeasurePage }: PageProps) {
+function PdfPage({
+  attachmentId,
+  canvas,
+  page,
+  top,
+  height,
+  gate,
+  onMeasurePage,
+  children,
+}: PageProps) {
   const [attempt, setAttempt] = useState(0);
   return (
     <div
@@ -105,6 +153,7 @@ function PdfPage({ attachmentId, canvas, page, top, height, gate, onMeasurePage 
           setAttempt((current) => current + 1);
         }}
       />
+      {children}
     </div>
   );
 }
@@ -118,6 +167,7 @@ interface PageImageProps {
 }
 
 function PageImage({ attachmentId, page, gate, onMeasurePage, onRetry }: PageImageProps) {
+  const words = useDocumentPageWords();
   const fetchPage = useCallback(
     async (id: string, signal?: AbortSignal) => {
       const blob = await fetchDocumentPreviewPage(id, page, signal);
@@ -135,13 +185,13 @@ function PageImage({ attachmentId, page, gate, onMeasurePage, onRetry }: PageIma
   return (
     <AttachmentViewerContent
       loading={!url && !failed}
-      loadingLabel={`Carregando página ${page}…`}
-      error={failed ? `Não foi possível carregar a página ${page}.` : null}
+      loadingLabel={words.loading(page)}
+      error={failed ? words.failed(page) : null}
       onRetry={onRetry}
     >
       {url && (
         <img
-          alt={`Página ${page}`}
+          alt={`${words.name} ${page}`}
           src={url}
           onError={onLoadError}
           onLoad={(event) => {

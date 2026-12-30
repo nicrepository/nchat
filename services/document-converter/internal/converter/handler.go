@@ -28,6 +28,7 @@ const (
 	FormatODT  Format = "odt"
 	FormatPPT  Format = "ppt"
 	FormatPPTX Format = "pptx"
+	FormatRTF  Format = "rtf"
 )
 
 var (
@@ -235,12 +236,19 @@ func validMP3(data []byte) bool {
 }
 
 func (f Format) valid() bool {
-	return f == FormatDOCX || f == FormatODT || f == FormatPPT || f == FormatPPTX
+	switch f {
+	case FormatDOCX, FormatODT, FormatPPT, FormatPPTX, FormatRTF:
+		return true
+	}
+	return false
 }
 
 func validateDocument(ctx context.Context, format Format, data []byte) error {
-	if format == FormatPPT {
+	switch format {
+	case FormatPPT:
 		return validatePPT(data)
+	case FormatRTF:
+		return validateRTF(ctx, data)
 	}
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil || len(zr.File) == 0 || len(zr.File) > 2048 {
@@ -267,6 +275,13 @@ func validPackageFormat(index documentguard.Archive, format Format) bool {
 		return index.Has("content.xml") && index.MIME == "application/vnd.oasis.opendocument.text"
 	}
 	return false
+}
+
+func validateRTF(ctx context.Context, data []byte) error {
+	if err := documentguard.InspectRTF(ctx, bytes.NewReader(data)); err != nil {
+		return ErrBlocked
+	}
+	return nil
 }
 
 func validatePPT(data []byte) error {

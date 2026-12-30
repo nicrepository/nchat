@@ -43,7 +43,9 @@ formatos de imagem e sete de mídia. Os perfis novos continuam desligados.
 Formatos de mídia preservam identificação por assinatura; guardas PDF não são
 um parser semântico integral. Essas garantias são diferentes das de ZIP/Office.
 
-DOC/XLS/PPT/MSG/XLSB, RTF/YAML, iWork e outros compactadores permanecem
+RTF passou a ser aceito na #1209, com inspetor próprio.
+
+DOC/XLS/PPT/MSG/XLSB, YAML, iWork e outros compactadores permanecem
 restritos; macros/HTML/SVG/executáveis/segredos são bloqueados. CAD depende de
 validação empresarial e de um inspetor adequado, sem novos uploads liberados.
 Outros tipos são não suportados. Nenhuma alegação de suporte universal SAP.
