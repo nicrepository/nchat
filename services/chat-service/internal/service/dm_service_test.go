@@ -810,13 +810,21 @@ func TestDMService_SearchDMCandidates_UsesTrimmedQueryAndBoundedLimit(t *testing
 	if ms.dmCandidateLimit != 20 {
 		t.Fatalf("default limit = %d, want 20", ms.dmCandidateLimit)
 	}
+
+	// Nothing typed, or one letter, is the first page (issue #1431).
+	for _, query := range []string{"  ", "a"} {
+		if _, err := svc.SearchDMCandidates(context.Background(), service.SearchDMCandidatesInput{
+			WorkspaceID: "ws-1", CallerID: user1, Query: query,
+		}); err != nil || ms.dmCandidateQuery != strings.TrimSpace(query) || ms.dmCandidateLimit != 20 {
+			t.Fatalf("query %q: searched %q limit %d, err %v", query, ms.dmCandidateQuery, ms.dmCandidateLimit, err)
+		}
+	}
 }
 
 func TestDMService_SearchDMCandidates_RejectsInvalidSearch(t *testing.T) {
 	svc := service.NewDMService(&fakeDMStore{}, newFakeMemberStore())
 	for _, input := range []service.SearchDMCandidatesInput{
-		{WorkspaceID: "ws-1", CallerID: user1, Query: ""},
-		{WorkspaceID: "ws-1", CallerID: user1, Query: "a"},
+		{WorkspaceID: "", CallerID: user1, Query: "ana"},
 		{WorkspaceID: "ws-1", CallerID: user1, Query: longString(65)},
 		{WorkspaceID: "ws-1", CallerID: user1, Query: "ana", Limit: -1},
 	} {

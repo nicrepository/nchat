@@ -43,7 +43,7 @@ func TestPGXMemberStore_SearchDMConversationMembers_ScopesActiveGroupAndMembersh
 		t.Fatalf("pgxmock: %v", err)
 	}
 	defer mock.Close()
-	mock.ExpectQuery(`(?s)FROM chat\.dm_conversations.*w\.status = 'active'.*caller\.status = 'active'.*caller_wm\.status = 'active'.*candidate\.status = 'active'.*candidate_wm\.status = 'active'.*u\.status = 'active'.*u\.deleted_at IS NULL.*dc\.type = 'group'.*ORDER BY lower\(u\.display_name\), u\.id`).
+	mock.ExpectQuery(`(?s)FROM chat\.dm_conversations.*w\.status = 'active'.*caller\.status = 'active'.*caller_wm\.status = 'active'.*candidate\.status = 'active'.*candidate_wm\.status = 'active'.*u\.status = 'active'.*u\.deleted_at IS NULL.*dc\.type = 'group'.*ORDER BY .*lower\(u\.display_name\), u\.id`).
 		WithArgs("ws-1", "group-1", "caller-1", "ju", 20).
 		WillReturnRows(pgxmock.NewRows([]string{"id", "display_name"}).
 			AddRow("user-2", "Juliane Lino"))
@@ -116,7 +116,7 @@ func TestPGXMemberStore_SearchDMCandidates_ScopesEligibilityAndOrdersResults(t *
 		t.Fatalf("pgxmock: %v", err)
 	}
 	defer mock.Close()
-	mock.ExpectQuery(`(?s)SELECT u\.id::text, u\.display_name.*FROM chat\.workspace_members wm.*w\.status = 'active'.*u\.status = 'active'.*u\.deleted_at IS NULL.*wm\.user_id <> \$2::uuid.*caller\.status = 'active'.*ORDER BY lower\(u\.display_name\), u\.id.*LIMIT \$4`).
+	mock.ExpectQuery(`(?s)SELECT u\.id::text, u\.display_name.*FROM chat\.workspace_members wm.*w\.status = 'active'.*u\.status = 'active'.*u\.deleted_at IS NULL.*wm\.user_id <> \$2::uuid.*caller\.status = 'active'.*ORDER BY .*lower\(u\.display_name\), u\.id.*LIMIT \$4`).
 		WithArgs("ws-1", "user-1", "an", 20).
 		WillReturnRows(pgxmock.NewRows([]string{"id", "display_name"}).
 			AddRow("user-2", "Ana").
