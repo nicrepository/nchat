@@ -34,6 +34,7 @@ import {
 import { useVoiceRecorder } from "./useVoiceRecorder";
 import VoiceRecorderPanel from "./VoiceRecorderPanel";
 import type { WorkspaceAttachmentLimits } from "./chatApi";
+import type { SendAttempt } from "./useDraftSendLifecycle";
 import type { SendResult } from "./useMessages";
 import ComposerToolbar, { type ComposerEmojiOptions } from "./ComposerToolbar";
 import {
@@ -123,6 +124,13 @@ export interface ChatComposerProps {
     /** Issue #822: what this message states about its own priority. */
     priority?: MessagePriorityIntent,
   ) => Promise<SendResult>;
+  /**
+   * Issue #1397: takes a message that failed to go out off the composer's hands.
+   * True when it did, and the composer is free for the next one.
+   */
+  onUnsent?: (attempt: SendAttempt, error: unknown) => boolean;
+  /** Issue #1397: the priority of a failed message that is being edited again. */
+  reopenedPriority?: { priority: MessagePriorityIntent } | null;
   /**
    * Destination for attachments (RF-32, issue #458). One prop serves channels
    * and DMs — the composer is already the single place both render — so the
@@ -1018,6 +1026,8 @@ export default function ChatComposer({
   onActivity,
   emoji,
   drafts: draftsProp,
+  onUnsent,
+  reopenedPriority,
 }: ChatComposerProps) {
   const hadContextRef = useRef(false);
   const initialFocusOwnerRef = useRef(document.activeElement);
@@ -1051,6 +1061,11 @@ export default function ChatComposer({
    * the *applied* value — the popover's own draft never reaches here.
    */
   const [priority, setPriority] = useState<MessagePriorityIntent>(standardPriorityIntent);
+  const [appliedReopening, setAppliedReopening] = useState(reopenedPriority);
+  if (reopenedPriority !== appliedReopening) {
+    setAppliedReopening(reopenedPriority);
+    if (reopenedPriority) setPriority(reopenedPriority.priority);
+  }
   // Issue #1367: set only for the one send that a picked time turns into a schedule.
   const scheduleAtRef = useRef<Date | null>(null);
 
@@ -1106,6 +1121,10 @@ export default function ChatComposer({
         setPriority(standardPriorityIntent);
       }
       return result;
+    } catch (error) {
+      if (!onUnsent?.(attempt, error)) throw error;
+      setPriority(standardPriorityIntent);
+      return { status: "sent" };
     } finally {
       // A failure, a stale result or a throw leaves the draft whole for the
       // retry and only releases the attempt; a no-op once settled as sent.

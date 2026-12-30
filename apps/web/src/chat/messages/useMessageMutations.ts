@@ -16,6 +16,7 @@ import {
 } from "../messagePriority";
 import { randomId } from "../../lib/randomId";
 import { sendErrorMessage } from "./composerReducer";
+import { isTaken, rememberUnsent, type UnsentMessage } from "./unsentMessage";
 import type { MessagesGateway } from "./messagesGateway";
 import type { ConversationScope } from "./useConversationScope";
 import type { Action, SendResult } from "./types";
@@ -52,6 +53,8 @@ export interface MessageMutations {
     attachmentIds?: string[],
     /** Issue #822: the priority, confirmation request and reminder policy. */
     priority?: MessagePriorityIntent,
+    /** Issue #1397: the failed send this one repeats, under its own key and parent. */
+    again?: UnsentMessage,
   ) => Promise<SendResult>;
   editMessageLocal: (
     messageId: string,
@@ -90,10 +93,11 @@ export function useMessageMutations({
    */
   const pendingSendIdentity = useRef<{ signature: string; key: string } | null>(null);
   const idempotencyKeyFor = useCallback((signature: string) => {
-    if (pendingSendIdentity.current?.signature !== signature) {
-      pendingSendIdentity.current = { signature, key: randomId() };
-    }
-    return pendingSendIdentity.current.key;
+    const pending = pendingSendIdentity.current;
+    if (pending?.signature === signature && !isTaken(pending.key)) return pending.key;
+    const key = randomId();
+    pendingSendIdentity.current = { signature, key };
+    return key;
   }, []);
 
   const sendMessage = useCallback(
@@ -102,6 +106,7 @@ export function useMessageMutations({
       referencedMessageId?: string,
       attachmentIds?: string[],
       priority?: MessagePriorityIntent,
+      again?: UnsentMessage,
     ): Promise<SendResult> => {
       if (!scope.targetId || !hasContent(body, attachmentIds)) return stale;
 
@@ -123,28 +128,30 @@ export function useMessageMutations({
       // are one message here rather than two with different idempotency keys.
       const intent = normalizePriorityIntent(priority ?? standardPriorityIntent);
       const sendKey = scope.key;
-      const parentMessageId = scope.replyTo()?.id;
+      const parentMessageId = again ? again.parentMessageId : scope.replyTo()?.id;
       dispatch({ type: "sending" });
 
+      const signature = JSON.stringify({
+        target: sendKey,
+        bodyFormat,
+        body,
+        parentMessageId,
+        referencedMessageId,
+        attachmentIds: attachmentIds ?? [],
+        // Part of the draft's identity (issues #824, #822): the same text sent
+        // once plainly and once as urgent asking for confirmation are two
+        // different messages, and must not share a retry key. The server draws
+        // the same line in its own create fingerprint.
+        priority: intent,
+      });
+      const key = again?.key ?? idempotencyKeyFor(signature);
+
       try {
-        const signature = JSON.stringify({
-          target: sendKey,
-          bodyFormat,
-          body,
-          parentMessageId,
-          referencedMessageId,
-          attachmentIds: attachmentIds ?? [],
-          // Part of the draft's identity (issues #824, #822): the same text sent
-          // once plainly and once as urgent asking for confirmation are two
-          // different messages, and must not share a retry key. The server draws
-          // the same line in its own create fingerprint.
-          priority: intent,
-        });
         const options: PostMessageOptions = {
           parentMessageId,
           referencedMessageId,
           attachmentIds,
-          idempotencyKey: idempotencyKeyFor(signature),
+          idempotencyKey: key,
           // All three passed unconditionally rather than spread behind a test:
           // the request builder already omits each one at its default, so a
           // branch here would buy nothing and cost this function a decision
@@ -157,14 +164,19 @@ export function useMessageMutations({
 
         const message = await gateway.post(body, options);
 
-        pendingSendIdentity.current = null;
+        if (!again) pendingSendIdentity.current = null;
         // The timeline is the conversation on screen's; the acknowledgement
         // is the origin conversation's (issue #929). A reader who switched
         // away mid-request still gets their draft reconciled — by the
         // caller, against the key it captured at submit — while this state,
         // which now belongs to another conversation, is left alone.
         if (scope.isCurrent(sendKey)) {
-          dispatch({ type: "sent", message: scope.sanitize(message), parentMessageId });
+          dispatch({
+            type: "sent",
+            message: scope.sanitize(message),
+            // A repeated send answers its own parent, never the reply being written now.
+            parentMessageId: again ? undefined : parentMessageId,
+          });
           if (message.createdConversationEventId) {
             reconcileCreatedConversationEvent(message.createdConversationEventId);
           }
@@ -174,6 +186,14 @@ export function useMessageMutations({
         // Stale failure: silently discard — do not update state for a previous target.
         if (!scope.isCurrent(sendKey)) return stale;
         dispatch({ type: "send_error", error: sendErrorMessage(error) });
+        rememberUnsent(error, {
+          key,
+          body,
+          parentMessageId,
+          referencedMessageId,
+          attachmentIds,
+          priority: intent,
+        });
         // Re-throw for current-target failures so callers can preserve the draft.
         throw error;
       }

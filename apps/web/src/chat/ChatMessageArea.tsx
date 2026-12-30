@@ -44,6 +44,8 @@ import {
 import type { MentionType } from "./richTextMarkers";
 import { fetchAllowedReactionEmojis } from "./chatApi";
 import { usePendingReference } from "./usePendingReference";
+import { FailedMessages } from "../redesign/FailedMessages";
+import { useFailedMessages } from "../redesign/useFailedMessages";
 import { useConversationTarget, withMessageJump } from "./useConversationTarget";
 import { useEmojiUsage } from "./emoji/useEmojiUsage";
 import { useMessages, type SendResult } from "./useMessages";
@@ -392,6 +394,20 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
     cancelReplyBase();
     if (anchors.conversationKey) drafts.setReply(anchors.conversationKey, null);
   }, [cancelReplyBase, drafts, anchors.conversationKey]);
+
+  const failedMessages = useFailedMessages({
+    drafts,
+    conversationKey: anchors.conversationKey,
+    sendMessage,
+    reference: location.state,
+    showReply: (messageId) => {
+      const message = state.messages.find((m) => m.id === messageId && !m.isRemoved);
+      if (message) selectReply(message);
+      else cancelReply();
+    },
+    showReference: (reference) =>
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: reference }),
+  });
 
   // Issue #769: historyReducer.applyLoaded unconditionally resets replyTo on
   // every initial load, i.e. on every conversation switch (#492 review) —
@@ -758,8 +774,9 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
           onReadProgress={onReadProgress}
         />
 
+        <FailedMessages control={failedMessages} bodyFormat={target.bodyFormat} />
         <ConversationNotices
-          sendError={state.sendError}
+          sendError={failedMessages.noticeOf(state.sendError)}
           realtimeError={state.realtimeError}
           syncError={state.syncError}
           actionError={state.actionError}
@@ -800,6 +817,8 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
           referenceTargetLabel={pendingReference.originLabel}
           onCancelReference={clearPendingReference}
           onSend={handleSend}
+          onUnsent={failedMessages.onUnsent}
+          reopenedPriority={failedMessages.reopenedPriority}
           schedule={composerSchedule}
           onActivity={handleComposerActivity}
           // The composer's emoji button opens the same picker the reactions use,

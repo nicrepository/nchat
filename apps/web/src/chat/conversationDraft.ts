@@ -73,6 +73,13 @@ export function isTextMeaningful(node: TTNode | null): boolean {
   return (node.content ?? []).some(isTextMeaningful);
 }
 
+/** `first`, then what has been written since (issue #1397). */
+export function joinTexts(first: TTNode | null, then: TTNode | null): TTNode | null {
+  if (!isTextMeaningful(then)) return first;
+  if (!first || !then) return then;
+  return { ...first, content: [...(first.content ?? []), ...(then.content ?? [])] };
+}
+
 /** Draft #769 "REGRA DE DRAFT VAZIO": empty only when none of these hold. */
 export function isDraftEmpty(draft: ConversationDraft): boolean {
   return (
