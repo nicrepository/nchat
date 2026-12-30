@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -240,6 +241,9 @@ func populateManifestDetails(manifest *domain.PreviewManifest, record StoredAtta
 			domain.PreviewVariantViewer,
 		}
 	case domain.PreviewKindSpreadsheet:
-		manifest.Sheets = []domain.PreviewManifestSheet{{ID: "1", Name: "Planilha"}}
+		for i := range max(1, record.PreviewPageCount) {
+			number := strconv.Itoa(i + 1)
+			manifest.Sheets = append(manifest.Sheets, domain.PreviewManifestSheet{ID: number, Name: "Planilha " + number})
+		}
 	}
 }

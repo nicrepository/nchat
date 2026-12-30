@@ -114,7 +114,7 @@ func TestRenderXLSXResolvesEncodedRootedWorksheetTarget(t *testing.T) {
 	}
 }
 
-func TestRenderXLSXReadsOnlyTheFirstSheet(t *testing.T) {
+func TestRenderXLSXKeepsEachSheetOnItsOwnPage(t *testing.T) {
 	data := buildXLSX(t, []string{"first-sheet-value", "second-sheet-value"},
 		`<row r="1"><c r="A1" t="s"><v>0</v></c></row>`,
 		`<row r="1"><c r="A1" t="s"><v>1</v></c></row>`,
@@ -129,7 +129,10 @@ func TestRenderXLSXReadsOnlyTheFirstSheet(t *testing.T) {
 		t.Fatalf("first cell = %v, want the first sheet's value, not the second's", rows[0][0])
 	}
 	if strings.Contains(string(pages[0]), "second-sheet-value") {
-		t.Fatal("the second sheet's data must never be read")
+		t.Fatal("the second sheet's data is on the first one's page")
+	}
+	if len(pages) != 2 || !strings.Contains(string(pages[1]), "second-sheet-value") {
+		t.Fatalf("%d pages, want one for each sheet", len(pages))
 	}
 }
 
@@ -190,7 +193,7 @@ func TestRenderXLSXDecodesEveryCellTypeItDisplays(t *testing.T) {
 			`</row>`)
 
 	_, rows := renderXLSXRows(t, data)
-	want := []any{"shared <one>", "rich", "42.5", "TRUE", "FALSE", "", "#DIV/0!", "", "inline"}
+	want := []any{"shared <one>", "rich", "42,5", "VERDADEIRO", "FALSO", "", "#DIV/0!", "", "inline"}
 	if fmt.Sprint(rows[0]) != fmt.Sprint(want) {
 		t.Fatalf("row = %v, want %v", rows[0], want)
 	}
@@ -365,14 +368,14 @@ func TestRenderXLSXBoundsHostileRowNumbersAndCellReferences(t *testing.T) {
 			`<row r="18446744073709551615"><c><v>never shown</v></c></row>`)
 
 	got, rows := renderXLSXRows(t, data)
-	if len(rows) != domain.MaxPreviewSheetRows {
-		t.Fatalf("rows = %d, want exactly the cap", len(rows))
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want no blank row before one that is not shown", len(rows))
 	}
 	if truncated, _ := got["truncatedRows"].(bool); !truncated {
 		t.Fatal("truncatedRows must be true")
 	}
-	if len(rows[0]) != domain.MaxPreviewSheetColumns || rows[0][0] != "a1" {
-		t.Fatalf("row 1 = %v, want a1 padded to the column cap", rows[0])
+	if len(rows[0]) != 1 || rows[0][0] != "a1" {
+		t.Fatalf("row 1 = %v, want only a1", rows[0])
 	}
 	if truncated, _ := got["truncatedColumns"].(bool); !truncated {
 		t.Fatal("truncatedColumns must be true")
@@ -392,5 +395,73 @@ func TestRenderXLSXRefusesAContainerThatIsNotASpreadsheet(t *testing.T) {
 	_, _, err := renderPagesWithType(t, xlsxMIME, data)
 	if !errors.Is(err, preview.ErrUnsupported) {
 		t.Fatalf("error = %v, want ErrUnsupported", err)
+	}
+}
+
+// The tabs are the ones a reader sees when opening the file: in order, without
+// the ones the author hid and without charts, which have no cells.
+func TestRenderXLSXListsTheVisibleTabs(t *testing.T) {
+	cell := func(text string) string {
+		return `<row r="1"><c r="A1" t="inlineStr"><is><t>` + text + `</t></is></c></row>`
+	}
+	files := xlsxWorkbookParts(nil, cell("um"), cell("segredo"), cell("muito segredo"), cell("quatro"), cell("grafico"))
+	workbook := files["xl/workbook.xml"]
+	workbook = strings.Replace(workbook, `name="Sheet1"`, `name="Resumo"`, 1)
+	workbook = strings.Replace(workbook, `name="Sheet2"`, `name="Salários" state="hidden"`, 1)
+	workbook = strings.Replace(workbook, `name="Sheet3"`, `name="Base" state="veryHidden"`, 1)
+	workbook = strings.Replace(workbook, `name="Sheet4"`, `name="Q&amp;A"`, 1)
+	files["xl/workbook.xml"] = workbook
+	const rels = "xl/_rels/workbook.xml.rels"
+	files[rels] = strings.Replace(files[rels], `relationships/worksheet" Target="worksheets/sheet5.xml"`, `relationships/chartsheet" Target="worksheets/sheet5.xml"`, 1)
+
+	data := xlsxZipFixture(t, files)
+	pages, _, err := renderPagesWithType(t, xlsxMIME, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet, _ := renderXLSXRows(t, data)
+	if len(pages) != 2 || fmt.Sprint(sheet["sheets"]) != "[Resumo Q&A]" || sheet["sourceSheets"] != float64(2) {
+		t.Fatalf("pages = %d, sheets = %v of %v", len(pages), sheet["sheets"], sheet["sourceSheets"])
+	}
+	if body := fmt.Sprintf("%s", pages); strings.Contains(body, "segredo") || strings.Contains(body, "Sal") {
+		t.Fatalf("a hidden tab reached the preview: %s", body)
+	}
+}
+
+func TestRenderXLSXReadsNoMoreThanTheSheetLimit(t *testing.T) {
+	bodies := make([]string, domain.MaxPreviewSheets+3)
+	for i := range bodies {
+		bodies[i] = `<row r="1"><c r="A1"><v>1</v></c></row>`
+	}
+	data := buildXLSX(t, nil, bodies...)
+	pages, _, err := renderPagesWithType(t, xlsxMIME, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet, _ := renderXLSXRows(t, data)
+	if len(pages) != domain.MaxPreviewSheets || sheet["sourceSheets"] != float64(domain.MaxPreviewSheets+3) {
+		t.Fatalf("pages = %d of %v", len(pages), sheet["sourceSheets"])
+	}
+}
+
+// 45658 is a date only because its style says so, and the author sees a date.
+func TestRenderXLSXShowsNumbersInTheirFormat(t *testing.T) {
+	files := xlsxWorkbookParts(nil, `<row r="1"><c r="A1" s="1"><v>45658</v></c><c r="B1" s="2"><v>1234.5</v></c>`+
+		`<c r="C1" s="3"><v>0.5</v></c><c r="D1" s="99"><v>45658</v></c><c r="E1" s="1" t="str"><v>45658</v></c></row>`)
+	files["xl/styles.xml"] = `<styleSheet xmlns="` + xlsxMainNS + `"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;R$&quot;\ #,##0.00"/></numFmts>` +
+		`<cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="9"/></cellXfs></styleSheet>`
+	_, rows := renderXLSXRows(t, xlsxZipFixture(t, files))
+	want := []any{"01/01/2025", "R$ 1.234,50", "50%", "45658", "45658"}
+	if fmt.Sprint(rows[0]) != fmt.Sprint(want) {
+		t.Fatalf("row = %v, want %v", rows[0], want)
+	}
+}
+
+// Formatting reaches far past the data in most real workbooks.
+func TestRenderXLSXIgnoresFormattedBlankCells(t *testing.T) {
+	sheet, rows := renderXLSXRows(t, buildXLSX(t, nil,
+		`<row r="1"><c r="A1"><v>1</v></c><c r="XFD1" s="4"/></row><row r="2"><c r="A2" s="4"/></row><row r="1048576"><c r="A1048576" s="4"/></row>`))
+	if len(rows) != 1 || len(rows[0]) != 1 || sheet["truncatedRows"] != false || sheet["truncatedColumns"] != false {
+		t.Fatalf("sheet = %v", sheet)
 	}
 }

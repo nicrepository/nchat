@@ -122,14 +122,15 @@ func TestPreviewManifestReturnsUnifiedSchemaByKindAndRetention(t *testing.T) {
 	t.Run("spreadsheet manifest publishes sheets", func(t *testing.T) {
 		fixture := newGateFixture(t)
 		fixture.publishSheetPreview(t, []byte(`{"columns":["A"],"rows":[["1"]]}`))
+		fixture.publishSlot(t, 2, []byte(`{"columns":["A"],"rows":[["2"]]}`), domain.PreviewContentTypeSheet)
 		fixture.store.setStatus(domain.StatusClean)
-		configurePreviewMeta(fixture.store, "dados.csv", "text/csv", filepolicy.IDCSV,
+		configurePreviewMeta(fixture.store, "dados.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", filepolicy.IDXLSX,
 			domain.PreviewLifecycleAvailable, time.Now().Add(24*time.Hour))
 
 		resp := fixture.get(t, "/preview-manifest", nil)
 		assertManifestSecurityHeaders(t, resp)
 		manifest := decodePreviewManifestEnvelope(t, resp.Body.Bytes())
-		if manifest.PreviewKind != domain.PreviewKindSpreadsheet || len(manifest.Sheets) != 1 {
+		if manifest.PreviewKind != domain.PreviewKindSpreadsheet || len(manifest.Sheets) != 2 || manifest.Sheets[1].Name != "Planilha 2" {
 			t.Fatalf("unexpected spreadsheet manifest: %+v", manifest)
 		}
 	})

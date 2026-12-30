@@ -35,7 +35,6 @@ interface AttachmentViewerShellProps {
   context?: AttachmentViewerContextMeta;
   actions?: ReactNode;
   alert?: ReactNode;
-  toolbar?: ReactNode;
   loading?: boolean;
   loadingLabel?: string;
   error?: string | null;
@@ -80,7 +79,6 @@ export default function AttachmentViewerShell({
   context,
   actions,
   alert,
-  toolbar,
   loading = false,
   loadingLabel = "Carregando visualização…",
   error = null,
@@ -170,7 +168,6 @@ export default function AttachmentViewerShell({
           onCloseDetails={closeDetails}
           detailsTriggerRef={detailsTriggerRef}
         />
-        {toolbar && <div className="attachment-viewer__toolbar">{toolbar}</div>}
         <div className="attachment-viewer__stage">
           <AttachmentViewerContent
             loading={loading}

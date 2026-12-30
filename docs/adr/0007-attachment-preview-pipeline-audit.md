@@ -281,7 +281,14 @@ A fonte de verdade de admissão e classificação é `services/file-service/inte
   aviso de quantas foram mostradas, em qualquer documento paginado.
 - **D-6 (#1211) — Multi-aba em planilhas:** definir se `PreviewContentTypeSheet`
   passa a suportar seleção de abas via `attachment_preview_pages` (1 página por
-  aba) ou metadados no manifest.
+  aba) ou metadados no manifest. **Decidido (#1211):** uma página por aba, sem
+  migration. Cada aba já nasce cifrada, com chave própria, atrás dos mesmos
+  controles e apagada pelas mesmas rotinas. O nome das abas é conteúdo do
+  documento: vai na primeira página, nunca no manifest. Aba oculta não é gerada.
+  Os valores são os guardados no arquivo, no formato que o autor vê, e fórmula não
+  é avaliada. O tamanho em bytes por aba e por arquivo limita o resultado, porque
+  linhas, colunas e células multiplicadas chegariam a centenas de MB. Contrato em
+  `docs/api/file-attachments.md`.
 - **D-7 (#1212) — TXT/logs em v1:** definir se o viewer consome texto sanitizado
   derivado (ex.: `PreviewContentTypeText` ou JSON bounded) ou `/content` com
   `Blob` limitado no cliente sob `nosniff`.

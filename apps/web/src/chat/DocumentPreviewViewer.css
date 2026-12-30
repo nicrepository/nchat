@@ -20,39 +20,6 @@
   box-shadow: 0 8px 28px rgb(0 0 0 / 45%);
 }
 
-.document-preview__sheet {
-  display: inline-block;
-  min-width: 100%;
-  text-align: left;
-  color: var(--color-text, #211a29);
-}
-
-.document-preview__sheet-note {
-  margin: 0 0 8px;
-  color: #e5e7eb;
-  font-size: 13px;
-}
-
-.document-preview__sheet-table {
-  border-collapse: collapse;
-  background: var(--color-surface, #fff);
-  box-shadow: 0 8px 28px rgb(0 0 0 / 45%);
-}
-
-.document-preview__sheet-table th,
-.document-preview__sheet-table td {
-  padding: 6px 10px;
-  border: 1px solid var(--color-border, #e8e3f0);
-  white-space: nowrap;
-}
-
-.document-preview__sheet-table th {
-  position: sticky;
-  top: 0;
-  background: var(--color-surface-2, #faf8fd);
-  font-weight: 600;
-}
-
 @media (max-width: 640px) {
   .document-preview__canvas {
     --document-padding: 12px;

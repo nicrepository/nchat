@@ -1,4 +1,5 @@
 import {
+  type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
   useCallback,
   useEffect,
@@ -9,19 +10,18 @@ import {
 } from "react";
 
 import { isViewerFindShortcut } from "../commands/shortcutManager";
-import {
-  findInDocument,
-  hasDocumentText,
-  indexDocumentText,
-  type DocumentText,
-  type DocumentTextMatch,
-} from "./documentText";
+import { hasDocumentText, type DocumentText } from "./documentText";
 import { fetchDocumentPreviewText } from "./filesApi";
 
 /** What the search can answer, which is not always "found" or "not found". */
 export type DocumentTextStatus = "absent" | "loading" | "failed" | "empty" | "ready";
 
-const NO_MATCHES: DocumentTextMatch[] = [];
+/** Where a result is. Pages start at 1, and so do the tabs of a workbook. */
+interface DocumentMatch {
+  page: number;
+}
+
+const NO_MATCHES: never[] = [];
 
 /** Loads the text of the open document. `available` comes from its manifest. */
 export function useDocumentText(attachmentId: string, available: boolean) {
@@ -67,10 +67,10 @@ interface Search {
   step: number;
 }
 
-export interface DocumentFind {
+export interface DocumentFind<Match extends DocumentMatch = DocumentMatch> {
   open: boolean;
   query: string;
-  matches: readonly DocumentTextMatch[];
+  matches: readonly Match[];
   /** Index in `matches`, or -1. */
   position: number;
   show: () => void;
@@ -79,7 +79,7 @@ export interface DocumentFind {
   move: (step: -1 | 1) => void;
 }
 
-function currentPosition(matches: readonly DocumentTextMatch[], { fromPage, step }: Search) {
+function currentPosition(matches: readonly DocumentMatch[], { fromPage, step }: Search) {
   if (matches.length === 0) return -1;
   const first = Math.max(
     0,
@@ -88,35 +88,47 @@ function currentPosition(matches: readonly DocumentTextMatch[], { fromPage, step
   return (((first + step) % matches.length) + matches.length) % matches.length;
 }
 
+interface Params<Match> {
+  /** Prepares the search, or `null` while there is nothing to search. Memoised. */
+  prepare: (() => (query: string) => readonly Match[]) | null;
+  /** The page being read. */
+  page: number;
+  onReveal: (match: Match) => void;
+  onOpen?: () => void;
+}
+
 /**
  * Search inside the open document. The current match is derived from what was
  * typed, never stored, so it cannot point at a result that no longer exists.
  */
-export function useDocumentFind(
-  text: DocumentText | null,
-  page: number,
-  enabled: boolean,
-  onReveal: (match: DocumentTextMatch) => void,
-): { find: DocumentFind; inputRef: RefObject<HTMLInputElement | null> } {
+export function useDocumentFind<Match extends DocumentMatch>({
+  prepare,
+  page,
+  onReveal,
+  onOpen,
+}: Params<Match>): {
+  find: DocumentFind<Match>;
+  inputRef: RefObject<HTMLInputElement | null>;
+  /** For the reader around the bar. */
+  closeOnEscape: (event: ReactKeyboardEvent) => void;
+} {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState<Search>({ query: "", fromPage: 1, step: 0 });
   const inputRef = useRef<HTMLInputElement>(null);
   const openerRef = useRef<Element | null>(null);
 
   // Folding a whole document is only worth it once somebody searches it.
-  const index = useMemo(() => (open && text ? indexDocumentText(text) : null), [open, text]);
-  const matches = useMemo(
-    () => (text && index ? findInDocument(text, index, search.query) : NO_MATCHES),
-    [index, search.query, text],
-  );
+  const run = useMemo(() => (open && prepare ? prepare() : null), [open, prepare]);
+  const matches = useMemo(() => (run ? run(search.query) : NO_MATCHES), [run, search.query]);
   const position = currentPosition(matches, search);
 
   const show = useCallback(() => {
     if (!inputRef.current) openerRef.current = document.activeElement;
     setOpen(true);
+    onOpen?.();
     inputRef.current?.focus();
     inputRef.current?.select();
-  }, []);
+  }, [onOpen]);
 
   const close = useCallback(() => {
     setOpen(false);
@@ -130,7 +142,6 @@ export function useDocumentFind(
   }, [open]);
 
   useEffect(() => {
-    if (!enabled) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!isViewerFindShortcut(event)) return;
       event.preventDefault();
@@ -138,7 +149,7 @@ export function useDocumentFind(
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [enabled, show]);
+  }, [show]);
 
   const reveal = useEffectEvent(onReveal);
   const current = matches[position];
@@ -146,7 +157,7 @@ export function useDocumentFind(
     if (current) reveal(current);
   }, [current]);
 
-  const find: DocumentFind = {
+  const find: DocumentFind<Match> = {
     open,
     query: search.query,
     matches,
@@ -156,5 +167,13 @@ export function useDocumentFind(
     search: (query) => setSearch({ query, fromPage: page, step: 0 }),
     move: (step) => setSearch((value) => ({ ...value, step: value.step + step })),
   };
-  return { find, inputRef };
+  function closeOnEscape(event: ReactKeyboardEvent) {
+    if (event.key !== "Escape" || !open) return;
+    // The viewer closes on the same key: the search goes first.
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+  }
+
+  return { find, inputRef, closeOnEscape };
 }

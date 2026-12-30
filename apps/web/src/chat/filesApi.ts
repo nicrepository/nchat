@@ -21,6 +21,7 @@ import {
   parseAudioKind,
   type ChannelAttachment,
 } from "./chatTypes";
+import { parseDocumentSheet, type DocumentSheet } from "./documentSheet";
 import { parseDocumentText, type DocumentText } from "./documentText";
 import {
   parsePreviewManifest,
@@ -246,35 +247,26 @@ export async function regenerateDocumentPreview(
 }
 
 /**
- * A spreadsheet/CSV preview's one bounded page (task #494's sheet phase) —
- * the server's own sheetPreview shape, never arbitrary JSON. Cell values are
- * always strings: the server never sends a number, a formula or anything
- * this client would have to further interpret.
- */
-export interface DocumentPreviewSheet {
-  columns: string[];
-  rows: string[][];
-  truncatedRows: boolean;
-  truncatedColumns: boolean;
-  totalRowsRead: number;
-}
-
-/**
- * Fetches a sheet-kind preview's one page as parsed JSON, the sibling of
+ * Fetches one tab of a sheet-kind preview, the sibling of
  * fetchDocumentPreviewPage for the shape a spreadsheet/CSV preview actually
  * is. Same URL, same route, same authorization and scan gate — the manifest's
  * own `kind` is what tells the caller which of the two fetchers to use, so
- * there is no guessing and no second route.
+ * there is no guessing and no second route. A payload that is not a sheet fails
+ * like a request that did.
  */
 export async function fetchDocumentPreviewSheet(
   attachmentId: string,
   page: number,
   signal?: AbortSignal,
-): Promise<DocumentPreviewSheet> {
-  return authenticatedFetch<DocumentPreviewSheet>(
+): Promise<DocumentSheet> {
+  return authenticatedFetch<DocumentSheet>(
     `${FILES_BASE}/attachments/${encodeURIComponent(attachmentId)}/document-preview/pages/${page}`,
     { method: "GET", signal },
-    (response) => response.json() as Promise<DocumentPreviewSheet>,
+    async (response) => {
+      const sheet = parseDocumentSheet(await response.json());
+      if (!sheet) throw new Error("Invalid sheet preview");
+      return sheet;
+    },
   );
 }
 

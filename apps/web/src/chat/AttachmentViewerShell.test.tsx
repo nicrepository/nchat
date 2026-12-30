@@ -70,7 +70,6 @@ describe("AttachmentViewerShell", () => {
         closeLabel="Fechar visualização"
         onClose={vi.fn()}
         actions={<button type="button">Ação extra</button>}
-        toolbar={<button type="button">Zoom</button>}
       >
         <div>Conteúdo</div>
       </AttachmentViewerShell>,
@@ -122,7 +121,7 @@ describe("AttachmentViewerShell", () => {
     expect(screen.getByText("Pronto")).toBeInTheDocument();
   });
 
-  it("renders error state with retry action and alert/toolbar slots", async () => {
+  it("renders error state with retry action and the alert slot", async () => {
     const onRetry = vi.fn();
     const user = userEvent.setup();
     render(
@@ -132,7 +131,6 @@ describe("AttachmentViewerShell", () => {
         closeLabel="Fechar visualização"
         onClose={vi.fn()}
         alert={<p>Aviso de download</p>}
-        toolbar={<span>Toolbar</span>}
         error="Falha ao carregar"
         onRetry={onRetry}
       >
@@ -141,7 +139,6 @@ describe("AttachmentViewerShell", () => {
     );
 
     expect(screen.getByText("Aviso de download")).toBeInTheDocument();
-    expect(screen.getByText("Toolbar")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Falha ao carregar");
     expect(screen.queryByText("Pronto")).not.toBeInTheDocument();
 
