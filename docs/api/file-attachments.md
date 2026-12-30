@@ -732,6 +732,63 @@ No visualizador, `Ctrl/Cmd+F` abre "Pesquisar no documento" (só com o documento
 aberto), `Enter` e `Shift+Enter` percorrem os resultados e `Esc` fecha primeiro a
 busca. A comparação ignora maiúsculas, acentos e quebras de linha.
 
+### Planilhas: abas, grade e busca (#1211)
+
+Para XLSX, ODS e CSV, `/document-preview` responde `kind: "sheets"` e cada página
+em `/document-preview/pages/{page}` é uma aba, em
+`application/vnd.nchat.preview-sheet+json`. A autorização, o controle de varredura
+e os cabeçalhos são os das páginas de documento.
+
+```json
+{
+  "sheets": ["Resumo", "Janeiro"],
+  "sourceSheets": 2,
+  "columns": ["A", "B"],
+  "rows": [
+    ["Data", "Valor"],
+    ["15/01/2027", "R$ 1.234,50"]
+  ],
+  "truncatedRows": false,
+  "truncatedColumns": false,
+  "totalRowsRead": 2
+}
+```
+
+| Campo                                                 | Significado                                                                                                                                                 |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sheets`, `sourceSheets`                              | Só na primeira página: o nome das abas e quantas o arquivo tem. O manifesto traz apenas "Planilha 1", "Planilha 2"…, porque o nome é conteúdo do documento. |
+| `rows`                                                | Texto pronto para exibir. Uma linha pode ser mais curta do que `columns`: o que falta está vazio.                                                           |
+| `truncatedRows`, `truncatedColumns`, `truncatedCells` | O que foi cortado. A interface avisa e oferece o original.                                                                                                  |
+| `unreadable`                                          | A aba existe e não pôde ser lida; as outras continuam disponíveis.                                                                                          |
+
+| Limite por prévia   | Valor                         |
+| ------------------- | ----------------------------- |
+| Abas                | 20                            |
+| Linhas por aba      | 5.000                         |
+| Colunas por aba     | 100                           |
+| Texto de uma célula | 2.048 bytes                   |
+| JSON                | 2 MiB por aba, 8 MiB no total |
+
+O que é lido:
+
+- **Valores guardados no arquivo**, sem avaliar fórmula nem executar macro. Datas,
+  moedas, porcentagens e milhares do XLSX aparecem em português; um formato que o
+  serviço não conhece mostra o número simples. O ODS já guarda o texto exibido.
+- **Só o que o autor deixou visível:** aba oculta, folha de gráfico e comentário não
+  entram na prévia. Linhas e colunas ocultas aparecem, e uma célula mesclada mostra o
+  valor na primeira posição.
+- **CSV** separado por vírgula, ponto e vírgula, tabulação ou barra vertical.
+
+Uma prévia gerada antes desta versão mostra só a primeira aba até ser gerada de
+novo.
+
+No visualizador, letras, números e a linha de cabeçalho ficam fixos durante a
+rolagem, e só o que está na tela é desenhado. As setas, `Home`, `End`, `PageUp`,
+`PageDown` e `Ctrl/Cmd+Home/End` movem a célula ativa, cujo texto completo aparece
+acima da grade; `Ctrl/Cmd+C` copia essa célula. Cada aba guarda onde a leitura parou.
+A aba aberta é a única pedida ao serviço; as outras são pedidas, uma por vez, quando
+a pessoa pesquisa. O conteúdo é sempre texto: HTML, link e fórmula não têm efeito.
+
 ### Navegação entre imagens da mensagem (#1204)
 
 O visualizador web abre a imagem selecionada e conta apenas as imagens que a
