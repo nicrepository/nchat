@@ -226,7 +226,7 @@ for (const { extension, contentType, kind } of [...nativeDocumentCases, legacyCo
     const dialog = page.getByRole("dialog", { name: filename });
     await expect(dialog).toBeVisible();
     if (kind === "sheets") {
-      await expect(dialog.getByRole("cell", { name: "12", exact: true })).toBeVisible();
+      await expect(dialog.getByRole("gridcell", { name: "12", exact: true })).toBeVisible();
       await expect(dialog.locator(".attachment-viewer__stage img")).toHaveCount(0);
     }
     const saving = page.waitForEvent("download");
