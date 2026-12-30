@@ -49,6 +49,11 @@ describe("fit-page and effective zoom resolution", () => {
     expect(zoom).toBeCloseTo(1128 / 960, 4);
   });
 
+  it("stops growing where the picture would only get blurred", () => {
+    const zoom = computeFitPageZoom(1768, 1016, 20, { width: 1280, height: 720 });
+    expect(zoom).toBeCloseTo(1280 / 960, 4);
+  });
+
   it("falls back to 1 when viewport height is unavailable", () => {
     expect(computeFitPageZoom(960, 0, 20, { width: 905, height: 1280 })).toBe(1);
     expect(computeFitPageZoom(960, Number.NaN, 20)).toBe(1);

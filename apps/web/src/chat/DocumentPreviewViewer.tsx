@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import AttachmentViewerShell from "./AttachmentViewerShell";
 import { DocumentPagesReader } from "./DocumentPagesReader";
 import { DocumentSheet, DocumentSheetToolbar } from "./DocumentSheetView";
+import { resolveAttachmentFormatTone } from "./attachmentCardModel";
 import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
 import type { ChannelAttachment } from "./chatTypes";
 import { stepDocumentZoomIn, stepDocumentZoomOut } from "./documentZoom";
@@ -46,7 +47,11 @@ export default function DocumentPreviewViewer({ attachment, context, onClose }: 
       onRetry={retryLoad}
     >
       {manifest?.kind === "pages" && (
-        <DocumentPagesReader key={manifest.attachmentId} manifest={manifest} />
+        <DocumentPagesReader
+          key={manifest.attachmentId}
+          manifest={manifest}
+          slides={resolveAttachmentFormatTone(attachment) === "presentation"}
+        />
       )}
       {sheet && <SheetCanvas sheet={sheet} zoom={sheetZoom} setZoom={setSheetZoom} />}
     </AttachmentViewerShell>

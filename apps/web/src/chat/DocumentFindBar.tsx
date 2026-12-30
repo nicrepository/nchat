@@ -1,5 +1,6 @@
 import type { KeyboardEvent, ReactNode, RefObject } from "react";
 
+import { useDocumentPageWords } from "./documentPageWords";
 import type { DocumentText } from "./documentText";
 import type { DocumentFind, DocumentTextStatus } from "./useDocumentFind";
 import "./DocumentFindBar.css";
@@ -76,21 +77,22 @@ export function DocumentFindBar({ find, inputRef, text, status, onRetry }: Props
 }
 
 function FindCount({ find: { matches, position } }: { find: DocumentFind }) {
+  const { name } = useDocumentPageWords();
   if (position < 0) return "Nenhum resultado";
   return (
     <>
       {`${position + 1} de ${matches.length}`}
-      <span className="document-find__sr-only">{`, página ${matches[position].page}`}</span>
+      <span className="document-find__sr-only">{`, ${name.toLowerCase()} ${matches[position].page}`}</span>
     </>
   );
 }
 
 function FindNote({ text, status, onRetry }: Omit<Props, "find" | "inputRef">) {
+  const words = useDocumentPageWords();
   if (status === "ready") {
     const covered = text?.pages.length ?? 0;
     if (!text || covered >= text.sourcePages) return null;
-    const pages = covered === 1 ? "a primeira página" : `as ${covered} primeiras páginas`;
-    return <Note icon="info">{`A pesquisa cobre ${pages} de ${text.sourcePages}.`}</Note>;
+    return <Note icon="info">{`A pesquisa cobre ${words.first(covered, text.sourcePages)}.`}</Note>;
   }
   return (
     <Note icon={status === "failed" ? "error" : "info"}>

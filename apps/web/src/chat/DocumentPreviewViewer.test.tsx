@@ -183,7 +183,7 @@ describe("pages", () => {
     expect(screen.getByRole("button", { name: "Próxima página" })).toBeDisabled();
   });
 
-  it.each(nativeDocumentCases.filter(({ kind }) => kind === "pages"))(
+  it.each(nativeDocumentCases.filter(({ extension }) => /docx|odt|rtf/.test(extension)))(
     "reads a converted $extension like any other document",
     async ({ extension, contentType }) => {
       mockManifest.mockResolvedValue(pagesManifest({ textLayer: true }));
@@ -209,6 +209,48 @@ describe("pages", () => {
       expect(screen.getByRole("textbox", { name: "Pesquisar no documento" })).toHaveFocus();
     },
   );
+
+  it("reads a presentation as slides and says when the file goes on", async () => {
+    mockManifest.mockResolvedValue(pagesManifest({ textLayer: true }));
+    mockText.mockResolvedValue({ sourcePages: 24, pages: [[], [], []] });
+    mockPage.mockImplementation((_id: string, page: number) =>
+      page === 2
+        ? Promise.reject(new Error("boom"))
+        : Promise.resolve(new Blob(["page"], { type: "image/jpeg" })),
+    );
+    const user = userEvent.setup();
+    render(
+      <DocumentPreviewViewer
+        attachment={attachment({
+          filename: "plano.pptx",
+          contentType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        })}
+        onClose={onClose}
+      />,
+    );
+
+    expect(await screen.findByRole("img", { name: "Slide 1" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Slides da apresentação" })).toBeVisible();
+    expect(screen.getByText("Slide 1 de 3")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Slide anterior" })).toBeDisabled();
+    expect(await screen.findByRole("alert")).toHaveTextContent("o slide 2");
+    expect(screen.getByText(/os 3 primeiros slides de 24\. Baixe o arquivo/)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Slide 1 de 3. Ir para slide" }));
+    expect(screen.getByRole("textbox", { name: "Ir para slide" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: /^Opções de zoom/ }));
+    expect(screen.getByRole("menuitemradio", { name: "Ajustar ao slide" })).toBeChecked();
+  });
+
+  it("says nothing about the length of a document shown to its end", async () => {
+    mockManifest.mockResolvedValue(pagesManifest({ textLayer: true }));
+    mockText.mockResolvedValue({ sourcePages: 3, pages: [[], [], []] });
+    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    await waitFor(() => expect(mockText).toHaveBeenCalled());
+    expect(await screen.findByRole("img", { name: "Página 1" })).toBeVisible();
+    expect(screen.queryByText(/Esta visualização mostra/)).not.toBeInTheDocument();
+  });
 
   it("zooms in and out within bounds", async () => {
     mockManifest.mockResolvedValue(pagesManifest());
