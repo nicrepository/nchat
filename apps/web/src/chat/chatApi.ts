@@ -2230,12 +2230,24 @@ function mapFavorite(r: FavoriteResponse): FavoriteItem {
 }
 
 /** Fetches one page of the authenticated user's own favorites, newest first. */
+/** Issue #1398. Everything left out is not filtered by. */
+export interface FavoriteFilter {
+  query?: string;
+  kind?: "channel" | "dm";
+  hasAttachment?: true;
+}
+
 export async function fetchFavorites(
   beforeCursor?: string,
   signal?: AbortSignal,
+  filter: FavoriteFilter = {},
 ): Promise<FavoritesPage> {
-  const base = `${CHAT_BASE}/favorites`;
-  const url = beforeCursor ? `${base}?before=${encodeURIComponent(beforeCursor)}` : base;
+  const params = new URLSearchParams();
+  if (beforeCursor) params.set("before", beforeCursor);
+  if (filter.query) params.set("q", filter.query);
+  if (filter.kind) params.set("kind", filter.kind);
+  if (filter.hasAttachment) params.set("has_attachment", "true");
+  const url = `${CHAT_BASE}/favorites${params.size > 0 ? `?${params}` : ""}`;
   const res = await authenticatedFetch<FavoritesEnvelope>(url, { method: "GET", signal });
   return {
     favorites: (res.data.favorites ?? []).map(mapFavorite),
