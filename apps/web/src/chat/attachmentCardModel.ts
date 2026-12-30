@@ -9,7 +9,11 @@
  */
 
 import { isVoiceMessage } from "./attachmentAudioRules";
-import { canOpenDocumentPreview, documentPreviewKind } from "./attachmentDocumentRules";
+import {
+  canOpenDocumentPreview,
+  documentPreviewKind,
+  readsAsText,
+} from "./attachmentDocumentRules";
 import {
   canShowOriginalForFailedPreview,
   canShowOriginalInline,
@@ -164,10 +168,9 @@ export function canOpenFallbackInViewer(
   attachment: ChannelAttachment,
   family: AttachmentCardFamily,
 ): boolean {
-  if (attachment.status !== "clean") return false;
+  if (attachment.status !== "clean" || canOpenDocumentPreview(attachment)) return false;
   if (family === "text" || family === "file") return true;
   if (family !== "document" && family !== "spreadsheet") return false;
-  if (canOpenDocumentPreview(attachment)) return false;
   return (
     attachment.previewStatus === "blocked" &&
     resolvePreviewCapability(attachment) !== "FULL_PREVIEW"
@@ -211,6 +214,7 @@ export function resolveAttachmentPreviewNotice(
   family: AttachmentCardFamily,
 ): AttachmentPreviewNotice | null {
   if (attachment.status !== "clean" || MEDIA_WITHOUT_PREVIEW_NOTICE.has(family)) return null;
+  if (readsAsText(attachment)) return null;
   if (family === "image") return resolveImagePreviewNotice(attachment);
   if (family === "document" || family === "spreadsheet") {
     return resolveDocumentPreviewNotice(attachment, family);

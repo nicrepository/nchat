@@ -31,4 +31,14 @@ describe("HighlightedText", () => {
     const { container } = render(<HighlightedText text={text} query="fox" />);
     expect(container.textContent).toBe(text);
   });
+
+  it("tells which occurrence is the one being read", () => {
+    const { container, rerender } = render(
+      <HighlightedText text="um dois um três um" query="um" current={1} />,
+    );
+    const active = () => [...container.querySelectorAll("mark")].map((mark) => mark.ariaCurrent);
+    expect(active()).toEqual([null, "true", null]);
+    rerender(<HighlightedText text="um dois um três um" query="um" />);
+    expect(active()).toEqual([null, null, null]);
+  });
 });

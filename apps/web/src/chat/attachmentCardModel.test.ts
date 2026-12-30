@@ -190,12 +190,17 @@ describe("canOpenImageInViewerWithoutInlinePreview", () => {
 
 describe("canOpenFallbackInViewer", () => {
   it("offers fallback details only for clean files without an active renderer", () => {
+    // Text opens in its own viewer (issue #1212).
     expect(
       canOpenFallbackInViewer(
-        makeAttachment({ contentType: "application/json", status: "clean" }),
+        makeAttachment({
+          contentType: "application/json",
+          status: "clean",
+          previewStatus: "blocked",
+        }),
         "text",
       ),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       canOpenFallbackInViewer(
         makeAttachment({ contentType: "application/octet-stream", status: "clean" }),
@@ -322,8 +327,8 @@ describe("resolveAttachmentPreviewNotice", () => {
     expect(
       resolveAttachmentPreviewNotice(
         makeAttachment({
-          filename: "custos.csv",
-          contentType: "text/csv",
+          filename: "custos.xlsx",
+          contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
           status: "clean",
           previewStatus: "blocked",
         }),
@@ -333,14 +338,25 @@ describe("resolveAttachmentPreviewNotice", () => {
     expect(
       resolveAttachmentPreviewNotice(
         makeAttachment({
-          filename: "dados.json",
-          contentType: "application/json",
+          filename: "convite.eml",
+          contentType: "message/rfc822",
           status: "clean",
           previewStatus: "blocked",
         }),
-        "text",
+        "file",
       ),
     ).toEqual({ kind: "unavailable", text: "Sem pré-visualização inline" });
+    for (const [contentType, family] of [
+      ["application/json", "text"],
+      ["text/csv", "spreadsheet"],
+    ] as const) {
+      expect(
+        resolveAttachmentPreviewNotice(
+          makeAttachment({ contentType, status: "clean", previewStatus: "blocked" }),
+          family,
+        ),
+      ).toBeNull();
+    }
     expect(
       resolveAttachmentPreviewNotice(
         makeAttachment({

@@ -38,10 +38,9 @@ function asAttachment(result: FileSearchResult): ChannelAttachment {
 
 /** Which of the existing viewers can show this file, if any. */
 function viewerFor(attachment: ChannelAttachment): "image" | "document" | null {
-  if (attachment.status !== "clean" || !isPreviewAvailable(attachment.previewStatus)) return null;
-  if (isImageAttachment(attachment)) return "image";
   if (canOpenDocumentPreview(attachment)) return "document";
-  return null;
+  if (attachment.status !== "clean" || !isPreviewAvailable(attachment.previewStatus)) return null;
+  return isImageAttachment(attachment) ? "image" : null;
 }
 
 function typeLabel(result: FileSearchResult): string {

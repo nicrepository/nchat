@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const {
   mockPreview,
   mockContent,
+  mockStart,
   mockDocumentManifest,
   mockDocumentPage,
   mockDocumentSheet,
@@ -21,6 +22,7 @@ const {
 } = vi.hoisted(() => ({
   mockPreview: vi.fn(),
   mockContent: vi.fn(),
+  mockStart: vi.fn(),
   mockDocumentManifest: vi.fn(),
   mockDocumentPage: vi.fn(),
   mockDocumentSheet: vi.fn(),
@@ -30,6 +32,7 @@ const {
 vi.mock("./filesApi", () => ({
   fetchAttachmentPreview: (...args: unknown[]) => mockPreview(...args),
   fetchAttachmentContent: (...args: unknown[]) => mockContent(...args),
+  fetchAttachmentStart: (...args: unknown[]) => mockStart(...args),
   fetchDocumentPreviewManifest: (...args: unknown[]) => mockDocumentManifest(...args),
   fetchDocumentPreviewPage: (...args: unknown[]) => mockDocumentPage(...args),
   fetchDocumentPreviewSheet: (...args: unknown[]) => mockDocumentSheet(...args),
@@ -70,6 +73,7 @@ const oneRowSheet: DocumentSheet = {
 
 beforeEach(() => {
   mockPreview.mockReset().mockRejectedValue(new Error("no preview"));
+  mockStart.mockReset();
   mockContent.mockReset().mockResolvedValue(new Blob(["bytes"]));
   mockDocumentManifest.mockReset().mockResolvedValue({
     attachmentId: "att-1",
@@ -1005,6 +1009,36 @@ describe("message attachments — format-aware cards and unified viewer opening 
       <MessageAttachments
         attachments={[
           attachment({
+            id: "eml-1",
+            filename: "convite.eml",
+            contentType: "message/rfc822",
+            status: "clean",
+            previewStatus: "blocked",
+          }),
+        ]}
+      />,
+    );
+
+    const card = screen.getByTestId("chat-message-attachment-eml-1");
+    expect(within(card).getByText("EML")).toBeInTheDocument();
+    expect(within(card).getByText("Sem pré-visualização inline")).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: /Visualizar/ })).toBeNull();
+
+    await user.click(within(card).getByRole("button", { name: "Detalhes de convite.eml" }));
+    const dialog = await screen.findByRole("dialog", { name: "convite.eml" });
+    expect(
+      within(dialog).getByText("Não é possível visualizar este formato no NChat."),
+    ).toBeInTheDocument();
+    expect(mockContent).not.toHaveBeenCalled();
+  });
+
+  it("opens text in the viewer, read from the original", async () => {
+    const user = userEvent.setup();
+    mockStart.mockResolvedValue(new TextEncoder().encode('{"porta": 8080}').buffer);
+    render(
+      <MessageAttachments
+        attachments={[
+          attachment({
             id: "json-1",
             filename: "config.json",
             contentType: "application/json",
@@ -1016,16 +1050,13 @@ describe("message attachments — format-aware cards and unified viewer opening 
     );
 
     const card = screen.getByTestId("chat-message-attachment-json-1");
-    expect(within(card).getByText("JSON")).toBeInTheDocument();
-    expect(within(card).getByText("Sem pré-visualização inline")).toBeInTheDocument();
-    expect(within(card).queryByRole("button", { name: /Visualizar/ })).toBeNull();
+    expect(within(card).queryByText("Sem pré-visualização inline")).toBeNull();
+    expect(within(card).queryByRole("button", { name: /Detalhes/ })).toBeNull();
+    expect(mockStart).not.toHaveBeenCalled();
 
-    await user.click(within(card).getByRole("button", { name: "Detalhes de config.json" }));
+    await user.click(within(card).getByRole("button", { name: "Visualizar config.json" }));
     const dialog = await screen.findByRole("dialog", { name: "config.json" });
-    expect(
-      within(dialog).getByText("Não é possível visualizar este formato no NChat."),
-    ).toBeInTheDocument();
-    expect(mockContent).not.toHaveBeenCalled();
+    expect(await within(dialog).findByText('{"porta": 8080}')).toBeInTheDocument();
   });
 
   it("hides Detalhes and download actions when an unsupported file is pending scan or rejected", () => {
