@@ -1,8 +1,12 @@
 package preview
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -156,5 +160,71 @@ func TestRenderODSReadsNoMoreThanTheSheetLimit(t *testing.T) {
 	got := decodeSheet(t, pages[0])
 	if len(pages) != domain.MaxPreviewSheets || got.SourceSheets != domain.MaxPreviewSheets+5 || got.Sheets[1] != "Planilha 2" {
 		t.Fatalf("pages = %d, source = %d, names = %v", len(pages), got.SourceSheets, got.Sheets)
+	}
+}
+
+func TestRenderODSShowsWhatEachCellShows(t *testing.T) {
+	data := odsFixture(t, `<table:table table:name="Aba">
+ <table:shapes><table:table-row><table:table-cell><text:p>desenho</text:p></table:table-cell></table:table-row></table:shapes>
+ <table:table-row>
+  <table:table-cell office:value-type="float" office:value="7"/>
+  <table:table-cell office:value-type="date" office:date-value="2027-01-15"/>
+  <table:table-cell><text:p>um<text:tab/>dois<text:line-break/>tres<office:annotation><text:p>nota</text:p></office:annotation></text:p></table:table-cell>
+  <text:soft-page-break/>
+  <table:table-cell><text:p>linha 1</text:p><text:p>linha 2</text:p></table:table-cell>
+ </table:table-row>
+</table:table>`)
+	pages, _, err := New().Render(t.Context(), "application/zip", bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{"7", "2027-01-15", "um dois tres", "linha 1\nlinha 2"}}
+	if got := decodeSheet(t, pages[0]).Rows; !reflect.DeepEqual(got, want) {
+		t.Fatalf("rows = %q, want %q", got, want)
+	}
+}
+
+func TestRenderODSRefusesAPackageItCannotRead(t *testing.T) {
+	const mime = "application/vnd.oasis.opendocument.spreadsheet"
+	for name, test := range map[string]struct {
+		files map[string]string
+		want  error
+	}{
+		"not a zip":       {nil, ErrUnsupported},
+		"another package": {map[string]string{"mimetype": "application/vnd.oasis.opendocument.text"}, ErrUnsupported},
+		"no content":      {map[string]string{"mimetype": mime}, ErrRender},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := []byte("PK")
+			if test.files != nil {
+				data = zipFixture(t, test.files)
+			}
+			if _, err := renderODS(data); !errors.Is(err, test.want) {
+				t.Fatalf("error = %v, want %v", err, test.want)
+			}
+		})
+	}
+}
+
+// The gate in front of the reader only lets well-formed XML through. The reader
+// does not count on it.
+func TestODSReaderStopsAtBrokenXML(t *testing.T) {
+	const head = `<table:table xmlns:table="t" xmlns:text="x" table:name="Aba">`
+	for _, broken := range []string{
+		head,
+		head + `<table:table-row>`,
+		head + `<table:table-row><table:table-cell>`,
+		head + `<table:table-row><table:table-cell><text:p>a`,
+		head + `<table:table-row><table:covered-table-cell>`,
+	} {
+		decoder := xml.NewDecoder(strings.NewReader(broken))
+		start, err := decoder.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		grid := sheetGrid{budget: domain.MaxPreviewSheetBytes}
+		if err := parseODSTable(decoder, start.(xml.StartElement), &grid); !errors.Is(err, ErrRender) {
+			t.Errorf("%s: error = %v", broken, err)
+		}
 	}
 }
