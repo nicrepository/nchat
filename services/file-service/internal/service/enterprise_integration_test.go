@@ -352,6 +352,49 @@ func TestIntegrationEnterprisePresentationSlides(t *testing.T) {
 	}
 }
 
+// Issue #1211: a workbook is read tab by tab. The manifest never carries the
+// names of the tabs, a hidden one stays out, and each tab is refused to whoever
+// cannot see the message.
+func TestIntegrationEnterpriseWorkbookTabs(t *testing.T) {
+	e := newEnterpriseEnv(t)
+	other := newEnterpriseEnv(t)
+	worker := enterprisePreviewWorker(t, e)
+	member := e.token
+	for _, name := range []string{"workbook-tabs.xlsx", "workbook-tabs.ods"} {
+		t.Run(name, func(t *testing.T) {
+			e.token = member
+			b := enterpriseCorpus(t, name)
+			view := e.uploadHTTP(t, name, b)
+			e.scanClean(t, view.ID)
+			e.generatePreview(t, worker, view.ID, name, b)
+
+			base := "/attachments/" + view.ID + "/document-preview"
+			manifest := string(e.read(t, base))
+			for _, part := range []string{`"kind":"sheets"`, `"pageCount":2`, `"labels":["Planilha 1","Planilha 2"]`} {
+				if !strings.Contains(manifest, part) {
+					t.Fatalf("manifest without %s: %s", part, manifest)
+				}
+			}
+			first, second := string(e.read(t, base+"/pages/1")), string(e.read(t, base+"/pages/2"))
+			if !strings.Contains(first, "-R$ 1.234,50") || !strings.Contains(first, `"Vazia"`) || !strings.Contains(second, `"rows":[]`) {
+				t.Fatalf("tabs: %s %s", first, second)
+			}
+			if strings.Contains(manifest+first+second, "Segredo") {
+				t.Fatal("the hidden tab was served")
+			}
+
+			e.token = other.token
+			for _, suffix := range []string{"", "/pages/1", "/pages/2"} {
+				r := e.request(t, http.MethodGet, base+suffix, nil, nil)
+				_ = r.Body.Close()
+				if r.StatusCode != http.StatusNotFound {
+					t.Fatalf("another tenant read %q: %d", suffix, r.StatusCode)
+				}
+			}
+		})
+	}
+}
+
 func TestIntegrationEnterpriseRangeAndRevocation(t *testing.T) {
 	e := newEnterpriseEnv(t)
 	b := bytes.Repeat([]byte("ação sintética\n"), 16000)
