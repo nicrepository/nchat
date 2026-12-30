@@ -509,6 +509,20 @@ func TestLoad_MessageSeqUnreadGate(t *testing.T) {
 	}
 }
 
+func TestLoad_MessageExposureGate(t *testing.T) {
+	if Load().MessageExposureEnabled {
+		t.Fatal("individual receipts are open by default")
+	}
+	t.Setenv("CHAT_MESSAGE_EXPOSURE_ENABLED", "true")
+	if cfg := Load(); !cfg.MessageExposureEnabled || cfg.Validate() != nil {
+		t.Fatalf("enabled = %v, validate = %v", cfg.MessageExposureEnabled, cfg.Validate())
+	}
+	t.Setenv("CHAT_MESSAGE_EXPOSURE_ENABLED", "maybe")
+	if err := Load().Validate(); err == nil || err.Error() != "CHAT_MESSAGE_EXPOSURE_ENABLED must be a valid boolean" {
+		t.Fatalf("validate = %v", err)
+	}
+}
+
 func TestLoad_ReadCountsInvalidationGate(t *testing.T) {
 	if Load().ReadCountsInvalidationEnabled {
 		t.Fatal("the gate must be closed by default")

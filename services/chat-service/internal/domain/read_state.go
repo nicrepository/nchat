@@ -47,3 +47,9 @@ type ConversationReadState struct {
 	// sets it: a mark-as-unread always writes.
 	Moved bool
 }
+
+// ExposedConversation is a conversation that holds individual exposures (issue
+// #1226). Type is readreceiptpolicy's: direct, group or channel.
+type ExposedConversation struct {
+	TargetType, TargetID, Type string
+}

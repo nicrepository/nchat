@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"testing"
 
 	"github.com/nicrepository/nchat/libs/go/platform/antispampolicy"
+	"github.com/nicrepository/nchat/libs/go/platform/readreceiptpolicy"
 	"github.com/nicrepository/nchat/libs/go/platform/uploadpolicy"
 	"github.com/nicrepository/nchat/services/admin-service/internal/domain"
 	"github.com/nicrepository/nchat/services/admin-service/internal/service"
@@ -412,6 +414,8 @@ type policyStore struct {
 	calls    []string
 	antiSpam int
 	upload   int64
+	receipts readreceiptpolicy.Policy
+	proof    domain.MutationAuthorization
 	err      error
 }
 
@@ -449,6 +453,89 @@ func (s *policyStore) UpdateUploadPolicy(_ context.Context, workspaceID string, 
 		}, domain.PolicyChange{
 			WorkspaceID: workspaceID, From: s.upload, To: value,
 		}, nil
+}
+
+func (s *policyStore) ListReadReceiptPolicies(context.Context, domain.Cursor, int) (domain.Page[domain.ReadReceiptPolicy], error) {
+	s.calls = append(s.calls, "list-receipts")
+	return domain.Page[domain.ReadReceiptPolicy]{}, s.err
+}
+
+func (s *policyStore) UpdateReadReceiptPolicy(_ context.Context, proof domain.MutationAuthorization, workspaceID string, policy readreceiptpolicy.Policy) (domain.ReadReceiptPolicy, readreceiptpolicy.Policy, error) {
+	s.calls = append(s.calls, "receipts:"+workspaceID)
+	s.proof = proof
+	if s.err != nil {
+		return domain.ReadReceiptPolicy{}, readreceiptpolicy.Policy{}, s.err
+	}
+	return domain.ReadReceiptPolicy{Workspace: domain.WorkspaceRef{ID: workspaceID}, Policy: policy}, s.receipts, nil
+}
+
+// Who changed it comes from the session, what changed from the database, and the
+// store is told to prove the capability again.
+func TestPolicyService_UpdateReadReceipts_RecordsTheDiffAndProvesTheActor(t *testing.T) {
+	store := &policyStore{receipts: readreceiptpolicy.Policy{Mode: readreceiptpolicy.Disabled}}
+	audit := &recordingAudit{}
+	actor := testActor()
+	actor.SessionID = "session-1"
+	wanted := readreceiptpolicy.Policy{Mode: readreceiptpolicy.DirectAndGroups, ReaderNames: true}
+	updated, err := service.NewPolicyService(store, audit).UpdateReadReceipts(t.Context(), actor, targetID, wanted)
+	if err != nil || updated.Policy != wanted {
+		t.Fatalf("updated = %+v (%v)", updated, err)
+	}
+	if want := (domain.MutationAuthorization{SessionID: "session-1", UserID: actorID, Capability: domain.CapabilitySecurityManage}); store.proof != want {
+		t.Fatalf("authorization = %+v, want %+v", store.proof, want)
+	}
+	event := audit.last(t)
+	if event.Action != domain.AuditActionPolicyReadReceipts || event.Result != domain.AuditResultSuccess || event.ActorUserID != actorID {
+		t.Fatalf("unexpected event %+v", event)
+	}
+	want := map[string]string{
+		"workspace_id": targetID, "requested_mode": "direct_and_groups", "requested_reader_names": "true",
+		"from_mode": "disabled", "to_mode": "direct_and_groups", "from_reader_names": "false", "to_reader_names": "true",
+	}
+	if !maps.Equal(event.Metadata, want) {
+		t.Fatalf("metadata = %v, want %v", event.Metadata, want)
+	}
+}
+
+func TestPolicyService_UpdateReadReceipts_RefusalsAreRecordedWithoutADiff(t *testing.T) {
+	for name, tc := range map[string]struct {
+		workspace string
+		mode      readreceiptpolicy.Mode
+		stored    error
+		want      error
+		result    domain.AuditResult
+	}{
+		"unknown mode":        {targetID, "everything", nil, domain.ErrInvalidInput, domain.AuditResultDenied},
+		"malformed workspace": {"not-a-uuid", readreceiptpolicy.Direct, nil, domain.ErrInvalidInput, domain.AuditResultDenied},
+		"database down":       {targetID, readreceiptpolicy.Direct, domain.ErrUnavailable, domain.ErrUnavailable, domain.AuditResultError},
+		"revoked meanwhile":   {targetID, readreceiptpolicy.Direct, domain.ErrForbidden, domain.ErrForbidden, domain.AuditResultDenied},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, audit := &policyStore{err: tc.stored}, &recordingAudit{}
+			_, err := service.NewPolicyService(store, audit).UpdateReadReceipts(t.Context(), testActor(), tc.workspace, readreceiptpolicy.Policy{Mode: tc.mode})
+			if !errors.Is(err, tc.want) || (tc.stored == nil) != (len(store.calls) == 0) {
+				t.Fatalf("err = %v, calls = %v", err, store.calls)
+			}
+			event := audit.last(t)
+			if _, diff := event.Metadata["to_mode"]; event.Result != tc.result || diff {
+				t.Fatalf("event = %+v", event)
+			}
+		})
+	}
+}
+
+func TestPolicyService_ReadReceiptsNeedAStore(t *testing.T) {
+	var unwired *service.PolicyService
+	if _, err := unwired.ListReadReceipts(t.Context(), domain.Cursor{}, 25); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("list: %v", err)
+	}
+	if _, err := unwired.UpdateReadReceipts(t.Context(), testActor(), targetID, readreceiptpolicy.Policy{}); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("update: %v", err)
+	}
+	store := &policyStore{}
+	if _, err := service.NewPolicyService(store, nil).ListReadReceipts(t.Context(), domain.Cursor{}, 25); err != nil || len(store.calls) != 1 {
+		t.Fatalf("list: %v, calls = %v", err, store.calls)
+	}
 }
 
 // The bounds are the guardrail, and none of these values may reach the database

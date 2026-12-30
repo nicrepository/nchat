@@ -282,6 +282,15 @@ type Config struct {
 	// read_cursor.updated does not depend on it.
 	ReadCountsInvalidationEnabled bool
 
+	// MessageExposureEnabled opens individual read receipts (issues #1364 and
+	// #1226): today, only the exposure_context of a sidebar row, which a client
+	// needs before it may collect anything.
+	//
+	// Off by default, and to stay off until the endpoint, the notice to users and
+	// the approved activation exist (E3, E5 and E7). Opening it collects nothing by
+	// itself: each workspace's policy, also off by default, still decides.
+	MessageExposureEnabled bool
+
 	linkSafetyEnabledInvalid                     bool
 	linkPreviewEnabledInvalid                    bool
 	conversationNotificationLevelsEnabledInvalid bool
@@ -291,6 +300,7 @@ type Config struct {
 	meetingCallsEnabledInvalid                   bool
 	messageSeqUnreadEnabledInvalid               bool
 	readCountsInvalidationEnabledInvalid         bool
+	messageExposureEnabledInvalid                bool
 }
 
 func Load() Config {
@@ -305,6 +315,7 @@ func Load() Config {
 	meetingCallsEnabled, meetingCallsInvalid := configuredBool("CHAT_MEETING_CALLS_ENABLED", false)
 	messageSeqUnreadEnabled, messageSeqUnreadInvalid := configuredBool("CHAT_MESSAGE_SEQ_UNREAD_ENABLED", false)
 	readCountsEnabled, readCountsInvalid := configuredBool("CHAT_READ_COUNTS_INVALIDATION_ENABLED", false)
+	messageExposureEnabled, messageExposureInvalid := configuredBool("CHAT_MESSAGE_EXPOSURE_ENABLED", false)
 	return Config{
 		ServiceName:                 serviceName,
 		Env:                         platformconfig.GetString("APP_ENV", "development"),
@@ -370,6 +381,9 @@ func Load() Config {
 
 		ReadCountsInvalidationEnabled:        readCountsEnabled,
 		readCountsInvalidationEnabledInvalid: readCountsInvalid,
+
+		MessageExposureEnabled:        messageExposureEnabled,
+		messageExposureEnabledInvalid: messageExposureInvalid,
 
 		linkSafetyEnabledInvalid:                     linkSafetyEnabledInvalid,
 		linkPreviewEnabledInvalid:                    linkPreviewEnabledInvalid,
@@ -469,6 +483,9 @@ func (c Config) validateLinkSafety() error {
 	}
 	if c.readCountsInvalidationEnabledInvalid {
 		return errors.New("CHAT_READ_COUNTS_INVALIDATION_ENABLED must be a valid boolean")
+	}
+	if c.messageExposureEnabledInvalid {
+		return errors.New("CHAT_MESSAGE_EXPOSURE_ENABLED must be a valid boolean")
 	}
 	if c.manualPresenceEnabledInvalid {
 		return errors.New("CHAT_MANUAL_PRESENCE_ENABLED must be a valid boolean")

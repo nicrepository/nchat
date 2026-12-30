@@ -22,6 +22,7 @@ import (
 const (
 	exposurePrivate = "02000000-0000-0000-0000-000000000021"
 	exposureDirect  = "02000000-0000-0000-0000-000000000022"
+	exposureSession = "02000000-0000-0000-0000-000000000023"
 	exposureDown    = "000086_message_exposure.down.sql"
 	// exposedBits lists the sequences one reader has a bit for in one conversation.
 	exposedBits = `SELECT COALESCE(array_agg((block << 8) + i ORDER BY block, i), '{}') FROM chat.message_exposure, generate_series(0, 255) i
@@ -54,7 +55,30 @@ func newExposureWorld(t *testing.T, target exposureTarget) exposureWorld {
 		INSERT INTO chat.dm_conversations(id,workspace_id,type,direct_pair_key,created_by) VALUES('%[2]s','%[3]s','direct','%[4]s:%[5]s','%[4]s');
 		INSERT INTO chat.dm_members(conversation_id,user_id) VALUES('%[2]s','%[4]s'),('%[2]s','%[5]s');`,
 		exposurePrivate, exposureDirect, sequenceW, sequenceUser, sequenceUser2))
+	openReceipts(t, owner)
 	return exposureWorld{target, dsn, owner, app, storage.NewPGXMessageExposureStore(sequencePool(t, dsn))}
+}
+
+// openReceipts gives the reader a session and the workspace its widest policy.
+func openReceipts(t *testing.T, conn *pgx.Conn) {
+	t.Helper()
+	sequenceExec(t, conn, `INSERT INTO auth.user_sessions(id,user_id) VALUES($1,$2)`, exposureSession, sequenceUser2)
+	sequenceExec(t, conn, `UPDATE chat.workspaces SET read_receipts_mode = 'direct_groups_and_channels' WHERE id = $1`, sequenceW)
+}
+
+// context is what the reader's sidebar would carry for the conversation now.
+func (w exposureWorld) context(t *testing.T) string {
+	t.Helper()
+	contexts, err := w.store.ExposureContexts(t.Context(), sequenceW, sequenceUser2, exposureSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return contexts[w.kind+"\x00"+w.id]
+}
+
+func (w exposureWorld) record(t *testing.T, accessContext string, ids ...string) (bool, error) {
+	t.Helper()
+	return w.store.RecordExposures(t.Context(), sequenceW, sequenceUser2, exposureSession, w.kind, w.id, accessContext, ids)
 }
 
 func forEachExposureTarget(t *testing.T, test func(t *testing.T, w exposureWorld)) {
@@ -97,7 +121,7 @@ func foreign(spans ...[2]int64) []int64 {
 
 func (w exposureWorld) expose(t *testing.T, what string, want bool, ids ...string) {
 	t.Helper()
-	recorded, err := w.store.RecordExposures(t.Context(), sequenceW, sequenceUser2, w.kind, w.id, ids)
+	recorded, err := w.record(t, w.context(t), ids...)
 	if err != nil || recorded != want {
 		t.Fatalf("%s: recorded = %v (%v), want %v", what, recorded, err, want)
 	}
@@ -106,7 +130,7 @@ func (w exposureWorld) expose(t *testing.T, what string, want bool, ids ...strin
 func (w exposureWorld) requireRefused(t *testing.T, what, workspace, user, target string, ids ...string) {
 	t.Helper()
 	before := w.fingerprint(t)
-	recorded, err := w.store.RecordExposures(t.Context(), workspace, user, w.kind, target, ids)
+	recorded, err := w.store.RecordExposures(t.Context(), workspace, user, exposureSession, w.kind, target, w.context(t), ids)
 	if recorded || !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("%s: recorded = %v, err = %v, want ErrNotFound", what, recorded, err)
 	}
@@ -191,6 +215,7 @@ func TestMessageSequencePostgreSQL_ExposureOfHistory(t *testing.T) {
 	w.send(t, 1, 300)
 	sequenceMigrateUp(t, owner)
 	sequenceExec(t, owner, sequenceActivation(t))
+	openReceipts(t, owner)
 	w.expose(t, "not numbered", false, span(1, 300)...)
 	sequenceScalar(t, owner, "SELECT message_sequence_private.backfill_batch($1,$2,NULL,2000)", 300, sequenceW, sequenceC)
 	w.send(t, 301, 302)
@@ -204,6 +229,7 @@ func TestMessageSequencePostgreSQL_ExposureOfHistory(t *testing.T) {
 // two messages, numbered after the newer, credits that one alone.
 func TestMessageSequencePostgreSQL_ExposureIsNotAPrefixOfAnyOrder(t *testing.T) {
 	forEachSeqConversation(t, 0, func(t *testing.T, u unreadWorld) {
+		openReceipts(t, u.app)
 		u.send(t, u.app, 1, "2025-01-09")
 		u.send(t, u.app, 2, "2025-01-01")
 		w := exposureWorld{exposureTarget: exposureTarget{"", u.kind, u.id, u.column}, app: u.app, store: storage.NewPGXMessageExposureStore(sequencePool(t, u.dsn))}
@@ -217,6 +243,7 @@ func TestMessageSequencePostgreSQL_ExposureIsNotAPrefixOfAnyOrder(t *testing.T) 
 func TestMessageSequencePostgreSQL_ExposureAndTheReadClaimsAreIndependent(t *testing.T) {
 	forEachSeqConversation(t, 9, func(t *testing.T, u unreadWorld) {
 		w := exposureWorld{exposureTarget: exposureTarget{"", u.kind, u.id, u.column}, app: u.app, store: storage.NewPGXMessageExposureStore(sequencePool(t, u.dsn))}
+		openReceipts(t, u.app)
 		u.read(t, 0, nil)
 		w.requireExposed(t, "a mark-all is not an exposure", nil)
 		claim := u.row(t)
@@ -251,8 +278,8 @@ func TestMessageSequencePostgreSQL_ExposureNeedsAccessNow(t *testing.T) {
 		sequenceExec(t, w.owner, `UPDATE chat.workspace_members SET status = 'active' WHERE user_id = $1`, sequenceUser2)
 
 		// Leaving and coming back: what was seen stays, nothing sent meanwhile is
-		// credited until it is shown. Whether an exposure pending from before the
-		// absence may still be stored is #1226's access context, not covered here.
+		// credited until it is shown. What was pending from before the absence is
+		// access_context_postgres_test.go's.
 		leave, rejoin := "", ""
 		switch {
 		case w.id == exposurePrivate:
@@ -337,6 +364,7 @@ func TestMessageSequencePostgreSQL_ConcurrentExposuresKeepTheUnion(t *testing.T)
 	forEachExposureTarget(t, func(t *testing.T, w exposureWorld) {
 		const total, tabs = 768, 8
 		w.send(t, 1, total)
+		accessContext := w.context(t)
 		var wg sync.WaitGroup
 		failures := make(chan error, tabs)
 		for tab := range tabs {
@@ -344,7 +372,7 @@ func TestMessageSequencePostgreSQL_ConcurrentExposuresKeepTheUnion(t *testing.T)
 				for n := tab; n < total; n += tabs {
 					ids := []string{sequenceID(n + 1), sequenceID((n+256)%total + 1), sequenceID((n+512)%total + 1)}
 					rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
-					if _, err := w.store.RecordExposures(t.Context(), sequenceW, sequenceUser2, w.kind, w.id, ids); err != nil {
+					if _, err := w.record(t, accessContext, ids...); err != nil {
 						failures <- err
 						return
 					}
@@ -379,9 +407,9 @@ func TestMessageSequencePostgreSQL_AWaitingExposureSeesWhatWasCommitted(t *testi
 			recorded bool
 			err      error
 		}
-		answers := make(chan answer, 1)
+		answers, accessContext := make(chan answer, 1), w.context(t)
 		go func() {
-			recorded, err := w.store.RecordExposures(t.Context(), sequenceW, sequenceUser2, w.kind, w.id, tc.ids)
+			recorded, err := w.record(t, accessContext, tc.ids...)
 			answers <- answer{recorded, err}
 		}()
 		sequenceWaitUntil(t, monitor, "the exposure waiting for the row",
@@ -404,9 +432,9 @@ func TestMessageSequencePostgreSQL_ExposureLocksBlocksInOrder(t *testing.T) {
 	monitor, holder := sequenceConnection(t, w.dsn, ""), sequenceConnection(t, w.dsn, "nchat_app")
 	sequenceExec(t, holder, "BEGIN")
 	sequenceExec(t, holder, `SELECT 1 FROM chat.message_exposure WHERE block = 0 FOR UPDATE`)
-	done := make(chan error, 1)
+	done, accessContext := make(chan error, 1), w.context(t)
 	go func() {
-		_, err := w.store.RecordExposures(t.Context(), sequenceW, sequenceUser2, w.kind, w.id, []string{sequenceID(599), sequenceID(2)})
+		_, err := w.record(t, accessContext, sequenceID(599), sequenceID(2))
 		done <- err
 	}()
 	sequenceWaitUntil(t, monitor, "the exposure waiting for block 0",

@@ -3,7 +3,9 @@ package storage
 import (
 	"context"
 	"fmt"
+	"strings"
 
+	"github.com/nicrepository/nchat/libs/go/platform/authsession"
 	"github.com/nicrepository/nchat/services/chat-service/internal/domain"
 )
 
@@ -12,12 +14,10 @@ import (
 // conversation and block of 256 sequences. It is the table's only writer. It
 // neither reads nor moves a read claim, and no read claim ever becomes a row here.
 //
-// NOT READY FOR COLLECTION, and without a production caller on purpose. It checks
-// that the reader may read the conversation now. It does not yet check that the
-// workspace's policy allows receipts there (#1226, P1), nor that the exposure
-// happened under the access the reader has now and not under one revoked since
-// (#1226, P2). Both belong in the authorized CTE of recordExposuresQuery, so that
-// the statement that writes is the one that decides.
+// The statement that writes is the one that decides: access, the workspace's
+// policy, the session and the access context (#1226) are all checked in it. It
+// still has no production caller: the endpoint (E3), what the client sends (E5)
+// and the activation (E7) come later.
 type PGXMessageExposureStore struct {
 	pool Pool
 }
@@ -33,7 +33,13 @@ func exposureMinute(instant string) string {
 }
 
 // recordExposuresQuery authorizes, resolves and stores in one statement.
-// $1 workspace, $2 reader, $3 conversation, $4 message ids.
+// $1 workspace, $2 reader, $3 conversation, $4 message ids, $5 session, $6 the
+// access context the exposures happened under.
+//
+// current is authorized once more narrowly: the session is live, the policy has
+// receipts in this type of conversation, and $6 is the context the reader would
+// be given now. It is one snapshot (decision T-2): a write that started before a
+// revocation committed may finish, and none that starts after it is accepted.
 //
 // The sequences are the messages' own, never the caller's. An id that is not an
 // active user message of this conversation, written by somebody else and already
@@ -50,16 +56,25 @@ func exposureMinute(instant string) string {
 // says now: COALESCE and not LEAST, so that repeating a message next to a new
 // one cannot change it, not even after the clock was set back.
 func recordExposuresQuery(target readTarget) string {
-	direct := `false`
+	conversations, direct := `chat.channels`, `false`
 	if target.kind == ConversationReadTargetDM {
+		conversations = `chat.dm_conversations`
 		direct = `EXISTS (SELECT 1 FROM chat.dm_conversations WHERE id = $3 AND type = 'direct')`
 	}
 	return `
 		WITH authorized AS (` + target.authorized + `
+		), current AS (
+			SELECT conv.id, conv.workspace_id
+			FROM authorized a
+			JOIN ` + conversations + ` conv ON conv.id = a.id
+			JOIN chat.workspaces w ON w.id = a.workspace_id
+			WHERE ` + receiptsAllowed(target) + `
+			  AND ` + accessContext(target, "$5") + ` = $6::text
+			  AND EXISTS (` + strings.Replace(authsession.ActiveSessionCTE, "$1", "$5::uuid", 1) + ` SELECT 1 FROM active_session)
 		), seen AS (
 			SELECT DISTINCT m.message_seq AS seq
 			FROM chat.messages m
-			JOIN authorized a ON a.workspace_id = m.workspace_id AND a.id = m.` + target.column + `
+			JOIN current a ON a.workspace_id = m.workspace_id AND a.id = m.` + target.column + `
 			WHERE m.id = ANY ($4::uuid[]) AND m.message_seq IS NOT NULL
 			  AND m.status = 'active' AND m.kind = 'user' AND m.sender_id <> $2
 		), blocks AS (
@@ -80,25 +95,34 @@ func recordExposuresQuery(target readTarget) string {
 			WHERE (e.bits | EXCLUDED.bits) <> e.bits
 			RETURNING 1
 		)
-		SELECT EXISTS (SELECT 1 FROM authorized), EXISTS (SELECT 1 FROM stored)`
+		SELECT EXISTS (SELECT 1 FROM authorized), EXISTS (SELECT 1 FROM current), EXISTS (SELECT 1 FROM stored)`
 }
 
 // RecordExposures stores that userID was shown messageIDs, and says whether any
 // of them was new. It is one autocommitted statement, so by the time it returns
 // true the new bits are committed; that is what a read counts invalidation may
-// start from. A conversation the caller may not read, or that does not exist, is
-// ErrNotFound. Limits on the batch belong to the endpoint (E3).
-func (s *PGXMessageExposureStore) RecordExposures(ctx context.Context, workspaceID, userID, targetType, targetID string, messageIDs []string) (bool, error) {
+// start from.
+//
+// A conversation the caller may not read, or that does not exist, is ErrNotFound.
+// One they may read is ErrExposureContextStale when accessContext is not the
+// current one, the session ended or the policy has no receipts there: which of
+// them is not said, because the answer is the same, to drop those exposures and
+// take a new context from the sidebar. Limits on the batch belong to the
+// endpoint (E3).
+func (s *PGXMessageExposureStore) RecordExposures(ctx context.Context, workspaceID, userID, sessionID, targetType, targetID, accessContext string, messageIDs []string) (bool, error) {
 	target, ok := readTargets[targetType]
 	if !ok {
 		return false, domain.ErrInvalidInput
 	}
-	var allowed, recorded bool
-	if err := s.pool.QueryRow(ctx, recordExposuresQuery(target), workspaceID, userID, targetID, messageIDs).Scan(&allowed, &recorded); err != nil {
+	var allowed, current, recorded bool
+	if err := s.pool.QueryRow(ctx, recordExposuresQuery(target), workspaceID, userID, targetID, messageIDs, sessionID, accessContext).Scan(&allowed, &current, &recorded); err != nil {
 		return false, fmt.Errorf("record message exposures: %w", err)
 	}
 	if !allowed {
 		return false, domain.ErrNotFound
+	}
+	if !current {
+		return false, domain.ErrExposureContextStale
 	}
 	return recorded, nil
 }

@@ -75,6 +75,14 @@ above; nothing reads it unless the capability in
 | `unread_mention_count` | non-negative integer | How many of those mention the reader (#1393)                               |
 | `read_through`         | object or `null`     | The read point `unread_count` is counted from; `null` when never read here |
 
+A row may also carry `exposure_context` (string, #1226): an opaque value for the
+individual exposures of #1364, to be sent back unchanged with each one. It is
+there only while `CHAT_MESSAGE_EXPOSURE_ENABLED` is on, which is **off by default
+and must stay off**, and the workspace's policy allows receipts in that type of
+conversation. It belongs to one session, reader and conversation, and is replaced
+when access is revoked or the policy changes. Without it a client collects
+nothing. No client reads it and no endpoint takes it yet.
+
 and, once at the top level, `"precise_read_cursor": true` — the capability that
 says this server takes message positions (below), and `"mark_unread": true` —
 the capability that says this server implements `POST …/unread` and

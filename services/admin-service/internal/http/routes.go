@@ -47,6 +47,8 @@ const (
 	RouteAdminAntiSpamUpdate    = "/policies/anti-spam/{workspaceID}"
 	RouteAdminUploadPolicy      = "/policies/upload"
 	RouteAdminUploadPolicyOne   = "/policies/upload/{workspaceID}"
+	RouteAdminReadReceipts      = "/policies/read-receipts"
+	RouteAdminReadReceiptsOne   = "/policies/read-receipts/{workspaceID}"
 
 	// Configuration routes (issue #580).
 	//

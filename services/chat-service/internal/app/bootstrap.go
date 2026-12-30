@@ -217,6 +217,9 @@ func (b *bootstrap) wireServices(pool storage.Pool) {
 		// publishes cannot disagree.
 		WithConversationNotificationLevels(cfg.ConversationNotificationLevelsEnabled).
 		WithMessageSeqUnread(cfg.MessageSeqUnreadEnabled)
+	if cfg.MessageExposureEnabled {
+		b.services.sidebar.WithExposureContexts(storage.NewPGXMessageExposureStore(pool))
+	}
 	b.services.message = service.NewMessageService(st.channels, st.dms, st.messages).
 		WithMessageAttachmentLimits(cfg.MaxMessageAttachments, cfg.MaxMessageAttachmentBytes)
 	if cfg.MessageSeqUnreadEnabled {

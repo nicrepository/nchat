@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/nicrepository/nchat/libs/go/platform/antispampolicy"
+	"github.com/nicrepository/nchat/libs/go/platform/readreceiptpolicy"
 	"github.com/nicrepository/nchat/libs/go/platform/uploadpolicy"
 	"github.com/nicrepository/nchat/services/admin-service/internal/domain"
 )
@@ -15,12 +16,16 @@ type PolicyStore interface {
 	ListUploadPolicies(ctx context.Context, cursor domain.Cursor, limit int) (domain.Page[domain.UploadPolicy], error)
 	UpdateAntiSpamPolicy(ctx context.Context, workspaceID string, value int) (domain.AntiSpamPolicy, domain.PolicyChange, error)
 	UpdateUploadPolicy(ctx context.Context, workspaceID string, value int64) (domain.UploadPolicy, domain.PolicyChange, error)
+	ListReadReceiptPolicies(ctx context.Context, cursor domain.Cursor, limit int) (domain.Page[domain.ReadReceiptPolicy], error)
+	// UpdateReadReceiptPolicy also returns the policy it replaced.
+	UpdateReadReceiptPolicy(ctx context.Context, authorization domain.MutationAuthorization, workspaceID string, policy readreceiptpolicy.Policy) (updated domain.ReadReceiptPolicy, previous readreceiptpolicy.Policy, err error)
 }
 
 // PolicyService is the operational policy surface.
 //
-// It covers exactly the two policies that are configurable at runtime today:
-// RF-19's per-user message budget and RF-32's attachment size limit. Both are
+// It covers exactly the policies that are configurable at runtime today: RF-19's
+// per-user message budget, RF-32's attachment size limit and where read receipts
+// exist (issue #1226). All are
 // columns on chat.workspaces with a database CHECK, read by the enforcing
 // service on the path that enforces them, so an administrative change takes
 // effect without a restart and without this service pretending it did.
@@ -129,4 +134,43 @@ func (s *PolicyService) updateUpload(ctx context.Context, workspaceID string, va
 		return domain.UploadPolicy{}, domain.PolicyChange{}, domain.ErrInvalidInput
 	}
 	return s.store.UpdateUploadPolicy(ctx, workspaceID, value)
+}
+
+func (s *PolicyService) ListReadReceipts(ctx context.Context, cursor domain.Cursor, limit int) (domain.Page[domain.ReadReceiptPolicy], error) {
+	if s == nil || s.store == nil {
+		return domain.Page[domain.ReadReceiptPolicy]{}, domain.ErrUnavailable
+	}
+	return s.store.ListReadReceiptPolicies(ctx, cursor, limit)
+}
+
+// UpdateReadReceipts writes where read receipts exist in one workspace (issue
+// #1226).
+//
+// It decides who may be observed, so the capability is proved again in the
+// transaction that writes, and not only at the door. Holding it configures the
+// policy and nothing else: no route of this service reads a receipt or a reader.
+func (s *PolicyService) UpdateReadReceipts(ctx context.Context, actor Actor, workspaceID string, policy readreceiptpolicy.Policy) (domain.ReadReceiptPolicy, error) {
+	if s == nil || s.store == nil {
+		return domain.ReadReceiptPolicy{}, domain.ErrUnavailable
+	}
+	var updated domain.ReadReceiptPolicy
+	var previous readreceiptpolicy.Policy
+	err := domain.ErrInvalidInput
+	if domain.ValidUUID(workspaceID) && policy.Mode.Valid() {
+		updated, previous, err = s.store.UpdateReadReceiptPolicy(ctx, domain.MutationAuthorization{
+			SessionID: actor.SessionID, UserID: actor.UserID, Capability: domain.CapabilitySecurityManage,
+		}, workspaceID, policy)
+	}
+	metadata := map[string]string{
+		"workspace_id":           workspaceID,
+		"requested_mode":         string(policy.Mode),
+		"requested_reader_names": strconv.FormatBool(policy.ReaderNames),
+	}
+	if err == nil {
+		metadata["from_mode"], metadata["to_mode"] = string(previous.Mode), string(updated.Mode)
+		metadata["from_reader_names"] = strconv.FormatBool(previous.ReaderNames)
+		metadata["to_reader_names"] = strconv.FormatBool(updated.ReaderNames)
+	}
+	record(ctx, s.audit, actor, domain.AuditActionPolicyReadReceipts, "admin.workspace:"+workspaceID, resultFor(err), metadata)
+	return updated, err
 }

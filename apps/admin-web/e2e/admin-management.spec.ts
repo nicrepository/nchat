@@ -273,6 +273,50 @@ test("o console não expõe conteúdo de conversas privadas", async ({ page }) =
   );
 });
 
+const receiptPolicies = (mode: string) => ({
+  data: {
+    policies: [
+      {
+        workspace: { id: "w1", slug: "default", name: "NChat", status: "active" },
+        mode,
+        reader_names: false,
+      },
+    ],
+    modes: ["disabled", "direct", "direct_and_groups", "direct_groups_and_channels"],
+    pagination: { next_cursor: null, has_more: false },
+  },
+});
+
+test("altera a política de confirmação de leitura", async ({ page }) => {
+  await signedIn(page);
+  await json(page, "**/api/admin/policies/anti-spam?**", {
+    data: {
+      policies: [],
+      bounds: { min: 1, max: 600, default: 60, unit: "messages_per_minute" },
+      pagination: { next_cursor: null, has_more: false },
+    },
+  });
+  await json(page, "**/api/admin/policies/read-receipts?**", receiptPolicies("disabled"));
+  const sent: unknown[] = [];
+  await page.route("**/api/admin/policies/read-receipts/w1", (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    sent.push(body);
+    const { policies } = receiptPolicies("disabled").data;
+    return route.fulfill({ json: { data: { policy: { ...policies[0], ...body } } } });
+  });
+
+  await page.goto("/security");
+  const section = page.getByRole("region", { name: "Confirmações de leitura" });
+  await expect(section).toContainText("ainda não registra nem mostra");
+  await section.getByLabel("Onde há confirmação de leitura").selectOption("direct_and_groups");
+  await section.getByLabel("Permitir a lista de quem leu").check();
+  await section.getByRole("button", { name: "Salvar política" }).click();
+  await expect(section.getByTestId("admin-receipts-feedback")).toContainText(
+    "DMs diretas e grupos",
+  );
+  expect(sent).toEqual([{ mode: "direct_and_groups", reader_names: true }]);
+});
+
 test("altera uma política anti-spam com unidade e faixa visíveis", async ({ page }) => {
   await signedIn(page);
   await json(page, "**/api/admin/policies/anti-spam?**", {
@@ -297,6 +341,8 @@ test("altera uma política anti-spam com unidade e faixa visíveis", async ({ pa
     },
   });
 
+  await json(page, "**/api/admin/policies/read-receipts?**", receiptPolicies("disabled"));
+
   await page.goto("/security");
   await expect(page.getByText("msg/min")).toBeVisible();
   await expect(page.getByText(/Entre 1 e 600/)).toBeVisible();
@@ -304,10 +350,10 @@ test("altera uma política anti-spam com unidade e faixa visíveis", async ({ pa
   const input = page.getByLabel("Mensagens por minuto, por usuário");
   await input.fill("0");
   await expect(page.getByRole("alert")).toContainText("entre 1 e 600");
-  await expect(page.getByRole("button", { name: "Salvar" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Salvar", exact: true })).toBeDisabled();
 
   await input.fill("30");
-  await page.getByRole("button", { name: "Salvar" }).click();
+  await page.getByRole("button", { name: "Salvar", exact: true }).click();
   await expect(page.getByTestId("admin-feedback")).toContainText("Limite salvo: 30");
 });
 

@@ -72,6 +72,13 @@ DO $$ BEGIN
   PERFORM files.apply_scan_receipt_grants();
  END IF;
 END $$;
+-- Access marks (chat/000087) are written by triggers alone.
+DO $$ BEGIN
+ IF to_regclass('chat.access_marks') IS NOT NULL THEN
+  REVOKE ALL ON chat.access_marks FROM nchat_app;
+  GRANT SELECT ON chat.access_marks TO nchat_app;
+ END IF;
+END $$;
 DO $$ BEGIN
  IF to_regnamespace('message_sequence_private') IS NOT NULL THEN
   PERFORM message_sequence_private.restrict_runtime();

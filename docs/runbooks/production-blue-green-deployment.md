@@ -857,7 +857,10 @@ From #1217 on, chat-service reads `message_seq` to keep a shadow read claim,
 
 1. Remove every incompatible consumer: no slot, idle ones included, runs #1217 or
    later (which covers #1316 and #1218), and no client depends on the values.
-2. Run the down of any chat migration newer than 000081. For 000086
+2. Run the down of any chat migration newer than 000081. For 000087 (read receipt
+   policy and access marks), it refuses while any workspace allows receipts, and
+   `CHAT_MESSAGE_EXPOSURE_ENABLED` must be off everywhere, which the database
+   cannot check. It removes the policy and keeps the exposures. For 000086
    (`message_exposure`), it runs only while the table is empty (above). For 000084
    (`unread_seq`, #1221), every slot must first run a release before #1221, and
    the capability of section 16h must never have been opened: after that, the
@@ -918,6 +921,24 @@ in the sidebar, the read and the unread queries, and all three fail without it.
 The down discards every epoch, and a later up starts them at 0. A tab that kept a
 higher epoch would then have its reads refused until reloaded (deduced from the
 comparison, not tested).
+
+**Access contexts after a restore (migration 000087, #1226).** A restore brings
+back the revocation marks of its time, and with them exposure contexts that were
+revoked since. From 000087 on, run this as `nchat_migrator` after any logical
+restore, snapshot or point-in-time recovery, after a `TRUNCATE` and after
+maintenance under `session_replication_role = replica`, **before admitting
+traffic**:
+
+```bash
+psql -v ON_ERROR_STOP=1 -f scripts/db/invalidate-exposure-contexts.sql "$MIGRATIONS_DATABASE_URL"
+```
+
+It gives each workspace a new mark, changes no receipt or policy, and can be
+repeated. Clients get a new context with their next sidebar. Keep
+`CHAT_MESSAGE_EXPOSURE_ENABLED` off until it has run. That variable stays off in
+every environment today: the collection gate of
+[`chat-read-exposure-1364.md`](../architecture/chat-read-exposure-1364.md), §13,
+is not met.
 
 #### 3b.7.4 Verifying a restore
 

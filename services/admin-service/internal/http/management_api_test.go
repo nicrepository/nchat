@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nicrepository/nchat/libs/go/platform/readreceiptpolicy"
 	"github.com/nicrepository/nchat/libs/go/platform/uploadpolicy"
 	"github.com/nicrepository/nchat/services/admin-service/internal/domain"
 	"github.com/nicrepository/nchat/services/admin-service/internal/service"
@@ -45,6 +46,7 @@ type managementStub struct {
 	conversations  []domain.AdminConversationSummary
 	antiSpam       []domain.AntiSpamPolicy
 	uploads        []domain.UploadPolicy
+	readReceipts   []domain.ReadReceiptPolicy
 
 	err error
 }
@@ -169,6 +171,16 @@ func (m *managementStub) UpdateUpload(_ context.Context, _ service.Actor, worksp
 	}, nil
 }
 
+func (m *managementStub) ListReadReceipts(_ context.Context, _ domain.Cursor, _ int) (domain.Page[domain.ReadReceiptPolicy], error) {
+	m.calls = append(m.calls, "policies.readreceipts.list")
+	return domain.Page[domain.ReadReceiptPolicy]{Items: m.readReceipts, NextCursor: m.nextCursor}, m.err
+}
+
+func (m *managementStub) UpdateReadReceipts(_ context.Context, _ service.Actor, workspaceID string, policy readreceiptpolicy.Policy) (domain.ReadReceiptPolicy, error) {
+	m.calls = append(m.calls, "policies.readreceipts.update:"+workspaceID)
+	return domain.ReadReceiptPolicy{Workspace: domain.WorkspaceRef{ID: workspaceID}, Policy: policy}, m.err
+}
+
 // channelAdapter bridges the stub's SetChannelStatus onto the ChannelAdmin
 // interface, whose method is called SetStatus like UserAdmin's. One stub cannot
 // carry two methods of the same name, so the adapter renames one of them here
@@ -269,6 +281,8 @@ var managementRoutes = []struct {
 	{"list conversations", http.MethodGet, "/conversations", "", domain.CapabilityChannelsRead},
 	{"list anti-spam", http.MethodGet, "/policies/anti-spam", "", domain.CapabilitySecurityRead},
 	{"update anti-spam", http.MethodPatch, "/policies/anti-spam/" + testWorkspaceID, `{"message_rate_limit_per_minute":30}`, domain.CapabilitySecurityManage},
+	{"list read receipts", http.MethodGet, "/policies/read-receipts", "", domain.CapabilitySecurityRead},
+	{"update read receipts", http.MethodPatch, "/policies/read-receipts/" + testWorkspaceID, `{"mode":"direct","reader_names":false}`, domain.CapabilitySecurityManage},
 	{"list upload policy", http.MethodGet, "/policies/upload", "", domain.CapabilityInfrastructureRead},
 	{"update upload policy", http.MethodPatch, "/policies/upload/" + testWorkspaceID, `{"max_upload_bytes":104857600}`, domain.CapabilityInfrastructureManage},
 }
@@ -463,6 +477,8 @@ func TestManagement_UnknownBodyFieldsAreRefused(t *testing.T) {
 			`{"user_ids":["` + targetUserID + `"],"workspace_id":"` + testWorkspaceID + `"}`},
 		{"anti-spam carrying a second policy", http.MethodPatch, "/policies/anti-spam/" + testWorkspaceID,
 			`{"message_rate_limit_per_minute":30,"max_upload_bytes":1}`},
+		{"read receipts carrying a reader", http.MethodPatch, "/policies/read-receipts/" + testWorkspaceID,
+			`{"mode":"direct","reader_names":false,"user_id":"` + targetUserID + `"}`},
 		{"upload policy carrying a workspace", http.MethodPatch, "/policies/upload/" + testWorkspaceID,
 			`{"max_upload_bytes":104857600,"workspace_id":"` + targetUserID + `"}`},
 		{"a second json document", http.MethodPatch, "/users/" + targetUserID + "/status",
@@ -564,7 +580,7 @@ func TestListChannels_RefusesValuesOutsideTheAllowlists(t *testing.T) {
 }
 
 // Every listing pages the same way, so every listing has to say so the same
-// way. The five are asserted together because one helper builds all five
+// way. They are asserted together because one helper builds all of the
 // blocks: a change that reshapes one and not the others is the failure this
 // catches.
 func listingPaths() []struct {
@@ -579,6 +595,7 @@ func listingPaths() []struct {
 		{RouteAdminChannels, domain.CapabilityChannelsRead},
 		{RouteAdminConversations, domain.CapabilityChannelsRead},
 		{RouteAdminAntiSpam, domain.CapabilitySecurityRead},
+		{RouteAdminReadReceipts, domain.CapabilitySecurityRead},
 		{RouteAdminUploadPolicy, domain.CapabilityInfrastructureRead},
 	}
 }
@@ -590,6 +607,7 @@ func populatedStub(nextCursor string) *managementStub {
 		channels:      []domain.AdminChannelSummary{{ID: testChannelID, Slug: "geral", DisplayName: "geral", CreatedAt: now}},
 		conversations: []domain.AdminConversationSummary{{ID: testChannelID, UpdatedAt: now}},
 		antiSpam:      []domain.AntiSpamPolicy{{Workspace: domain.WorkspaceRef{ID: testWorkspaceID}}},
+		readReceipts:  []domain.ReadReceiptPolicy{{Workspace: domain.WorkspaceRef{ID: testWorkspaceID}}},
 		uploads:       []domain.UploadPolicy{{Workspace: domain.WorkspaceRef{ID: testWorkspaceID}}},
 		nextCursor:    nextCursor,
 	}
@@ -885,6 +903,14 @@ func TestUpdatePolicies_RefuseValuesOutsideTheContract(t *testing.T) {
 		{"anti-spam absent", "/policies/anti-spam/" + testWorkspaceID, `{}`},
 		{"anti-spam overflowing int64", "/policies/anti-spam/" + testWorkspaceID,
 			`{"message_rate_limit_per_minute":99999999999999999999}`},
+		{"read receipts of an unknown mode", "/policies/read-receipts/" + testWorkspaceID, `{"mode":"channels","reader_names":false}`},
+		{"read receipts of an empty mode", "/policies/read-receipts/" + testWorkspaceID, `{"mode":"","reader_names":false}`},
+		{"read receipts mode null", "/policies/read-receipts/" + testWorkspaceID, `{"mode":null,"reader_names":false}`},
+		{"read receipts mode absent", "/policies/read-receipts/" + testWorkspaceID, `{"reader_names":true}`},
+		{"read receipts mode as a list", "/policies/read-receipts/" + testWorkspaceID, `{"mode":["direct"],"reader_names":false}`},
+		{"read receipts names absent", "/policies/read-receipts/" + testWorkspaceID, `{"mode":"direct"}`},
+		{"read receipts names null", "/policies/read-receipts/" + testWorkspaceID, `{"mode":"direct","reader_names":null}`},
+		{"read receipts names as a string", "/policies/read-receipts/" + testWorkspaceID, `{"mode":"direct","reader_names":"true"}`},
 		{"upload zero", "/policies/upload/" + testWorkspaceID, `{"max_upload_bytes":0}`},
 		{"upload negative", "/policies/upload/" + testWorkspaceID, `{"max_upload_bytes":-1048576}`},
 		{"upload below the floor", "/policies/upload/" + testWorkspaceID, `{"max_upload_bytes":1048575}`},
@@ -959,6 +985,29 @@ func TestUpdateAntiSpam_AcceptsAValueInsideTheBounds(t *testing.T) {
 	policy, _ := decodeData(t, response)["policy"].(map[string]any)
 	if policy["message_rate_limit_per_minute"] != float64(30) {
 		t.Fatalf("unexpected policy %v", policy)
+	}
+}
+
+// The answer is the configuration, whole, and nothing else: administering the
+// policy reaches no receipt and no reader.
+func TestReadReceipts_AnswerOnlyTheConfiguration(t *testing.T) {
+	stored := domain.ReadReceiptPolicy{Workspace: domain.WorkspaceRef{ID: testWorkspaceID, Slug: "default", Name: "NChat", Status: "active"},
+		Policy: readreceiptpolicy.Policy{Mode: readreceiptpolicy.DirectAndGroups, ReaderNames: true}}
+	harness := managed(t, &managementStub{readReceipts: []domain.ReadReceiptPolicy{stored}}, domain.CapabilitySecurityRead, domain.CapabilitySecurityManage)
+	cookie, csrf := harness.establish(t)
+	const workspace = `"workspace":{"id":"` + testWorkspaceID + `",`
+
+	response := harness.do(harness.request(t, http.MethodGet, "/policies/read-receipts", cookie, csrf, ""))
+	want := `{"data":{"modes":["disabled","direct","direct_and_groups","direct_groups_and_channels"],"pagination":{"next_cursor":null,"has_more":false},"policies":[{` +
+		workspace + `"slug":"default","name":"NChat","status":"active"},"mode":"direct_and_groups","reader_names":true}]}`
+	if got := response.Body.String(); response.Code != http.StatusOK || !strings.HasPrefix(got, want) {
+		t.Fatalf("list = %d %s\nwant %s", response.Code, got, want)
+	}
+
+	response = harness.do(harness.request(t, http.MethodPatch, "/policies/read-receipts/"+testWorkspaceID, cookie, csrf, `{"mode":"direct","reader_names":true}`))
+	want = `{"data":{"policy":{` + workspace + `"slug":"","name":"","status":""},"mode":"direct","reader_names":true}}`
+	if got := response.Body.String(); response.Code != http.StatusOK || !strings.HasPrefix(got, want) {
+		t.Fatalf("update = %d %s\nwant %s", response.Code, got, want)
 	}
 }
 

@@ -28,6 +28,8 @@ func TestManagementHandlers_WithoutTheirServiceAreUnavailable(t *testing.T) {
 		"list conversations":  ListConversations(nil),
 		"list anti-spam":      ListAntiSpamPolicies(nil),
 		"update anti-spam":    UpdateAntiSpamPolicy(nil),
+		"list receipts":       ListReadReceiptPolicies(nil),
+		"update receipts":     UpdateReadReceiptPolicy(nil),
 		"list upload policy":  ListUploadPolicies(nil),
 		"update upload limit": UpdateUploadPolicy(nil),
 	}
@@ -54,6 +56,7 @@ func TestManagementMutations_WithoutAnAuthenticatedActorRefuse(t *testing.T) {
 		"revoke role":         RevokeAdminRole(stub),
 		"update channel":      UpdateChannelStatus(channelAdapter{stub}),
 		"update anti-spam":    UpdateAntiSpamPolicy(stub),
+		"update receipts":     UpdateReadReceiptPolicy(stub),
 		"update upload limit": UpdateUploadPolicy(stub),
 	}
 	for name, handler := range handlers {
@@ -83,6 +86,7 @@ func TestManagementListings_PropagateFailures(t *testing.T) {
 		"channel":       {"/channels/" + testChannelID, domain.CapabilityChannelsRead},
 		"conversations": {"/conversations", domain.CapabilityChannelsRead},
 		"anti-spam":     {"/policies/anti-spam", domain.CapabilitySecurityRead},
+		"receipts":      {"/policies/read-receipts", domain.CapabilitySecurityRead},
 		"upload":        {"/policies/upload", domain.CapabilityInfrastructureRead},
 	}
 	for name, tc := range paths {
@@ -230,7 +234,7 @@ func TestListConversations_RefusesValuesOutsideTheAllowlists(t *testing.T) {
 }
 
 func TestListPolicies_RefuseAMalformedPage(t *testing.T) {
-	for _, path := range []string{"/policies/anti-spam?limit=abc", "/policies/upload?cursor=%21"} {
+	for _, path := range []string{"/policies/anti-spam?limit=abc", "/policies/read-receipts?limit=0x", "/policies/upload?cursor=%21"} {
 		stub := &managementStub{}
 		harness := managed(t, stub, domain.CapabilitySuperuser)
 		cookie, csrf := harness.establish(t)
@@ -838,5 +842,14 @@ func TestListAuditEvents_FilteredReadRequiresASession(t *testing.T) {
 	request.Header.Set("Origin", testOrigin)
 	if response := harness.do(request); response.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d", response.Code)
+	}
+}
+
+func TestUpdateReadReceipts_PropagatesTheServiceRefusal(t *testing.T) {
+	harness := managed(t, &managementStub{err: domain.ErrForbidden}, domain.CapabilitySecurityManage)
+	cookie, csrf := harness.establish(t)
+	response := harness.do(harness.request(t, http.MethodPatch, "/policies/read-receipts/"+testWorkspaceID, cookie, csrf, `{"mode":"direct","reader_names":false}`))
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d (%s)", response.Code, response.Body.String())
 	}
 }
