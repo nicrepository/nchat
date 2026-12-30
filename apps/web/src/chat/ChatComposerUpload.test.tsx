@@ -64,7 +64,6 @@ function uploadedAttachment(filename = "relatorio.pdf") {
 
 function renderComposer(
   target: { kind: "channel" | "dm"; id: string } | null = { kind: "channel", id: "ch-1" },
-  onAttachmentUploaded?: () => void,
   attachmentLimits: WorkspaceAttachmentLimits = {
     maxUploadBytes: LIMIT,
     maxFiles: 10,
@@ -80,7 +79,6 @@ function renderComposer(
       onSend={onSend}
       uploadTarget={target}
       attachmentLimits={attachmentLimits}
-      onAttachmentUploaded={onAttachmentUploaded}
     />,
   );
   return { ...view, onSend };
@@ -158,15 +156,6 @@ describe("composer file picker", () => {
 
     await userEvent.upload(fileInput(), fileOfSize(LIMIT - 1));
     await waitFor(() => expect(mockUploadAttachment).toHaveBeenCalledOnce());
-  });
-
-  it("notifies the caller so the destination's file list can reconcile", async () => {
-    const onUploaded = vi.fn();
-    renderComposer({ kind: "channel", id: "ch-1" }, onUploaded);
-
-    await userEvent.upload(fileInput(), fileOfSize(1024));
-
-    await waitFor(() => expect(onUploaded).toHaveBeenCalledOnce());
   });
 
   it("is absent entirely when the composer has no destination", () => {
@@ -632,7 +621,7 @@ describe("composer upload limit snapshot", () => {
   });
 
   it("uses a limit reduced by a new canonical sidebar snapshot", async () => {
-    const view = renderComposer(undefined, undefined, {
+    const view = renderComposer(undefined, {
       maxUploadBytes: 8 * MIB,
       maxFiles: 10,
       maxBytes: 512 * MIB,
@@ -660,7 +649,7 @@ describe("composer upload limit snapshot", () => {
   });
 
   it("uses a limit raised by a new canonical sidebar snapshot", async () => {
-    const view = renderComposer(undefined, undefined, {
+    const view = renderComposer(undefined, {
       maxUploadBytes: 2 * MIB,
       maxFiles: 10,
       maxBytes: 512 * MIB,
@@ -695,11 +684,14 @@ describe("composer upload limit snapshot", () => {
 
     // ChatMessageArea keys the composer by target, so a switch remounts it and
     // no limit read for the previous destination survives.
-    renderComposer({ kind: "dm", id: "dm-1" }, undefined, {
-      maxUploadBytes: 2 * MIB,
-      maxFiles: 10,
-      maxBytes: 512 * MIB,
-    });
+    renderComposer(
+      { kind: "dm", id: "dm-1" },
+      {
+        maxUploadBytes: 2 * MIB,
+        maxFiles: 10,
+        maxBytes: 512 * MIB,
+      },
+    );
     await userEvent.upload(fileInput(), fileOfSize(1024));
 
     await waitFor(() => expect(mockUploadAttachment).toHaveBeenCalledTimes(2));
@@ -707,7 +699,7 @@ describe("composer upload limit snapshot", () => {
   });
 
   it("still uploads when the policy is absent, leaving enforcement to the backend", async () => {
-    renderComposer(undefined, undefined, {
+    renderComposer(undefined, {
       maxUploadBytes: null,
       maxFiles: 10,
       maxBytes: Number.MAX_SAFE_INTEGER,
@@ -725,7 +717,7 @@ describe("composer upload limit snapshot", () => {
     mockUploadAttachment.mockRejectedValueOnce(
       new AttachmentUploadError("too_large", "O arquivo excede o limite permitido."),
     );
-    renderComposer(undefined, undefined, {
+    renderComposer(undefined, {
       maxUploadBytes: null,
       maxFiles: 10,
       maxBytes: Number.MAX_SAFE_INTEGER,

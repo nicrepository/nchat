@@ -53,7 +53,7 @@ import {
   type SendSnapshot,
 } from "./useConversationDrafts";
 import type { CodecFormat, TTNode } from "./tiptapSerializer";
-import type { MentionTarget, Message, MessageBodyFormat, MessagePriority } from "./chatTypes";
+import type { MentionTarget, Message, MessageBodyFormat } from "./chatTypes";
 import { ComposerScheduleButton } from "../scheduled/ComposerScheduleButton";
 import { scheduleDisabledReason } from "../scheduled/scheduleDisabledReason";
 import { formatFileSize } from "./conversationDetailsDisplay";
@@ -94,7 +94,12 @@ function IconSend() {
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 export interface ComposerScheduleOptions {
-  onSchedule: (body: string, priority: MessagePriority, sendAt: Date) => Promise<SendResult>;
+  onSchedule: (
+    sendAt: Date,
+    body: string,
+    attachmentIds?: string[],
+    priority?: MessagePriorityIntent,
+  ) => Promise<SendResult>;
 }
 
 export interface ChatComposerProps {
@@ -142,8 +147,6 @@ export interface ChatComposerProps {
    */
   schedule?: ComposerScheduleOptions;
   attachmentLimits?: WorkspaceAttachmentLimits;
-  /** Called after a successful upload so the caller can refresh its file list. */
-  onAttachmentUploaded?: () => void;
   /**
    * Typing indicator: real, content-changing composer activity. See
    * UseChatEditorOptions.onActivity — this is a straight passthrough, so the
@@ -1020,7 +1023,6 @@ export default function ChatComposer({
   uploadTarget = null,
   schedule,
   attachmentLimits,
-  onAttachmentUploaded,
   onActivity,
   emoji,
   drafts: draftsProp,
@@ -1040,13 +1042,7 @@ export default function ChatComposer({
   // composer by target and the whole subtree — picker included — is remounted.
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const { drafts, draftKey, textOptions } = composerDraft(draftsProp, uploadTarget);
-  const upload = useAttachmentUpload(
-    uploadTarget,
-    attachmentLimits,
-    onAttachmentUploaded,
-    draftsProp,
-    draftKey,
-  );
+  const upload = useAttachmentUpload(uploadTarget, attachmentLimits, draftsProp, draftKey);
   const attachEnabled = Boolean(uploadTarget) && !disabled;
   const uploading = upload.busy;
   // Whether any attachment — queued, uploading, ready or even failed-but-not-
@@ -1180,17 +1176,10 @@ export default function ChatComposer({
   // onUpdate, so they cannot disagree.
   const handleComposerSend = async (body: string): Promise<SendResult> => {
     const at = scheduleAtRef.current;
-    if (at && schedule) {
-      scheduleAtRef.current = null;
-      const snapshot = drafts.createSendSnapshot(draftKey ?? "", {
-        text: true,
-        attachmentLocalIds: [],
-        voice: false,
-      });
-      return sendStatingPriority(body, undefined, snapshot, (text, _ids, intent) =>
-        schedule.onSchedule(text, intent?.priority ?? "standard", at),
-      );
-    }
+    scheduleAtRef.current = null;
+    // Issue #1395: a schedule takes the files and the priority exactly as a send does.
+    const deliver: typeof onSend =
+      at && schedule ? (...message) => schedule.onSchedule(at, ...message) : onSend;
     const readyAttachments = resolvePublishableAttachments(upload.getItems());
     if (readyAttachments === null) return { status: "stale" };
     const publishedLocalIds = readyAttachments.map((item) => item.localId);
@@ -1204,6 +1193,7 @@ export default function ChatComposer({
       body,
       publishedAttachmentIds.length ? publishedAttachmentIds : undefined,
       snapshot,
+      deliver,
     );
     if (result.status === "sent") {
       // The queue's own bookkeeping for what the draft just consumed — by
@@ -1404,10 +1394,7 @@ export default function ChatComposer({
               canSchedule={Boolean(schedule)}
               scheduleDisabledReason={scheduleDisabledReason({
                 canSend: sendable,
-                attachments: hasComposerAttachments,
-                reply: replyPreview,
-                reference: referencePreview.status,
-                priority,
+                filesPending: resolvePublishableAttachments(upload.items) === null,
               })}
               onSchedulePick={pickScheduleTime}
             />

@@ -67,6 +67,12 @@ depende de D-1, D-2 e D-5 (§10.4). Nenhuma decisão pendente foi tomada, D-6
 inclusive. Onde a tabela da #1218 acima diz que os eventos não levam `read_seq`,
 leia-se: `conversation.read` e `conversation.unread` não levam.
 
+**Atualização da #1223 (29/12/2026).** O web consome `read_cursor.updated`: a
+fronteira confirmada avança pelo evento, e a contagem só pela resposta do
+servidor (§10.5). `read_counts.invalidated` segue inativo e sem consumidor. As
+duas capabilities seguem desligadas, e nenhuma decisão pendente foi tomada, D-6
+inclusive.
+
 **Como ler.** Cada afirmação pertence a uma destas categorias:
 
 - **Fato:** comportamento atual, com evidência no código (arquivo e função ou
@@ -156,7 +162,7 @@ pode ser uma segunda fonte independente.
 | #1220 coalescer/retry/offline | **Existe** em grande parte                     | Entregue: retry, reconnect e posição pendente entre reloads da mesma aba (§14.2)                 |
 | #1221 unread/FIRST_UNREAD     | **Existe**                                     | Ordem e paginação (§6, D-9), boundary pela fronteira + predicado de elegibilidade (§9.2)         |
 | #1222 realtime                | Parcial                                        | Evento do próprio cursor ativo; sinal agregado implementado e inativo (§10.4)                    |
-| #1223 multi-tab/reconnect     | Parcial: converge só por refetch/reload        | §10                                                                                              |
+| #1223 multi-tab/reconnect     | **Existe**                                     | Entregue no web: evento do próprio cursor conciliado com as respostas HTTP (§10.5)               |
 | #1224/#1225 counts/readers    | Inexistente                                    | Versão de snapshot batch (§10.3, D-6), índices (§12)                                             |
 | #1226 membership/policy       | Inexistente                                    | Modelo de elegibilidade (§8, D-2)                                                                |
 
@@ -822,7 +828,7 @@ As projeções podem divergir **sem** indicar uma segunda fonte de verdade:
 | Lacuna na janela (deep link)       | `↓ N` < badge: a janela não tem as mensagens da lacuna                                                              | Paginação ou refetch                                              |
 | Exclusão sem evento                | A janela tem uma mensagem que a contagem não tem                                                                    | Refetch ou próxima resposta de escrita                            |
 | Commit tardio ou publicação (§6)   | A contagem do servidor pode incluir uma mensagem que a janela ainda não tem, ou excluí-la por estar atrás do cursor | Refetch. Correção estrutural pela seq (#1216)                     |
-| Outra aba ou dispositivo leu mais  | `read_through` à frente do progresso local. A timeline adota sem reescrever                                         | Refetch, reconnect ou `pageshow` (hoje). Evento (#1222)           |
+| Outra aba ou dispositivo leu mais  | `read_through` à frente do progresso local. A timeline adota sem reescrever                                         | Evento (#1223), refetch, reconnect ou `pageshow`                  |
 | Contagem de abertura desatualizada | FIRST_UNREAD por contagem pode cair uma ou mais linhas fora                                                         | Fallback para a mais antiga carregada (`openPosition.ts:113-117`) |
 | Servidor sem `precise_read_cursor` | A contagem do servidor fica como está, sem projeção parcial                                                         | Primeiro payload preciso                                          |
 
@@ -873,7 +879,7 @@ descartados por `conversationKey`/`scope.isCurrent`. `conversation.read` e
 `conversation.unread` chegam só às sessões do próprio leitor, não levam posição,
 época nem contagem, e apenas pedem um refetch da sidebar. Quem os perde converge
 em refetch, reconnect, `pageshow` ou reload. Desde a #1222, `read_cursor.updated`
-leva a posição às mesmas sessões (§10.4); o web ainda não o consome (#1223).
+leva a posição às mesmas sessões (§10.4), e o web a aplica desde a #1223 (§10.5).
 
 ### 10.2 Propriedades que o realtime futuro precisa separar
 
@@ -961,6 +967,41 @@ máximo uma pendente por conversa e descartar a resposta pedida antes da última
 invalidação. Ela dispensa contador no servidor, mas não ordena respostas de
 réplicas com snapshots diferentes nem cobre mudanças que não emitem sinal, como
 exclusão e membership.
+
+### 10.5 O que a #1223 entrega
+
+O comportamento está em
+[`chat-conversation-read-state.md`](../api/chat-conversation-read-state.md#web-client),
+_Read cursor events_. Não há store novo: a linha da sidebar continua sendo a única
+projeção, com o mesmo comparador, o mesmo writer e o mesmo refetch.
+
+- **Duas fronteiras, uma contagem.** O evento não leva contagem. A posição dele fica
+  ao lado da base (`confirmed`), e a base (`serverRead`) só muda com uma resposta
+  HTTP nessa posição ou depois dela. Juntar as duas faria a contagem antiga passar
+  por snapshot da posição nova.
+- **Ordem.** `(unread_epoch, posição)` para a fronteira; `read_seq` à parte, por
+  máximo. O `read_seq` guardado não alimenta nenhuma projeção e não prova exposição
+  (§7.4).
+- **Ordens diferentes não se comparam.** Uma posição com `message_seq` e outra sem
+  não estão antes nem depois uma da outra. O cliente mantém a que tem e aceita a da
+  outra ordem só de uma request enviada depois da última confirmação. Isso vale
+  também para respostas HTTP, que antes caíam na comparação por `created_at`. D-8 e
+  D-9 seguem pendentes.
+- **Época e timeline no mesmo commit.** O writer adota a época nova quando a timeline
+  aberta também a adota. Antes disso, uma leitura ainda em curso sairia sob a época
+  nova e desfaria o "marcar como não lida"; sob a antiga, o servidor a recusa.
+- **Limites.** Entre o evento e a resposta, badge e `↓ N` podem divergir (§9.1). Se o
+  refetch e a sua única repetição falharem, a contagem antiga fica até o próximo
+  gatilho. Continuam valendo DR-I-002, DR-I-006 e os limites do §14.4.
+
+**Implicações para D-6 (sem decidir).** O que a #1223 usa para ordenar respostas é
+causal e local: a request foi enviada antes ou depois de o cliente conhecer a
+fronteira. Isso funciona porque cada resposta traz a posição a que a contagem se
+refere, e a posição é comparável. Um snapshot de read counts não tem posição
+equivalente: `read_seq` e `unread_epoch` são de um leitor, e o relógio de requests
+é uma geração local, não uma versão do servidor (§10.3). O refetch da sidebar mostra
+que uma busca em voo e uma pendente bastam para coalescer; não mostra que bastam
+para ordenar.
 
 ## 11. Segurança e privacidade (threat model proporcional)
 
@@ -1102,8 +1143,9 @@ Registrados aqui, sem alterar issues remotas:
    que falta aprovar e as pendências estão no §14.3.4.
 7. **#1222/#1223:** a #1222 entregou o evento por usuário do próprio cursor e a
    invalidação sem identidade, coalescida por réplica e inativa (§10.4). Pendentes:
-   ativá-la (D-1, D-2, D-5), consumir os eventos e o resync no reconnect (#1223,
-   §10.2) e D-6.
+   ativá-la (D-1, D-2, D-5) e D-6. A #1223 entregou o consumo do cursor no web
+   (§10.5). O resync dos counts no reconnect (§10.2) fica com a #1224, que cria a
+   busca batch.
 8. **#1224/#1225:** batch com teto; versão conforme D-6 (§10.3); índices
    conforme D-1/D-2; policy. A #1224 não consome `read_seq` como receipt
    antes de D-1, D-2 e D-5 e dos contratos da #1221 e da #1226 (H4).
@@ -1487,8 +1529,10 @@ que segue ativo. A nova expectativa é a do modo por seq.
 - revogação concorrente além do store (#1231). A #1217 cobre o store: antes
   da escrita e entre os statements, em canal privado, DM e workspace;
 - saída e reentrada com o cenário do §8.3 (#1226);
-- realtime duplicado, atrasado, fora de ordem e multi-tab sem reload, e
-  respostas batch fora de ordem e snapshots com mesma versão após deleção ou
+- realtime duplicado, atrasado, fora de ordem e multi-tab sem reload: criados na
+  #1223 (`sidebarReadState.test.ts`, `useChatSidebar.test.tsx` e
+  `read-cursor.spec.ts`, este com o servidor simulado);
+- respostas batch fora de ordem e snapshots com mesma versão após deleção ou
   mudança de membership (D-6, #1222–#1224);
 - benchmark de counts com centenas de leitores e do contador de seq (#1224/#1232);
 - read independente de ack em E2E (#1231).

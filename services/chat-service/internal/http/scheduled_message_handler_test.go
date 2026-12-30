@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,7 @@ func (l scheduledLimiter) AllowActionWithLimit(context.Context, string, string, 
 
 type fakeScheduledManager struct {
 	scheduled service.ScheduleMessageInput
+	updated   service.UpdateScheduledMessageInput
 	err       error
 	cancelled string
 }
@@ -40,10 +42,13 @@ func (f *fakeScheduledManager) Schedule(_ context.Context, in service.ScheduleMe
 }
 
 func (f *fakeScheduledManager) List(context.Context, string, string, string, string) ([]domain.ScheduledMessage, error) {
-	return []domain.ScheduledMessage{{ID: "s1", Status: "failed", FailureReason: "no_access"}}, f.err
+	return []domain.ScheduledMessage{{ID: "s1", Status: "failed", FailureReason: "no_access",
+		ScheduledExtras: domain.ScheduledExtras{ParentMessageID: "p", AttachmentIDs: []string{"f1", "gone"}},
+		Attachments:     []domain.MessageAttachment{{ID: "f1", Filename: "foto.png"}}, Parent: &domain.MessageReference{}}}, f.err
 }
 
-func (f *fakeScheduledManager) Update(context.Context, service.UpdateScheduledMessageInput) (domain.ScheduledMessage, error) {
+func (f *fakeScheduledManager) Update(_ context.Context, in service.UpdateScheduledMessageInput) (domain.ScheduledMessage, error) {
+	f.updated = in
 	return domain.ScheduledMessage{}, f.err
 }
 
@@ -72,6 +77,7 @@ func serveScheduled(h *ScheduledMessageHandler, r *http.Request) *httptest.Respo
 	mux.HandleFunc("POST "+RouteChannelScheduledMessages, h.CreateChannel)
 	mux.HandleFunc("GET "+RouteDMScheduledMessages, h.ListDM)
 	mux.HandleFunc("DELETE "+RouteScheduledMessage, h.Cancel)
+	mux.HandleFunc("PATCH "+RouteScheduledMessage, h.Update)
 	mux.HandleFunc("POST "+RouteScheduledMessageSend, h.SendNow)
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
@@ -149,5 +155,40 @@ func TestScheduledListAndCancel(t *testing.T) {
 	w = serveScheduled(h, scheduledRequest(http.MethodDelete, "/api/chat/scheduled-messages/"+scheduledTestTarget, "u1", ""))
 	if w.Code != http.StatusNoContent || mgr.cancelled != scheduledTestTarget {
 		t.Fatalf("cancel %d %q", w.Code, mgr.cancelled)
+	}
+}
+
+// Issue #1395: the extras in and out.
+func TestScheduledExtrasOverHTTP(t *testing.T) {
+	mgr := &fakeScheduledManager{}
+	h := NewScheduledMessageHandler(scheduledWorkspace{}, mgr, scheduledLimiter{})
+	w := serveScheduled(h, scheduledRequest(http.MethodPost, "/api/chat/channels/"+scheduledTestTarget+"/scheduled-messages", "u1",
+		`{"body_text":"","send_at":"2026-12-24T12:00:00Z","priority":"urgent","parent_message_id":"p","referenced_message_id":"r",
+		  "attachment_ids":["f"],"acknowledgement_required":true,"persistent_notifications":true}`))
+	want := domain.ScheduledExtras{ParentMessageID: "p", ReferencedMessageID: "r", AttachmentIDs: []string{"f"},
+		AcknowledgementRequired: true, PersistentNotifications: true}
+	if w.Code != http.StatusCreated || !reflect.DeepEqual(mgr.scheduled.ScheduledExtras, want) {
+		t.Fatalf("status %d, extras %+v", w.Code, mgr.scheduled.ScheduledExtras)
+	}
+	patch := "/api/chat/scheduled-messages/" + scheduledTestTarget
+	w = serveScheduled(h, scheduledRequest(http.MethodPatch, patch, "u1",
+		`{"body_text":"x","send_at":"2026-12-24T12:00:00Z","remove_reference":true,"remove_attachment_ids":["f"]}`))
+	if w.Code != http.StatusOK || !mgr.updated.RemoveReference || len(mgr.updated.RemoveAttachmentIDs) != 1 {
+		t.Fatalf("status %d, update %+v", w.Code, mgr.updated)
+	}
+	w = serveScheduled(h, scheduledRequest(http.MethodPatch, patch, "u1",
+		`{"body_text":"x","send_at":"2026-12-24T12:00:00Z","attachment_ids":["f"]}`))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("an edit that adds a file: %d, want refused", w.Code)
+	}
+}
+
+func TestScheduledListShowsWhatEachMessageCarries(t *testing.T) {
+	h := NewScheduledMessageHandler(scheduledWorkspace{}, &fakeScheduledManager{}, scheduledLimiter{})
+	w := serveScheduled(h, scheduledRequest(http.MethodGet, "/api/chat/dm/"+scheduledTestTarget+"/scheduled-messages", "u1", ""))
+	for _, want := range []string{`"attachment_ids":["f1","gone"]`, `"filename":"foto.png"`, `"parent":{"available":false}`} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("list has no %s: %s", want, w.Body)
+		}
 	}
 }

@@ -276,6 +276,11 @@
     object-fit: cover;
   }
 
+  /* A page is recognized by its top. */
+  img.composer-file__image {
+    object-position: top;
+  }
+
   .composer-file__image[hidden] {
     display: none;
   }

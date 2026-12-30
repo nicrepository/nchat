@@ -16,7 +16,8 @@ import { safeAvatarUrl } from "./avatarUrl";
 import { parseMessageLinks } from "./messageLinks";
 import { parseWebhookAttachments } from "./webhookAttachments";
 import { parseWebhookMentions } from "./webhookMentions";
-import { parseMessageSeq, type TimelinePosition } from "./messages/messageOrder";
+import { parseMessageSeq } from "./messages/messageOrder";
+import { isUnreadEpoch, parseReadThrough } from "./readCursor";
 import { ApiRequestError, apiFetch } from "../lib/api";
 import { onAuthChange } from "../lib/authSession";
 import {
@@ -297,22 +298,6 @@ function isUnreadCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-/**
- * The server's read point off the wire (issue #1082): a message position, an
- * instant (`message_id` null), or null when the viewer never read here.
- * Anything malformed is treated as absent, never as a position.
- */
-function parseReadThrough(raw: unknown): TimelinePosition | null | undefined {
-  if (raw === null) return null;
-  if (typeof raw !== "object") return undefined;
-  const point = raw as Record<string, unknown>;
-  const { created_at: createdAt, message_id: messageId } = point;
-  const messageSeq = parseMessageSeq(point.message_seq);
-  if (typeof createdAt !== "string" || createdAt === "") return undefined;
-  if (messageId !== null && typeof messageId !== "string") return undefined;
-  return { createdAt, id: messageId, ...(messageSeq === undefined ? {} : { messageSeq }) };
-}
-
 /** The read-state fields every server answer about a conversation shares. */
 interface ReadStateResponse {
   unread_count?: unknown;
@@ -325,7 +310,7 @@ interface ReadStateResponse {
 
 function parseUnreadEpoch(value: unknown): number | null | undefined {
   if (value === undefined) return null;
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  return isUnreadEpoch(value) ? value : undefined;
 }
 
 /**
@@ -1163,7 +1148,7 @@ interface QuoteResponse {
   author_display_name?: unknown;
 }
 
-interface ReferenceResponse {
+export interface ReferenceResponse {
   available: boolean;
   message_id?: string;
   target_type?: "channel" | "dm";
@@ -1547,7 +1532,7 @@ function mapQuote(r: QuoteResponse): Message["quoted"] {
   };
 }
 
-function mapReference(r: ReferenceResponse): NonNullable<Message["reference"]> {
+export function mapReference(r: ReferenceResponse): NonNullable<Message["reference"]> {
   if (
     !r.available ||
     !r.message_id ||

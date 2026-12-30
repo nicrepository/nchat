@@ -135,7 +135,8 @@ test.describe("meeting scheduling with mobile message actions #1152", () => {
     const finger = await page.context().newCDPSession(page);
     await finger.send("Input.dispatchTouchEvent", {
       type: "touchStart",
-      touchPoints: [{ x: box.x + 30, y: box.y + box.height / 2 }],
+      // Its far end: the release lands on the dialog, and must not press a button there.
+      touchPoints: [{ x: box.x + box.width - 6, y: box.y + box.height / 2 }],
     });
     const trigger = page.getByRole("button", { name: "Agendar reunião", exact: true });
     await trigger.focus();

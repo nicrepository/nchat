@@ -7,7 +7,14 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
-import { createScenario, installMessagingMocks, makeMessage } from "./helpers/messagingApi";
+import {
+  OTHER_USER_ID,
+  OTHER_USER_NAME,
+  createScenario,
+  installMessagingMocks,
+  makeMessage,
+  revealActions,
+} from "./helpers/messagingApi";
 import { openFormatting } from "./helpers/look";
 
 interface MockScheduled {
@@ -20,9 +27,32 @@ interface MockScheduled {
   send_at: string;
   status: string;
   failure_reason?: string;
+  parent_message_id?: string;
+  attachment_ids?: string[];
+  attachments?: unknown[];
+  parent?: unknown;
 }
 
 const CHANNEL = "sched-channel";
+const PICTURE = {
+  id: "f-1",
+  filename: "quadro.png",
+  content_type: "image/png",
+  size: 2048,
+  status: "clean",
+  preview_status: "unsupported",
+};
+const ANSWERED = {
+  available: true,
+  message_id: "m-1",
+  target_type: "channel",
+  target_id: CHANNEL,
+  target_label: "Projetos",
+  author_display_name: OTHER_USER_NAME,
+  body: "Bom dia, pessoal",
+  body_format: "v3",
+  created_at: "2026-07-15T12:00:00.000Z",
+};
 
 function scheduled(overrides: Partial<MockScheduled> = {}): MockScheduled {
   return {
@@ -43,12 +73,20 @@ async function openWithScheduled(page: Page, initial: MockScheduled[] = []) {
     kind: "channel",
     targetId: CHANNEL,
     targetName: "Projetos",
-    messages: [makeMessage({ id: "m-1", body_text: "Bom dia, pessoal" })],
+    messages: [
+      makeMessage({
+        id: "m-1",
+        sender_id: OTHER_USER_ID,
+        sender_display_name: OTHER_USER_NAME,
+        body_text: "Bom dia, pessoal",
+      }),
+    ],
   });
   await installMessagingMocks(page, scenario);
   const state = {
     items: [...initial],
-    created: [] as Record<string, string>[],
+    created: [] as Record<string, unknown>[],
+    changes: [] as Record<string, unknown>[],
     sentNow: [] as string[],
   };
   const json = (status: number, data?: unknown) => ({
@@ -61,9 +99,14 @@ async function openWithScheduled(page: Page, initial: MockScheduled[] = []) {
       await route.fulfill(json(200, { scheduled_messages: state.items }));
       return;
     }
-    const body = route.request().postDataJSON() as Record<string, string>;
+    const body = route.request().postDataJSON() as Partial<MockScheduled>;
     state.created.push(body);
-    const item = scheduled({ id: `s-new-${state.created.length}`, ...body });
+    const item = scheduled({
+      id: `s-new-${state.created.length}`,
+      ...body,
+      ...(body.attachment_ids && { attachments: [PICTURE] }),
+      ...(body.parent_message_id && { parent: ANSWERED }),
+    });
     state.items.push(item);
     await route.fulfill(json(201, item));
   });
@@ -79,10 +122,14 @@ async function openWithScheduled(page: Page, initial: MockScheduled[] = []) {
       state.items = state.items.filter((i) => i.id !== id);
       await route.fulfill({ status: 204 });
     } else {
-      const body = route.request().postDataJSON() as Record<string, string>;
+      const { remove_reference, remove_attachment_ids, ...body } = route
+        .request()
+        .postDataJSON() as Record<string, unknown>;
+      state.changes.push({ remove_reference, remove_attachment_ids, ...body });
       const updated = {
         ...state.items.find((i) => i.id === id)!,
         ...body,
+        ...(remove_reference ? { parent: undefined, parent_message_id: undefined } : {}),
         status: "scheduled",
         failure_reason: undefined,
       };
@@ -222,6 +269,93 @@ test("uma mensagem que não pôde sair aparece como não enviada, com o motivo",
   await expect(item).toContainText("link bloqueado por segurança");
   await expect(item.getByTestId("scheduled-send-now")).toHaveCount(0);
   await expect(item.getByTestId("scheduled-reschedule")).toBeVisible();
+});
+
+test("agenda uma resposta com imagem: tudo vai junto e o compositor esvazia", async ({ page }) => {
+  const state = await openWithScheduled(page);
+  const cancelled: string[] = [];
+  await page.route("**/api/files/**", async (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    cancelled.push(route.request().url());
+    await route.fulfill({ status: 204 });
+  });
+  await page.route(`**/api/files/channels/${CHANNEL}/attachments`, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fulfill({
+      status: 201,
+      contentType: "application/json",
+      body: JSON.stringify({
+        data: {
+          id: PICTURE.id,
+          filename: PICTURE.filename,
+          contentType: PICTURE.content_type,
+          size: PICTURE.size,
+          status: "pending_scan",
+          previewStatus: "pending",
+        },
+      }),
+    });
+  });
+
+  await (await revealActions(page, "m-1")).getByRole("button", { name: "Responder" }).click();
+  await expect(page.getByTestId("chat-composer-quote")).toBeVisible();
+  const choosing = page.waitForEvent("filechooser");
+  await page.getByTestId("chat-composer-attach-btn").click();
+  await (
+    await choosing
+  ).setFiles({ name: "quadro.png", mimeType: "image/png", buffer: Buffer.from("png") });
+  await expect(page.getByTestId("chat-composer-pending-attachment")).toBeVisible();
+
+  // Sem texto nenhum: a imagem já é a mensagem.
+  await page.getByTestId("chat-schedule-btn").click();
+  await page.getByTestId("schedule-preset-tomorrow").click();
+  await expect.poll(() => state.created.length).toBe(1);
+  expect(state.created[0]).toMatchObject({
+    parent_message_id: "m-1",
+    attachment_ids: [PICTURE.id],
+  });
+  await expect(page.getByTestId("chat-composer-quote")).toHaveCount(0);
+  await expect(page.getByTestId("chat-composer-pending-attachment")).toHaveCount(0);
+
+  await page.getByTestId("scheduled-strip-open").click();
+  const item = page.getByTestId("scheduled-item-s-new-1");
+  await expect(item.getByTestId("scheduled-file")).toContainText("quadro.png");
+  await expect(item.getByTestId("scheduled-reply")).toContainText("Bom dia, pessoal");
+  expect(cancelled, "o arquivo agendado não é apagado").toEqual([]);
+
+  await item.getByRole("button", { name: "Tirar resposta" }).click();
+  await expect(item.getByTestId("scheduled-reply")).toHaveCount(0);
+  expect(state.changes[0].remove_reference).toBe(true);
+});
+
+test("o link bloqueado sai da mensagem e ela ganha um horário novo de uma vez", async ({
+  page,
+}) => {
+  const state = await openWithScheduled(page, [
+    scheduled({
+      id: "s-f",
+      status: "failed",
+      failure_reason: "blocked_link",
+      send_at: new Date(Date.now() - 3600_000).toISOString(),
+    }),
+  ]);
+  await page.getByTestId("scheduled-strip-open").click();
+  const item = page.getByTestId("scheduled-item-s-f");
+  await item.getByTestId("scheduled-edit").click();
+  const editor = item.getByTestId("scheduled-edit-input-s-f");
+  await editor.click();
+  await editor.press("ControlOrMeta+a");
+  await editor.pressSequentially("Sem o link");
+  await item.getByTestId("scheduled-edit-save").click();
+  await expect(item).toContainText("Sem o link");
+  expect(state.changes).toEqual([]);
+  await item.getByTestId("schedule-preset-tomorrow").click();
+  await expect.poll(() => state.changes.length).toBe(1);
+  expect(state.changes[0]).toMatchObject({
+    body_text: "Sem o link",
+    send_at: await tomorrowNineIso(page),
+  });
+  await expect(page.getByTestId("scheduled-item-s-f")).toContainText("Amanhã às 09:00");
 });
 
 test.describe("no celular", () => {
