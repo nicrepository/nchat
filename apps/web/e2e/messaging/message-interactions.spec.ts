@@ -133,9 +133,9 @@ test.describe("interações de mensagem — reação, favorito e pin", () => {
 
     await expect(page).toHaveURL("/chat/dm/e2e-dm-other");
     const directMessages = page.getByRole("region", { name: "Mensagens diretas" });
-    await expect(directMessages.getByRole("option", { name: OTHER_USER_NAME })).toHaveCount(1);
-    await expect(directMessages.getByRole("option", { name: OTHER_USER_NAME })).toHaveAttribute(
-      "aria-selected",
+    await expect(directMessages.getByRole("link", { name: OTHER_USER_NAME })).toHaveCount(1);
+    await expect(directMessages.getByRole("link", { name: OTHER_USER_NAME })).toHaveAttribute(
+      "aria-current",
       "true",
     );
     expect(scenario.requests.dmCreates).toEqual([{ otherUserId: OTHER_USER_ID }]);
@@ -177,7 +177,7 @@ test.describe("interações de mensagem — reação, favorito e pin", () => {
 
     await page
       .getByRole("region", { name: "Grupos" })
-      .getByRole("option", { name: `Grupo ${GROUP_DM_NAME}` })
+      .getByRole("link", { name: `Grupo ${GROUP_DM_NAME}` })
       .click();
     await expect(page).toHaveURL(`/chat/dm/${GROUP_DM_ID}`);
     await expect(messageBubble(page, incoming.id)).toHaveCount(0);
@@ -209,7 +209,7 @@ test.describe("interações de mensagem — reação, favorito e pin", () => {
 
     const groupOption = page
       .getByRole("region", { name: "Grupos" })
-      .getByRole("option", { name: `Grupo ${GROUP_DM_NAME}` });
+      .getByRole("link", { name: `Grupo ${GROUP_DM_NAME}` });
     await expect(groupOption.getByLabel("1 não lidas")).toHaveCount(0);
 
     await emitMessageCreated(page, scenario, {
@@ -771,12 +771,12 @@ test.describe("interações de mensagem — reação, favorito e pin", () => {
     await expect(
       page
         .getByRole("region", { name: "Grupos" })
-        .getByRole("option", { name: `Grupo ${GROUP_DM_NAME}` }),
-    ).toHaveAttribute("aria-selected", "true");
+        .getByRole("link", { name: `Grupo ${GROUP_DM_NAME}` }),
+    ).toHaveAttribute("aria-current", "true");
     await expect(
       page
         .getByRole("region", { name: "Mensagens diretas" })
-        .getByRole("option", { name: `Mensagem direta com ${GROUP_DM_NAME}` }),
+        .getByRole("link", { name: `Mensagem direta com ${GROUP_DM_NAME}` }),
     ).toHaveCount(0);
 
     const originalBubble = messageBubble(page, original.id);

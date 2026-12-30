@@ -50,23 +50,23 @@ type Surface = {
 const surfaces: Record<"dm" | "canal" | "grupo", Surface> = {
   dm: {
     kind: "dm",
-    row: (page, name) => page.getByRole("option", { name: `Mensagem direta com ${name}` }),
-    otherRow: (page) => page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) }),
+    row: (page, name) => page.getByRole("link", { name: `Mensagem direta com ${name}` }),
+    otherRow: (page) => page.getByRole("link", { name: new RegExp(OTHER_CHANNEL_NAME) }),
     postUrl: (id) => `/api/chat/dm/${id}/messages`,
     posts: (scenario) => scenario.requests.dmPosts,
   },
   canal: {
     kind: "channel",
-    row: (page, name) => page.getByRole("option", { name: `Canal ${name}` }),
-    otherRow: (page) => page.getByRole("option", { name: new RegExp(GROUP_DM_NAME) }),
+    row: (page, name) => page.getByRole("link", { name: `Canal ${name}` }),
+    otherRow: (page) => page.getByRole("link", { name: new RegExp(GROUP_DM_NAME) }),
     postUrl: (id) => `/api/chat/channels/${id}/messages`,
     posts: (scenario) => scenario.requests.channelPosts,
   },
   grupo: {
     kind: "dm",
     conversationType: "group",
-    row: (page, name) => page.getByRole("option", { name: `Grupo ${name}` }),
-    otherRow: (page) => page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) }),
+    row: (page, name) => page.getByRole("link", { name: `Grupo ${name}` }),
+    otherRow: (page) => page.getByRole("link", { name: new RegExp(OTHER_CHANNEL_NAME) }),
     postUrl: (id) => `/api/chat/dm/${id}/messages`,
     posts: (scenario) => scenario.requests.dmPosts,
   },
@@ -134,7 +134,7 @@ async function attachFile(page: Page, name: string) {
 /** Leaves for the other conversation and comes back through the sidebar. */
 async function leaveAndReturn(page: Page, surface: Surface, targetName: string) {
   await surface.otherRow(page).click();
-  await expect(surface.row(page, targetName)).toHaveAttribute("aria-selected", "false");
+  await expect(surface.row(page, targetName)).toHaveAttribute("aria-current", "false");
   // The row of the conversation left behind advertises its draft — and only
   // that: the badge is presence, never content.
   await expect(draftBadge(surface.row(page, targetName))).toHaveText("Rascunho");
@@ -142,7 +142,7 @@ async function leaveAndReturn(page: Page, surface: Surface, targetName: string) 
   await expect(composerQuote(page)).toHaveCount(0);
   await expect(pendingAttachment(page)).toHaveCount(0);
   await surface.row(page, targetName).click();
-  await expect(surface.row(page, targetName)).toHaveAttribute("aria-selected", "true");
+  await expect(surface.row(page, targetName)).toHaveAttribute("aria-current", "true");
 }
 
 async function sendAndAwaitAck(page: Page, surface: Surface, targetId: string) {
@@ -166,7 +166,7 @@ async function expectNothingLeftOf(
   await expect(page.getByRole("button", { name: "Enviar mensagem" })).toBeDisabled();
 
   await surface.otherRow(page).click();
-  await expect(surface.row(page, targetName)).toHaveAttribute("aria-selected", "false");
+  await expect(surface.row(page, targetName)).toHaveAttribute("aria-current", "false");
   await expect(draftBadge(surface.row(page, targetName))).toHaveCount(0);
   await surface.row(page, targetName).click();
   await expect(page.getByText(sentText)).toBeVisible();
@@ -330,12 +330,12 @@ test.describe("rascunho com anexo", () => {
     expect(scenario.requests.attachmentUploads).toHaveLength(1);
 
     await surface.otherRow(page).click();
-    await expect(surface.row(page, targetName)).toHaveAttribute("aria-selected", "false");
+    await expect(surface.row(page, targetName)).toHaveAttribute("aria-current", "false");
     await expect(composerInput(page)).toHaveText("");
     await expect(composerQuote(page)).toHaveCount(0);
     await expect(pendingAttachment(page)).toHaveCount(0);
     await surface.row(page, targetName).click();
-    await expect(surface.row(page, targetName)).toHaveAttribute("aria-selected", "true");
+    await expect(surface.row(page, targetName)).toHaveAttribute("aria-current", "true");
 
     await expect(composerQuote(page)).toContainText(originalText);
     await expect(composerInput(page)).toHaveText(draftText);
@@ -405,9 +405,9 @@ test.describe("envio em voo sobrevive ao remount do composer", () => {
     // would hang this worker long after the assertion that matters failed.
     try {
       await surface.otherRow(page).click();
-      await expect(surface.row(page, targetName)).toHaveAttribute("aria-selected", "false");
+      await expect(surface.row(page, targetName)).toHaveAttribute("aria-current", "false");
       await surface.row(page, targetName).click();
-      await expect(surface.row(page, targetName)).toHaveAttribute("aria-selected", "true");
+      await expect(surface.row(page, targetName)).toHaveAttribute("aria-current", "true");
 
       // Back on A with S1 still open: the draft is shown as going out, not
       // as sendable again — by the button, and by Enter.

@@ -90,7 +90,7 @@ async function pick(page: Page, name: string) {
       (await navToggle(page).getAttribute("aria-expanded")) !== "true";
     if (closedDrawer) await navToggle(page).click();
   }
-  await page.getByRole("option", { name: new RegExp(name) }).click();
+  await page.getByRole("link", { name: new RegExp(name) }).click();
   await expect(header(page)).toContainText(name);
 }
 
@@ -161,7 +161,7 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
       await expectListOpenOver(page, url);
 
       // From the list, another conversation opens normally.
-      await page.getByRole("option", { name: new RegExp(GROUP_DM_NAME) }).click();
+      await page.getByRole("link", { name: new RegExp(GROUP_DM_NAME) }).click();
       await expect(header(page)).toContainText(GROUP_DM_NAME);
     });
   }
@@ -256,7 +256,7 @@ test.describe("Voltar contextual do cabeçalho (#1124)", () => {
 
     await page.reload();
     await expectListOpenOver(page, new URL(dmUrl).pathname);
-    if (redesign) await page.getByRole("option", { name: new RegExp(OTHER_USER_NAME) }).click();
+    if (redesign) await page.getByRole("link", { name: new RegExp(OTHER_USER_NAME) }).click();
     else await navToggle(page).click();
     await expect(sidebar(page)).toBeHidden();
 

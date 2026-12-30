@@ -7,7 +7,7 @@
  * most one list. Nothing here registers a per-row document listener — the one
  * outside-click listener belongs to the open popup and dies with it.
  *
- * The trigger is a real <button> outside the row's `role="option"` element, so
+ * The trigger is a real <button> outside the row's link, so
  * activating it can never select the conversation. It still stops propagation:
  * the row is a flex container whose click would otherwise be a plausible future
  * hazard, and a menu that navigates is the defect this issue exists to prevent.

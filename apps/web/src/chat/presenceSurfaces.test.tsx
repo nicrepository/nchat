@@ -161,7 +161,7 @@ function renderSidebar() {
 }
 
 function dmRow(): HTMLElement {
-  return screen.getByRole("option", { name: /Mensagem direta com Juliane Lino/ });
+  return screen.getByRole("link", { name: /Mensagem direta com Juliane Lino/ });
 }
 
 describe("sidebar DM rows", () => {
@@ -207,7 +207,7 @@ describe("sidebar DM rows", () => {
       complete: true,
     });
 
-    const group = screen.getByRole("option", { name: /Grupo Equipe Infra/ });
+    const group = screen.getByRole("link", { name: /Grupo Equipe Infra/ });
     expect(group).toHaveAccessibleName("Grupo Equipe Infra");
     expect(within(group).queryByTestId("presence-dot")).not.toBeInTheDocument();
   });

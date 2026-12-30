@@ -205,7 +205,7 @@ test.describe("painel de perfil em DM 1:1", () => {
     await expect(panel.getByRole("status")).toHaveText("E-mail copiado");
 
     // Trocar de DM com o painel aberto.
-    await page.getByRole("option", { name: /Marcos Prado/ }).click();
+    await page.getByRole("link", { name: /Marcos Prado/ }).click();
 
     await expect(panel.getByTestId("chat-details-profile-name")).toHaveText("Marcos Prado");
     const meta = panel.getByTestId("chat-details-profile-meta");
@@ -272,7 +272,7 @@ test.describe("painel de perfil em DM 1:1", () => {
     await expect(page.getByRole("complementary", { name: "Perfil" })).toBeVisible();
 
     // ── direct → group ───────────────────────────────────────────────────
-    await page.getByRole("option", { name: new RegExp(GROUP_DM_NAME) }).click();
+    await page.getByRole("link", { name: new RegExp(GROUP_DM_NAME) }).click();
     const groupPanel = page.getByRole("complementary", { name: "Detalhes do grupo" });
     await expect(groupPanel).toBeVisible();
     await expect(groupPanel.getByTestId("chat-details-group-name")).toHaveText(GROUP_DM_NAME);
@@ -280,14 +280,14 @@ test.describe("painel de perfil em DM 1:1", () => {
     await expect(page.getByTestId("chat-details-profile-name")).toHaveCount(0);
 
     // ── group → channel ──────────────────────────────────────────────────
-    await page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
+    await page.getByRole("link", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
     const channelPanel = page.getByRole("complementary", { name: "Detalhes do canal" });
     await expect(channelPanel).toBeVisible();
     await expect(channelPanel.getByText(/Canal público/)).toBeVisible();
     await expect(page.getByRole("complementary", { name: "Detalhes do grupo" })).toHaveCount(0);
 
     // ── channel → direct ─────────────────────────────────────────────────
-    await page.getByRole("option", { name: /Juliane Lino/ }).click();
+    await page.getByRole("link", { name: /Juliane Lino/ }).click();
     const profilePanel = page.getByRole("complementary", { name: "Perfil" });
     await expect(profilePanel).toBeVisible();
     await expect(profilePanel.getByTestId("chat-details-profile-name")).toHaveText("Juliane Lino");

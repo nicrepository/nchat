@@ -75,7 +75,7 @@ test.describe("criação de conversas — DM 1:1 e grupo ad-hoc", () => {
     await expect(
       page
         .getByRole("region", { name: "Mensagens diretas" })
-        .getByRole("option", { name: `Mensagem direta com ${SECOND_CANDIDATE_NAME}` }),
+        .getByRole("link", { name: `Mensagem direta com ${SECOND_CANDIDATE_NAME}` }),
     ).toBeVisible();
 
     expect(scenario.requests.dmCreates).toEqual([{ otherUserId: SECOND_CANDIDATE_ID }]);
@@ -117,7 +117,7 @@ test.describe("criação de conversas — DM 1:1 e grupo ad-hoc", () => {
     await expect(
       page
         .getByRole("region", { name: "Grupos" })
-        .getByRole("option", { name: "Grupo Infraestrutura E2E" }),
+        .getByRole("link", { name: "Grupo Infraestrutura E2E" }),
     ).toBeVisible();
 
     expect(scenario.requests.groupCreates).toEqual([
@@ -201,7 +201,7 @@ test.describe("criação de conversas — DM 1:1 e grupo ad-hoc", () => {
     const incomingId = `${targetId}-incoming`;
     const incomingRow = page
       .getByRole("region", { name: "Mensagens diretas" })
-      .getByRole("option", { name: new RegExp(`^Mensagem direta com ${SECOND_CANDIDATE_NAME}`) });
+      .getByRole("link", { name: new RegExp(`^Mensagem direta com ${SECOND_CANDIDATE_NAME}`) });
     await expect(incomingRow).toHaveCount(0);
 
     // O servidor já persistiu a DM e a primeira mensagem: a partir daqui
@@ -323,7 +323,7 @@ test.describe("descoberta em tempo real de um grupo recém-criado (#1103)", () =
   const groupRow = (page: Page) =>
     page
       .getByRole("region", { name: "Grupos" })
-      .getByRole("option", { name: new RegExp(`^Grupo ${groupName}`) });
+      .getByRole("link", { name: new RegExp(`^Grupo ${groupName}`) });
 
   const isSubscribed = (id: string) =>
     (
@@ -690,7 +690,7 @@ test.describe("identidade de grupo (#1026)", () => {
   }
 
   const groupRow = (page: Page, name: string) =>
-    page.getByRole("region", { name: "Grupos" }).getByRole("option", { name: `Grupo ${name}` });
+    page.getByRole("region", { name: "Grupos" }).getByRole("link", { name: `Grupo ${name}` });
 
   test("Automático: iniciais do nome no preview e na sidebar, sem identidade no request", async ({
     page,

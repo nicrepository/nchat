@@ -201,7 +201,7 @@ describe("ChatShell — foco ao fechar os detalhes abertos pela sidebar", () => 
   it("devolve o foco à linha que abriu o painel ao fechar pelo botão", async () => {
     const user = userEvent.setup();
     renderShell();
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     await openDetailsFromSidebar(user);
     // The panel takes focus on open — the behaviour this fix must not disturb.
@@ -217,7 +217,7 @@ describe("ChatShell — foco ao fechar os detalhes abertos pela sidebar", () => 
   it("devolve o foco à linha que abriu o painel ao fechar com Escape", async () => {
     const user = userEvent.setup();
     renderShell();
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     await openDetailsFromSidebar(user);
 
@@ -236,7 +236,7 @@ describe("ChatShell — foco ao fechar os detalhes abertos pela sidebar", () => 
     stubViewport(true);
     const user = userEvent.setup();
     renderShell();
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     await user.click(navToggle());
     await openDetailsFromSidebar(user);
@@ -274,7 +274,7 @@ describe("ChatShell — detalhes abertos pela sidebar convergem após rename (#8
   it("recarrega o painel aberto quando o canal é renomeado por outro cliente", async () => {
     const user = userEvent.setup();
     renderShell();
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     await openDetailsFromSidebar(user);
     expect(screen.getByTestId("chat-details-channel-name")).toHaveTextContent("Infra");
@@ -292,7 +292,7 @@ describe("ChatShell — detalhes abertos pela sidebar convergem após rename (#8
     });
 
     // The row converges, as it already did…
-    await screen.findByRole("option", { name: /Infraestrutura/ });
+    await screen.findByRole("link", { name: /Infraestrutura/ });
     // …and now so does the panel, without being closed and reopened.
     await waitFor(() =>
       expect(screen.getByTestId("chat-details-channel-name")).toHaveTextContent("Infraestrutura"),
@@ -308,7 +308,7 @@ describe("ChatShell — detalhes abertos pela sidebar convergem após rename (#8
   it("revalida capabilities mesmo quando o nome não mudou", async () => {
     const user = userEvent.setup();
     renderShell();
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     await openDetailsFromSidebar(user);
     await waitFor(() => expect(detailsReads()).toBe(1));
@@ -348,7 +348,7 @@ describe("ChatShell — detalhes abertos pela sidebar convergem após rename (#8
   // refetch for a panel nobody is looking at is wasted.
   it("não busca detalhes quando o rename acontece com o painel fechado", async () => {
     renderShell();
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     setServerChannelName("Infraestrutura");
     await act(async () => {
@@ -359,7 +359,7 @@ describe("ChatShell — detalhes abertos pela sidebar convergem após rename (#8
       });
     });
 
-    await screen.findByRole("option", { name: /Infraestrutura/ });
+    await screen.findByRole("link", { name: /Infraestrutura/ });
     expect(detailsReads()).toBe(0);
   });
 });
@@ -371,7 +371,7 @@ describe("ChatShell — a gaveta sobre a conversa aberta", () => {
     renderShell();
     await user.click(await screen.findByTestId("chat-nav-toggle"));
     expect(navToggle()).toHaveAttribute("aria-expanded", "true");
-    await user.click(await screen.findByRole("option", { name: /Plataforma/ }));
+    await user.click(await screen.findByRole("link", { name: /Plataforma/ }));
     await waitFor(() => expect(navToggle()).toHaveAttribute("aria-expanded", "false"));
   });
 });

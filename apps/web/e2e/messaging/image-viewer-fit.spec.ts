@@ -290,7 +290,7 @@ test("keeps a denied file blank and drops the gallery on conversation changes", 
   page,
 }, info) => {
   await openImageMessage(page, uniqueId(info, "viewer-context"));
-  await page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
+  await page.getByRole("link", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
   await expect(page.getByRole("button", { name: "Ampliar portrait.png" })).toHaveCount(0);
   await page.goBack();
   await page.route("**/api/files/attachments/fit-small/content", (route) =>

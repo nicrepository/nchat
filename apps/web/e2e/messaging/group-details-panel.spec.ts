@@ -158,7 +158,7 @@ test.describe("painel de detalhes do grupo", () => {
     await expect(composer).toContainText("rascunho que precisa sobreviver e continua editável");
 
     // ── 7. trocar para outro grupo com o painel aberto ───────────────────
-    await page.getByRole("option", { name: new RegExp(GROUP_DM_NAME) }).click();
+    await page.getByRole("link", { name: new RegExp(GROUP_DM_NAME) }).click();
     await expect(panel).toBeVisible();
     await expect(panel.getByTestId("chat-details-group-name")).toHaveText(GROUP_DM_NAME);
     // O outro grupo não tem descrição nem criador resolvido: os dois estados de
@@ -632,7 +632,7 @@ test.describe("painel de detalhes do grupo", () => {
     await expect(panel.getByTestId("chat-details-group-name")).toHaveText("Squad Plataforma");
     await expect(panel.getByRole("textbox", { name: "Nome do grupo" })).toHaveCount(0);
     await expect(page.getByTestId("chat-msg-header")).toContainText("Squad Plataforma");
-    await expect(page.getByRole("option", { name: /Squad Plataforma/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Squad Plataforma/ })).toBeVisible();
 
     expect(scenario.requests.groupRenames).toEqual([
       { conversationId: targetId, title: "Squad Plataforma" },

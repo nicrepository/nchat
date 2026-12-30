@@ -35,7 +35,7 @@ function buildScenario(testInfo: TestInfo, label: string) {
   return { targetId, scenario };
 }
 
-const channelRow = (page: Page) => page.getByRole("option", { name: /Canal Geral/ });
+const channelRow = (page: Page) => page.getByRole("link", { name: /Canal Geral/ });
 
 async function markUnread(page: Page, text: string) {
   const bubble = page.locator("[data-message-id]").filter({ hasText: text });

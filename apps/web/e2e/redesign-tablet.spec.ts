@@ -50,7 +50,7 @@ for (const width of [768, 834, 1023]) {
     await expect(page.getByRole("button", { name: "Conversas" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Voltar" })).toHaveCount(0);
 
-    await page.getByRole("option", { name: new RegExp(OTHER_USER_NAME) }).tap();
+    await page.getByRole("link", { name: new RegExp(OTHER_USER_NAME) }).tap();
     await expect(page).toHaveURL(/\/chat\/dm\//);
     await expect(sidebar(page)).toBeVisible();
   });
