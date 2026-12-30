@@ -172,6 +172,13 @@ func (s *gateStore) GetPreviewPage(
 	return record, nil
 }
 
+func (s *gateStore) HasPreviewTextLayer(context.Context, string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.pages[domain.PreviewTextLayerSlot]
+	return ok, nil
+}
+
 func (s *gateStore) setStatus(status domain.Status) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -444,6 +451,16 @@ func (f *gateFixture) publishSheetPreview(t *testing.T, content []byte) {
 // match, the same single write the real statement makes atomically.
 func (f *gateFixture) publishExtraPage(t *testing.T, page int, content []byte) {
 	t.Helper()
+	f.publishSlot(t, page, content, domain.PreviewContentTypeJPEG)
+}
+
+func (f *gateFixture) publishTextLayer(t *testing.T, content []byte) {
+	t.Helper()
+	f.publishSlot(t, domain.PreviewTextLayerSlot, content, domain.PreviewContentTypeTextLayer)
+}
+
+func (f *gateFixture) publishSlot(t *testing.T, page int, content []byte, contentType string) {
+	t.Helper()
 	objectID := uuid.New()
 	dataKey, err := crypto.NewDataKey()
 	if err != nil {
@@ -478,7 +495,7 @@ func (f *gateFixture) publishExtraPage(t *testing.T, page int, content []byte) {
 		PageNumber: page, ObjectID: objectID.String(), Size: int64(len(content)),
 		WrappedDEK: wrapped, KEKKeyID: keyID,
 		EnvelopeVersion: crypto.EnvelopeVersion, KeyWrapVersion: crypto.KeyWrapVersion,
-		ContentType: domain.PreviewContentTypeJPEG,
+		ContentType: contentType,
 	}
 	if f.store.preview.PreviewPageCount < page {
 		f.store.preview.PreviewPageCount = page
@@ -706,6 +723,63 @@ func TestDocumentPreviewRoutesCannotBypassScanOrPageBounds(t *testing.T) {
 		if response.Code != http.StatusNotFound {
 			t.Fatalf("%s status = %d, want 404", route, response.Code)
 		}
+	}
+}
+
+const gateTextLayer = `{"version":1,"sourcePages":1,"pages":[[[{"t":"segredo","b":[0,0,10,10]}]]]}`
+
+const documentTextRoute = "/document-preview/text"
+
+func TestDocumentPreviewTextIsServedLikeItsPages(t *testing.T) {
+	fixture := newGateFixture(t)
+	fixture.publishPreview(t, []byte("jpeg-preview-bytes"))
+	fixture.publishTextLayer(t, []byte(gateTextLayer))
+	fixture.store.setStatus(domain.StatusClean)
+
+	manifest := fixture.get(t, "/document-preview", nil)
+	if !strings.Contains(manifest.Body.String(), `"textLayer":true`) ||
+		!strings.Contains(manifest.Body.String(), `"pageCount":1`) {
+		t.Fatalf("manifest = %s", manifest.Body.String())
+	}
+	response := fixture.get(t, documentTextRoute, nil)
+	if response.Code != http.StatusOK || response.Body.String() != gateTextLayer {
+		t.Fatalf("text = %d %q", response.Code, response.Body.String())
+	}
+	assertInlinePreviewSecurityHeaders(t, documentTextRoute, domain.PreviewContentTypeTextLayer, response)
+}
+
+func TestDocumentPreviewTextIsAbsentWithoutBeingAnError(t *testing.T) {
+	fixture := newGateFixture(t)
+	fixture.publishPreview(t, []byte("jpeg-preview-bytes"))
+	fixture.store.setStatus(domain.StatusClean)
+
+	if manifest := fixture.get(t, "/document-preview", nil); strings.Contains(manifest.Body.String(), "textLayer") {
+		t.Fatalf("manifest announces a text that does not exist: %s", manifest.Body.String())
+	}
+	if response := fixture.get(t, documentTextRoute, nil); response.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", response.Code)
+	}
+}
+
+// The text is the document's content, so everything that withholds the document
+// withholds it too, before storage is opened.
+func TestDocumentPreviewTextCannotBypassScanOrAuthorization(t *testing.T) {
+	fixture := newGateFixture(t)
+	fixture.publishPreview(t, []byte("jpeg-preview-bytes"))
+	fixture.publishTextLayer(t, []byte(gateTextLayer))
+	for _, status := range []domain.Status{
+		domain.StatusPendingScan, domain.StatusRejected, domain.StatusFailed, domain.StatusDeleted,
+	} {
+		fixture.store.setStatus(status)
+		assertRefusedWithoutContent(t, fixture.get(t, documentTextRoute, nil), fixture.objects)
+	}
+	fixture.store.setStatus(domain.StatusClean)
+	fixture.store.refuseVisibility(domain.ErrNotFound)
+	if response := fixture.get(t, documentTextRoute, nil); response.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", response.Code)
+	}
+	if fixture.objects.openCount() != 0 {
+		t.Fatal("an unauthorised request reached storage")
 	}
 }
 

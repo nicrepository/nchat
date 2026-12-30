@@ -127,29 +127,50 @@ func sandboxConfig(ctx context.Context) webassembly.Config {
 // clock ran out — would make a slow-but-legitimate document indistinguishable
 // from one this service could never open at all.
 func renderPDFPages(ctx context.Context, data []byte) ([][]byte, error) {
+	var pages [][]byte
+	err := withPDFDocument(ctx, data, func(instance pdfium.Pdfium, document references.FPDF_DOCUMENT) error {
+		rendered, err := rasterizePDFPages(ctx, instance, document)
+		pages = rendered
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return pages, nil
+}
+
+// withPDFDocument opens data in a sandbox that exists only for this call.
+func withPDFDocument(
+	ctx context.Context, data []byte, use func(pdfium.Pdfium, references.FPDF_DOCUMENT) error,
+) error {
 	pool, err := webassembly.Init(sandboxConfig(ctx))
 	if err != nil {
 		// Building the sandbox failed, which says nothing about the document:
 		// transient, and worth another attempt.
-		return nil, fmt.Errorf("start pdf sandbox: %w", err)
+		return fmt.Errorf("start pdf sandbox: %w", err)
 	}
 	defer func() { _ = pool.Close() }()
 
 	instance, err := pool.GetInstance(pdfInstanceTimeout(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("acquire pdf sandbox: %w", err)
+		return fmt.Errorf("acquire pdf sandbox: %w", err)
 	}
 	defer func() { _ = instance.Close() }()
 
 	document, err := instance.OpenDocument(&requests.OpenDocument{File: &data})
 	if err != nil {
-		return nil, openDocumentError(err)
+		return openDocumentError(err)
 	}
 	defer func() {
 		_, _ = instance.FPDF_CloseDocument(&requests.FPDF_CloseDocument{Document: document.Document})
 	}()
+	return use(instance, document.Document)
+}
 
-	pageCount, err := renderablePageCount(instance, document.Document)
+func rasterizePDFPages(
+	ctx context.Context, instance pdfium.Pdfium, document references.FPDF_DOCUMENT,
+) ([][]byte, error) {
+	pageCount, err := renderablePageCount(instance, document)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +186,7 @@ func renderPDFPages(ctx context.Context, data []byte) ([][]byte, error) {
 			// past this point is attempted.
 			break
 		}
-		page, err := renderPDFPage(ctx, instance, document.Document, index)
+		page, err := renderPDFPage(ctx, instance, document, index)
 		if err != nil {
 			if len(pages) > 0 {
 				// A later page failing to rasterise does not invalidate the

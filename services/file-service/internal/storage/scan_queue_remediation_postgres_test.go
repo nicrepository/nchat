@@ -102,22 +102,50 @@ func (e *scanPG) draftPreviewsReclaimed(t *testing.T) {
 		},
 	} {
 		id, uploader := e.seed(t).AttachmentID, uuid.NewString()
-		first, second := uuid.New(), uuid.New()
+		first, second, text := uuid.New(), uuid.New(), uuid.New()
 		e.exec(t, `UPDATE files.attachments SET uploader_id=$2,draft_expires_at=now()+interval '1 hour',
  preview_status='ready',preview_lifecycle_status='available',preview_object_id=$3,preview_size_bytes=1,
  preview_wrapped_dek='\x01',preview_kek_key_id='test-only',preview_envelope_version=1,preview_dek_wrap_version=2,
  preview_page_count=2,preview_expires_at=now()+interval '1 day' WHERE id=$1`, id, uploader, first)
 		e.exec(t, `INSERT INTO files.attachment_preview_pages(attachment_id,page_number,object_id,size_bytes,
- wrapped_dek,kek_key_id,envelope_version,dek_wrap_version) VALUES($1,2,$2,1,'\x01','test-only',1,2)`, id, second)
+ wrapped_dek,kek_key_id,envelope_version,dek_wrap_version,content_type) VALUES($1,2,$2,1,'\x01','test-only',1,2,$4),
+ ($1,$5,$3,1,'\x01','test-only',1,2,$6)`, id, second, text,
+			domain.PreviewContentTypeJPEG, domain.PreviewTextLayerSlot, domain.PreviewContentTypeTextLayer)
+		if found, err := s.HasPreviewTextLayer(e.ctx, id); err != nil || !found {
+			t.Errorf("text layer found=%v err=%v", found, err)
+		}
 		requireScanPG(t, remove(id, uploader))
 		var queued int
 		requireScanPG(t, e.admin.QueryRow(e.ctx, "SELECT count(*) FROM files.object_cleanup_jobs WHERE object_key = ANY($1)",
-			[]string{"synthetic/" + id, domain.PreviewObjectKey(first), domain.PreviewObjectKey(second)}).Scan(&queued))
-		if queued != 3 {
-			t.Errorf("%s draft: %d of its 3 objects queued for removal", name, queued)
+			[]string{"synthetic/" + id, domain.PreviewObjectKey(first), domain.PreviewObjectKey(second), domain.PreviewObjectKey(text)}).Scan(&queued))
+		if queued != 4 {
+			t.Errorf("%s draft: %d of its 4 objects queued for removal", name, queued)
 		}
 		e.clear(t)
 	}
+}
+
+// textLayerSlot: the database itself keeps the text out of the page numbers and
+// anything else out of its slot (issue #1208).
+func (e *scanPG) textLayerSlot(t *testing.T) {
+	id := e.seed(t).AttachmentID
+	insert := func(page int, contentType string) error {
+		_, err := e.app.Exec(e.ctx, `INSERT INTO files.attachment_preview_pages(attachment_id,page_number,object_id,
+ size_bytes,wrapped_dek,kek_key_id,envelope_version,dek_wrap_version,content_type)
+ VALUES($1,$2,gen_random_uuid(),1,'\x01','test-only',1,2,$3)`, id, page, contentType)
+		return err
+	}
+	for name, refused := range map[string]error{
+		"text as a page":      insert(2, domain.PreviewContentTypeTextLayer),
+		"page as the text":    insert(domain.PreviewTextLayerSlot, domain.PreviewContentTypeJPEG),
+		"a second first page": insert(1, domain.PreviewContentTypeJPEG),
+	} {
+		if scanCode(refused) != "23514" {
+			t.Errorf("%s: err=%v, want a CHECK violation", name, refused)
+		}
+	}
+	requireScanPG(t, insert(domain.PreviewTextLayerSlot, domain.PreviewContentTypeTextLayer))
+	e.clear(t)
 }
 func (e *scanPG) uploadTransitions(t *testing.T) {
 	t.Helper()

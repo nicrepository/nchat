@@ -122,6 +122,7 @@ func registerAttachmentRoutes(
 	mux.Handle("GET "+RoutePreviewManifest, authenticated(http.HandlerFunc(handler.GetPreviewManifest)))
 	mux.Handle("GET "+RouteDocumentPreview, authenticated(http.HandlerFunc(handler.GetDocumentPreviewManifest)))
 	mux.Handle("GET "+RouteDocumentPreviewPage, authenticated(http.HandlerFunc(handler.GetDocumentPreviewPage)))
+	mux.Handle("GET "+RouteDocumentPreviewText, authenticated(http.HandlerFunc(handler.GetDocumentPreviewText)))
 	mux.Handle("POST "+RouteDocumentPreviewRegenerate, authenticated(rateLimited(http.HandlerFunc(handler.RegenerateDocumentPreview))))
 }
 

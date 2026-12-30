@@ -15,6 +15,12 @@ type previewPageDimensionReader interface {
 	ListPreviewPageDimensions(ctx context.Context, attachmentID string) ([]domain.PreviewManifestPage, error)
 }
 
+// previewTextLayerReader is optionally implemented by attachment stores that
+// keep the text of a rendered document (issue #1208).
+type previewTextLayerReader interface {
+	HasPreviewTextLayer(ctx context.Context, attachmentID string) (bool, error)
+}
+
 // DocumentPreviewInfo carries the bounded metadata served by /document-preview,
 // including optional per-page dimensions for stable PDF virtualization (#1206).
 type DocumentPreviewInfo struct {
@@ -22,6 +28,8 @@ type DocumentPreviewInfo struct {
 	ContentType  string
 	PageCount    int
 	Pages        []domain.PreviewManifestPage
+	// TextLayer reports whether the document's text can be selected and searched.
+	TextLayer bool
 }
 
 // DocumentPreviewManifest returns navigation metadata and known page dimensions
@@ -43,22 +51,29 @@ func (s *AttachmentService) DocumentPreviewManifest(
 	if pageCount < 1 {
 		pageCount = 1
 	}
-	var pages []domain.PreviewManifestPage
-	if record.PreviewContentType != domain.PreviewContentTypeSheet {
-		dims, err := s.previewPageDimensions(ctx, record)
-		if err != nil {
-			return DocumentPreviewInfo{}, err
-		}
-		if len(dims) > 0 {
-			pages = dims
-		}
-	}
-	return DocumentPreviewInfo{
+	info := DocumentPreviewInfo{
 		AttachmentID: record.ID,
 		ContentType:  record.PreviewContentType,
 		PageCount:    pageCount,
-		Pages:        pages,
-	}, nil
+	}
+	if record.PreviewContentType == domain.PreviewContentTypeSheet {
+		return info, nil
+	}
+	if info.Pages, err = s.previewPageDimensions(ctx, record); err != nil {
+		return DocumentPreviewInfo{}, err
+	}
+	if info.TextLayer, err = s.hasPreviewTextLayer(ctx, record.ID); err != nil {
+		return DocumentPreviewInfo{}, err
+	}
+	return info, nil
+}
+
+func (s *AttachmentService) hasPreviewTextLayer(ctx context.Context, attachmentID string) (bool, error) {
+	reader, ok := s.store.(previewTextLayerReader)
+	if !ok {
+		return false, nil
+	}
+	return reader.HasPreviewTextLayer(ctx, attachmentID)
 }
 
 // PreviewManifest builds the unified v1 preview manifest for an authorized,

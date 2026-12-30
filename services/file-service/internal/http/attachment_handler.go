@@ -692,6 +692,16 @@ func (w *responseRecorder) result() string {
 // not cleared. A preview is a rendering of the file, so it can never be the way
 // around a gate the file itself is behind.
 func (h *AttachmentHandler) GetPreview(w http.ResponseWriter, r *http.Request) {
+	h.servePreview(w, r, h.useCases.Preview)
+}
+
+// servePreview authenticates, opens one derived object and streams it. Every
+// object of a preview — its cover, a page, its text — is delivered by this one
+// contract.
+func (h *AttachmentHandler) servePreview(
+	w http.ResponseWriter, r *http.Request,
+	open func(context.Context, service.AttachmentAuthInput) (service.Download, error),
+) {
 	startedAt := time.Now()
 	principal, ok := AuthenticatedPrincipal(r)
 	if !ok {
@@ -703,7 +713,7 @@ func (h *AttachmentHandler) GetPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	preview, err := h.useCases.Preview(r.Context(), service.AttachmentAuthInput{
+	preview, err := open(r.Context(), service.AttachmentAuthInput{
 		AttachmentID: r.PathValue("attachmentID"),
 		UserID:       principal.UserID,
 		SessionID:    principal.SessionID,
@@ -795,6 +805,7 @@ type documentPreviewManifest struct {
 	PageCount    int                          `json:"pageCount"`
 	Labels       []string                     `json:"labels"`
 	Pages        []domain.PreviewManifestPage `json:"pages,omitempty"`
+	TextLayer    bool                         `json:"textLayer,omitempty"`
 }
 
 func buildDocumentPreviewManifest(info service.DocumentPreviewInfo) documentPreviewManifest {
@@ -820,6 +831,7 @@ func buildDocumentPreviewManifest(info service.DocumentPreviewInfo) documentPrev
 		PageCount:    pageCount,
 		Labels:       labels,
 		Pages:        info.Pages,
+		TextLayer:    info.TextLayer,
 	}
 }
 
@@ -897,46 +909,24 @@ func (h *AttachmentHandler) GetDocumentPreviewPage(w http.ResponseWriter, r *htt
 		return
 	}
 
-	startedAt := time.Now()
-	principal, ok := AuthenticatedPrincipal(r)
+	h.servePreview(w, r, func(ctx context.Context, input service.AttachmentAuthInput) (service.Download, error) {
+		return h.useCases.DocumentPreviewPage(ctx, input, page)
+	})
+}
+
+type documentTextProvider interface {
+	DocumentPreviewText(ctx context.Context, input service.AttachmentAuthInput) (service.Download, error)
+}
+
+// GetDocumentPreviewText serves the text of a rendered document (issue #1208):
+// this service's own bounded JSON, never the document and never markup.
+func (h *AttachmentHandler) GetDocumentPreviewText(w http.ResponseWriter, r *http.Request) {
+	provider, ok := h.useCases.(documentTextProvider)
 	if !ok {
-		writeAttachmentError(w, domain.ErrUnauthorized)
-		return
-	}
-	if !h.Ready() {
 		writeAttachmentError(w, domain.ErrDependenciesUnavailable)
 		return
 	}
-	download, err := h.useCases.DocumentPreviewPage(r.Context(), service.AttachmentAuthInput{
-		AttachmentID: r.PathValue("attachmentID"),
-		UserID:       principal.UserID,
-		SessionID:    principal.SessionID,
-	}, page)
-	if err != nil {
-		status, code := attachmentErrorStatus(err)
-		h.metrics.ObservePreview(code)
-		h.logAttachment(r, startedAt, "preview", code, status, "")
-		writeAttachmentError(w, err)
-		return
-	}
-	defer func() { _ = download.Content.Close() }()
-
-	// Same delivery contract as GetPreview: never cached, never named after
-	// the uploaded file, never range-served.
-	w.Header().Set("Content-Type", download.ContentType)
-	w.Header().Set("Content-Disposition", "inline")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Accept-Ranges", "none")
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Set("Content-Length", strconv.FormatInt(download.Size, 10))
-	w.WriteHeader(http.StatusOK)
-
-	result := "served"
-	if !streamExactly(w, download) {
-		result = "stream_failed"
-	}
-	h.metrics.ObservePreview(result)
-	h.logAttachment(r, startedAt, "preview", result, http.StatusOK, r.PathValue("attachmentID"))
+	h.servePreview(w, r, provider.DocumentPreviewText)
 }
 
 // streamExactly copies a decrypted body and reports whether exactly the

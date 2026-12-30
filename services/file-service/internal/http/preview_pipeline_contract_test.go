@@ -83,7 +83,7 @@ func TestPreviewPipelineContractPageHeadersAndBounds(t *testing.T) {
 		if response.Code != http.StatusOK {
 			t.Fatalf("%s status = %d, want 200", route, response.Code)
 		}
-		assertInlinePreviewSecurityHeaders(t, route, response)
+		assertInlinePreviewSecurityHeaders(t, route, domain.PreviewContentTypeJPEG, response)
 	}
 
 	for _, outOfBounds := range []string{
@@ -133,10 +133,10 @@ func TestPreviewPipelineContractOriginalVsDerivedHeaders(t *testing.T) {
 	}
 }
 
-func assertInlinePreviewSecurityHeaders(t *testing.T, route string, response *httptest.ResponseRecorder) {
+func assertInlinePreviewSecurityHeaders(t *testing.T, route, contentType string, response *httptest.ResponseRecorder) {
 	t.Helper()
-	if got := response.Header().Get("Content-Type"); got != domain.PreviewContentTypeJPEG {
-		t.Fatalf("%s Content-Type = %q, want %q", route, got, domain.PreviewContentTypeJPEG)
+	if got := response.Header().Get("Content-Type"); got != contentType {
+		t.Fatalf("%s Content-Type = %q, want %q", route, got, contentType)
 	}
 	if got := response.Header().Get("Content-Disposition"); got != "inline" {
 		t.Fatalf("%s Content-Disposition = %q, want inline", route, got)
