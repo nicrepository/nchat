@@ -59,7 +59,10 @@ interface Params {
   serverReadThrough: TimelinePosition | null | undefined;
   /** Issue #1316: the server's manual mark-as-unread epoch, live. */
   serverUnreadEpoch?: number;
-  /** Issue #1316: the server's unread count for resetting on remote unread. */
+  /**
+   * Issue #1316: the server's unread count for resetting on remote unread.
+   * Undefined while the epoch is known and its count is not (#1223).
+   */
   serverUnreadCount?: number;
   /** Issue #1316: suspends automatic viewport reads after marking unread. */
   autoReadSuspended?: boolean;
@@ -110,6 +113,8 @@ export function useReadCursor(params: Params): { unreadCount: number } {
   const [opening, setOpening] = useState<{
     conversationKey: string;
     unreadCount: number;
+    /** The count is this window's own, until the server gives the epoch's (#1223). */
+    provisional?: boolean;
     cursor: TimelinePosition | null;
     tail: ReadPosition | null;
   }>(() => ({
@@ -125,7 +130,11 @@ export function useReadCursor(params: Params): { unreadCount: number } {
   }));
   const [remoteSuspended, setRemoteSuspended] = useState(false);
   const [epochResetKey, setEpochResetKey] = useState(0);
-  const [knownEpoch, setKnownEpoch] = useState(serverUnreadEpoch);
+  // Opened between an epoch and its count (#1223): the count at opening is from
+  // before it, so the reset below applies to the opening too.
+  const [knownEpoch, setKnownEpoch] = useState(
+    serverUnreadCount === undefined ? 0 : serverUnreadEpoch,
+  );
   // Kept with the epoch it was read under, never cleared: React may still apply
   // an update queued before a mark-as-unread after the reset, and one read then
   // must not count as reading now (#1416).
@@ -143,12 +152,18 @@ export function useReadCursor(params: Params): { unreadCount: number } {
       : null;
     setOpening({
       conversationKey: params.conversationKey,
-      unreadCount: serverUnreadCount ?? 0,
+      unreadCount:
+        serverUnreadCount ??
+        messages.filter((message) => isEligibleUnreadMessage(message, currentUserId)).length,
+      provisional: serverUnreadCount === undefined,
       cursor: nextCursor,
       tail: messages.at(-1) ?? null,
     });
     setRemoteSuspended(true);
     setEpochResetKey((key) => key + 1);
+  } else if (opening.provisional && serverUnreadCount !== undefined) {
+    const tail = messages.at(-1) ?? null;
+    setOpening({ ...opening, unreadCount: serverUnreadCount, provisional: false, tail });
   }
 
   // Similarly, adjust remoteSuspended synchronously on user interaction signals.

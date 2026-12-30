@@ -15,7 +15,11 @@ import { SOUND_COOLDOWN_MS } from "./notificationBurst";
 import { listenDetailsInvalidation } from "./detailsInvalidation";
 import { parseInstant } from "./instant";
 import { savePersistedUnread } from "./sidebarUnreadPersistence";
-import type { WSMessageCreatedEvent, WSNotificationPolicy } from "./useChatWebSocket";
+import type {
+  ReadCursorUpdatedEvent,
+  WSMessageCreatedEvent,
+  WSNotificationPolicy,
+} from "./useChatWebSocket";
 import { READ_CURSOR_DEBOUNCE_MS, READ_TRANSIENT_RETRIES } from "./readCursorWriter";
 import { READ_RATE_LIMIT_BACKOFF_MS, useChatSidebar, type SidebarState } from "./useChatSidebar";
 
@@ -56,7 +60,9 @@ const {
   websocket: {
     onMessageCreated: null as ((event: WSMessageCreatedEvent) => void) | null,
     onConversationAvailable: null as (() => void) | null,
+    onConversationRead: null as ((event: unknown) => void) | null,
     onConversationUnread: null as (() => void) | null,
+    onReadCursorUpdated: null as ((event: ReadCursorUpdatedEvent) => void) | null,
     onConversationUpdated: null as (() => void) | null,
     onConversationEvent: null as ((event?: unknown) => void) | null,
     onSubscribed: null as (() => void) | null,
@@ -85,27 +91,34 @@ vi.mock("./soundPreference", () => ({
 }));
 vi.mock("./browserNotification", () => ({
   showBrowserMessageNotification: mockShowBrowserMessageNotification,
+  closeBrowserMessageNotification: vi.fn(),
 }));
 vi.mock("./useChatWebSocket", () => ({
   useChatWebSocket: vi.fn(
     ({
       onMessageCreated,
       onConversationAvailable,
+      onConversationRead,
       onConversationUnread,
+      onReadCursorUpdated,
       onConversationUpdated,
       onConversationEvent,
       onSubscribed,
     }: {
       onMessageCreated: (event: WSMessageCreatedEvent) => void;
       onConversationAvailable?: () => void;
+      onConversationRead?: (event: unknown) => void;
       onConversationUnread?: () => void;
+      onReadCursorUpdated?: (event: ReadCursorUpdatedEvent) => void;
       onConversationUpdated?: () => void;
       onConversationEvent?: () => void;
       onSubscribed?: () => void;
     }) => {
       websocket.onMessageCreated = onMessageCreated;
       websocket.onConversationAvailable = onConversationAvailable ?? null;
+      websocket.onConversationRead = onConversationRead ?? null;
       websocket.onConversationUnread = onConversationUnread ?? null;
+      websocket.onReadCursorUpdated = onReadCursorUpdated ?? null;
       websocket.onConversationUpdated = onConversationUpdated ?? null;
       websocket.onConversationEvent = onConversationEvent ?? null;
       websocket.onSubscribed = onSubscribed ?? null;
@@ -6773,5 +6786,338 @@ describe("useChatSidebar — read cursor (#1082)", () => {
     expect(mockMarkConversationUnread).toHaveBeenCalledWith("channel", channelB, "m-1");
     expect(rowB(result.current.state).unreadCount).toBe(2);
     expect(rowB(result.current.state).serverRead?.unreadEpoch).toBe(1);
+  });
+
+  describe("read_cursor.updated (#1223)", () => {
+    const epochState = (unread: number, point: number | null, unreadEpoch: number) =>
+      ({ ...readState(unread, point), unreadEpoch }) as ReturnType<typeof readState>;
+    const cursorEvent = (
+      point: number | null,
+      unreadEpoch = 0,
+      over: Partial<ReadCursorUpdatedEvent> = {},
+    ): ReadCursorUpdatedEvent => ({
+      workspaceId: "workspace-1",
+      recipientUserId: currentUserId,
+      target: channelBTarget,
+      cursor: { unreadEpoch, readThrough: point === null ? null : position(point) },
+      ...over,
+    });
+    const emit = (event: ReadCursorUpdatedEvent) =>
+      act(async () => websocket.onReadCursorUpdated?.(event));
+    const legacyRead = () =>
+      act(async () =>
+        websocket.onConversationRead?.({ target_type: "channel", target_id: channelB }),
+      );
+    const settled = () => act(async () => {});
+    const written = () => mockMarkConversationRead.mock.calls.map((call) => call[2]);
+
+    beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+    afterEach(() => vi.useRealTimers());
+
+    it("converges on the server's count with one refetch and no write", async () => {
+      const { result } = await ready();
+      const refetch = deferredValue<ReturnType<typeof sidebar>>();
+      mockFetchSidebarData.mockReturnValueOnce(refetch.promise);
+      await emit(cursorEvent(3));
+      // The point moved; the count waits for the server.
+      expect(rowB(result.current.state)).toMatchObject({
+        unreadCount: 5,
+        confirmed: { unreadEpoch: 0, readThrough: position(3) },
+      });
+      await act(async () => refetch.resolve(sidebar(readState(2, 3))));
+      expect(rowB(result.current.state)).toMatchObject({ unreadCount: 2, confirmed: undefined });
+      await elapse(60_000);
+      expect(mockFetchSidebarData).toHaveBeenCalledTimes(2);
+      expect(mockMarkConversationRead).not.toHaveBeenCalled();
+    });
+
+    it("changes nothing for duplicates and late events, and asks nothing for them", async () => {
+      const { result } = await ready();
+      mockFetchSidebarData.mockResolvedValue(sidebar(readState(2, 3)));
+      await emit(cursorEvent(3));
+      await settled();
+      const { state } = result.current;
+      const asked = mockFetchSidebarData.mock.calls.length;
+      for (const point of [3, 1, 3, null]) await emit(cursorEvent(point));
+      expect(result.current.state).toBe(state);
+      expect(mockFetchSidebarData).toHaveBeenCalledTimes(asked);
+    });
+
+    it.each([
+      ["another user", { recipientUserId: otherUserId }],
+      ["another workspace", { workspaceId: "workspace-2" }],
+      [
+        "a conversation the sidebar does not have",
+        { target: { kind: "channel" as const, targetId: groupD } },
+      ],
+      ["the same id under the other kind", { target: { kind: "dm" as const, targetId: channelB } }],
+    ])("ignores an event for %s", async (_name, over) => {
+      const { result } = await ready();
+      const { state } = result.current;
+      await emit(cursorEvent(3, 0, over));
+      expect(result.current.state).toBe(state);
+      expect(mockFetchSidebarData).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not bring back a conversation whose access ended", async () => {
+      const { result } = await ready();
+      const full = sidebar(readState(5, 0));
+      mockFetchSidebarData.mockResolvedValue({
+        ...full,
+        channels: full.channels.filter(({ id }) => id !== channelB),
+      });
+      await act(async () => websocket.onConversationAvailable?.());
+      await emit(cursorEvent(3));
+      expect(rowB(result.current.state)).toBeUndefined();
+      expect(mockFetchSidebarData).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(["with the legacy event before it", "by the cursor alone"])(
+      "spends one refetch on a read told %s",
+      async (told) => {
+        const { result } = await ready();
+        const refetch = deferredValue<ReturnType<typeof sidebar>>();
+        mockFetchSidebarData.mockReturnValueOnce(refetch.promise);
+        mockFetchSidebarData.mockResolvedValue(sidebar(readState(2, 3)));
+        if (told === "with the legacy event before it") await legacyRead();
+        await emit(cursorEvent(3));
+        await act(async () => refetch.resolve(sidebar(readState(2, 3))));
+        await elapse(10_000);
+        expect(rowB(result.current.state)).toMatchObject({ unreadCount: 2, confirmed: undefined });
+        expect(mockFetchSidebarData).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it("asks once more when the refetch already out had not seen the event", async () => {
+      const { result } = await ready();
+      const refetch = heldRefetch();
+      mockFetchSidebarData.mockResolvedValue(sidebar(readState(2, 3)));
+      await emit(cursorEvent(3));
+      await act(async () => refetch.resolve(sidebar(readState(4, 1))));
+      await settled();
+      expect(rowB(result.current.state)).toMatchObject({ unreadCount: 2, confirmed: undefined });
+      expect(mockFetchSidebarData).toHaveBeenCalledTimes(3);
+    });
+
+    it("asks once more when the refetch it relied on fails, and then stops", async () => {
+      const { result } = await ready();
+      const refetch = heldRefetch();
+      mockFetchSidebarData.mockRejectedValue(new Error("offline"));
+      await emit(cursorEvent(3));
+      await act(async () => refetch.reject(new Error("offline")));
+      await elapse(60_000);
+      expect(mockFetchSidebarData).toHaveBeenCalledTimes(3);
+      expect(rowB(result.current.state)).toMatchObject({
+        unreadCount: 5,
+        confirmed: { readThrough: position(3) },
+      });
+      expect(mockMarkConversationRead).not.toHaveBeenCalled();
+    });
+
+    it("drops the queued position it covers and keeps the one past it", async () => {
+      const { result } = await ready();
+      mockFetchSidebarData.mockResolvedValue(sidebar(readState(2, 3)));
+      act(() => result.current.reportReadProgress(channelBTarget, progress(2)));
+      await emit(cursorEvent(3));
+      await elapse(10_000);
+      expect(written()).toEqual([]);
+
+      act(() => result.current.reportReadProgress(channelBTarget, progress(5)));
+      await emit(cursorEvent(4));
+      await elapse();
+      expect(written()).toEqual(["m-5"]);
+    });
+
+    it("takes the write's own answer after the event that announced it", async () => {
+      const write = deferredValue<ReturnType<typeof readState>>();
+      mockMarkConversationRead.mockReturnValue(write.promise);
+      const { result } = await ready();
+      act(() => result.current.reportReadProgress(channelBTarget, progress(3)));
+      await elapse();
+      mockFetchSidebarData.mockReturnValue(new Promise(() => {}));
+      await emit(cursorEvent(3));
+      await act(async () => write.resolve(readState(2, 3)));
+      expect(rowB(result.current.state)).toMatchObject({ unreadCount: 2, confirmed: undefined });
+    });
+
+    it("refuses a write's answer older than what another tab has read since", async () => {
+      const write = deferredValue<ReturnType<typeof readState>>();
+      mockMarkConversationRead.mockReturnValue(write.promise);
+      const { result } = await ready();
+      act(() => result.current.reportReadProgress(channelBTarget, progress(2)));
+      await elapse();
+      mockFetchSidebarData.mockResolvedValue(sidebar(readState(1, 4)));
+      await emit(cursorEvent(4));
+      await settled();
+      await act(async () => write.resolve(readState(3, 2)));
+      await settled();
+      expect(rowB(result.current.state)).toMatchObject({
+        unreadCount: 1,
+        serverRead: { readThrough: position(4) },
+      });
+      expect(written()).toEqual(["m-2"]);
+    });
+
+    describe("a newer unread epoch", () => {
+      it("invalidates what was pending, its retries and its stored copy", async () => {
+        const { result } = await ready();
+        mockMarkConversationRead.mockRejectedValue(new ApiRequestError(0, "network_error", ""));
+        act(() => result.current.reportReadProgress(channelBTarget, progress(4)));
+        await elapse();
+        expect(sessionStorage.getItem("nchat.chat.pending-reads.v1")).toContain("m-4");
+        const sent = written().length;
+
+        mockFetchSidebarData.mockReturnValue(new Promise(() => {}));
+        await emit(cursorEvent(0, 1));
+        expect(sessionStorage.getItem("nchat.chat.pending-reads.v1") ?? "").not.toContain("m-4");
+        await elapse(10 * 60_000);
+        expect(written()).toHaveLength(sent);
+      });
+
+      it("is not undone by the write it overtook", async () => {
+        const write = deferredValue<ReturnType<typeof readState>>();
+        mockMarkConversationRead.mockReturnValue(write.promise);
+        const { result } = await ready();
+        act(() => result.current.reportReadProgress(channelBTarget, progress(4)));
+        await elapse();
+        mockFetchSidebarData.mockResolvedValue(sidebar(epochState(5, 0, 1)));
+        await emit(cursorEvent(0, 1));
+        await act(async () => write.resolve(epochState(1, 4, 0)));
+        await elapse(10_000);
+        expect(rowB(result.current.state)).toMatchObject({
+          unreadCount: 5,
+          serverRead: { unreadEpoch: 1, readThrough: position(0) },
+        });
+        expect(written()).toEqual(["m-4"]);
+      });
+
+      it("raises the count and its mentions only with the server's answer", async () => {
+        mockFetchSidebarData.mockResolvedValueOnce(
+          sidebar({ ...readState(0, 5), unreadMentionCount: 0 } as ReturnType<typeof readState>),
+        );
+        const { result } = await ready("/chat");
+        const refetch = deferredValue<ReturnType<typeof sidebar>>();
+        mockFetchSidebarData.mockReturnValueOnce(refetch.promise);
+        await emit(cursorEvent(1, 1));
+        expect(rowB(result.current.state)).toMatchObject({
+          unreadCount: 0,
+          unreadMentionCount: 0,
+          hasMentionUnread: false,
+        });
+        await act(async () =>
+          refetch.resolve(
+            sidebar({ ...epochState(4, 1, 1), unreadMentionCount: 2 } as ReturnType<
+              typeof readState
+            >),
+          ),
+        );
+        expect(rowB(result.current.state)).toMatchObject({
+          unreadCount: 4,
+          unreadMentionCount: 2,
+          hasMentionUnread: true,
+        });
+      });
+    });
+
+    it("recovers a missed event on reconnect", async () => {
+      const { result } = await ready();
+      mockFetchSidebarData.mockResolvedValue(sidebar(epochState(4, 1, 2)));
+      await act(async () => websocket.onSubscribed?.());
+      expect(rowB(result.current.state)).toMatchObject({
+        unreadCount: 4,
+        serverRead: { unreadEpoch: 2, readThrough: position(1) },
+      });
+      // What was missed and turns up late is behind it already.
+      const { state } = result.current;
+      await emit(cursorEvent(5, 1));
+      expect(result.current.state).toBe(state);
+      expect(mockMarkConversationRead).not.toHaveBeenCalled();
+    });
+
+    it("does not release what a reconnect holds back", async () => {
+      const { result } = await ready();
+      mockMarkConversationRead.mockRejectedValueOnce(new ApiRequestError(0, "network_error", ""));
+      act(() => result.current.reportReadProgress(channelBTarget, progress(5)));
+      await elapse();
+      const sent = written().length;
+      mockFetchSidebarData.mockReturnValue(new Promise(() => {}));
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      await emit(cursorEvent(3));
+      await elapse(60_000);
+      expect(written()).toHaveLength(sent);
+    });
+
+    it("applies nothing while a rotated token is unconfirmed, and refetches instead", async () => {
+      const { result } = await ready();
+      const confirmation = deferredValue<ReturnType<typeof sidebar>>();
+      mockFetchSidebarData.mockReturnValueOnce(confirmation.promise);
+      act(() => setTokens("session-a-rotated", "refresh"));
+      const refetch = deferredValue<ReturnType<typeof sidebar>>();
+      mockFetchSidebarData.mockReturnValueOnce(refetch.promise);
+      const { state } = result.current;
+      await emit(cursorEvent(3));
+      expect(result.current.state).toBe(state);
+      expect(mockFetchSidebarData).toHaveBeenCalledTimes(3);
+      await act(async () => confirmation.resolve(sidebar(readState(5, 0))));
+      await act(async () => refetch.resolve(sidebar(readState(2, 3))));
+      expect(rowB(result.current.state).unreadCount).toBe(2);
+    });
+
+    it("ignores the previous account's event after a session change", async () => {
+      const { result } = await ready();
+      mockFetchSidebarData.mockResolvedValue(sidebar(readState(7, 1), {}, "user-b"));
+      await act(async () => setTokens("session-b"));
+      await waitFor(() => expect(result.current.state).toMatchObject({ currentUserId: "user-b" }));
+      const { state } = result.current;
+      await emit(cursorEvent(3));
+      expect(result.current.state).toBe(state);
+    });
+
+    it("follows message_seq, exactly, on a server with the capability", async () => {
+      const seqState = (unread: number, minute: number, messageSeq: string) => ({
+        unreadCount: unread,
+        readThrough: { ...position(minute), messageSeq },
+      });
+      const answerOf = (state: ReturnType<typeof seqState>) => ({
+        ...sidebar(state),
+        messageSeqUnread: true,
+      });
+      mockFetchSidebarData.mockResolvedValue(answerOf(seqState(3, 5, "9007199254740992")));
+      const { result } = await ready();
+      mockFetchSidebarData.mockResolvedValue(answerOf(seqState(1, 1, "9007199254740993")));
+      await emit(
+        cursorEvent(1, 0, {
+          cursor: {
+            unreadEpoch: 0,
+            readThrough: { ...position(1), messageSeq: "9007199254740993" },
+          },
+        }),
+      );
+      await settled();
+      expect(rowB(result.current.state).unreadCount).toBe(1);
+    });
+
+    it("settles a point in the other order with one refetch, without guessing", async () => {
+      const { result } = await ready();
+      const sequenced = { ...position(1), messageSeq: "40" };
+      const refetch = deferredValue<ReturnType<typeof sidebar>>();
+      mockFetchSidebarData.mockReturnValueOnce(refetch.promise);
+      await emit(cursorEvent(1, 0, { cursor: { unreadEpoch: 0, readThrough: sequenced } }));
+      expect(rowB(result.current.state)).toMatchObject({
+        unreadCount: 5,
+        serverRead: { readThrough: position(0) },
+      });
+      await act(async () =>
+        refetch.resolve({
+          ...sidebar({ unreadCount: 4, readThrough: sequenced }),
+          messageSeqUnread: true,
+        } as ReturnType<typeof sidebar>),
+      );
+      await elapse(10_000);
+      expect(rowB(result.current.state).unreadCount).toBe(4);
+      expect(mockFetchSidebarData).toHaveBeenCalledTimes(2);
+    });
   });
 });

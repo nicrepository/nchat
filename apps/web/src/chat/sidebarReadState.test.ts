@@ -5,8 +5,10 @@ import {
   acceptServerRead,
   acceptSidebarAnswer,
   applyArrival,
+  applyCursorUpdate,
   applyMarkAllRequested,
   applyReadProgress,
+  confirmedRead,
   firstUnreadSeq,
   rememberRead,
   type ReadRow,
@@ -510,5 +512,174 @@ describe("the server's mention count (#1393)", () => {
     const older = answer(row, 6, 0, 3);
     expect(older.unreadMentionCount).toBeUndefined();
     expect(older.hasMentionUnread).toBe(true);
+  });
+});
+
+describe("read_cursor.updated moves the confirmed point, never the count (#1223)", () => {
+  const cursor = (point: number | null, unreadEpoch = 0, readSeq?: string) => ({
+    unreadEpoch,
+    readThrough: point === null ? null : p(point),
+    ...(readSeq === undefined ? {} : { readSeq }),
+  });
+  const seqAt = (minute: number, messageSeq: string) => ({ ...p(minute), messageSeq });
+  /** An answer under an epoch, started at `startedAt`. */
+  const answered = (
+    row: ReadRow,
+    unread: number,
+    point: number,
+    epoch: number,
+    startedAt: number,
+  ) =>
+    acceptServerRead(
+      row,
+      { ...state(unread, point), unreadEpoch: epoch },
+      { startedAt, receivedAt: startedAt + 0.5 },
+    );
+
+  it("adopts a later point and leaves the count and its base as they were", () => {
+    const before = base(5, 0);
+    const row = applyCursorUpdate(before, cursor(3), 2);
+    expect(row.unreadCount).toBe(5);
+    expect(row.serverRead).toBe(before.serverRead);
+    expect(confirmedRead(row)).toEqual({ unreadEpoch: 0, readThrough: p(3) });
+    expect(row.readThrough).toBeUndefined();
+  });
+
+  it.each([
+    ["a duplicate", cursor(3)],
+    ["a late one of the same epoch", cursor(2)],
+    ["one that says nothing is read", cursor(null)],
+  ])("changes nothing for %s", (_name, late) => {
+    const row = applyCursorUpdate(base(5, 0), cursor(3), 2);
+    expect(applyCursorUpdate(row, late, 3)).toBe(row);
+  });
+
+  it("changes nothing for the point the base already has, or on a row without a base", () => {
+    const row = base(2, 3);
+    expect(applyCursorUpdate(row, cursor(3), 2)).toBe(row);
+    const legacy: ReadRow = { id: "c", unreadCount: 4 };
+    expect(applyCursorUpdate(legacy, cursor(3), 2)).toBe(legacy);
+  });
+
+  it("follows a newer epoch back, and refuses the older one from then on", () => {
+    const row = applyCursorUpdate(base(0, 5), cursor(1, 1), 2);
+    expect(confirmedRead(row)).toEqual({ unreadEpoch: 1, readThrough: p(1) });
+    expect(row.unreadCount).toBe(0);
+    expect(applyCursorUpdate(row, cursor(9, 0), 3)).toBe(row);
+    const nothingRead = applyCursorUpdate(row, cursor(null, 2), 4);
+    expect(confirmedRead(nothingRead)).toEqual({ unreadEpoch: 2, readThrough: null });
+  });
+
+  it("ends an optimistic zero a newer epoch overtook, back to the server's own count", () => {
+    const row = applyMarkAllRequested(base(4, 0), 2);
+    expect(row.unreadCount).toBe(0);
+    expect(applyCursorUpdate(row, cursor(2), 3).unreadCount).toBe(0);
+    expect(applyCursorUpdate(row, cursor(0, 1), 3).unreadCount).toBe(4);
+  });
+
+  it("keeps read_seq by itself: exact past 2^53, never back, untouched when absent", () => {
+    let row = applyCursorUpdate(base(5, 0), cursor(1, 0, "9007199254740993"), 2);
+    row = applyCursorUpdate(row, cursor(1, 0, "9007199254740992"), 3);
+    expect(row.readSeq).toBe("9007199254740993");
+    row = applyCursorUpdate(row, cursor(0, 1), 4);
+    expect(row.readSeq).toBe("9007199254740993");
+    row = applyCursorUpdate(row, cursor(0, 1, "9007199254740994"), 5);
+    expect(row.readSeq).toBe("9007199254740994");
+  });
+
+  it("compares points by message_seq past 2^53", () => {
+    const at53 = { unreadCount: 3, readThrough: seqAt(5, "9007199254740992") };
+    const row = acceptServerRead({ id: "c" } as ReadRow, at53, { startedAt: 1, receivedAt: 2 });
+    const next = { unreadEpoch: 0, readThrough: seqAt(1, "9007199254740993") };
+    const moved = applyCursorUpdate(row, next, 3);
+    expect(confirmedRead(moved)?.readThrough).toEqual(next.readThrough);
+    expect(applyCursorUpdate(moved, { ...next, readThrough: at53.readThrough }, 4)).toBe(moved);
+  });
+
+  describe("an answer beside an event", () => {
+    it("takes the one at the event's point as the new base", () => {
+      let row = applyCursorUpdate(base(5, 0), cursor(3), 5);
+      // Asked before the event arrived, answered with the point it announced.
+      row = answer(row, 2, 3, 4, 6);
+      expect(row).toMatchObject({ unreadCount: 2, confirmed: undefined });
+      expect(row.reconcileAfter).toBeUndefined();
+    });
+
+    it("refuses one computed before the event, and asks for a refetch", () => {
+      let row = applyCursorUpdate(base(5, 0), cursor(3), 5);
+      row = answer(row, 4, 1, 4, 6);
+      expect(row).toMatchObject({ unreadCount: 5, reconcileAfter: 6 });
+      expect(confirmedRead(row)?.readThrough).toEqual(p(3));
+      row = answer(row, 2, 3, 7);
+      expect(row).toMatchObject({ unreadCount: 2, reconcileAfter: undefined });
+    });
+
+    it("lets a late event after the answer change nothing", () => {
+      const row = answer(base(5, 0), 2, 3, 2);
+      expect(applyCursorUpdate(row, cursor(3), 4)).toBe(row);
+      expect(applyCursorUpdate(row, cursor(1), 4)).toBe(row);
+    });
+
+    it("refuses the older epoch's answer and takes a count that goes up with the new one", () => {
+      let row = applyCursorUpdate(base(0, 5), cursor(1, 1), 3);
+      row = answered(row, 0, 9, 0, 2);
+      expect(row.unreadCount).toBe(0);
+      expect(confirmedRead(row)?.unreadEpoch).toBe(1);
+      row = answered(row, 4, 1, 1, 4);
+      expect(row).toMatchObject({ unreadCount: 4, confirmed: undefined });
+    });
+  });
+
+  it("keeps arrivals and mentions until the server counts them", () => {
+    let row = applyArrival(base(0, 1), { ...unread, isMention: true }, p(2), 2);
+    row = applyCursorUpdate(row, cursor(2), 3);
+    expect(row).toMatchObject({ unreadCount: 1, hasMentionUnread: true });
+    row = answer(row, 0, 2, 4);
+    expect(row).toMatchObject({ unreadCount: 0, hasMentionUnread: false });
+  });
+
+  it("survives a refetch that has not seen it, and dies with a server without the cursor", () => {
+    const row = applyCursorUpdate(base(5, 0), cursor(3, 0, "7"), 5);
+    const kept = rememberRead({ id: "c" } as ReadRow, row, undefined);
+    expect(kept).toMatchObject({ confirmed: row.confirmed, readSeq: "7" });
+    const old = acceptSidebarAnswer(
+      kept,
+      { unreadCount: 4, precise: false },
+      { startedAt: 6, receivedAt: 7 },
+    );
+    expect(confirmedRead(old)).toBeUndefined();
+  });
+
+  describe("points in different orders do not compare", () => {
+    const sequenced = { unreadEpoch: 0, readThrough: seqAt(9, "40") };
+
+    it("keeps what it has and asks the server, whichever side has the sequence", () => {
+      const row = applyCursorUpdate(base(5, 0), sequenced, 2);
+      expect(row).toMatchObject({ unreadCount: 5, reconcileAfter: 2 });
+      expect(confirmedRead(row)?.readThrough).toEqual(p(0));
+
+      const bySeq = acceptServerRead(
+        { id: "c" } as ReadRow,
+        { unreadCount: 1, readThrough: seqAt(3, "3") },
+        { startedAt: 1, receivedAt: 2 },
+      );
+      expect(applyCursorUpdate(bySeq, cursor(9), 3)).toMatchObject({ reconcileAfter: 3 });
+    });
+
+    it("takes the other order from a request sent afterwards, even when it looks older", () => {
+      let row = applyCursorUpdate(base(5, 8), sequenced, 2);
+      const inSequence = { unreadCount: 7, readThrough: seqAt(1, "40") };
+      row = acceptServerRead(row, inSequence, { startedAt: 3, receivedAt: 4 });
+      expect(row).toMatchObject({ unreadCount: 7, reconcileAfter: undefined });
+      expect(confirmedRead(row)?.readThrough).toEqual(inSequence.readThrough);
+    });
+
+    it("does not take it from a request sent before the point it has was confirmed", () => {
+      let row = applyCursorUpdate(base(5, 0), cursor(3), 5);
+      const early = { unreadCount: 7, readThrough: seqAt(9, "2") };
+      row = acceptServerRead(row, early, { startedAt: 4, receivedAt: 6 });
+      expect(row).toMatchObject({ unreadCount: 5, reconcileAfter: 6 });
+      expect(confirmedRead(row)?.readThrough).toEqual(p(3));
+    });
   });
 });

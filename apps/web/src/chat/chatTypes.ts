@@ -1,6 +1,6 @@
 import type { OwnershipDetails } from "./ownershipApi";
 import type { TimelinePosition } from "./messages/messageOrder";
-import type { ReadPosition } from "./readCursor";
+import type { ConfirmedRead, ReadPosition } from "./readCursor";
 // ── Chat domain types ────────────────────────────────────────────────────────
 
 export type ChannelType = "public" | "private";
@@ -502,10 +502,21 @@ export interface ConversationReadProjection {
   readState?: ConversationReadState;
   /**
    * Client-only: the server read state this row is based on. Its read point is
-   * the confirmed read frontier, which never moves back.
+   * the confirmed read frontier — unless `confirmed` is — and never moves back.
    */
   serverRead?: ServerReadSnapshot;
-  /** Client-only: when the answer that last moved that frontier arrived. */
+  /**
+   * Client-only (#1223): a read point read_cursor.updated confirmed past
+   * `serverRead`'s, and is then the confirmed frontier. It came without a
+   * count, so the row still counts from `serverRead` until an answer catches up.
+   */
+  confirmed?: ConfirmedRead;
+  /**
+   * Client-only (#1223): the greatest read_seq an event stated. Never moves
+   * back, whatever the epoch; not evidence that any one message was seen.
+   */
+  readSeq?: string;
+  /** Client-only: when what last moved that frontier arrived. */
   confirmedAt?: number;
   /** Client-only: realtime messages the base may not account for. */
   arrivals?: RealtimeArrival[];

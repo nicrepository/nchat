@@ -1340,6 +1340,58 @@ export async function emitConversationUnread(
 }
 
 /**
+ * What this user's other sessions receive once a read or a mark-as-unread has
+ * committed (issue #1223): the legacy event, then read_cursor.updated with the
+ * position the mocked server now holds — or the one given, for a late frame.
+ */
+export async function emitReadCursorUpdated(
+  page: Page,
+  scenario: MessagingScenario,
+  target: { kind: TargetKind; targetId: string },
+  stored: { cursor?: number; epoch?: number; legacy?: "read" | "unread" } = {},
+) {
+  const key = targetKey(target.kind, target.targetId);
+  const cursor = stored.cursor ?? scenario.readCursors.get(key) ?? -1;
+  const { read_through, unread_epoch } = readStateAt(
+    scenario,
+    messagesFor(scenario, target.kind, target.targetId),
+    cursor,
+    stored.epoch ?? scenario.unreadEpochs.get(key) ?? 0,
+  );
+  const envelope = {
+    schema_version: 1,
+    workspace_id: "e2e-workspace",
+    target_type: target.kind,
+    target_id: target.targetId,
+    recipient_user_id: CURRENT_USER_ID,
+    created_at: new Date().toISOString(),
+  };
+  const frames = [
+    ...(stored.legacy ? [{ ...envelope, type: `conversation.${stored.legacy}` }] : []),
+    {
+      ...envelope,
+      type: "read_cursor.updated",
+      read_cursor: { unread_epoch, read_through, read_seq: String(cursor + 1) },
+    },
+  ];
+  await page.waitForFunction(
+    ({ kind, targetId }) =>
+      (
+        window as unknown as {
+          __e2eHasSubscription?: (kind: string, targetId: string) => boolean;
+        }
+      ).__e2eHasSubscription?.(kind, targetId) === true,
+    { kind: target.kind, targetId: target.targetId },
+  );
+  await page.evaluate((sent) => {
+    const { __e2eEmitWebSocketEvent: emit } = window as unknown as {
+      __e2eEmitWebSocketEvent: (event: Record<string, unknown>) => void;
+    };
+    for (const frame of sent) emit(frame);
+  }, frames);
+}
+
+/**
  * Emits the frame a rename broadcasts (issue #893, CQ-893-02).
  *
  * It carries no payload at all — not even the new name — exactly like the real
