@@ -88,8 +88,9 @@ func NewWithDocumentConverter(converter DocumentConverter) *Renderer {
 // they all share. A raster renderer (image or PDF) returns one JPEG per page,
 // each no larger than domain.MaxPreviewDimension on its longest edge — every
 // non-PDF raster is exactly one page, a PDF up to domain.MaxPreviewPDFPages,
-// bounded by the document's real page count. A spreadsheet/CSV renderer
-// returns exactly one page: a single bounded JSON table document.
+// bounded by the document's real page count. A spreadsheet renderer returns one
+// page per tab, up to domain.MaxPreviewSheets, each a bounded JSON table; a CSV is
+// one.
 //
 // detectedMIME is the type detected from the content at upload — never a
 // declared type and never an extension. It selects the decoder; the decoder
@@ -122,8 +123,7 @@ func (r *Renderer) RenderDocument(
 		// The only sniff net/http.DetectContentType ever produces for
 		// delimited text — CSV included, and indistinguishable from any other
 		// readable text at this layer. See previewableMIMEs' own comment.
-		page, err := renderCSV(data)
-		return singlePage(page, domain.PreviewContentTypeSheet, err)
+		return sheetPages(renderCSV(data))
 	case "application/zip":
 		return r.renderPackage(ctx, data)
 	case "application/rtf":
@@ -132,7 +132,10 @@ func (r *Renderer) RenderDocument(
 		return r.renderLegacyPowerPoint(ctx, data)
 	default:
 		image, err := renderImage(data)
-		return singlePage(image, domain.PreviewContentTypeJPEG, err)
+		if err != nil {
+			return Document{}, err
+		}
+		return Document{Pages: [][]byte{image}, ContentType: domain.PreviewContentTypeJPEG}, nil
 	}
 }
 
@@ -149,11 +152,11 @@ func (r *Renderer) renderLegacyPowerPoint(ctx context.Context, data []byte) (Doc
 	return r.convertAndRasterize(ctx, converterapi.FormatPPT, data)
 }
 
-func singlePage(page []byte, contentType string, err error) (Document, error) {
+func sheetPages(pages [][]byte, err error) (Document, error) {
 	if err != nil {
 		return Document{}, err
 	}
-	return Document{Pages: [][]byte{page}, ContentType: contentType}, nil
+	return Document{Pages: pages, ContentType: domain.PreviewContentTypeSheet}, nil
 }
 
 // renderPackage renders an OOXML or OpenDocument package by what it contains.
@@ -162,12 +165,11 @@ func (r *Renderer) renderPackage(ctx context.Context, data []byte) (Document, er
 	if err != nil {
 		return Document{}, fmt.Errorf("%w: %w", ErrUnsupported, err)
 	}
-	var page []byte
 	switch detected {
 	case xlsxSpreadsheetMIME:
-		page, err = renderXLSX(data)
+		return sheetPages(renderXLSX(data))
 	case odsSpreadsheetMIME:
-		page, err = renderODS(data)
+		return sheetPages(renderODS(data))
 	case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
 		return r.convertAndRasterize(ctx, converterapi.FormatDOCX, data)
 	case "application/vnd.oasis.opendocument.text":
@@ -177,7 +179,6 @@ func (r *Renderer) renderPackage(ctx context.Context, data []byte) (Document, er
 	default:
 		return Document{}, fmt.Errorf("%w: no renderer for document container", ErrUnsupported)
 	}
-	return singlePage(page, domain.PreviewContentTypeSheet, err)
 }
 
 func (r *Renderer) convertAndRasterize(ctx context.Context, format converterapi.Format, data []byte) (Document, error) {

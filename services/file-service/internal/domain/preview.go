@@ -112,9 +112,9 @@ const (
 	// PreviewContentTypeJPEG is every raster preview: images, and every page
 	// of a rendered PDF.
 	PreviewContentTypeJPEG = "image/jpeg"
-	// PreviewContentTypeSheet is a spreadsheet/CSV preview: a single bounded
-	// JSON document (columns, rows, truncation flags — see
-	// internal/preview/csv.go and xlsx.go), never arbitrary JSON. A private,
+	// PreviewContentTypeSheet is a spreadsheet/CSV preview: one bounded JSON
+	// document for each tab (columns, rows, truncation flags — see
+	// internal/preview/sheet.go), never arbitrary JSON. A private,
 	// versioned type rather than a bare application/json, so a client
 	// dispatches on it without ambiguity about whose shape it is.
 	PreviewContentTypeSheet = "application/vnd.nchat.preview-sheet+json"
@@ -168,17 +168,27 @@ const (
 	// the rest is reachable only through the full download.
 	MaxPreviewPDFPages = 20
 
-	// MaxPreviewSheetRows bounds how many data rows of a spreadsheet/CSV
-	// preview this service will ever render and store, the same cost-ceiling
-	// reasoning as MaxPreviewPDFPages applied to rows instead of pages. A row
-	// beyond this is reachable only through the full download.
-	MaxPreviewSheetRows = 500
+	// MaxPreviewSheets bounds how many tabs of one workbook are read. Each is a
+	// page of the preview, like a page of a PDF.
+	MaxPreviewSheets = 20
+
+	// MaxPreviewSheetRows bounds how many rows of one sheet this service will
+	// ever read and store. A row beyond this is reachable only through the full
+	// download. The client draws only the rows on screen, so this is a cost of
+	// parsing and transfer, not of drawing.
+	MaxPreviewSheetRows = 5000
 
 	// MaxPreviewSheetColumns bounds how many columns of each row are read. A
 	// hostile file with an enormous number of columns on one line is a
 	// memory-exhaustion vector distinct from row count, and is bounded
 	// independently of it.
-	MaxPreviewSheetColumns = 50
+	MaxPreviewSheetColumns = 100
+
+	// MaxPreviewSheetBytes and MaxPreviewWorkbookBytes bound the encoded cells of
+	// one sheet and of all of them. Rows, columns and cell length multiply to
+	// hundreds of megabytes, and a few bytes of "repeat this" reach all three.
+	MaxPreviewSheetBytes    = 2 << 20
+	MaxPreviewWorkbookBytes = 8 << 20
 
 	// MaxPreviewCellBytes bounds one cell's rendered length, so a single
 	// absurdly long field cannot make one row cost as much as the whole row

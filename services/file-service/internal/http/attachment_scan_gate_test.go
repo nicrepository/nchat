@@ -796,7 +796,7 @@ func TestDocumentPreviewManifestAndPageServeASheetPreview(t *testing.T) {
 	if manifest.Code != http.StatusOK {
 		t.Fatalf("manifest status = %d: %s", manifest.Code, manifest.Body.String())
 	}
-	for _, fragment := range []string{`"kind":"sheets"`, `"pageCount":1`, `"labels":["Planilha"]`} {
+	for _, fragment := range []string{`"kind":"sheets"`, `"pageCount":1`, `"labels":["Planilha 1"]`} {
 		if !strings.Contains(manifest.Body.String(), fragment) {
 			t.Fatalf("manifest missing %q: %s", fragment, manifest.Body.String())
 		}
@@ -817,6 +817,37 @@ func TestDocumentPreviewManifestAndPageServeASheetPreview(t *testing.T) {
 	fixture.store.setStatus(domain.StatusPendingScan)
 	assertRefusedWithoutContent(t, fixture.get(t, "/document-preview", nil), fixture.objects)
 	assertRefusedWithoutContent(t, fixture.get(t, "/document-preview/pages/1", nil), fixture.objects)
+}
+
+// Each tab of a workbook is a page of its preview, behind the same gates (issue
+// #1211). A tab's name is content: it is only inside the pages.
+func TestDocumentPreviewServesEachSheetBehindTheSameGates(t *testing.T) {
+	fixture := newGateFixture(t)
+	fixture.publishSheetPreview(t, []byte(`{"sheets":["Resumo","Salários"],"sourceSheets":2,"columns":[],"rows":[]}`))
+	const second = `{"columns":["A"],"rows":[["2"]]}`
+	fixture.publishSlot(t, 2, []byte(second), domain.PreviewContentTypeSheet)
+	fixture.store.setStatus(domain.StatusClean)
+
+	manifest := fixture.get(t, "/document-preview", nil).Body.String()
+	if !strings.Contains(manifest, `"pageCount":2,"labels":["Planilha 1","Planilha 2"]`) || strings.Contains(manifest, "Sal") {
+		t.Fatalf("manifest = %s", manifest)
+	}
+	page := fixture.get(t, "/document-preview/pages/2", nil)
+	if page.Code != http.StatusOK || page.Body.String() != second || page.Header().Get("Content-Type") != domain.PreviewContentTypeSheet {
+		t.Fatalf("sheet 2 = %d %s", page.Code, page.Body.String())
+	}
+	if response := fixture.get(t, "/document-preview/pages/3", nil); response.Code != http.StatusNotFound {
+		t.Fatalf("a sheet that does not exist = %d", response.Code)
+	}
+
+	fixture.objects.resetOpens()
+	fixture.store.setStatus(domain.StatusRejected)
+	assertRefusedWithoutContent(t, fixture.get(t, "/document-preview/pages/2", nil), fixture.objects)
+	fixture.store.setStatus(domain.StatusClean)
+	fixture.store.refuseVisibility(domain.ErrNotFound)
+	if response := fixture.get(t, "/document-preview/pages/2", nil); response.Code != http.StatusNotFound || fixture.objects.openCount() != 0 {
+		t.Fatalf("a sheet of another conversation = %d", response.Code)
+	}
 }
 
 // The scan verdict is not a substitute for authorization, in either direction.

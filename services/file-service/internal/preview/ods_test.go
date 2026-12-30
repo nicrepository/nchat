@@ -53,28 +53,34 @@ func decodeSheet(t *testing.T, page []byte) sheetPreview {
 	return got
 }
 
-func TestRenderODSReadsOnlyFirstSheetAndCachedFormulaValue(t *testing.T) {
+func TestRenderODSReadsEverySheetAndCachedFormulaValue(t *testing.T) {
 	data := odsFixture(t, `<table:table table:name="First">
  <table:table-row>
   <table:table-cell office:value-type="string"><text:p>Nome</text:p></table:table-cell>
   <table:table-cell office:value-type="float" office:value="42"><text:p>42</text:p></table:table-cell>
   <table:table-cell table:formula="of:=1+1" office:value-type="float" office:value="2"><text:p>cached 2</text:p></table:table-cell>
  </table:table-row>
-</table:table><table:table table:name="Ignored"><table:table-row><table:table-cell><text:p>secret</text:p></table:table-cell></table:table-row></table:table>`)
+</table:table><table:table table:name="Second"><table:table-row><table:table-cell><text:p>other</text:p></table:table-cell></table:table-row></table:table>`)
 
 	pages, contentType, err := New().Render(context.Background(), "application/zip", strings.NewReader(string(data)))
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
-	if contentType != domain.PreviewContentTypeSheet || len(pages) != 1 {
+	if contentType != domain.PreviewContentTypeSheet || len(pages) != 2 {
 		t.Fatalf("content type/pages = %q/%d", contentType, len(pages))
 	}
 	got := decodeSheet(t, pages[0])
 	if len(got.Rows) != 1 || strings.Join(got.Rows[0], "|") != "Nome|42|cached 2" {
 		t.Fatalf("rows = %#v", got.Rows)
 	}
-	if strings.Contains(string(pages[0]), "of:=") || strings.Contains(string(pages[0]), "secret") {
+	if strings.Contains(string(pages[0]), "of:=") || strings.Contains(string(pages[0]), "other") {
 		t.Fatalf("formula or later sheet leaked: %s", pages[0])
+	}
+	if strings.Join(got.Sheets, "|") != "First|Second" || got.SourceSheets != 2 {
+		t.Fatalf("sheets = %v of %d", got.Sheets, got.SourceSheets)
+	}
+	if second := decodeSheet(t, pages[1]); len(second.Rows) != 1 || second.Rows[0][0] != "other" || second.Sheets != nil {
+		t.Fatalf("second sheet = %+v", second)
 	}
 }
 
@@ -93,5 +99,62 @@ func TestRenderODSBoundsRepeatedRowsAndColumns(t *testing.T) {
 	}
 	if !got.TruncatedRows || !got.TruncatedColumns {
 		t.Fatalf("truncation flags = rows:%v columns:%v", got.TruncatedRows, got.TruncatedColumns)
+	}
+}
+
+// LibreOffice fills the rest of a formatted sheet with repeated blank cells and
+// rows. They are not data, and showing the data alone cuts nothing.
+func TestRenderODSIgnoresTheBlankCellsAfterTheData(t *testing.T) {
+	data := odsFixture(t, `<table:table table:name="Custos">
+ <table:table-row><table:table-cell><text:p>a</text:p></table:table-cell><table:table-cell table:number-columns-repeated="16383"/></table:table-row>
+ <table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-repeated="16384"/></table:table-row>
+ <table:table-row><table:covered-table-cell><text:p>under a merge</text:p></table:covered-table-cell><table:table-cell><text:p>b</text:p></table:table-cell></table:table-row>
+ <table:table-row table:number-rows-repeated="1048572"><table:table-cell table:number-columns-repeated="16384"/></table:table-row>
+</table:table>`)
+	pages, _, err := New().Render(context.Background(), "application/zip", strings.NewReader(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := decodeSheet(t, pages[0])
+	if encoded, _ := json.Marshal(got.Rows); string(encoded) != `[["a"],[],[],["","b"]]` {
+		t.Fatalf("rows = %s", encoded)
+	}
+	if got.TruncatedRows || got.TruncatedColumns || len(got.Columns) != 2 {
+		t.Fatalf("sheet = %+v", got)
+	}
+}
+
+func TestRenderODSLeavesOutHiddenTablesAndComments(t *testing.T) {
+	data := odsFixture(t, `</office:spreadsheet></office:body><office:automatic-styles
+  xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0">
+  <style:style style:name="shown"><style:table-properties table:display="true"/></style:style>
+  <style:style style:name="off"><style:table-properties table:display="false"/></style:style>
+ </office:automatic-styles><office:body><office:spreadsheet>
+ <table:table table:name="Salários" table:style-name="off"><table:table-row><table:table-cell><text:p>oculto</text:p></table:table-cell></table:table-row></table:table>
+ <table:table table:name="Resumo" table:style-name="shown"><table:table-row>
+  <table:table-cell><office:annotation><text:p>rascunho</text:p></office:annotation><text:p>visto</text:p><text:p>em<text:s/>junho</text:p></table:table-cell>
+ </table:table-row></table:table>`)
+	pages, _, err := New().Render(context.Background(), "application/zip", strings.NewReader(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := decodeSheet(t, pages[0])
+	if len(pages) != 1 || got.SourceSheets != 1 || got.Sheets[0] != "Resumo" || got.Rows[0][0] != "visto\nem junho" {
+		t.Fatalf("pages = %d, sheet = %+v", len(pages), got)
+	}
+}
+
+func TestRenderODSReadsNoMoreThanTheSheetLimit(t *testing.T) {
+	var tables strings.Builder
+	for range domain.MaxPreviewSheets + 5 {
+		tables.WriteString(`<table:table><table:table-row><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row></table:table>`)
+	}
+	pages, _, err := New().Render(context.Background(), "application/zip", strings.NewReader(string(odsFixture(t, tables.String()))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := decodeSheet(t, pages[0])
+	if len(pages) != domain.MaxPreviewSheets || got.SourceSheets != domain.MaxPreviewSheets+5 || got.Sheets[1] != "Planilha 2" {
+		t.Fatalf("pages = %d, source = %d, names = %v", len(pages), got.SourceSheets, got.Sheets)
 	}
 }

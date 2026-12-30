@@ -3,7 +3,6 @@ package preview
 import (
 	"archive/zip"
 	"bytes"
-	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -26,11 +25,14 @@ const (
 	xlsxWorkbookEntry      = "xl/workbook.xml"
 	xlsxWorkbookRelsEntry  = "xl/_rels/workbook.xml.rels"
 	xlsxSharedStringsEntry = "xl/sharedStrings.xml"
+	xlsxStylesEntry        = "xl/styles.xml"
 )
 
-// renderXLSX validates an XLSX container, reads only its first sheet's cached
-// cell values, and returns the same bounded sheetPreview JSON shape CSV and
-// ODS do.
+const xlsxWorksheetRelation = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"
+
+// renderXLSX validates an XLSX container, reads the cached cell values of the
+// sheets a reader would see, and returns one bounded sheetPreview page for each,
+// the same shape CSV and ODS produce.
 //
 // # Why the container gate runs first
 //
@@ -44,16 +46,15 @@ const (
 //
 // # Why this is a stdlib parser and not a spreadsheet library
 //
-// The preview only ever needs the cached <v> of each cell in the first
-// sheet, the same thing renderODS reads from content.xml. A full spreadsheet
-// library brings an evaluator, image and pivot-table handling and its own
-// parsing surface along with it (GO-2026-6452 was a panic on a negative
-// shared-string index in exactly the cell-value path this preview used), so
-// the read is done with archive/zip and encoding/xml, the same way ODS is:
-// every index and repeat count taken from the file is bounds-checked here,
-// formulas (<f>) are never read, and nothing can be evaluated because there
-// is no evaluator.
-func renderXLSX(data []byte) ([]byte, error) {
+// The preview only ever needs the cached <v> of each cell and how to show it, the
+// same thing renderODS reads from content.xml. A full spreadsheet library brings
+// an evaluator, image and pivot-table handling and its own parsing surface along
+// with it (GO-2026-6452 was a panic on a negative shared-string index in exactly
+// the cell-value path this preview used), so the read is done with archive/zip
+// and encoding/xml, the same way ODS is: every index and repeat count taken from
+// the file is bounds-checked here, formulas (<f>) are never read, and nothing can
+// be evaluated because there is no evaluator.
+func renderXLSX(data []byte) ([][]byte, error) {
 	detected, err := InspectDocumentContainer(data)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnsupported, err)
@@ -65,58 +66,119 @@ func renderXLSX(data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: invalid XLSX", ErrRender)
 	}
-	sheet, err := firstXLSXSheet(zr)
+	sheets, err := visibleXLSXSheets(zr)
 	if err != nil {
 		return nil, err
 	}
-	shared, err := readXLSXSharedStrings(zr)
-	if err != nil {
+	values := xlsxValues{formats: readXLSXFormats(zr), date1904: sheets.date1904}
+	if values.shared, err = readXLSXSharedStrings(zr); err != nil {
 		return nil, err
 	}
-	preview, err := parseXLSXSheet(xml.NewDecoder(bytes.NewReader(sheet)), shared)
-	if err != nil {
-		return nil, err
+	book := workbook{source: sheets.visible}
+	for _, sheet := range sheets.read {
+		book.add(sheet.name, func(grid *sheetGrid) error {
+			body, err := readXLSXEntry(zr, sheet.part)
+			if err != nil {
+				return err
+			}
+			return parseXLSXSheet(xml.NewDecoder(bytes.NewReader(body)), values, grid)
+		})
 	}
-	encoded, err := json.Marshal(preview)
-	if err != nil {
-		return nil, fmt.Errorf("%w: encode sheet preview", ErrRender)
-	}
-	return encoded, nil
+	return book.pages()
 }
 
-// firstXLSXSheet returns the XML of the first sheet in workbook.xml's declared
-// order — exactly as a spreadsheet application would open it — never the
-// "active sheet", which can differ and would mean trusting more of the file's
-// own claims about itself.
-func firstXLSXSheet(zr *zip.Reader) ([]byte, error) {
-	workbook, err := readXLSXEntry(zr, xlsxWorkbookEntry)
+// xlsxSheet is one tab and the package part that holds it.
+type xlsxSheet struct{ name, part string }
+
+// xlsxSheets is the tabs to read, out of the visible ones.
+type xlsxSheets struct {
+	read     []xlsxSheet
+	visible  int
+	date1904 bool
+}
+
+type xlsxWorkbook struct {
+	Properties struct {
+		Date1904 string `xml:"date1904,attr"`
+	} `xml:"workbookPr"`
+	Sheets []xlsxDeclaredSheet `xml:"sheets>sheet"`
+}
+
+type xlsxDeclaredSheet struct {
+	Name       string `xml:"name,attr"`
+	State      string `xml:"state,attr"`
+	RelationID string `xml:"id,attr"`
+}
+
+type xlsxRelationships struct {
+	Items []struct {
+		ID     string `xml:"Id,attr"`
+		Type   string `xml:"Type,attr"`
+		Target string `xml:"Target,attr"`
+	} `xml:"Relationship"`
+}
+
+// visibleXLSXSheets lists the worksheets in workbook.xml's declared order —
+// exactly as a spreadsheet application would show their tabs. A sheet its author
+// hid is not shown, and neither is a chart sheet, which has no cells.
+func visibleXLSXSheets(zr *zip.Reader) (sheets xlsxSheets, err error) {
+	var declared xlsxWorkbook
+	if err := readXLSXPart(zr, xlsxWorkbookEntry, &declared); err != nil {
+		return sheets, err
+	}
+	if len(declared.Sheets) == 0 {
+		return sheets, fmt.Errorf("%w: workbook has no sheets", ErrUnsupported)
+	}
+	targets, err := xlsxWorksheetTargets(zr)
 	if err != nil {
-		return nil, err
+		return sheets, err
 	}
-	relID := firstXLSXAttribute(workbook, "sheet", "id")
-	if relID == "" {
-		return nil, fmt.Errorf("%w: workbook has no sheets", ErrUnsupported)
-	}
-	rels, err := readXLSXEntry(zr, xlsxWorkbookRelsEntry)
-	if err != nil {
-		return nil, err
-	}
-	target := xlsxRelationshipTarget(rels, relID)
-	if target == "" {
-		return nil, fmt.Errorf("%w: first sheet has no relationship", ErrRender)
-	}
-	const worksheetRelation = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"
-	target, err = documentguard.ResolveRelationship(xlsxWorkbookEntry, target, worksheetRelation, func(name string) bool {
-		return slices.ContainsFunc(zr.File, func(entry *zip.File) bool { return entry.Name == name })
+	visible := slices.DeleteFunc(declared.Sheets, func(sheet xlsxDeclaredSheet) bool {
+		return targets[sheet.RelationID] == "" || sheet.State == "hidden" || sheet.State == "veryHidden"
 	})
-	if err != nil {
-		return nil, fmt.Errorf("%w: invalid first sheet target", ErrRender)
+	for _, sheet := range visible[:min(len(visible), domain.MaxPreviewSheets)] {
+		part, err := documentguard.ResolveRelationship(xlsxWorkbookEntry, targets[sheet.RelationID], xlsxWorksheetRelation, hasEntry(zr))
+		if err != nil {
+			return sheets, fmt.Errorf("%w: invalid sheet target", ErrRender)
+		}
+		sheets.read = append(sheets.read, xlsxSheet{name: sheet.Name, part: part})
 	}
-	sheet, err := readXLSXEntry(zr, target)
-	if err != nil {
-		return nil, fmt.Errorf("%w: sheet could not be read", ErrRender)
+	sheets.visible = len(visible)
+	sheets.date1904 = slices.Contains([]string{"1", "true"}, declared.Properties.Date1904)
+	return sheets, nil
+}
+
+func hasEntry(zr *zip.Reader) func(string) bool {
+	return func(name string) bool {
+		return slices.ContainsFunc(zr.File, func(entry *zip.File) bool { return entry.Name == name })
 	}
-	return sheet, nil
+}
+
+// xlsxWorksheetTargets maps the relationships that lead to a worksheet.
+func xlsxWorksheetTargets(zr *zip.Reader) (map[string]string, error) {
+	var relations xlsxRelationships
+	if err := readXLSXPart(zr, xlsxWorkbookRelsEntry, &relations); err != nil {
+		return nil, err
+	}
+	targets := make(map[string]string, len(relations.Items))
+	for _, relation := range relations.Items {
+		if strings.HasSuffix(relation.Type, "/worksheet") {
+			targets[relation.ID] = relation.Target
+		}
+	}
+	return targets, nil
+}
+
+// readXLSXPart decodes one small XML part into target.
+func readXLSXPart(zr *zip.Reader, name string, target any) error {
+	body, err := readXLSXEntry(zr, name)
+	if err != nil {
+		return err
+	}
+	if err := xml.Unmarshal(body, target); err != nil {
+		return fmt.Errorf("%w: invalid %s", ErrRender, name)
+	}
+	return nil
 }
 
 // readXLSXEntry reads one named package part, bounded by the container gate's
@@ -132,32 +194,6 @@ func readXLSXEntry(zr *zip.Reader, name string) ([]byte, error) {
 		}
 	}
 	return nil, fmt.Errorf("%w: XLSX has no %s", ErrRender, name)
-}
-
-// firstXLSXAttribute returns the named attribute of the first element with
-// the given local name, or "" when the document has none or is not XML.
-func firstXLSXAttribute(document []byte, element, attr string) string {
-	decoder := xml.NewDecoder(bytes.NewReader(document))
-	decoder.Strict = true
-	start, ok, err := nextXLSXElement(decoder, element)
-	if err != nil || !ok {
-		return ""
-	}
-	return attribute(start, attr)
-}
-
-func xlsxRelationshipTarget(rels []byte, id string) string {
-	decoder := xml.NewDecoder(bytes.NewReader(rels))
-	decoder.Strict = true
-	for {
-		start, ok, err := nextXLSXElement(decoder, "Relationship")
-		if err != nil || !ok {
-			return ""
-		}
-		if attribute(start, "Id") == id {
-			return attribute(start, "Target")
-		}
-	}
 }
 
 // nextXLSXElement advances to the next start element with the given local
@@ -249,127 +285,80 @@ func readXLSXText(decoder *xml.Decoder, start xml.StartElement) (string, error) 
 	return text.String(), nil
 }
 
-// parseXLSXSheet streams <sheetData>, copying at most
-// domain.MaxPreviewSheetRows rows. A row numbered past the ones already seen
-// yields the empty rows in between, as a spreadsheet application shows them,
-// but never past the row cap: the file's own row numbers are untrusted. A
-// malformed row after good ones keeps what was read; a malformed first row
-// is a render failure.
-func parseXLSXSheet(decoder *xml.Decoder, shared []string) (sheetPreview, error) {
+// xlsxValues is what turns a stored cell into what a reader sees.
+type xlsxValues struct {
+	shared   []string
+	formats  []cellFormat
+	date1904 bool
+}
+
+// parseXLSXSheet streams <sheetData> into grid. A row numbered past the ones
+// already seen leaves the empty rows in between, as a spreadsheet application
+// shows them; the grid is what bounds them, because the file's own row numbers
+// are untrusted.
+func parseXLSXSheet(decoder *xml.Decoder, values xlsxValues, grid *sheetGrid) error {
 	decoder.Strict = true
-	preview := sheetPreview{Rows: make([][]string, 0, domain.MaxPreviewSheetRows)}
-	maxColumns := 0
-	for {
+	for number := 1; ; number++ {
 		start, ok, err := nextXLSXElement(decoder, "row")
 		if err != nil {
-			return finishXLSXPreview(preview, maxColumns, fmt.Errorf("%w: invalid sheet XML", ErrRender))
+			return fmt.Errorf("%w: invalid sheet XML", ErrRender)
 		}
 		if !ok {
-			return finishXLSXPreview(preview, maxColumns, nil)
+			return nil
 		}
-		// Gap rows come first, so a row numbered past the cap still counts as
-		// the row that overflowed it.
-		preview.Rows = appendXLSXGapRows(preview.Rows, attribute(start, "r"))
-		if len(preview.Rows) >= domain.MaxPreviewSheetRows {
-			preview.TruncatedRows = true
-			return finishXLSXPreview(preview, maxColumns, nil)
-		}
-		record, err := readXLSXRow(decoder, start, shared)
+		number = max(number, xlsxRowNumber(attribute(start, "r")))
+		row, err := readXLSXRow(decoder, start, values, grid)
 		if err != nil {
-			return finishXLSXPreview(preview, maxColumns, err)
+			return err
 		}
-		row, truncatedRow := boundRow(record)
-		preview.TruncatedColumns = preview.TruncatedColumns || truncatedRow
-		maxColumns = max(maxColumns, len(row))
-		preview.Rows = append(preview.Rows, row)
+		if more, err := grid.add(number, row); !more {
+			return err
+		}
 	}
 }
 
-func finishXLSXPreview(preview sheetPreview, maxColumns int, err error) (sheetPreview, error) {
-	if len(preview.Rows) == 0 {
-		if err != nil {
-			return preview, err
-		}
-		return preview, fmt.Errorf("%w: sheet has no rows", ErrUnsupported)
-	}
-	preview.TotalRowsRead = len(preview.Rows)
-	preview.Columns = columnLabels(maxColumns)
-	return preview, nil
-}
-
-// appendXLSXGapRows pads rows with empty ones up to (not including) the
-// 1-based row number in raw, capped at the preview's row limit. A missing or
-// malformed number means "the next row".
-func appendXLSXGapRows(rows [][]string, raw string) [][]string {
+// xlsxRowNumber reads a row's own number, or 0 when it has none to trust. One
+// past the row cap stands for everything beyond it.
+func xlsxRowNumber(raw string) int {
 	number, err := strconv.ParseUint(raw, 10, 64)
-	if raw == "" || err != nil {
-		return rows
+	if err != nil {
+		return 0
 	}
-	// One past the cap is enough to make the caller mark the truncation.
-	limit := uint64(domain.MaxPreviewSheetRows) + 1
-	if number > limit {
-		number = limit
-	}
-	for uint64(len(rows))+1 < number { // #nosec G115 -- len is non-negative
-		rows = append(rows, []string{})
-	}
-	return rows
+	return int(min(number, domain.MaxPreviewSheetRows+1)) // #nosec G115 -- bounded by a small constant
 }
 
 // readXLSXRow reads one <row>'s cells into their column positions until the
 // row's end tag.
-func readXLSXRow(decoder *xml.Decoder, start xml.StartElement, shared []string) ([]string, error) {
-	record := make([]string, 0, domain.MaxPreviewSheetColumns)
+func readXLSXRow(decoder *xml.Decoder, start xml.StartElement, values xlsxValues, grid *sheetGrid) ([]string, error) {
+	var row []string
+	column := 0
 	err := eachToken(decoder, start, func(token xml.Token) error {
 		element, ok := token.(xml.StartElement)
 		if !ok || element.Name.Local != "c" {
 			return nil
 		}
-		var err error
-		record, err = placeXLSXCell(decoder, element, shared, record)
-		return err
+		// The next column, unless the cell names its own.
+		column++
+		if named := xlsxColumn(attribute(element, "r")); named > 0 {
+			column = named
+		}
+		value, err := readXLSXCell(decoder, element, values)
+		if err != nil {
+			return err
+		}
+		row = grid.place(row, column, value)
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: row could not be read", ErrRender)
 	}
-	return record, nil
-}
-
-// placeXLSXCell reads one <c> and stores its value at the column its
-// reference names (or the next column when it has none). A cell referenced
-// past the column cap is consumed unread and reported through the record's
-// length, which boundRow then truncates and flags; its value is never stored.
-func placeXLSXCell(decoder *xml.Decoder, element xml.StartElement, shared []string, record []string) ([]string, error) {
-	column := xlsxColumn(attribute(element, "r"))
-	if column == 0 {
-		column = len(record) + 1
-	}
-	if column > domain.MaxPreviewSheetColumns {
-		return padXLSXRecord(record, domain.MaxPreviewSheetColumns+1), decoder.Skip()
-	}
-	value, err := readXLSXCell(decoder, element, shared)
-	if err != nil {
-		return nil, err
-	}
-	record = padXLSXRecord(record, column)
-	record[column-1] = value
-	return record, nil
-}
-
-// padXLSXRecord grows record with empty cells until it has at least width
-// entries; width is already capped by the caller, so this never allocates
-// more than the column limit plus one.
-func padXLSXRecord(record []string, width int) []string {
-	for len(record) < width {
-		record = append(record, "")
-	}
-	return record
+	return row, nil
 }
 
 // readXLSXCell reads one <c> until its end tag and returns its cached value.
 // Only <v> and an inline <is> are read; a formula's <f> is never looked at,
 // so a cell holding only a formula renders empty rather than as its text.
-func readXLSXCell(decoder *xml.Decoder, start xml.StartElement, shared []string) (string, error) {
+func readXLSXCell(decoder *xml.Decoder, start xml.StartElement, values xlsxValues) (string, error) {
 	var cached, inline string
 	err := eachToken(decoder, start, func(token xml.Token) error {
 		element, ok := token.(xml.StartElement)
@@ -390,7 +379,10 @@ func readXLSXCell(decoder *xml.Decoder, start xml.StartElement, shared []string)
 	if err != nil {
 		return "", fmt.Errorf("%w: cell could not be read", ErrRender)
 	}
-	return xlsxCellValue(attribute(start, "t"), cached, inline, shared)
+	if attribute(start, "t") == "inlineStr" {
+		return inline, nil
+	}
+	return values.show(attribute(start, "t"), attribute(start, "s"), cached)
 }
 
 func readXLSXElementText(decoder *xml.Decoder, start xml.StartElement) (string, error) {
@@ -404,18 +396,21 @@ func readXLSXElementText(decoder *xml.Decoder, start xml.StartElement) (string, 
 	return text.String(), err
 }
 
-// xlsxCellValue resolves a cell's displayed text from its type.
-func xlsxCellValue(cellType, cached, inline string, shared []string) (string, error) {
+// show resolves a cell's displayed text from its type and its number format.
+func (v xlsxValues) show(cellType, style, cached string) (string, error) {
 	switch cellType {
 	case "s":
-		return xlsxSharedString(cached, shared)
-	case "inlineStr":
-		return inline, nil
+		return xlsxSharedString(cached, v.shared)
 	case "b":
 		return xlsxBool(cached), nil
+	case "", "n":
+		var format cellFormat
+		if index, err := strconv.Atoi(style); err == nil && index >= 0 && index < len(v.formats) {
+			format = v.formats[index]
+		}
+		return format.show(cached, v.date1904), nil
 	default:
-		// "n", "str", "d", "e" and an absent type all display their cached
-		// text as stored.
+		// "str", "d" and "e" display their cached text as stored.
 		return cached, nil
 	}
 }
