@@ -193,7 +193,7 @@ func TestRenderXLSXDecodesEveryCellTypeItDisplays(t *testing.T) {
 			`</row>`)
 
 	_, rows := renderXLSXRows(t, data)
-	want := []any{"shared <one>", "rich", "42,5", "TRUE", "FALSE", "", "#DIV/0!", "", "inline"}
+	want := []any{"shared <one>", "rich", "42,5", "VERDADEIRO", "FALSO", "", "#DIV/0!", "", "inline"}
 	if fmt.Sprint(rows[0]) != fmt.Sprint(want) {
 		t.Fatalf("row = %v, want %v", rows[0], want)
 	}

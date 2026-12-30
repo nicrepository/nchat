@@ -420,9 +420,9 @@ func xlsxBool(cached string) string {
 	case "":
 		return ""
 	case "1":
-		return "TRUE"
+		return "VERDADEIRO"
 	default:
-		return "FALSE"
+		return "FALSO"
 	}
 }
 
