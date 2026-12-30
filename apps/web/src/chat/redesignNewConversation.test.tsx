@@ -72,6 +72,21 @@ afterEach(() => {
 });
 
 describe("Nova conversa in the redesign", () => {
+  it("opens with people in it, before anything is typed (issue #1431)", async () => {
+    open();
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await Promise.resolve();
+    });
+    expect(api.searchDMCandidates).toHaveBeenCalledExactlyOnceWith("", expect.any(AbortSignal));
+    expect(within(found()).getAllByRole("button")).toHaveLength(people.length);
+
+    await search("bi");
+    expect(api.searchDMCandidates).toHaveBeenLastCalledWith("bi", expect.any(AbortSignal));
+    await search("");
+    expect(api.searchDMCandidates).toHaveBeenLastCalledWith("", expect.any(AbortSignal));
+  });
+
   it("opens the direct conversation with one person", async () => {
     const { onOpened } = open();
     expect(screen.getAllByRole("radio").map((radio) => radio.getAttribute("value"))).toEqual([

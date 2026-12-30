@@ -725,8 +725,8 @@ func (s *PGXMemberStore) SearchChannelMembers(ctx context.Context, workspaceID, 
 		 AND wm.status = 'active'
 		JOIN auth.users u ON u.id = cm.user_id AND u.status = 'active' AND u.deleted_at IS NULL
 		WHERE cm.channel_id = $2::uuid
-		  AND left(lower(u.display_name), length($3)) = lower($3)
-		ORDER BY lower(u.display_name), u.id
+		  AND `+personMatches("u.display_name", "$3")+`
+		ORDER BY `+personOrder("$3")+`
 		LIMIT $4`, workspaceID, channelID, prefix, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search channel members: %w", err)
@@ -767,8 +767,8 @@ func (s *PGXMemberStore) SearchDMConversationMembers(ctx context.Context, worksp
 		  AND dc.workspace_id = $1::uuid
 		  AND dc.type = 'group'
 		  AND dc.status = 'active'
-		  AND left(lower(u.display_name), length($4)) = lower($4)
-		ORDER BY lower(u.display_name), u.id
+		  AND `+personMatches("u.display_name", "$4")+`
+		ORDER BY `+personOrder("$4")+`
 		LIMIT $5`, workspaceID, conversationID, callerID, prefix, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search dm conversation members: %w", err)
@@ -1107,7 +1107,7 @@ func (s *PGXMemberStore) SearchDMCandidates(ctx context.Context, workspaceID, ca
 		WHERE wm.workspace_id = $1::uuid
 		  AND wm.status = 'active'
 		  AND wm.user_id <> $2::uuid
-		  AND left(lower(u.display_name), length($3)) = lower($3)
+		  AND `+personMatches("u.display_name", "$3")+`
 		  AND EXISTS (
 		      SELECT 1
 		      FROM chat.workspace_members caller
@@ -1115,7 +1115,7 @@ func (s *PGXMemberStore) SearchDMCandidates(ctx context.Context, workspaceID, ca
 		        AND caller.user_id = $2::uuid
 		        AND caller.status = 'active'
 		  )
-		ORDER BY lower(u.display_name), u.id
+		ORDER BY `+personOrder("$3")+`
 		LIMIT $4`, workspaceID, callerID, prefix, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search dm candidates: %w", err)
@@ -1167,7 +1167,7 @@ func (s *PGXMemberStore) SearchChannelMemberCandidates(
 		WHERE wm.workspace_id = $1::uuid
 		  AND wm.status = 'active'
 		  AND wm.user_id <> $3::uuid
-		  AND left(lower(u.display_name), length($4)) = lower($4)
+		  AND `+personMatches("u.display_name", "$4")+`
 		  AND EXISTS (
 		      SELECT 1
 		      FROM chat.workspace_members caller
@@ -1193,7 +1193,7 @@ func (s *PGXMemberStore) SearchChannelMemberCandidates(
 		      WHERE cm.channel_id = $2::uuid
 		        AND cm.user_id = wm.user_id
 		  )
-		ORDER BY lower(u.display_name), u.id
+		ORDER BY `+personOrder("$4")+`
 		LIMIT $5`, workspaceID, channelID, callerID, prefix, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search channel member candidates: %w", err)

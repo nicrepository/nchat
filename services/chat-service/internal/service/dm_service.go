@@ -160,11 +160,12 @@ func (s *DMService) GetOrCreateDirectConversation(ctx context.Context, input Cre
 }
 
 // SearchDMCandidates returns active same-workspace users eligible for a direct DM.
+// An empty query is the first page, so "Nova conversa" opens with people in it
+// (issue #1431); the limit, the rate limit and who is eligible are the same.
 func (s *DMService) SearchDMCandidates(ctx context.Context, input SearchDMCandidatesInput) ([]domain.DMCandidate, error) {
 	workspaceID := strings.TrimSpace(input.WorkspaceID)
 	query := strings.TrimSpace(input.Query)
-	queryRunes := utf8.RuneCountInString(query)
-	if workspaceID == "" || queryRunes < minDMCandidateQuery || queryRunes > maxDMCandidateQuery {
+	if workspaceID == "" || utf8.RuneCountInString(query) > maxDMCandidateQuery {
 		return nil, fmt.Errorf("%w: invalid dm candidate search", domain.ErrInvalidInput)
 	}
 	limit := input.Limit

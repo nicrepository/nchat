@@ -55,9 +55,10 @@ organizer. Nenhum e-mail, avatar, status administrativo ou outro campo pessoal
   autoriza a consulta pelo predicado canônico, mas não seleciona todo o workspace.
   A consulta nunca convida nem pré-seleciona todos automaticamente.
 
-`q` é prefixo case insensitive de `display_name` ou `full_name`, com trim e até
-100 caracteres, sem controles. Segue o padrão de prefixo de `member_store.go`:
-`%` e `_` são literais; não há wildcard nem nova normalização de acentos.
+`q` casa com o começo de qualquer palavra de `display_name` ou `full_name`, sem
+diferenciar maiúsculas nem acentos, com trim e até 100 caracteres, sem controles.
+É a regra de todas as buscas de pessoas (`people_search.go`): `%` e `_` são
+literais; não há wildcard.
 
 ### Paginação e roster
 

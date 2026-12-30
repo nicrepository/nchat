@@ -86,11 +86,16 @@ export interface MemberSearchOptions {
    * again, and a settled one is not re-run.
    */
   enabled?: boolean;
+  /**
+   * Characters before it searches. Zero lists people before anything is typed,
+   * which only the "Nova conversa" endpoint answers (issue #1431).
+   */
+  minLength?: number;
 }
 
-// `enabled` stays on the search alone: no picker caller suspends its search,
+// `enabled` and `minLength` stay on the search alone: no picker caller uses them,
 // and an option the picker accepted but did not forward would be a lie.
-export interface MemberPickerOptions extends Omit<MemberSearchOptions, "enabled"> {
+export interface MemberPickerOptions extends Omit<MemberSearchOptions, "enabled" | "minLength"> {
   /** Server's per-request batch cap. Selection stops here rather than dropping. */
   maxSelection: number;
 }
@@ -99,10 +104,11 @@ export function useMemberSearch({
   search,
   excludedUserIds,
   enabled = true,
+  minLength = memberSearchMinLength,
 }: MemberSearchOptions): MemberSearch {
   const [query, setQueryState] = useState("");
   const [candidates, setCandidates] = useState<DMCandidate[]>([]);
-  const [status, setStatus] = useState<MemberSearchStatus>("idle");
+  const [status, setStatus] = useState<MemberSearchStatus>(minLength > 0 ? "idle" : "loading");
   const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -114,7 +120,7 @@ export function useMemberSearch({
 
   useEffect(() => {
     if (!enabled || !awaitingResults) return;
-    if (normalizedQuery.length < memberSearchMinLength) return;
+    if (normalizedQuery.length < minLength) return;
 
     const controller = new AbortController();
     // `active` and the abort signal guard different things: the signal stops the
@@ -142,15 +148,18 @@ export function useMemberSearch({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [normalizedQuery, attempt, search, enabled, awaitingResults]);
+  }, [normalizedQuery, attempt, search, enabled, awaitingResults, minLength]);
 
-  const setQuery = useCallback((value: string) => {
-    setQueryState(value);
-    // Clearing on every keystroke is what prevents the previous query's results
-    // from being shown under the new one while its request is still in flight.
-    setCandidates([]);
-    setStatus(value.trim().length >= memberSearchMinLength ? "loading" : "idle");
-  }, []);
+  const setQuery = useCallback(
+    (value: string) => {
+      setQueryState(value);
+      // Clearing on every keystroke is what prevents the previous query's results
+      // from being shown under the new one while its request is still in flight.
+      setCandidates([]);
+      setStatus(value.trim().length >= minLength ? "loading" : "idle");
+    },
+    [minLength],
+  );
 
   const retry = useCallback(() => {
     setStatus("loading");

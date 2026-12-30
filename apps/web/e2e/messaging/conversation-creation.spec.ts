@@ -46,6 +46,27 @@ import {
  * handleChannelCreated).
  */
 test.describe("criação de conversas — DM 1:1 e grupo ad-hoc", () => {
+  test("Nova conversa já abre com pessoas, sem digitar nada (#1431)", async ({
+    page,
+  }, testInfo) => {
+    test.skip(!redesign, "o visual anterior só lista depois de digitar");
+    const scenario = createScenario({
+      kind: "dm",
+      targetId: uniqueId(testInfo, "dm"),
+      targetName: OTHER_USER_NAME,
+      messages: [],
+      dmCandidates: [{ userId: SECOND_CANDIDATE_ID, displayName: SECOND_CANDIDATE_NAME }],
+    });
+    await installMessagingMocks(page, scenario);
+    await page.goto("/chat");
+    await page.getByRole("complementary").getByRole("button", { name: "Nova conversa" }).click();
+    await expect(
+      page
+        .getByRole("list", { name: "Pessoas encontradas" })
+        .getByRole("button", { name: SECOND_CANDIDATE_NAME }),
+    ).toBeVisible();
+  });
+
   test("cria uma DM 1:1 a partir da busca e a sidebar reflete a nova conversa", async ({
     page,
   }, testInfo) => {
