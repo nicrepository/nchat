@@ -802,7 +802,10 @@ func (b *hubBroadcaster) PublishReadCursorUpdated(ctx context.Context, workspace
 	b.hub.PublishReadCursorUpdated(ctx, workspaceID, ws.TargetType(targetType), targetID, userID, cursor)
 }
 
+var _ service.ReadCountsInvalidator = (*hubBroadcaster)(nil)
+
 // InvalidateReadCounts adapts the hub's conversation-wide hint (issue #1222).
+// Its caller will be service.ExposureRecorder, which nothing builds yet (#1364).
 func (b *hubBroadcaster) InvalidateReadCounts(workspaceID, targetType, targetID string) {
 	b.hub.InvalidateReadCounts(workspaceID, ws.TargetType(targetType), targetID)
 }

@@ -8,8 +8,9 @@ package ws
 //   - read_counts.invalidated tells everyone who may read the conversation that
 //     its read counts may be out of date, and nothing else. It is off unless
 //     WithReadCountsInvalidation(true): even without an identity, in a direct
-//     conversation it says that the other person has just read, and what "read"
-//     may tell somebody else is still undecided (ADR-0006 D-1, D-2, D-5).
+//     conversation it says that the other person has just read, which the
+//     workspace's policy has to allow first (#1226). It starts from committed new
+//     exposures (#1364) and never from the cumulative cursor.
 
 import (
 	"context"
@@ -21,11 +22,11 @@ import (
 )
 
 const (
-	// readCountsWindow is how long a conversation's reads are gathered into one
+	// readCountsWindow is how long a conversation's changes are gathered into one
 	// read_counts.invalidated.
 	readCountsWindow = 2 * time.Second
 	// readCountsMaxPending bounds the conversations waiting for one window. Past
-	// it a conversation is skipped until its next read: the signal is a hint.
+	// it a conversation is skipped until its next change: the signal is a hint.
 	readCountsMaxPending = 4096
 	// readCountsBusTimeout bounds the bus half of one flush as a whole, so an
 	// unreachable bus delays the next window once and not once per conversation.
@@ -164,9 +165,10 @@ func WithReadCountsInvalidation(enabled bool) HubOption {
 	}
 }
 
-// InvalidateReadCounts notes that a committed read may have changed the
-// conversation's read counts. It takes no reader on purpose: there is nothing
-// here that could leak one. The signal leaves with the next flush.
+// InvalidateReadCounts notes that a commit, such as one that recorded new
+// exposures (issue #1364), may have changed the conversation's read counts. It
+// takes no reader on purpose: there is nothing here that could leak one. The
+// signal leaves with the next flush.
 func (h *Hub) InvalidateReadCounts(workspaceID string, targetType TargetType, targetID string) {
 	signal := h.readCounts
 	if signal == nil || workspaceID == "" || targetID == "" || !isConversationTarget(targetType) {

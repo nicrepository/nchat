@@ -115,9 +115,6 @@ type ConversationReadPublisher interface {
 	// PublishReadCursorUpdated gives those same sessions the position the write
 	// left stored (issue #1222), and nobody else.
 	PublishReadCursorUpdated(ctx context.Context, workspaceID, targetType, targetID, userID string, state domain.ConversationReadState)
-	// InvalidateReadCounts tells the conversation, without saying who read, that
-	// its read counts may have changed (issue #1222). Inactive by default.
-	InvalidateReadCounts(workspaceID, targetType, targetID string)
 }
 
 // ConversationUnreadPublisher announces a manual mark-as-unread to the
@@ -323,7 +320,8 @@ func (s *SidebarService) SetConversationNotificationPreference(
 //
 // read_cursor.updated follows the row instead (#1222): it is announced when the
 // write moved it, with the state read back after the commit, and a read that
-// changed nothing says nothing.
+// changed nothing says nothing. Read counts are not invalidated: they count
+// individual exposures, which a cumulative read is not (#1364, ExposureRecorder).
 func (s *SidebarService) MarkConversationRead(ctx context.Context, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64, sequenceOrder bool) (domain.ConversationReadState, error) {
 	workspace, _, err := s.authorizeWorkspaceMember(ctx, userID)
 	if err != nil {
@@ -341,7 +339,6 @@ func (s *SidebarService) MarkConversationRead(ctx context.Context, userID, targe
 	}
 	if state.Moved {
 		s.readPublisher.PublishReadCursorUpdated(ctx, workspace.ID, targetType, targetID, userID, state)
-		s.readPublisher.InvalidateReadCounts(workspace.ID, targetType, targetID)
 	}
 	return state, nil
 }
@@ -349,8 +346,7 @@ func (s *SidebarService) MarkConversationRead(ctx context.Context, userID, targe
 // MarkConversationUnread rewinds the caller's read cursor to just before
 // messageID and announces it to their other sessions: conversation.unread
 // (#1316) and read_cursor.updated (#1222). Read counts are not invalidated: the
-// rewind is private, and whether it touches a "read" already shown to somebody
-// else is undecided (ADR-0006 D-1).
+// rewind is private and keeps every exposure already recorded (ADR-0006 D-1).
 func (s *SidebarService) MarkConversationUnread(ctx context.Context, userID, targetType, targetID, messageID string) (domain.ConversationReadState, error) {
 	if messageID == "" {
 		return domain.ConversationReadState{}, fmt.Errorf("%w: message_id is required", domain.ErrInvalidInput)

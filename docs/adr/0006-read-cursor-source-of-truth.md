@@ -91,6 +91,12 @@ O desenho, os detalhes ainda abertos (T-1 a T-9) e o plano estão em
 [`chat-read-exposure-1364.md`](../architecture/chat-read-exposure-1364.md). D-6 segue
 pendente, nada foi ativado e a #1364 continua aberta.
 
+**Atualização da #1364, etapa 1 (30/12/2026): implementada em parte, inativa.** Existem a tabela
+`chat.message_exposure` (migration 000086), o store que grava nela, a detecção dos 500 ms no web
+e o novo gatilho de `read_counts.invalidated`. Nenhum deles tem chamador: faltam a policy e o
+contexto de acesso da #1226, o endpoint (E3) e o envio pelo cliente (E5). O cursor cumulativo não
+mudou.
+
 **Como ler.** Cada afirmação pertence a uma destas categorias:
 
 - **Fato:** comportamento atual, com evidência no código (arquivo e função ou
@@ -984,8 +990,9 @@ O contrato está em
   réplica. **Não é uma garantia global:** com R réplicas, um assinante pode receber
   R sinais por janela. Um limite global pediria estado compartilhado no Valkey, e
   a necessidade não foi demonstrada.
-- **Se D-1 escolher exposição (D).** O sinal parte de escritas que mudam a linha
-  atual. Uma exposição que não mova nenhuma reivindicação precisará acioná-lo.
+- **Gatilho, desde a #1364.** D-1 escolheu exposição. O avanço do cursor não aciona mais
+  o sinal; só a gravação confirmada de uma exposição nova o fará, e ela ainda não tem
+  chamador. Exclusão de conta e mudança de policy são da #1226.
 
 **D-6 continua pendente.** Os dois eventos não levam versão de snapshot.
 `unread_epoch` e `read_seq` ordenam a posição de um leitor, não counts. Uma opção a

@@ -276,9 +276,10 @@ type Config struct {
 	// ReadCountsInvalidationEnabled opens read_counts.invalidated, the hint that
 	// a conversation's read counts may have changed (issue #1222).
 	//
-	// Off by default, and to stay off until ADR-0006 D-1, D-2 and D-5 are
-	// decided: it names no reader, but in a direct conversation there is only one
-	// it can be. The reader's own read_cursor.updated does not depend on it.
+	// Off by default, and to stay off until exposures are collected (#1364) under
+	// the workspace's policy (#1226): it names no reader, but in a direct
+	// conversation there is only one it can be. The reader's own
+	// read_cursor.updated does not depend on it.
 	ReadCountsInvalidationEnabled bool
 
 	linkSafetyEnabledInvalid                     bool

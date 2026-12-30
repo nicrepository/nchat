@@ -919,6 +919,8 @@ type recordingReadPublisher struct {
 	calls       [][5]string
 	unreadCalls [][4]string
 	cursors     []announcedCursor
+	// invalidated must stay empty: no read or mark-as-unread is a source of read
+	// counts, even for a publisher that could carry the signal (#1364).
 	invalidated [][3]string
 }
 
@@ -1020,8 +1022,9 @@ func TestSidebarService_MarkConversationUnreadAnnouncesCommittedOnly(t *testing.
 	}
 }
 
-// read_cursor.updated and the read counts hint follow the row (issue #1222):
-// announced only for a write that moved it, with the stored state.
+// read_cursor.updated follows the row (issue #1222): announced only for a write
+// that moved it, with the stored state. The cumulative cursor never signals read
+// counts (#1364).
 func TestSidebarService_ReadCursorIsAnnouncedOnlyWhenTheRowMoved(t *testing.T) {
 	epoch := int64(1)
 	moved := domain.ConversationReadState{Moved: true, UnreadEpoch: 1, ReadThrough: &domain.ReadThrough{}}
@@ -1048,16 +1051,16 @@ func TestSidebarService_ReadCursorIsAnnouncedOnlyWhenTheRowMoved(t *testing.T) {
 			if _, err := svc.MarkConversationRead(context.Background(), sidebarUserID, service.ReadTargetDM, "dm-1", nil, &epoch, false); !errors.Is(err, tc.err) {
 				t.Fatalf("err = %v, want %v", err, tc.err)
 			}
-			if len(publisher.calls) != tc.wantRead || len(publisher.cursors) != tc.wantCursor || len(publisher.invalidated) != tc.wantCursor {
-				t.Fatalf("announced %d read, %d cursor, %d counts; want %d, %d, %d", len(publisher.calls),
-					len(publisher.cursors), len(publisher.invalidated), tc.wantRead, tc.wantCursor, tc.wantCursor)
+			if len(publisher.calls) != tc.wantRead || len(publisher.cursors) != tc.wantCursor || len(publisher.invalidated) != 0 {
+				t.Fatalf("announced %d read, %d cursor, %d counts; want %d, %d, 0", len(publisher.calls),
+					len(publisher.cursors), len(publisher.invalidated), tc.wantRead, tc.wantCursor)
 			}
 			if tc.wantCursor == 0 {
 				return
 			}
 			want := announcedCursor{[4]string{sidebarWsID, service.ReadTargetDM, "dm-1", sidebarUserID}, tc.state}
-			if publisher.cursors[0] != want || publisher.invalidated[0] != [3]string{sidebarWsID, service.ReadTargetDM, "dm-1"} {
-				t.Fatalf("announced %+v and %v", publisher.cursors[0], publisher.invalidated[0])
+			if publisher.cursors[0] != want {
+				t.Fatalf("announced %+v", publisher.cursors[0])
 			}
 		})
 	}
