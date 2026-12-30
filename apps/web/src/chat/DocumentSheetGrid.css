@@ -1,0 +1,129 @@
+/*
+ * A sheet, read only (issue #1211). It is a page: it stays paper, whatever the
+ * theme, on the dark stage of the viewer.
+ */
+
+.sheet-grid {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #ffffff;
+  color: #211a29;
+  color-scheme: light;
+  font-size: calc(13px * var(--sheet-zoom));
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+
+.sheet-grid:focus-visible {
+  outline: 2px solid #6d28d9;
+  outline-offset: -2px;
+}
+
+.sheet-grid__paper {
+  position: relative;
+}
+
+.sheet-grid__head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.sheet-grid__row {
+  position: relative;
+  left: 0;
+  width: 100%;
+  background: #ffffff;
+}
+
+.sheet-grid__number,
+.sheet-grid__cell {
+  box-sizing: border-box;
+  height: 100%;
+  padding-inline: calc(8px * var(--sheet-zoom));
+  border-right: 1px solid #e2dcee;
+  border-bottom: 1px solid #e2dcee;
+  line-height: calc(27px * var(--sheet-zoom));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-grid__cell {
+  position: absolute;
+  top: 0;
+  cursor: cell;
+}
+
+.sheet-grid__cell[data-numeric] {
+  text-align: right;
+}
+
+/* Letters and numbers. */
+.sheet-grid__number,
+.sheet-grid__letters,
+.sheet-grid__letters .sheet-grid__cell {
+  background: #f3f0fa;
+  color: #5b5270;
+  font-weight: 500;
+  text-align: center;
+  cursor: default;
+}
+
+.sheet-grid__number {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: var(--sheet-gutter);
+  padding-inline: 2px;
+  user-select: none;
+}
+
+.sheet-grid :is([role="rowheader"], [role="columnheader"])[data-active] {
+  background: #ded4f5;
+  color: #4c1d95;
+  font-weight: 700;
+}
+
+.sheet-grid__row--heading .sheet-grid__cell {
+  border-bottom-color: #a99cc7;
+  background: #faf8fd;
+  font-weight: 600;
+}
+
+.sheet-grid__cell[data-found] {
+  background: #fef6d3;
+}
+
+/* The outline is what tells the cell apart, not only its colour. */
+.sheet-grid__cell[aria-selected="true"] {
+  outline: 2px solid #6d28d9;
+  outline-offset: -2px;
+}
+
+.sheet-grid__cell[data-found][aria-selected="true"] {
+  background: #fde2c4;
+}
+
+.sheet-grid__match {
+  border-radius: 2px;
+  background: #fbd34d;
+  color: inherit;
+}
+
+.sheet-grid__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (forced-colors: active) {
+  .sheet-grid__cell[aria-selected="true"] {
+    outline-color: Highlight;
+  }
+}
