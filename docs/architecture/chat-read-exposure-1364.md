@@ -1,8 +1,9 @@
 # Exposição individual de mensagens: arquitetura aprovada (#1364, com #1226)
 
-**Status: ARQUITETURA APROVADA, NÃO IMPLEMENTADA.** O responsável de Produto aprovou as
-decisões A-1 a A-9 em 30/12/2026 (§14). Nada foi implementado ou ativado, e a #1364 segue
-aberta. Os detalhes técnicos que a aprovação não cobre são T-1 a T-9 (§14.1); neles, o texto
+**Status: ARQUITETURA APROVADA, IMPLEMENTADA EM PARTE E INATIVA.** O responsável de Produto
+aprovou as decisões A-1 a A-9 em 30/12/2026 (§14). Existem a tabela, o store, a detecção na
+tela e o novo gatilho de invalidação (E1, E2, E4 e E6, §15), **sem nenhum chamador**: nada é
+coletado, enviado ou exibido, e a #1364 segue aberta. Os detalhes técnicos que a aprovação não cobre são T-1 a T-9 (§14.1); neles, o texto
 diz "proposta".
 
 Complementa o [ADR-0006](../adr/0006-read-cursor-source-of-truth.md), §§4, 7, 8 e 14.3.1.
@@ -37,7 +38,7 @@ O modelo técnico e a policy foram aprovados depois, em A-1 a A-9 (§14).
 | -------------------- | ------------------------------------------------------------- | ------------------------------------------ |
 | DELIVERED            | Chegou a um dispositivo. O NChat não tem esse sinal (#687 §1) | Não existe                                 |
 | READ cumulativo      | "Li até aqui". Move badge e fronteira                         | `read_seq`, `unread_seq` e o cursor legado |
-| Exposição individual | Esta mensagem ficou visível na tela de um leitor autorizado   | Não existe hoje. É a tabela do §5          |
+| Exposição individual | Esta mensagem ficou visível na tela de um leitor autorizado   | `chat.message_exposure` (§5), ainda vazia  |
 | ACKNOWLEDGED         | O leitor confirmou explicitamente                             | `chat.message_acknowledgements`            |
 | Não lida (privado)   | Estado do próprio leitor. Pode recuar                         | `unread_epoch` e as fronteiras acima       |
 
@@ -64,6 +65,20 @@ resolvida e leitor no controle do scroll. Faltam duas coisas:
    **continuamente por 500 ms** (A-6). Perder qualquer condição, inclusive foco ou aba
    visível, zera a contagem.
 
+As duas existem em `useExposureDetection.ts` (E4), **inativas**: só rodam se a superfície
+passar o parâmetro `exposure`, e nenhuma passa. Sem ele não há listener, observer, timer nem
+coleta de ids. Com ele:
+
+- só as linhas montadas são medidas, um único timer serve a todas, e nenhum estado do React muda;
+- a contagem é por elemento montado: uma linha remontada ou reaproveitada recomeça;
+- blur, foco e troca de visibilidade sempre recomeçam a contagem, mesmo que a página ainda
+  declare ter foco;
+- uma linha nova conta a partir do quadro que a mostra, não do commit do React: com a página
+  ocupada, a pintura pode vir centenas de milissegundos depois;
+- enquanto uma navegação controla o scroll nada conta, e a tela é reavaliada a cada 500 ms,
+  porque o fim do trajeto nem sempre gera scroll ou commit;
+- cada id é informado uma vez por contexto (sessão e conversa). Outro contexto recomeça do zero.
+
 Depois de "marcar como não lida", a leitura automática fica suspensa até o leitor
 interagir (#1316). A exposição segue a mesma suspensão: sub-reporta, não fabrica.
 
@@ -77,7 +92,7 @@ interagir (#1316). A exposição segue a mesma suspensão: sub-reporta, não fab
 | `read_seq`, `read_seq_advanced_at`, `unread_seq`, `unread_epoch`        | **Não consultados nem alterados.** São cumulativos ou privados                                                                                                                                                                    |
 | Coalescência, backoff e `sessionStorage` (#1220, `readCursorWriter.ts`) | **Padrão reutilizado**, com outra estrutura: o writer guarda só a maior posição, e aqui é preciso um conjunto de ids                                                                                                              |
 | `read_cursor.updated` (#1222, #1223)                                    | Sem mudança. Exposição não interessa às outras sessões do leitor                                                                                                                                                                  |
-| `read_counts.invalidated` (#1222, inativo)                              | **Precisa mudar de gatilho.** Hoje parte de `state.Moved`, o avanço do cursor: um mark-all dispararia o sinal e uma exposição antiga, não (§12)                                                                                   |
+| `read_counts.invalidated` (#1222, inativo)                              | **Mudou de gatilho (E6).** Partia de `state.Moved`, o avanço do cursor. Agora só `ExposureRecorder` o aciona, por bits novos (§12)                                                                                                |
 | Roster da #883 (`ListChannelMemberRoster`)                              | Membership **atual**: `channel_members` com workspace e conta ativos. Não responde quem leu nem quem podia ler antes                                                                                                              |
 | Entrada e saída                                                         | Canal apaga a linha. DM usa `status`/`left_at`, e a reentrada limpa `left_at`. `joined_at` não serve de prova: a reativação por menção (`message_store.go`, `auto_added_dm_members`) não o atualiza. Não há histórico de períodos |
 | Exclusão de mensagem                                                    | Só lógica (`status = 'deleted'`), sem caminho de volta. A sequência permanece                                                                                                                                                     |
@@ -136,11 +151,11 @@ questão não existe, porque uma lacuna dentro do bloco não custa nada.
 ## 5. Modelo aprovado
 
 ```sql
--- Esboço. Não é migration.
+-- Resumo. A definição é migrations/chat/000086_message_exposure.up.sql.
 CREATE TABLE chat.message_exposure (
-    workspace_id       uuid NOT NULL REFERENCES chat.workspaces (id) ON DELETE CASCADE,
-    channel_id         uuid REFERENCES chat.channels (id) ON DELETE CASCADE,
-    dm_conversation_id uuid REFERENCES chat.dm_conversations (id) ON DELETE CASCADE,
+    workspace_id       uuid NOT NULL,
+    channel_id         uuid,               -- (workspace_id, channel_id) → chat.channels, em cascata
+    dm_conversation_id uuid,               -- (workspace_id, dm_conversation_id) → chat.dm_conversations, idem
     block              bigint   NOT NULL,  -- message_seq >> 8
     user_id            uuid     NOT NULL,
     bits               bit(256) NOT NULL,  -- bit message_seq & 255
@@ -151,11 +166,17 @@ CREATE TABLE chat.message_exposure (
 -- A exclusão de conta (A-7) busca por user_id: precisa de índice próprio, ainda não medido (T-5)
 ```
 
-A escrita completa e testada está em
-[`expose.sql`](../../scripts/poc/read-exposure-1364/expose.sql). Num único statement ela
-autoriza, resolve os ids em sequências, agrupa por bloco e faz a união com `|`. O PoC não
-inclui a policy (§8) nem o contexto de acesso (§7.2): a implementação os acrescenta ao mesmo
-statement.
+A escrita está em `message_exposure_store.go` (E2). Num único statement ela autoriza, resolve
+os ids em sequências, agrupa por bloco e faz a união com `|`. Ela **ainda não confere** a policy
+(§8) nem o contexto de acesso (§7.2), e por isso não tem chamador: a #1226 os acrescenta ao CTE
+`authorized` do mesmo statement. O [`expose.sql`](../../scripts/poc/read-exposure-1364/expose.sql)
+do PoC fica só como referência dos experimentos.
+
+O banco também garante: workspace igual ao da conversa, por FK composta; exatamente um alvo; ao
+menos um bit por linha; bloco dentro do que `message_seq >> 8` alcança; e, quando há horários,
+256 posições com minuto exatamente onde há bit, nunca em canal. A linha não enxerga o tipo da DM,
+então "grupo não tem horário" é regra do store. O role de runtime tem o DML comum do schema, que
+inclui `DELETE`; ele não pode truncar, alterar ou apagar a tabela.
 
 | Propriedade             | Como é obtida                                                                                         |
 | ----------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -206,7 +227,11 @@ em página. O tamanho é definitivo depois da ativação.
 
 - **É o instante do registro**, no relógio do banco, e não o da tela. A diferença normal
   é a janela de envio, de cerca de 2 s; depois de uma falha de rede pode ser maior.
-- **A primeira exposição vence**, com `LEAST`, que também é comutativo.
+- **O primeiro registro vence.** O minuto já gravado é mantido por `COALESCE`, e não por
+  `LEAST`, como no PoC: com `LEAST`, repetir uma mensagem depois de o relógio do banco recuar
+  mudaria um horário já registrado.
+- **O minuto é o que contém o instante**, em minutos inteiros desde a época, em UTC, com `floor`.
+  O cast do PoC arredondava: a partir do segundo 30 gravava o minuto seguinte.
 - **Escopo aprovado:** só DM direta (`dm_conversations.type = 'direct'`). Em grupos e canais
   a coluna fica nula, e uma lista nominal ali não terá horário.
 - **É irreversível num sentido:** horário não coletado não pode ser reconstruído. Ligar a
@@ -221,8 +246,11 @@ O bit só tem sentido enquanto `message_seq` apontar para a mesma mensagem. Por 
 - O banco já impede a alteração comum: o guard da 000078 recusa mudar a identidade da mensagem
   e uma sequência já atribuída. A recuperação prevista (`recover-message-seq-*.sql`) preserva
   os contadores.
-- Os downs da 000078 e da 000079 ficam proibidos enquanto a tabela tiver linhas. A
-  implementação precisa fazer com que recusem, ou bloqueá-los no runbook.
+- Os downs da 000078 e da 000079 ficam proibidos enquanto a tabela tiver linhas. As duas já
+  foram aplicadas e não podem ser editadas. O runner desfaz a migration mais nova primeiro, e o
+  down da 000086 recusa rodar com linhas, então ele não chega às duas. **Executar os arquivos
+  à mão não encontra essa barreira**: a proibição está no
+  [runbook](../runbooks/production-blue-green-deployment.md).
 - Um restore precisa trazer mensagens, contadores e exposições do mesmo snapshot.
 - Se um incidente tornar uma sequência inválida, a coleta e a consulta param e o caso segue
   para recuperação revisada, que preserva a ligação entre mensagem e evidência.
@@ -338,9 +366,12 @@ A contagem em R2 usa o único `(conversa, bloco, leitor)` e não precisa de outr
 Volume real, disco frio, réplicas, autovacuum sob carga contínua, latência de ponta a
 ponta e o efeito no envio de mensagens. Ficam para a #1232.
 
-Os contraexemplos rodam em canal privado. Em DM e grupo muda só o trecho de autorização,
-que já existe no store, mas ele **não** foi exercitado aqui: é o item E2 do §15. A detecção
-na tela e os 500 ms do §2.3 também não foram prototipados.
+Os contraexemplos do PoC rodam em canal privado. A E2 os repete em Go sobre o store real, em
+canal geral, público e privado, DM direta e grupo, nas duas versões do PostgreSQL
+(`message_exposure_postgres_test.go`). A detecção na tela e os 500 ms do §2.3 têm testes com
+relógio controlado e foram conferidos à mão em Chromium, WebKit e Firefox, com a capacidade
+ligada só na página de teste. O E2E permanente do §15 (E4) espera E3 e E5. A gravação com a policy e
+o contexto de acesso no mesmo statement também não foi medida: eles não existem.
 
 ## 7. Autorização e membership (D-2)
 
@@ -592,7 +623,7 @@ a ativação da capability.
 
 | Mudança                              | Efeito na contagem de uma mensagem ativa | Emite sinal hoje?               |
 | ------------------------------------ | ---------------------------------------- | ------------------------------- |
-| Nova exposição                       | Sobe                                     | Não. Precisa ser o novo gatilho |
+| Nova exposição                       | Sobe                                     | Sim, com a capability desligada |
 | **Exclusão definitiva de conta**     | **Desce**                                | Não. Fluxo inexistente          |
 | Policy                               | Deixa de poder ser consultada, ou volta  | Não                             |
 | Exclusão da mensagem                 | A mensagem deixa de ter contagem         | Evento da própria mensagem      |
@@ -616,7 +647,8 @@ ordena duas respostas entre si. Essa ordem é o que D-6 precisa decidir.
 **Requisitos que a #1224 herda:**
 
 1. `InvalidateReadCounts` parte da gravação que criou bits, da remoção por exclusão de conta e
-   da mudança de policy. Deixa de partir do avanço do cursor.
+   da mudança de policy. O avanço do cursor já não o aciona, e a primeira origem está pronta em
+   `ExposureRecorder` (E6): só sinaliza depois do commit e se houve bit novo. As outras duas são da #1226.
 2. Só mensagens da conversa, ativas, `kind = 'user'` e **do próprio solicitante**.
 3. Lote com teto, uma query, sem N+1, com acesso e policy no mesmo statement.
 4. `read_seq` não entra na contagem. A membership atual só entra na autorização.
@@ -654,7 +686,7 @@ pronto. A segunda é do workspace e diz que a coleta é permitida. **As duas pre
 - **Rollback.** Desligar a capability interrompe a coleta e preserva os dados; o intervalo fica
   sub-reportado. Voltar só a aplicação é seguro, com os triggers no lugar.
 - **Downs.** O da tabela de exposição destrói receipts e deve recusar rodar com linhas, como o
-  da 000084. O das marcas exige a coleta desligada. Os da 000078 e 000079 ficam proibidos (§5.4).
+  da 000084: é o que faz o da 000086. O das marcas exige a coleta desligada. Os da 000078 e 000079 ficam proibidos (§5.4).
 
 Nenhuma capability foi criada ou ativada nesta etapa.
 
@@ -693,6 +725,14 @@ Nenhum deles está aprovado.
 ## 15. Plano de implementação
 
 ### #1364
+
+**Situação em 30/12/2026.** E1, E2, E4 e E6 implementados e inativos, com as ressalvas abaixo.
+E3, E5 e E7 não começaram.
+
+- **E2:** a autorização está incompleta até P1 e P2. O store não pode ganhar chamador antes disso.
+- **E4:** faltam os E2E de salto, deep link, rolagem rápida, foco e perda de acesso. Eles precisam
+  de uma superfície com a detecção ligada, e nenhuma tem.
+- **E6:** faltam as origens da #1226 (exclusão de conta e policy).
 
 | Item | Entrega                                                                                                    | Depende de  |
 | ---- | ---------------------------------------------------------------------------------------------------------- | ----------- |

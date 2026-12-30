@@ -524,17 +524,20 @@ It carries the route and nothing else — no reader, no count, no sequence range
 ```
 
 `CHAT_READ_COUNTS_INVALIDATION_ENABLED` opens it, and it is **off by default,
-with nothing consuming it yet**. It must stay off until ADR-0006 D-1, D-2 and
-D-5 are decided: without a name it still tells the other person in a direct
+with nothing sending or consuming it yet**. It must stay off until exposures are
+collected (#1364) under the workspace's policy (#1226): without a name it still tells the other person in a direct
 conversation who has just read, and when. Closed, an instance neither publishes
 the signal nor delivers one from another instance.
 
-- **Source.** A read that changed the row. A mark as unread never sends it.
+- **Source.** A commit that recorded a message as individually exposed for the
+  first time (#1364). Nothing records exposures yet, so nothing sends it. Reading,
+  marking all as read and marking as unread never do: the cumulative cursor is not
+  what read counts count.
 - **Coalescing.** Each instance gathers conversations and sends at most one signal
-  per conversation per 2 s window, after the reads it stands for. The bound is
+  per conversation per 2 s window, after the commits it stands for. The bound is
   **per instance**: with R instances a subscriber can get R signals per window.
 - **Limits.** At most 4096 conversations wait at once; others are skipped until
-  their next read. What is waiting at shutdown is dropped, and the bus half of a
+  their next change. What is waiting at shutdown is dropped, and the bus half of a
   flush has 5 s and stops at the first failure.
 - **Authorization.** Only subscribers get it, and each one's access is checked
   again at delivery on every instance, as for `message.acknowledgement_updated`.
