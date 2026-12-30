@@ -182,9 +182,12 @@ Ele lê as palavras de controle em streaming, sem montar o documento, e recusa o
 incorporados, templates, subdocumentos, mala direta, dados binários, imagens vinculadas
 e qualquer campo fora da lista passiva que DOCX já usa. Enquanto o nome de um campo está
 sendo lido, só formatação conhecida pode aparecer no meio: escapes e textos alternativos
-fariam dois leitores enxergarem nomes diferentes. O `datastore`, onde o Word guarda XML
-próprio como objeto OLE, só é aceito com a classe do leitor de XML do Word. Grupo aberto, conteúdo depois do fim e
+fariam dois leitores enxergarem nomes diferentes. Grupo aberto, conteúdo depois do fim e
 aninhamento acima de 128 níveis também são recusados.
+
+O Word guarda o XML próprio do documento no `datastore`, como um objeto OLE do seu leitor
+de XML. É o único objeto aceito, e tanto a classe escrita no envelope quanto o CLSID da
+raiz do arquivo composto precisam ser desse leitor (`rtfstore.go`).
 
 Links de um ODT seguem a regra dos hyperlinks de OPC: só `http`, `https` e `mailto`, que
 dependem de um clique. As demais referências externas de ODF continuam recusadas.

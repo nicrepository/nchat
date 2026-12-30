@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -36,14 +35,6 @@ var activeRTFWords = map[string]string{
 	"mailmerge": "mail merge source", "mmconnectstr": "mail merge source", "mmconnectstrdata": "mail merge source",
 	"mmdatasource": "mail merge source", "mmheadersource": "mail merge source", "mmquery": "mail merge source",
 	"bin": "binary payload", "oleclsid": "object",
-}
-
-// Word keeps the custom XML of a document in "datastore", as an object of its own
-// XML reader (version 5 or 6). It is the only object a document may carry there.
-var rtfDataStores = [...]string{rtfDataStore("5"), rtfDataStore("6")}
-
-func rtfDataStore(version string) string {
-	return hex.EncodeToString([]byte("\x01\x05\x00\x00\x02\x00\x00\x00\x18\x00\x00\x00Msxml2.SAXXMLReader." + version + ".0\x00"))
 }
 
 // rtfFormatting are the control words that may come before a field's type. They
@@ -96,6 +87,9 @@ type rtfDecoder struct {
 type rtfCapture struct {
 	instruction fieldInstruction
 	kind        rtfCaptureKind
+	// limit is how many characters are read: past it, a field or a property is
+	// refused, and a data store is judged.
+	limit int
 }
 
 type rtfCaptureKind int
@@ -104,10 +98,17 @@ const (
 	_            rtfCaptureKind = iota
 	rtfField                    // the type of a field
 	rtfProperty                 // the name of a drawing property
-	rtfStoreData                // the header of the data store
+	rtfStoreData                // the class of the object in the data store
 )
 
 var rtfCaptures = map[string]rtfCaptureKind{"fldinst": rtfField, "sn": rtfProperty, "datastore": rtfStoreData}
+
+func newRTFCapture(kind rtfCaptureKind) *rtfCapture {
+	if kind == rtfStoreData {
+		return &rtfCapture{kind: kind, limit: 2 * rtfStoreHeader}
+	}
+	return &rtfCapture{kind: kind, limit: maxRTFCapture}
+}
 
 func (c *rtfCapture) pending() bool { return c != nil && !c.instruction.checked }
 
@@ -116,21 +117,29 @@ func (c *rtfCapture) allows(word string) bool { return c.kind == rtfField && rtf
 // add judges a destination as soon as it has what decides: what follows the type
 // of a field is its arguments and its formatting, which may use any control word.
 func (c *rtfCapture) add(char rune) error {
-	if c.instruction.text.Len() >= maxRTFCapture {
-		return unsafe("rtf instruction")
-	}
 	c.instruction.text.WriteRune(char)
-	switch c.kind {
-	case rtfField:
-		if strings.ContainsRune(" \t\"\\\u00a0", char) && strings.TrimSpace(c.instruction.text.String()) != "" {
-			return c.finish()
-		}
-	case rtfStoreData:
-		if c.instruction.text.Len() == len(rtfDataStores[0]) {
-			return c.finish()
-		}
+	if c.instruction.text.Len() >= c.limit {
+		return c.full()
+	}
+	if c.kind == rtfField && strings.ContainsRune(" \t\"\\\u00a0", char) && strings.TrimSpace(c.instruction.text.String()) != "" {
+		return c.finish()
 	}
 	return nil
+}
+
+func (c *rtfCapture) full() error {
+	if c.kind != rtfStoreData {
+		return unsafe("rtf instruction")
+	}
+	needed, err := rtfStoreNeeds(c.instruction.text.String())
+	if err != nil {
+		return err
+	}
+	if needed > c.limit {
+		c.limit = needed
+		return nil
+	}
+	return c.finish()
 }
 
 func (c *rtfCapture) finish() error {
@@ -144,8 +153,8 @@ func (c *rtfCapture) finish() error {
 			return unsafe("rtf linked picture")
 		}
 	case rtfStoreData:
-		if text != rtfDataStores[0] && text != rtfDataStores[1] {
-			return unsafe("rtf object")
+		if err := checkRTFStore(text); err != nil {
+			return err
 		}
 	}
 	c.instruction.checked = true
@@ -272,7 +281,7 @@ func (d *rtfDecoder) word(word string) error {
 		return unsafe("rtf instruction")
 	}
 	if kind, decides := rtfCaptures[word]; decides {
-		d.groups[len(d.groups)-1] = &rtfCapture{kind: kind}
+		d.groups[len(d.groups)-1] = newRTFCapture(kind)
 	}
 	return nil
 }
