@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -296,6 +298,60 @@ func TestIntegrationEnterprisePreviewKeepsNativeOriginal(t *testing.T) {
 	}
 }
 
+// Issue #1210: a presentation is read slide by slide, in order and in landscape.
+// What its author kept from the audience, a hidden slide or a speaker note, stays
+// out, and each slide is refused to whoever cannot see the message.
+func TestIntegrationEnterprisePresentationSlides(t *testing.T) {
+	e := newEnterpriseEnv(t)
+	other := newEnterpriseEnv(t)
+	worker := enterprisePreviewWorker(t, e)
+	const name = "document-slides.pptx"
+	b := enterpriseCorpus(t, name)
+	view := e.uploadHTTP(t, name, b)
+	e.scanClean(t, view.ID)
+	e.generatePreview(t, worker, view.ID, name, b)
+
+	var manifest struct {
+		Data struct {
+			Kind      string
+			PageCount int
+			Pages     []struct{ Number, Width, Height int }
+		}
+	}
+	base := "/attachments/" + view.ID + "/document-preview"
+	if err := json.Unmarshal(e.read(t, base), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Data.Kind != "pages" || manifest.Data.PageCount != 3 || len(manifest.Data.Pages) != 3 {
+		t.Fatalf("manifest: %+v", manifest.Data)
+	}
+	slides := map[string]bool{}
+	for _, page := range manifest.Data.Pages {
+		if page.Width <= page.Height {
+			t.Fatalf("slide %d is not landscape: %dx%d", page.Number, page.Width, page.Height)
+		}
+		slides[string(e.read(t, fmt.Sprintf("%s/pages/%d", base, page.Number)))] = true
+	}
+	if len(slides) != 3 {
+		t.Fatalf("%d different slides, want 3", len(slides))
+	}
+
+	text := string(e.read(t, base+"/text"))
+	titles := regexp.MustCompile(`Etapa \d`).FindAllString(text, -1)
+	if !slices.Equal(titles, []string{"Etapa 1", "Etapa 2", "Etapa 4"}) || strings.Contains(text, "Lembrete") {
+		t.Fatalf("text of the slides: %s", text)
+	}
+
+	e.token = other.token
+	for _, suffix := range []string{"", "/pages/1", "/pages/2", "/pages/3", "/text"} {
+		r := e.request(t, http.MethodGet, base+suffix, nil, nil)
+		_ = r.Body.Close()
+		if r.StatusCode != http.StatusNotFound {
+			t.Fatalf("another tenant read %q: %d", suffix, r.StatusCode)
+		}
+	}
+}
+
 func TestIntegrationEnterpriseRangeAndRevocation(t *testing.T) {
 	e := newEnterpriseEnv(t)
 	b := bytes.Repeat([]byte("ação sintética\n"), 16000)
@@ -367,6 +423,20 @@ func TestIntegrationEnterpriseScannerOutageAndEICAR(t *testing.T) {
 	if r.StatusCode != http.StatusForbidden {
 		t.Fatalf("malware original delivered: %d", r.StatusCode)
 	}
+}
+
+func (e *enterpriseEnv) read(t *testing.T, path string) []byte {
+	t.Helper()
+	r := e.request(t, http.MethodGet, path, nil, nil)
+	defer func() { _ = r.Body.Close() }()
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("%s: %d", path, r.StatusCode)
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
 }
 
 func (e *enterpriseEnv) generatePreview(t *testing.T, worker *service.PreviewService, id, name string, b []byte) {
