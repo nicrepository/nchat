@@ -315,20 +315,6 @@
   text-align: center;
 }
 
-.attachment-viewer__toolbar {
-  display: flex;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 8px 16px;
-  background: rgb(17 20 28 / 76%);
-  border-bottom: 1px solid rgb(255 255 255 / 8%);
-  color: #e5e7eb;
-  font-size: 13px;
-}
-
 .attachment-viewer__stage {
   position: relative;
   display: flex;
@@ -470,10 +456,5 @@
 
   .attachment-viewer__divider {
     display: none;
-  }
-
-  .attachment-viewer__toolbar {
-    padding: 6px 10px;
-    gap: 6px;
   }
 }

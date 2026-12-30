@@ -15,7 +15,8 @@ import DocumentPreviewViewer from "./DocumentPreviewViewer";
 import { nativeDocumentCases } from "./attachmentDocumentFixtures";
 import type { ChannelAttachment } from "./chatTypes";
 import { parseDocumentText } from "./documentText";
-import type { DocumentPreviewManifest, DocumentPreviewSheet } from "./filesApi";
+import type { DocumentSheet } from "./documentSheet";
+import type { DocumentPreviewManifest } from "./filesApi";
 
 const mockManifest = vi.hoisted(() => vi.fn());
 const mockPage = vi.hoisted(() => vi.fn());
@@ -67,21 +68,21 @@ function sheetsManifest(overrides: Partial<DocumentPreviewManifest> = {}): Docum
   };
 }
 
-function sheet(overrides: Partial<DocumentPreviewSheet> = {}): DocumentPreviewSheet {
-  return {
-    columns: ["A", "B"],
-    rows: [["1", "2"]],
-    truncatedRows: false,
-    truncatedColumns: false,
-    totalRowsRead: 1,
-    ...overrides,
-  };
-}
+const SHEET: DocumentSheet = {
+  columns: ["A", "B"],
+  rows: [["1", "2"]],
+  truncatedRows: false,
+  truncatedColumns: false,
+  truncatedCells: false,
+  unreadable: false,
+  names: [],
+  sourceSheets: 0,
+};
 
 beforeEach(() => {
   mockManifest.mockReset();
   mockPage.mockReset().mockResolvedValue(new Blob(["page-bytes"], { type: "image/jpeg" }));
-  mockSheet.mockReset().mockResolvedValue(sheet());
+  mockSheet.mockReset().mockResolvedValue(SHEET);
   mockContent.mockReset().mockResolvedValue(new Blob(["file-bytes"]));
   onClose.mockReset();
   createObjectURL.mockReset();
@@ -592,57 +593,26 @@ describe("continuous PDF", () => {
 });
 
 describe("sheets", () => {
-  it("fetches and renders the table instead of pagination controls", async () => {
-    mockManifest.mockResolvedValue(sheetsManifest());
-    render(
-      <DocumentPreviewViewer
-        attachment={attachment({ contentType: "text/csv", filename: "report.csv" })}
-        onClose={onClose}
-      />,
-    );
+  const csv = { contentType: "text/csv", filename: "report.csv" };
 
-    await waitFor(() =>
-      expect(mockSheet).toHaveBeenCalledWith("att-1", 1, expect.any(AbortSignal)),
-    );
-    expect(screen.getByText("Planilha")).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "A" })).toBeInTheDocument();
-    expect(screen.getByRole("cell", { name: "1" })).toBeInTheDocument();
+  it("reads a spreadsheet as a grid, and never as pages", async () => {
+    mockManifest.mockResolvedValue(sheetsManifest());
+    render(<DocumentPreviewViewer attachment={attachment(csv)} onClose={onClose} />);
+
+    expect(await screen.findByRole("grid")).toBeInTheDocument();
+    expect(mockSheet).toHaveBeenCalledWith("att-1", 1, expect.any(AbortSignal));
+    expect(mockPage).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Próxima página" })).not.toBeInTheDocument();
-  });
-
-  it("zooms the table with the buttons and the keyboard, within bounds", async () => {
-    mockManifest.mockResolvedValue(sheetsManifest());
-    const user = userEvent.setup();
-    render(
-      <DocumentPreviewViewer
-        attachment={attachment({ contentType: "text/csv", filename: "report.csv" })}
-        onClose={onClose}
-      />,
-    );
-    await screen.findByRole("table");
-
-    await user.click(screen.getByRole("button", { name: "Aumentar zoom" }));
-    expect(screen.getByText("125%")).toBeInTheDocument();
-    await user.keyboard("+++++");
-    expect(screen.getByText("250%")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Aumentar zoom" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Reduzir zoom" }));
-    expect(screen.getByText("200%")).toBeInTheDocument();
-    await user.keyboard("0");
-    expect(screen.getByText("100%")).toBeInTheDocument();
-    await user.keyboard("-");
-    expect(screen.getByText("75%")).toBeInTheDocument();
   });
 
   it("never shows the table of the document opened before", async () => {
     mockManifest.mockImplementation((id: string) =>
       Promise.resolve(sheetsManifest({ attachmentId: id })),
     );
-    const csv = { contentType: "text/csv", filename: "report.csv" };
     const { rerender } = render(
       <DocumentPreviewViewer attachment={attachment(csv)} onClose={onClose} />,
     );
-    await screen.findByRole("cell", { name: "1" });
+    await screen.findByRole("grid");
     mockSheet.mockReturnValue(new Promise(() => {}));
     rerender(
       <DocumentPreviewViewer attachment={attachment({ ...csv, id: "att-2" })} onClose={onClose} />,
@@ -651,33 +621,19 @@ describe("sheets", () => {
     await waitFor(() =>
       expect(mockSheet).toHaveBeenLastCalledWith("att-2", 1, expect.any(AbortSignal)),
     );
-    expect(screen.queryByRole("cell")).not.toBeInTheDocument();
+    expect(screen.queryByRole("grid")).not.toBeInTheDocument();
   });
 
-  it("shows a truncation note when the sheet was cut", async () => {
-    mockManifest.mockResolvedValue(sheetsManifest());
-    mockSheet.mockResolvedValue(sheet({ truncatedRows: true, truncatedColumns: true }));
-    render(
-      <DocumentPreviewViewer
-        attachment={attachment({ contentType: "text/csv", filename: "report.csv" })}
-        onClose={onClose}
-      />,
-    );
-
-    expect(await screen.findByRole("status")).toHaveTextContent(/linhas/);
-  });
-
-  it("shows an alert when the sheet fetch fails", async () => {
-    mockManifest.mockResolvedValue(sheetsManifest());
-    mockSheet.mockRejectedValue(new Error("boom"));
-    render(
-      <DocumentPreviewViewer
-        attachment={attachment({ contentType: "text/csv", filename: "report.csv" })}
-        onClose={onClose}
-      />,
-    );
+  it.each([
+    { pageCount: 0, labels: [] },
+    { pageCount: 21, labels: Array.from({ length: 21 }, String) },
+    { pageCount: 2, labels: ["Planilha 1"] },
+  ])("refuses a manifest with $pageCount tabs and other labels", async (overrides) => {
+    mockManifest.mockResolvedValue(sheetsManifest(overrides));
+    render(<DocumentPreviewViewer attachment={attachment(csv)} onClose={onClose} />);
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(mockSheet).not.toHaveBeenCalled();
   });
 });
 

@@ -1,0 +1,121 @@
+/*
+ * Around a sheet (issue #1211): the active cell above it and the tabs below, as in
+ * a spreadsheet.
+ */
+
+.sheet-reader__panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.sheet-reader__cell {
+  gap: 12px;
+  height: 48px;
+  padding-inline: 12px;
+  border-bottom-width: 1px;
+}
+
+.sheet-reader__address {
+  flex-shrink: 0;
+  min-width: 48px;
+  padding-right: 12px;
+  border-right: 1px solid rgb(255 255 255 / 18%);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* Two lines, and the rest by scrolling: the sheet never moves. */
+.sheet-reader__content {
+  flex: 1;
+  min-width: 0;
+  max-height: 40px;
+  overflow-y: auto;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  text-align: left;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.sheet-reader__content:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.sheet-reader__tabs {
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+
+.sheet-reader__tab {
+  flex-shrink: 0;
+  max-width: 220px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-top: 3px solid transparent;
+  background: transparent;
+  color: #d1d5db;
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sheet-reader__tab:hover {
+  background: rgb(255 255 255 / 8%);
+}
+
+/* The bar and the weight say which one is open, and not only the colour. */
+.sheet-reader__tab[aria-selected="true"] {
+  border-top-color: #c4b5fd;
+  background: rgb(255 255 255 / 14%);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* Inside, because the list clips what is outside of it. */
+.document-reader .sheet-reader__tab:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -4px;
+}
+
+/* A phone held upright gives the tabs a row of their own. */
+@media (max-width: 480px) {
+  .document-reader__footer:has(> .sheet-reader__tabs) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+
+  .sheet-reader__tabs {
+    flex: none;
+    height: 44px;
+  }
+
+  .document-reader__footer:has(> .sheet-reader__tabs) .document-reader__controls {
+    justify-content: center;
+  }
+}
+
+/* A phone on its side: what is around the sheet gives way to it. */
+@media (max-height: 480px) {
+  .sheet-reader__cell {
+    height: 32px;
+  }
+
+  .sheet-reader__content {
+    max-height: 20px;
+  }
+}

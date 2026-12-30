@@ -61,11 +61,12 @@ async function drawPage(page: Page, runs: PageRun[], size: { width: number; heig
   return Buffer.from(base64, "base64");
 }
 
-/** Opens a conversation with one document and serves its preview. */
-export async function openDocumentPreview(
+/** A conversation with one document. Returns the address to open and the routes' base. */
+async function installDocument(
   page: Page,
   testInfo: TestInfo,
-  document: PreviewDocument,
+  document: Pick<PreviewDocument, "id" | "filename" | "contentType">,
+  { size = 640_000, previewStatus = "ready" } = {},
 ) {
   const channelId = uniqueId(testInfo, document.id);
   await installMessagingMocks(
@@ -83,19 +84,14 @@ export async function openDocumentPreview(
               id: document.id,
               filename: document.filename,
               content_type: document.contentType,
-              size_bytes: 640_000,
+              size,
               status: "clean",
-              preview_status: "ready",
+              preview_status: previewStatus,
             },
           ],
         }),
       ],
     }),
-  );
-
-  const size = document.size ?? A4;
-  const images = await Promise.all(
-    document.pages.map((lines) => drawPage(page, lines.flat(), size)),
   );
   const base = `**/api/files/attachments/${document.id}`;
   const requests = { original: 0 };
@@ -103,6 +99,29 @@ export async function openDocumentPreview(
     requests.original += 1;
     return route.abort();
   });
+  const open = async () => {
+    await page.goto(`/chat/channel/${channelId}`);
+    // The first page of a document, or the button when there is no page to show.
+    await page
+      .getByRole("button", { name: `Visualizar ${document.filename}` })
+      .first()
+      .click();
+    return page.getByRole("dialog", { name: document.filename });
+  };
+  return { base, requests, open };
+}
+
+/** Opens a conversation with one document and serves its preview. */
+export async function openDocumentPreview(
+  page: Page,
+  testInfo: TestInfo,
+  document: PreviewDocument,
+) {
+  const { base, requests, open } = await installDocument(page, testInfo, document);
+  const size = document.size ?? A4;
+  const images = await Promise.all(
+    document.pages.map((lines) => drawPage(page, lines.flat(), size)),
+  );
   await page.route(`${base}/document-preview`, (route) =>
     route.fulfill({
       json: {
@@ -136,9 +155,125 @@ export async function openDocumentPreview(
     });
   });
 
-  await page.goto(`/chat/channel/${channelId}`);
-  await page.getByTestId(`chat-message-attachment-document-${document.id}`).click();
-  const viewer = page.getByRole("dialog", { name: document.filename });
+  const viewer = await open();
   await expect(viewer.getByRole("img", { name: /^(Página|Slide) 1$/ })).toBeVisible();
   return { viewer, requests };
+}
+
+export interface PreviewSheet {
+  name: string;
+  rows: string[][];
+  truncatedRows?: boolean;
+  truncatedColumns?: boolean;
+  unreadable?: boolean;
+}
+
+export interface PreviewWorkbook {
+  id: string;
+  filename: string;
+  sheets: PreviewSheet[];
+  /** Tabs in the original, when it has more than the preview. */
+  sourceSheets?: number;
+  /** The status of a tab, when it is not 200. */
+  sheetStatus?: (sheet: number) => number;
+}
+
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+/** "A", "Z", "AA"… */
+export function columnLetters(index: number): string {
+  const last = String.fromCharCode(65 + (index % 26));
+  return index < 26 ? last : columnLetters(Math.floor(index / 26) - 1) + last;
+}
+
+/** Opens a conversation with one spreadsheet and serves it as the server does. */
+export async function openSheetPreview(page: Page, testInfo: TestInfo, workbook: PreviewWorkbook) {
+  const { sheets, sourceSheets = sheets.length } = workbook;
+  const csv = workbook.filename.endsWith(".csv");
+  const { base, requests, open } = await installDocument(page, testInfo, {
+    ...workbook,
+    contentType: csv ? "text/csv" : XLSX,
+  });
+  await page.route(`${base}/document-preview`, (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          attachmentId: workbook.id,
+          kind: "sheets",
+          pageCount: sheets.length,
+          labels: sheets.map((_, index) => `Planilha ${index + 1}`),
+        },
+      },
+    }),
+  );
+  const loaded: number[] = [];
+  await page.route(`${base}/document-preview/pages/*`, (route) => {
+    const number = Number(route.request().url().split("/").pop());
+    loaded.push(number);
+    const status = workbook.sheetStatus?.(number) ?? 200;
+    if (status !== 200) return route.fulfill({ status, json: { error: { code: "unavailable" } } });
+    const {
+      rows,
+      truncatedRows = false,
+      truncatedColumns = false,
+      unreadable,
+    } = sheets[number - 1];
+    const width = rows.reduce((most, row) => Math.max(most, row.length), 0);
+    return route.fulfill({
+      contentType: "application/vnd.nchat.preview-sheet+json",
+      body: JSON.stringify({
+        ...(number === 1 && !csv && { sheets: sheets.map(({ name }) => name), sourceSheets }),
+        ...(unreadable && { unreadable }),
+        columns: Array.from({ length: width }, (_, index) => columnLetters(index)),
+        rows,
+        truncatedRows,
+        truncatedColumns,
+        totalRowsRead: rows.length,
+      }),
+    });
+  });
+
+  const viewer = await open();
+  await expect(viewer.getByRole("grid")).toBeVisible();
+  return { viewer, requests, loaded };
+}
+
+export interface TextFile {
+  id: string;
+  filename: string;
+  contentType?: string;
+  content: string | Buffer;
+  /** The answers of the first requests, before the file is served. */
+  refusals?: number;
+}
+
+/** Opens a conversation with one text file and serves its original, as the server does. */
+export async function openTextFile(page: Page, testInfo: TestInfo, file: TextFile) {
+  const { contentType = "text/plain", content } = file;
+  const body = Buffer.from(content);
+  const { base, open } = await installDocument(
+    page,
+    testInfo,
+    { ...file, contentType },
+    { size: body.length, previewStatus: "blocked" },
+  );
+  const ranges = new Set<string | undefined>();
+  let refusals = file.refusals ?? 0;
+  await page.route(`${base}/content`, (route) => {
+    const range = route.request().headers()["range"];
+    ranges.add(range);
+    if (refusals > 0) {
+      refusals -= 1;
+      return route.fulfill({ status: 503, json: { error: { code: "unavailable" } } });
+    }
+    const end = Number(range?.split("-")[1]) + 1 || body.length;
+    return route.fulfill({
+      status: 206,
+      contentType,
+      headers: { "Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff" },
+      body: body.subarray(0, end),
+    });
+  });
+  const dialog = await open();
+  return { dialog, text: dialog.getByRole("region", { name: "Conteúdo do arquivo" }), ranges };
 }

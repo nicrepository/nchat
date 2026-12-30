@@ -24,6 +24,7 @@ vi.mock("./filesApi", () => ({
   fetchDocumentPreviewManifest: mockFetchManifest,
   fetchDocumentPreviewPage: () => Promise.reject(new Error("not used")),
   fetchDocumentPreviewSheet: () => Promise.reject(new Error("not used")),
+  fetchAttachmentStart: () => new Promise(() => {}),
 }));
 
 vi.mock("./chatApi", () => ({
@@ -465,6 +466,19 @@ describe("recent files — scan state and action", () => {
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(mockFetchManifest).toHaveBeenCalledWith("a-1", expect.any(AbortSignal));
     expect(mockFetchContent).not.toHaveBeenCalled();
+  });
+
+  it("opens a text file, which has no preview to wait for", async () => {
+    renderFiles({
+      status: "ready",
+      data: [
+        file(1, { filename: "notas.txt", contentType: "text/plain", previewStatus: "blocked" }),
+      ],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Visualizar notas.txt" }));
+
+    expect(await screen.findByRole("dialog", { name: "notas.txt" })).toBeInTheDocument();
   });
 
   it("downloads a document whose preview is not available", () => {

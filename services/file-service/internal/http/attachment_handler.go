@@ -813,21 +813,17 @@ func buildDocumentPreviewManifest(info service.DocumentPreviewInfo) documentPrev
 	if pageCount < 1 {
 		pageCount = 1
 	}
+	kind, name := "pages", "Página"
 	if info.ContentType == domain.PreviewContentTypeSheet {
-		return documentPreviewManifest{
-			AttachmentID: info.AttachmentID,
-			Kind:         "sheets",
-			PageCount:    pageCount,
-			Labels:       []string{"Planilha"},
-		}
+		kind, name = "sheets", "Planilha"
 	}
 	labels := make([]string, pageCount)
 	for i := range labels {
-		labels[i] = fmt.Sprintf("Página %d", i+1)
+		labels[i] = fmt.Sprintf("%s %d", name, i+1)
 	}
 	return documentPreviewManifest{
 		AttachmentID: info.AttachmentID,
-		Kind:         "pages",
+		Kind:         kind,
 		PageCount:    pageCount,
 		Labels:       labels,
 		Pages:        info.Pages,
@@ -845,9 +841,10 @@ func buildDocumentPreviewManifest(info service.DocumentPreviewInfo) documentPrev
 // before multi-page rendering existed, still reports exactly one page.
 //
 // Kind is derived from preview_content_type, never stored redundantly: a
-// spreadsheet/CSV preview (task #494's sheet phase) always has PageCount 1 —
-// no sheet switching yet — but reports "sheets" so the client knows to fetch
-// and render a table instead of an image.
+// spreadsheet/CSV preview has one page per tab and reports "sheets", so the client
+// knows to fetch and render tables instead of images. The tabs' own names are
+// content: they are in the first page, encrypted at rest like the cells, and never
+// here.
 func (h *AttachmentHandler) GetDocumentPreviewManifest(w http.ResponseWriter, r *http.Request) {
 	principal, ok := AuthenticatedPrincipal(r)
 	if !ok {

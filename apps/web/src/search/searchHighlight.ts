@@ -14,7 +14,7 @@ export interface HighlightSegment {
  * Lower case without accents (issue #1303): "João", "JOAO" and "joão" all fold
  * to "joao", the same comparison the server makes with chat.search_fold.
  */
-function foldPiece(value: string): string {
+export function foldText(value: string): string {
   return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase();
 }
 
@@ -34,7 +34,7 @@ export function foldWithOrigin(text: string): FoldedText {
   const origin: number[] = [];
   let index = 0;
   for (const char of text) {
-    const piece = foldPiece(char);
+    const piece = foldText(char);
     for (let unit = 0; unit < piece.length; unit++) origin.push(index);
     folded += piece;
     index += char.length;
@@ -53,7 +53,7 @@ export function findFoldedMatches(
   { folded, origin }: FoldedText,
   query: string,
 ): Array<[number, number]> {
-  const needle = foldPiece(query.trim());
+  const needle = foldText(query.trim());
   if (!needle) return [];
   const ranges: Array<[number, number]> = [];
   for (

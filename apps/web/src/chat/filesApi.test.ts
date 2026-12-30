@@ -11,6 +11,7 @@ vi.mock("../lib/authClient", () => ({
 import {
   deleteAttachmentDraft,
   fetchAttachmentContent,
+  fetchAttachmentStart,
   fetchAttachmentPreviewManifest,
   fetchConversationAttachmentPage,
   fetchConversationAttachments,
@@ -455,6 +456,24 @@ describe("fetchAttachmentContent", () => {
     mockAuthFetch.mockRejectedValueOnce(new ApiRequestError(403, "file_not_scanned", "nope"));
 
     await expect(fetchAttachmentContent("a-1")).rejects.toBeInstanceOf(ApiRequestError);
+  });
+});
+
+describe("fetchAttachmentStart", () => {
+  it("asks for the first bytes only, and keeps no more than that", async () => {
+    const whole = Uint8Array.from([1, 2, 3, 4, 5]).buffer;
+    mockAuthFetch.mockImplementationOnce((_url, _init, parse) =>
+      parse({ arrayBuffer: () => Promise.resolve(whole) }),
+    );
+    const { signal } = new AbortController();
+
+    const start = await fetchAttachmentStart("a 1", 3, signal);
+
+    expect(mockAuthFetch.mock.calls[0].slice(0, 2)).toEqual([
+      "/api/files/attachments/a%201/content",
+      { method: "GET", headers: { Range: "bytes=0-2" }, signal },
+    ]);
+    expect([...new Uint8Array(start)]).toEqual([1, 2, 3]);
   });
 });
 

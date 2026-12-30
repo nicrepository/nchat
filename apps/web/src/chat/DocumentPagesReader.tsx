@@ -1,10 +1,10 @@
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useMemo } from "react";
 
 import { DocumentFindBar } from "./DocumentFindBar";
 import { DocumentViewerRail } from "./DocumentViewerRail";
 import { PdfPreviewPages } from "./PdfPreviewPages";
 import { DocumentPageWordsContext, PAGE_WORDS, SLIDE_WORDS } from "./documentPageWords";
-import { matchPosition, type DocumentTextMatch } from "./documentText";
+import { matchPosition, searchDocumentText, type DocumentTextMatch } from "./documentText";
 import type { DocumentPreviewManifest } from "./filesApi";
 import { useDocumentFind, useDocumentText } from "./useDocumentFind";
 import { useDocumentPages } from "./useDocumentPages";
@@ -39,31 +39,36 @@ export function DocumentPagesReader({ manifest, slides }: Props) {
   useDocumentZoomShortcuts(zoom.in, zoom.out, zoom.fitWidth);
 
   const documentText = useDocumentText(manifest.attachmentId, manifest.textLayer === true);
-  const { find, inputRef } = useDocumentFind(documentText.text, page, true, revealMatch);
+  const { text } = documentText;
+  const prepare = useMemo(() => text && (() => searchDocumentText(text)), [text]);
+  const { find, inputRef, closeOnEscape } = useDocumentFind({
+    prepare,
+    page,
+    onReveal: revealMatch,
+  });
 
   function revealMatch(match: DocumentTextMatch) {
-    if (documentText.text) reveal(match.page, matchPosition(documentText.text, match));
+    if (text) reveal(match.page, matchPosition(text, match));
   }
 
-  function handleKeyDown(event: ReactKeyboardEvent) {
-    if (event.key !== "Escape" || !find.open) return;
-    // The viewer closes on the same key: the search goes first.
-    event.preventDefault();
-    event.stopPropagation();
-    find.close();
-  }
-
-  const sourcePages = documentText.text?.sourcePages ?? 0;
+  const sourcePages = text?.sourcePages ?? 0;
+  const searched = text?.pages.length ?? 0;
+  const currentMatch = find.matches[find.position];
 
   return (
     <DocumentPageWordsContext value={words}>
-      <div className="document-preview__pdf-shell" onKeyDown={handleKeyDown}>
+      <div className="document-preview__pdf-shell" onKeyDown={closeOnEscape}>
         {find.open && (
           <DocumentFindBar
             find={find}
             inputRef={inputRef}
-            text={documentText.text}
             status={documentText.status}
+            place={currentMatch ? `${words.name.toLowerCase()} ${currentMatch.page}` : ""}
+            coverage={
+              searched < sourcePages
+                ? `A pesquisa cobre ${words.first(searched, sourcePages)}.`
+                : null
+            }
             onRetry={documentText.retry}
           />
         )}
@@ -96,9 +101,9 @@ export function DocumentPagesReader({ manifest, slides }: Props) {
               layout={layout}
               window={renderWindow}
               onMeasurePage={measurePage}
-              text={documentText.text}
+              text={text}
               matches={find.matches}
-              currentMatch={find.matches[find.position]}
+              currentMatch={currentMatch}
             />
           )}
           {sourcePages > manifest.pageCount && (

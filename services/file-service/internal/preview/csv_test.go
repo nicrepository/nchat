@@ -150,11 +150,14 @@ func TestRenderCSVTruncatesAnOversizedCell(t *testing.T) {
 	sheet := decodeSheet(t, pages[0])
 	firstRow, _ := sheet["rows"].([]any)[0].([]any)
 	cell, _ := firstRow[0].(string)
-	if len(cell) != domain.MaxPreviewCellBytes {
-		t.Fatalf("cell length = %d, want the cap of %d", len(cell), domain.MaxPreviewCellBytes)
+	if cell != huge[:domain.MaxPreviewCellBytes]+"…" {
+		t.Fatalf("cell length = %d, want the cap of %d and an ellipsis", len(cell), domain.MaxPreviewCellBytes)
 	}
-	if truncated, _ := sheet["truncatedColumns"].(bool); !truncated {
-		t.Fatal("truncatedColumns must be true for an oversized cell")
+	if truncated, _ := sheet["truncatedCells"].(bool); !truncated {
+		t.Fatal("truncatedCells must be true for an oversized cell")
+	}
+	if truncated, _ := sheet["truncatedColumns"].(bool); truncated {
+		t.Fatal("no column was cut")
 	}
 }
 
@@ -198,5 +201,40 @@ func TestRenderCSVNeverInterpretsFormulaLikeOrHTMLCells(t *testing.T) {
 	}
 	if row2[0] != "<script>alert(1)</script>" {
 		t.Fatalf("HTML-like cell was altered: %v", row2[0])
+	}
+}
+
+// A comma is also the decimal separator in Portuguese. What separates the
+// columns is what splits every line alike.
+func TestRenderCSVPrefersTheDelimiterThatSplitsEveryLine(t *testing.T) {
+	for name, test := range map[string]struct{ source, first string }{
+		"decimal commas":       {"1,5;2,5;3,5\n4,5;5,5;6,5\n", "1,5"},
+		"title before a table": {"Vendas, por mês\nJan,10\nFev,20\n", "Vendas"},
+		"semicolons in a cell": {"nome,nota\nAna,boa; muito boa\nBia,ok\n", "nome"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pages, _, err := renderPagesWithType(t, "text/plain", []byte(test.source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			row := decodeSheet(t, pages[0])["rows"].([]any)[0].([]any)
+			if row[0] != test.first {
+				t.Fatalf("first row = %q", row)
+			}
+		})
+	}
+}
+
+func TestRenderCSVShowsStrayQuotesAndHasNoTabs(t *testing.T) {
+	pages, _, err := renderPagesWithType(t, "text/plain", []byte("item;preço\nTV 50\";1.999\nCabo;10\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet := decodeSheet(t, pages[0])
+	if rows := sheet["rows"].([]any); len(rows) != 3 || rows[1].([]any)[0] != `TV 50"` {
+		t.Fatalf("rows = %v", rows)
+	}
+	if _, ok := sheet["sheets"]; ok {
+		t.Fatal("a CSV has no tabs to name")
 	}
 }

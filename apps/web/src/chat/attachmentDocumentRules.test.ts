@@ -5,6 +5,7 @@ import {
   documentPreviewKind,
   isDocumentAttachment,
   isImagePreviewableDocument,
+  readsAsText,
 } from "./attachmentDocumentRules";
 import type { ChannelAttachment } from "./chatTypes";
 
@@ -80,4 +81,46 @@ it("opens ready legacy containers by manifest without guessing an image renderer
   expect(canOpenDocumentPreview(file("application/vnd.oasis.opendocument.presentation"))).toBe(
     false,
   );
+});
+
+describe("text read from the original", () => {
+  const text = (contentType: string, over: Partial<ChannelAttachment> = {}) => ({
+    ...file(contentType),
+    previewStatus: "blocked" as const,
+    ...over,
+  });
+
+  it.each([
+    "text/plain; charset=utf-8",
+    "text/markdown",
+    "text/tab-separated-values",
+    "application/json",
+    "application/xml",
+    // From before the upload policy: as text they are inert.
+    "text/html; charset=utf-8",
+    "text/xml",
+    // A table that could not be read as one.
+    "text/csv",
+  ])("opens %s", (contentType) => {
+    expect(readsAsText(text(contentType))).toBe(true);
+    expect(canOpenDocumentPreview(text(contentType))).toBe(true);
+  });
+
+  it.each(["pending_scan", "rejected"] as const)("never opens a %s file", (status) => {
+    expect(canOpenDocumentPreview(text("text/plain", { status }))).toBe(false);
+  });
+
+  it.each(["pending", "generating", "ready", "available", "expired"] as const)(
+    "leaves a table with a %s preview to its own viewer",
+    (previewStatus) => {
+      expect(readsAsText(text("text/csv", { previewStatus }))).toBe(false);
+      expect(readsAsText(text("text/plain", { previewStatus }))).toBe(false);
+    },
+  );
+
+  it("goes by the type the server detected, never by the name", () => {
+    expect(readsAsText(text("application/octet-stream", { filename: "servidor.log" }))).toBe(false);
+    expect(readsAsText(text("application/pdf", { filename: "notas.txt" }))).toBe(false);
+    expect(readsAsText(text("image/svg+xml", { filename: "logo.txt" }))).toBe(false);
+  });
 });

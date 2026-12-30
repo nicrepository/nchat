@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const {
   mockPreview,
   mockContent,
+  mockStart,
   mockDocumentManifest,
   mockDocumentPage,
   mockDocumentSheet,
@@ -21,6 +22,7 @@ const {
 } = vi.hoisted(() => ({
   mockPreview: vi.fn(),
   mockContent: vi.fn(),
+  mockStart: vi.fn(),
   mockDocumentManifest: vi.fn(),
   mockDocumentPage: vi.fn(),
   mockDocumentSheet: vi.fn(),
@@ -30,6 +32,7 @@ const {
 vi.mock("./filesApi", () => ({
   fetchAttachmentPreview: (...args: unknown[]) => mockPreview(...args),
   fetchAttachmentContent: (...args: unknown[]) => mockContent(...args),
+  fetchAttachmentStart: (...args: unknown[]) => mockStart(...args),
   fetchDocumentPreviewManifest: (...args: unknown[]) => mockDocumentManifest(...args),
   fetchDocumentPreviewPage: (...args: unknown[]) => mockDocumentPage(...args),
   fetchDocumentPreviewSheet: (...args: unknown[]) => mockDocumentSheet(...args),
@@ -40,6 +43,7 @@ import { legacyContainerCase, nativeDocumentCases } from "./attachmentDocumentFi
 import AttachmentViewerHost from "./AttachmentViewerHost";
 import MessageAttachments from "./MessageAttachments";
 import type { ChannelAttachment } from "./chatTypes";
+import type { DocumentSheet } from "./documentSheet";
 
 function attachment(overrides: Partial<ChannelAttachment> = {}): ChannelAttachment {
   return {
@@ -56,8 +60,20 @@ function attachment(overrides: Partial<ChannelAttachment> = {}): ChannelAttachme
 
 const downloadButton = () => screen.queryByTestId("chat-message-attachment-download-att-1");
 
+const oneRowSheet: DocumentSheet = {
+  columns: ["A", "B"],
+  rows: [["1", "2"]],
+  truncatedRows: false,
+  truncatedColumns: false,
+  truncatedCells: false,
+  unreadable: false,
+  names: [],
+  sourceSheets: 0,
+};
+
 beforeEach(() => {
   mockPreview.mockReset().mockRejectedValue(new Error("no preview"));
+  mockStart.mockReset();
   mockContent.mockReset().mockResolvedValue(new Blob(["bytes"]));
   mockDocumentManifest.mockReset().mockResolvedValue({
     attachmentId: "att-1",
@@ -66,18 +82,15 @@ beforeEach(() => {
     labels: ["Página 1", "Página 2"],
   });
   mockDocumentPage.mockReset().mockResolvedValue(new Blob(["jpeg-page"], { type: "image/jpeg" }));
-  mockDocumentSheet.mockReset().mockResolvedValue({
-    columns: ["A", "B"],
-    rows: [["1", "2"]],
-    truncatedRows: false,
-    truncatedColumns: false,
-    totalRowsRead: 1,
-  });
+  mockDocumentSheet.mockReset().mockResolvedValue(oneRowSheet);
   mockRegenerate.mockReset().mockResolvedValue(undefined);
 });
 
 describe("message attachments — document viewer", () => {
   beforeEach(() => {
+    // jsdom has no layout: this is the room the sheet's grid would have.
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(900);
     let objectIndex = 0;
     vi.stubGlobal("URL", {
       ...URL,
@@ -140,7 +153,7 @@ describe("message attachments — document viewer", () => {
         />,
       );
       await userEvent.click(screen.getByRole("button", { name: `Visualizar costs.${extension}` }));
-      expect(await screen.findByRole("cell", { name: "1" })).toBeInTheDocument();
+      expect(await screen.findByRole("gridcell", { name: "1" })).toBeInTheDocument();
       expect(container.querySelector("img")).toBeNull();
       expect(mockPreview).not.toHaveBeenCalled();
       expect(downloadButton()).toBeInTheDocument();
@@ -203,7 +216,7 @@ describe("message attachments — document viewer", () => {
     expect(trigger).toHaveFocus();
   });
 
-  it("renders a CSV/XLSX preview as a table, with no pagination and a truncation note when the server sent one", async () => {
+  it("renders a CSV/XLSX preview as a grid, with no pagination and a truncation note when the server sent one", async () => {
     const user = userEvent.setup();
     mockDocumentManifest.mockResolvedValue({
       attachmentId: "att-1",
@@ -211,13 +224,7 @@ describe("message attachments — document viewer", () => {
       pageCount: 1,
       labels: ["Planilha"],
     });
-    mockDocumentSheet.mockResolvedValue({
-      columns: ["A", "B"],
-      rows: [["1", "2"]],
-      truncatedRows: true,
-      truncatedColumns: false,
-      totalRowsRead: 500,
-    });
+    mockDocumentSheet.mockResolvedValue({ ...oneRowSheet, truncatedRows: true });
     render(
       <MessageAttachments
         attachments={[
@@ -240,9 +247,9 @@ describe("message attachments — document viewer", () => {
     );
     expect(mockDocumentPage).not.toHaveBeenCalled();
 
-    expect(within(dialog).getByRole("cell", { name: "1" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("gridcell", { name: "1" })).toBeInTheDocument();
     expect(within(dialog).getByRole("columnheader", { name: "A" })).toBeInTheDocument();
-    expect(within(dialog).getByText(/500/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/primeira linha/)).toBeInTheDocument();
     expect(
       within(dialog).queryByRole("button", { name: "Página anterior" }),
     ).not.toBeInTheDocument();
@@ -253,7 +260,7 @@ describe("message attachments — document viewer", () => {
 });
 
 afterEach(() => {
-  vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 describe("message attachments", () => {
@@ -1002,6 +1009,36 @@ describe("message attachments — format-aware cards and unified viewer opening 
       <MessageAttachments
         attachments={[
           attachment({
+            id: "eml-1",
+            filename: "convite.eml",
+            contentType: "message/rfc822",
+            status: "clean",
+            previewStatus: "blocked",
+          }),
+        ]}
+      />,
+    );
+
+    const card = screen.getByTestId("chat-message-attachment-eml-1");
+    expect(within(card).getByText("EML")).toBeInTheDocument();
+    expect(within(card).getByText("Sem pré-visualização inline")).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: /Visualizar/ })).toBeNull();
+
+    await user.click(within(card).getByRole("button", { name: "Detalhes de convite.eml" }));
+    const dialog = await screen.findByRole("dialog", { name: "convite.eml" });
+    expect(
+      within(dialog).getByText("Não é possível visualizar este formato no NChat."),
+    ).toBeInTheDocument();
+    expect(mockContent).not.toHaveBeenCalled();
+  });
+
+  it("opens text in the viewer, read from the original", async () => {
+    const user = userEvent.setup();
+    mockStart.mockResolvedValue(new TextEncoder().encode('{"porta": 8080}').buffer);
+    render(
+      <MessageAttachments
+        attachments={[
+          attachment({
             id: "json-1",
             filename: "config.json",
             contentType: "application/json",
@@ -1013,16 +1050,13 @@ describe("message attachments — format-aware cards and unified viewer opening 
     );
 
     const card = screen.getByTestId("chat-message-attachment-json-1");
-    expect(within(card).getByText("JSON")).toBeInTheDocument();
-    expect(within(card).getByText("Sem pré-visualização inline")).toBeInTheDocument();
-    expect(within(card).queryByRole("button", { name: /Visualizar/ })).toBeNull();
+    expect(within(card).queryByText("Sem pré-visualização inline")).toBeNull();
+    expect(within(card).queryByRole("button", { name: /Detalhes/ })).toBeNull();
+    expect(mockStart).not.toHaveBeenCalled();
 
-    await user.click(within(card).getByRole("button", { name: "Detalhes de config.json" }));
+    await user.click(within(card).getByRole("button", { name: "Visualizar config.json" }));
     const dialog = await screen.findByRole("dialog", { name: "config.json" });
-    expect(
-      within(dialog).getByText("Não é possível visualizar este formato no NChat."),
-    ).toBeInTheDocument();
-    expect(mockContent).not.toHaveBeenCalled();
+    expect(await within(dialog).findByText('{"porta": 8080}')).toBeInTheDocument();
   });
 
   it("hides Detalhes and download actions when an unsupported file is pending scan or rejected", () => {

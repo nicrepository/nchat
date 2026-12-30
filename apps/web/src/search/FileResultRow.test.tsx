@@ -7,6 +7,7 @@ const { mockFetchPreview } = vi.hoisted(() => ({ mockFetchPreview: vi.fn() }));
 
 vi.mock("../chat/filesApi", () => ({
   fetchAttachmentPreview: (...args: unknown[]) => mockFetchPreview(...args),
+  fetchAttachmentStart: () => Promise.resolve(new TextEncoder().encode("a rotina parou").buffer),
 }));
 
 // The host is the real one; only what it draws is stubbed, so the test proves
@@ -117,6 +118,18 @@ describe("FileResultRow", () => {
     await userEvent.click(screen.getByRole("button", { name: "Fechar documento" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(card()).toHaveFocus();
+  });
+
+  it("opens a text file, which has no preview to wait for", async () => {
+    renderFile(
+      fileResult({
+        filename: "relatorio-backup.txt",
+        contentType: "text/plain",
+        previewStatus: "blocked",
+      }),
+    );
+    await userEvent.click(card());
+    expect(await screen.findByText("a rotina parou")).toBeInTheDocument();
   });
 
   it("opens an image in the lightbox on its preview, which then upgrades itself", async () => {

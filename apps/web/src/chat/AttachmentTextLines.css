@@ -1,0 +1,104 @@
+/*
+ * The lines of a text file (issue #1212): paper, as the pages and the sheets, on
+ * the dark stage of the viewer.
+ */
+
+.text-lines {
+  --text-line: calc(21px * var(--text-zoom));
+  --text-gutter: 0px;
+
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #fff;
+  color: #211a29;
+  color-scheme: light;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: calc(13px * var(--text-zoom));
+  font-variant-ligatures: none;
+  line-height: var(--text-line);
+  tab-size: 4;
+  text-align: left;
+  user-select: text;
+}
+
+/* The column of the numbers is behind the text, whole even where a line takes several rows. */
+.text-lines--numbers {
+  --text-gutter: calc((var(--text-digits) + 2) * 1ch);
+
+  background: linear-gradient(
+    to right,
+    #f7f5fb calc(var(--text-gutter) - 1px),
+    #e2dcee calc(var(--text-gutter) - 1px) var(--text-gutter),
+    #fff var(--text-gutter)
+  );
+}
+
+.text-lines:focus-visible {
+  outline: 2px solid #6d28d9;
+  outline-offset: -2px;
+}
+
+/* Laid out only when it comes close to the screen: until then, a guess of its height. */
+.text-lines__block {
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  content-visibility: auto;
+  contain-intrinsic-size: auto calc(var(--text-rows) * var(--text-line));
+}
+
+.text-lines--wrap .text-lines__block {
+  width: auto;
+  contain-intrinsic-size: auto calc(var(--text-wrapped-rows) * var(--text-line));
+}
+
+.text-lines__block:first-child {
+  padding-top: 8px;
+}
+
+.text-lines__block:last-child {
+  padding-bottom: 16px;
+}
+
+.text-lines__row {
+  min-height: var(--text-line);
+  padding-inline: calc(var(--text-gutter) + 12px) 12px;
+  white-space: pre;
+}
+
+.text-lines--wrap .text-lines__row {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Generated, so that it is never copied with the text. */
+.text-lines--numbers .text-lines__row::before {
+  content: attr(data-line);
+  position: sticky;
+  left: 0;
+  display: inline-block;
+  box-sizing: border-box;
+  width: var(--text-gutter);
+  margin-left: calc(-12px - var(--text-gutter));
+  margin-right: 12px;
+  padding-right: 1ch;
+  border-right: 1px solid #e2dcee;
+  background: #f7f5fb;
+  color: #6b6275;
+  text-align: right;
+  user-select: none;
+}
+
+.text-lines--numbers .text-lines__row--continued::before {
+  content: "";
+}
+
+/* Away from the edges, where it would be read without what is around it. */
+.text-lines [aria-current] {
+  scroll-margin: calc(3 * var(--text-line)) calc(var(--text-gutter) + 24px);
+  outline: 2px solid #6d28d9;
+  outline-offset: 1px;
+}

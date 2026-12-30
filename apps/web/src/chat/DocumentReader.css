@@ -1,0 +1,113 @@
+/*
+ * What surrounds a file read as a sheet or as text (issues #1211 and #1212): the
+ * search above, the notices, the size and the zoom below.
+ */
+
+.document-reader {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* In its own row: over the file it would cover the first results. */
+.document-reader > .document-find {
+  position: relative;
+  top: auto;
+  left: auto;
+  flex-shrink: 0;
+  margin: 8px auto;
+  transform: none;
+}
+
+.document-reader__bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  border: 0 solid rgb(255 255 255 / 10%);
+  background: rgb(17 20 28 / 76%);
+  color: #f3f4f6;
+  font-size: 13px;
+}
+
+.document-reader__notice {
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px;
+  border-top-width: 1px;
+  color: #d1d5db;
+  line-height: 18px;
+  text-align: left;
+}
+
+.document-reader__notice .material-symbols-outlined {
+  flex-shrink: 0;
+  font-size: 18px;
+}
+
+.document-reader__footer {
+  gap: 12px;
+  justify-content: space-between;
+  padding: 0 12px env(safe-area-inset-bottom);
+  border-top-width: 1px;
+}
+
+.document-reader__match {
+  border-radius: 2px;
+  background: #fbd34d;
+  color: #211a29;
+}
+
+.document-reader__size {
+  color: #d1d5db;
+  font-variant-numeric: tabular-nums;
+}
+
+.document-reader__controls {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  padding-block: 4px;
+}
+
+.document-reader__zoom {
+  min-width: 52px;
+  height: 36px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.document-reader__zoom:hover {
+  background: rgb(255 255 255 / 14%);
+}
+
+@media (max-width: 480px) {
+  .document-reader__controls .attachment-viewer__icon-button {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* A phone on its side: what is around the file gives way to it. */
+@media (max-height: 480px) {
+  .document-reader > .document-find {
+    margin-block: 4px;
+  }
+
+  .document-reader__notice {
+    padding-block: 4px;
+  }
+
+  .document-reader:has(> .document-find) > .document-reader__notice {
+    display: none;
+  }
+}

@@ -170,6 +170,12 @@ export function findInDocument(
   );
 }
 
+/** Folds the document once, for as many queries as the reader types. */
+export function searchDocumentText(text: DocumentText) {
+  const index = indexDocumentText(text);
+  return (query: string) => findInDocument(text, index, query);
+}
+
 /** Where a match begins, as a percentage of its page. */
 export function matchPosition(
   { pages }: DocumentText,

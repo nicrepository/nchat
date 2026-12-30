@@ -14,13 +14,11 @@
   .attachment-viewer__details-heading,
   .attachment-viewer__details-value,
   .attachment-lightbox__navigation,
-  .image-renderer__zoom-level,
-  .document-preview__sheet-note {
+  .image-renderer__zoom-level {
     color: var(--stage-ink);
   }
 
-  .attachment-viewer__header,
-  .attachment-viewer__toolbar {
+  .attachment-viewer__header {
     border-color: var(--stage-tile);
     background: var(--stage-base);
     color: var(--stage-ink);
@@ -167,25 +165,36 @@
     border-color: var(--stage-line);
   }
 
-  :is(.attachment-viewer, .document-viewer-rail) :is(button, input):focus-visible {
+  :is(.attachment-viewer, .document-viewer-rail) :is(button, input):focus-visible,
+  .sheet-reader__content:focus-visible {
     outline: 2px solid var(--stage-speaking);
     outline-offset: 2px;
   }
 
-  /* A spreadsheet is a page: it stays paper, whatever the theme. */
-  .document-preview__sheet {
-    color: #211a29;
+  .document-reader__bar {
+    border-color: var(--stage-tile);
+    background: var(--stage-base);
+    color: var(--stage-ink);
   }
 
-  .document-preview__sheet-table {
-    background: #ffffff;
+  .sheet-reader__tab:hover,
+  .document-reader__zoom:hover {
+    background: var(--stage-control);
   }
 
-  .document-preview__sheet-table :is(th, td) {
-    border-color: #d9d3e6;
+  .sheet-reader__address {
+    border-color: var(--stage-line);
   }
 
-  .document-preview__sheet-table th {
-    background: #f3f0fa;
+  .document-reader__size,
+  .document-reader__notice,
+  .sheet-reader__tab:not([aria-selected="true"]) {
+    color: var(--stage-muted);
+  }
+
+  .sheet-reader__tab[aria-selected="true"] {
+    border-top-color: var(--stage-speaking);
+    background: var(--stage-tile);
+    color: var(--stage-ink);
   }
 }

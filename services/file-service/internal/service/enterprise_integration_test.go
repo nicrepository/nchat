@@ -342,13 +342,34 @@ func TestIntegrationEnterprisePresentationSlides(t *testing.T) {
 		t.Fatalf("text of the slides: %s", text)
 	}
 
-	e.token = other.token
-	for _, suffix := range []string{"", "/pages/1", "/pages/2", "/pages/3", "/text"} {
-		r := e.request(t, http.MethodGet, base+suffix, nil, nil)
-		_ = r.Body.Close()
-		if r.StatusCode != http.StatusNotFound {
-			t.Fatalf("another tenant read %q: %d", suffix, r.StatusCode)
-		}
+	other.assertNotFound(t, base, base+"/pages/1", base+"/pages/2", base+"/pages/3", base+"/text")
+}
+
+// Issue #1211: a workbook is read tab by tab. The manifest never carries the
+// names of the tabs, a hidden one stays out, and each tab is refused to whoever
+// cannot see the message.
+func TestIntegrationEnterpriseWorkbookTabs(t *testing.T) {
+	e := newEnterpriseEnv(t)
+	other := newEnterpriseEnv(t)
+	worker := enterprisePreviewWorker(t, e)
+	for _, name := range []string{"workbook-tabs.xlsx", "workbook-tabs.ods"} {
+		t.Run(name, func(t *testing.T) {
+			b := enterpriseCorpus(t, name)
+			view := e.uploadHTTP(t, name, b)
+			e.scanClean(t, view.ID)
+			e.generatePreview(t, worker, view.ID, name, b)
+
+			base := "/attachments/" + view.ID + "/document-preview"
+			manifest := string(e.read(t, base))
+			if !strings.Contains(manifest, `"kind":"sheets","pageCount":2,"labels":["Planilha 1","Planilha 2"]`) {
+				t.Fatalf("manifest: %s", manifest)
+			}
+			tabs := string(e.read(t, base+"/pages/1")) + string(e.read(t, base+"/pages/2"))
+			if found := regexp.MustCompile(`"Vazia"|-R\$ 1\.234,50|"rows":\[\]|Segredo`).FindAllString(tabs, -1); !slices.Equal(found, []string{`"Vazia"`, "-R$ 1.234,50", `"rows":[]`}) {
+				t.Fatalf("found %q in %s", found, tabs)
+			}
+			other.assertNotFound(t, base, base+"/pages/1", base+"/pages/2")
+		})
 	}
 }
 
@@ -437,6 +458,18 @@ func (e *enterpriseEnv) read(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return body
+}
+
+// assertNotFound reads as someone who cannot see the message.
+func (e *enterpriseEnv) assertNotFound(t *testing.T, paths ...string) {
+	t.Helper()
+	for _, path := range paths {
+		r := e.request(t, http.MethodGet, path, nil, nil)
+		_ = r.Body.Close()
+		if r.StatusCode != http.StatusNotFound {
+			t.Fatalf("another tenant read %q: %d", path, r.StatusCode)
+		}
+	}
 }
 
 func (e *enterpriseEnv) generatePreview(t *testing.T, worker *service.PreviewService, id, name string, b []byte) {

@@ -1,4 +1,4 @@
-import { isPreviewAvailable, type ChannelAttachment } from "./chatTypes";
+import { isPreviewAvailable, isPreviewPending, type ChannelAttachment } from "./chatTypes";
 
 type DocumentPreviewKind = "pages" | "sheets";
 
@@ -18,6 +18,16 @@ const documentMIMEsWithoutRenderer = new Set([
   "text/tab-separated-values",
   "application/vnd.oasis.opendocument.presentation",
 ]);
+const textMIMEs = new Set([
+  "text/plain",
+  "text/markdown",
+  "text/tab-separated-values",
+  "text/csv",
+  "text/html",
+  "text/xml",
+  "application/json",
+  "application/xml",
+]);
 const legacyContainerRenderers = new Map<string, DocumentPreviewKind>([
   ["docx", "pages"],
   ["odt", "pages"],
@@ -27,7 +37,7 @@ const legacyContainerRenderers = new Map<string, DocumentPreviewKind>([
   ["ods", "sheets"],
 ]);
 
-function normalizedMIME(attachment: ChannelAttachment): string {
+function normalizedMIME(attachment: Pick<ChannelAttachment, "contentType">): string {
   return attachment.contentType.split(";")[0].trim().toLowerCase();
 }
 
@@ -36,7 +46,7 @@ export function documentPreviewKind(attachment: ChannelAttachment): DocumentPrev
   const type = normalizedMIME(attachment);
   const renderer = documentRenderers.get(type);
   if (renderer) return renderer;
-  // Legacy delimited text was persisted as text/plain. New TXT has unsupported status.
+  // Legacy delimited text was persisted as text/plain. New TXT never has a preview.
   if (type === "text/plain") return "sheets";
   if (type !== "application/zip" && type !== "application/octet-stream") return null;
   const extension = attachment.filename.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? "";
@@ -57,10 +67,23 @@ export function isImagePreviewableDocument(attachment: ChannelAttachment): boole
   return documentPreviewKind(attachment) === "pages";
 }
 
+/**
+ * Text has no derived preview: the viewer reads the original (issue #1212). A CSV
+ * with a table, now or later, is a sheet; one without it is still text.
+ */
+export function readsAsText({ previewStatus, ...attachment }: ChannelAttachment): boolean {
+  const hasPreview =
+    isPreviewAvailable(previewStatus) ||
+    isPreviewPending(previewStatus) ||
+    previewStatus === "expired";
+  return !hasPreview && textMIMEs.has(normalizedMIME(attachment));
+}
+
 /** A ready legacy ZIP is resolved by its manifest, even with an opaque filename. */
 export function canOpenDocumentPreview(attachment: ChannelAttachment): boolean {
+  if (attachment.status !== "clean") return false;
+  if (readsAsText(attachment)) return true;
   return (
-    attachment.status === "clean" &&
     isPreviewAvailable(attachment.previewStatus) &&
     (documentPreviewKind(attachment) !== null || normalizedMIME(attachment) === "application/zip")
   );

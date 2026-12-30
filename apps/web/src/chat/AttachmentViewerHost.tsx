@@ -16,7 +16,9 @@ import { useContext, useMemo, useState, type ReactNode } from "react";
 
 import AttachmentFallbackViewer from "./AttachmentFallbackViewer";
 import AttachmentLightbox from "./AttachmentLightbox";
+import AttachmentTextViewer from "./AttachmentTextViewer";
 import DocumentPreviewViewer from "./DocumentPreviewViewer";
+import { readsAsText } from "./attachmentDocumentRules";
 import { AttachmentViewerContext, type AttachmentViewerApi } from "./attachmentViewer";
 import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
 import type { ChannelAttachment } from "./chatTypes";
@@ -125,6 +127,9 @@ export default function AttachmentViewerHost({
     setActive(null);
   }
 
+  const DocumentViewer =
+    active && readsAsText(active.attachment) ? AttachmentTextViewer : DocumentPreviewViewer;
+
   return (
     <AttachmentViewerContext.Provider value={api}>
       {children}
@@ -140,7 +145,7 @@ export default function AttachmentViewerHost({
         />
       )}
       {active?.kind === "document" && (
-        <DocumentPreviewViewer
+        <DocumentViewer
           key={active.attachment.id}
           attachment={active.attachment}
           context={active.context}
