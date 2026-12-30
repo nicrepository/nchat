@@ -21,6 +21,8 @@ export interface PreviewDocument {
   text?: null;
   textStatus?: () => number;
   size?: { width: number; height: number };
+  /** Pages the server refuses. */
+  refusedPages?: number[];
 }
 
 const A4 = { width: 905, height: 1280 };
@@ -115,12 +117,12 @@ export async function openDocumentPreview(
       },
     }),
   );
-  await page.route(`${base}/document-preview/pages/*`, (route) =>
-    route.fulfill({
-      contentType: "image/jpeg",
-      body: images[Number(route.request().url().split("/").pop()) - 1],
-    }),
-  );
+  await page.route(`${base}/document-preview/pages/*`, (route) => {
+    const number = Number(route.request().url().split("/").pop());
+    return document.refusedPages?.includes(number)
+      ? route.fulfill({ status: 404, json: { error: { code: "not_found" } } })
+      : route.fulfill({ contentType: "image/jpeg", body: images[number - 1] });
+  });
   await page.route(`${base}/document-preview/text`, (route) => {
     const status = document.textStatus?.() ?? 200;
     if (status !== 200) return route.fulfill({ status, json: { error: { code: "unavailable" } } });
@@ -137,6 +139,6 @@ export async function openDocumentPreview(
   await page.goto(`/chat/channel/${channelId}`);
   await page.getByTestId(`chat-message-attachment-document-${document.id}`).click();
   const viewer = page.getByRole("dialog", { name: document.filename });
-  await expect(viewer.getByRole("img", { name: "Página 1", exact: true })).toBeVisible();
+  await expect(viewer.getByRole("img", { name: /^(Página|Slide) 1$/ })).toBeVisible();
   return { viewer, requests };
 }
