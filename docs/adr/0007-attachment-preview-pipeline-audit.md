@@ -262,7 +262,10 @@ A fonte de verdade de admissão e classificação é `services/file-service/inte
 - **D-4 (#1208) — Text layer e busca em PDF:** escolher entre extração de texto
   bounded no `file-service` (via PDFium WASM) vs renderização client-side com
   PDF.js sobre `/content` (avaliando risco de memória em dispositivos móveis e
-  isolamento de conteúdo não confiável).
+  isolamento de conteúdo não confiável). **Decidido (#1208):** extração no
+  `file-service`, pelo PDFium isolado que já desenha as páginas. O original não
+  chega ao navegador, o celular não carrega um segundo leitor de PDF e DOCX, ODT e
+  PPTX ganham busca pelo mesmo caminho. Contrato em `docs/api/file-attachments.md`.
 - **D-5 (#1209) — Suporte a RTF:** remover `.rtf` de `restricted` no
   `filepolicy` apenas após definir inspector dedicado de estrutura e suporte no
   `document-converter`, mantendo bloqueio de conteúdo ativo/OLE.
