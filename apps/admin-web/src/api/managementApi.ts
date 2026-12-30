@@ -680,3 +680,56 @@ export async function updateUploadPolicy(
     maxUploadBytes: num(raw, "max_upload_bytes", "policy"),
   };
 }
+
+/**
+ * Where read receipts exist in a workspace, and whether groups and channels may
+ * list readers by name. The modes arrive from the server, narrowest first.
+ */
+export interface ReadReceiptPolicy {
+  workspace: WorkspaceRef;
+  mode: string;
+  readerNames: boolean;
+}
+
+export interface ReadReceiptPage extends Page<ReadReceiptPolicy> {
+  modes: string[];
+}
+
+function parseReadReceiptPolicy(raw: Record<string, unknown>, field: string): ReadReceiptPolicy {
+  return {
+    workspace: parseWorkspaceRef(raw, field),
+    mode: str(raw, "mode", field),
+    readerNames: bool(raw, "reader_names", field),
+  };
+}
+
+export async function listReadReceiptPolicies(
+  cursor: string | null,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<ReadReceiptPage> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor) params.set("cursor", cursor);
+  const body = await adminFetch<unknown>(`/policies/read-receipts?${params.toString()}`, {
+    signal,
+  });
+  const page = parsePage(body, "policies", (raw, index) =>
+    parseReadReceiptPolicy(raw, `policies[${index}]`),
+  );
+  return { ...page, modes: strList(requireRecord(body, "data"), "modes", "data") };
+}
+
+export async function updateReadReceiptPolicy(
+  workspaceId: string,
+  mode: string,
+  readerNames: boolean,
+): Promise<ReadReceiptPolicy> {
+  const body = await adminFetch<unknown>(
+    `/policies/read-receipts/${encodeURIComponent(workspaceId)}`,
+    { method: "PATCH", body: JSON.stringify({ mode, reader_names: readerNames }) },
+  );
+  return parseReadReceiptPolicy(
+    requireRecord(requireRecord(body, "data").policy, "policy"),
+    "policy",
+  );
+}

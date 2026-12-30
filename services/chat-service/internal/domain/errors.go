@@ -46,6 +46,11 @@ var (
 	// participant's identity — the caller learns only that its own claimed
 	// fencing token is no longer authoritative.
 	ErrCallParticipationStale = fmt.Errorf("%w: call participation is no longer current", ErrConflict)
+	// ErrExposureContextStale reports exposures the reader may no longer record
+	// although they may read the conversation: the access context, the session or
+	// the policy they happened under is not the current one (issue #1226). It does
+	// not say which. Wraps ErrConflict like the ones above.
+	ErrExposureContextStale = fmt.Errorf("%w: exposure context is no longer current", ErrConflict)
 	// ErrInconsistentDirectConversation reports a chat.dm_conversations row of
 	// type 'direct' that does not resolve to exactly one other active
 	// participant. The domain says a direct conversation is a pair, so this is

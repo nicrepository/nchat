@@ -11,12 +11,14 @@ import {
   listChannels,
   listConversations,
   listMemberCandidates,
+  listReadReceiptPolicies,
   listUploadPolicies,
   listUsers,
   revokeAdminRole,
   revokeUserSessions,
   updateAntiSpamPolicy,
   updateChannelStatus,
+  updateReadReceiptPolicy,
   updateUploadPolicy,
   updateUserStatus,
 } from "./managementApi";
@@ -448,6 +450,44 @@ describe("policies", () => {
     expect((await updateUploadPolicy("w1", 104857600)).maxUploadBytes).toBe(104857600);
     expect(JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body))).toEqual({
       max_upload_bytes: 104857600,
+    });
+  });
+
+  it("maps read receipt policies with the server's modes", async () => {
+    const fetchMock = stub({
+      data: {
+        policies: [{ workspace: WORKSPACE, mode: "direct", reader_names: false }],
+        modes: ["disabled", "direct"],
+        pagination: { next_cursor: "next", has_more: true },
+      },
+    });
+    const page = await listReadReceiptPolicies("here", 25);
+    expect(page).toMatchObject({
+      items: [{ mode: "direct", readerNames: false }],
+      modes: ["disabled", "direct"],
+      hasMore: true,
+    });
+    expect(String(fetchMock.mock.calls[0][0])).toContain("cursor=here");
+  });
+
+  it("sends the read receipt policy whole", async () => {
+    const fetchMock = stub({
+      data: { policy: { workspace: WORKSPACE, mode: "direct", reader_names: true } },
+    });
+    expect(await updateReadReceiptPolicy("w1", "direct", true)).toMatchObject({
+      mode: "direct",
+      readerNames: true,
+    });
+    expect(JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body))).toEqual({
+      mode: "direct",
+      reader_names: true,
+    });
+  });
+
+  it("refuses a read receipt policy it cannot read", async () => {
+    stub({ data: { policy: { workspace: WORKSPACE, mode: "direct" } } });
+    await expect(updateReadReceiptPolicy("w1", "direct", true)).rejects.toMatchObject({
+      code: ERR_INVALID_RESPONSE,
     });
   });
 

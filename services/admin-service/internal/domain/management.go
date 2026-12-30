@@ -1,6 +1,10 @@
 package domain
 
-import "time"
+import (
+	"time"
+
+	"github.com/nicrepository/nchat/libs/go/platform/readreceiptpolicy"
+)
 
 // Administrative management model (issue #579).
 //
@@ -494,6 +498,12 @@ type UploadPolicy struct {
 	MaxUploadBytes int64
 }
 
+// ReadReceiptPolicy is where read receipts exist in one workspace (issue #1226).
+type ReadReceiptPolicy struct {
+	Workspace WorkspaceRef
+	readreceiptpolicy.Policy
+}
+
 // PolicyChange is what an applied policy update reports back, so the audit
 // trail can record a diff instead of only a new value.
 type PolicyChange struct {
@@ -556,4 +566,5 @@ const (
 	AuditActionChannelMemberKick  = "admin.channel.member.remove"
 	AuditActionPolicyAntiSpam     = "admin.policy.antispam.update"
 	AuditActionPolicyUpload       = "admin.policy.upload.update"
+	AuditActionPolicyReadReceipts = "admin.policy.read_receipts.update"
 )

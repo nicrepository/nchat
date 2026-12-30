@@ -2,9 +2,10 @@
 
 **Status: ARQUITETURA APROVADA, IMPLEMENTADA EM PARTE E INATIVA.** O responsável de Produto
 aprovou as decisões A-1 a A-9 em 30/12/2026 (§14). Existem a tabela, o store, a detecção na
-tela e o novo gatilho de invalidação (E1, E2, E4 e E6, §15), **sem nenhum chamador**: nada é
-coletado, enviado ou exibido, e a #1364 segue aberta. Os detalhes técnicos que a aprovação não cobre são T-1 a T-9 (§14.1); neles, o texto
-diz "proposta".
+tela e o novo gatilho de invalidação (E1, E2, E4 e E6, §15), além da policy por workspace e do
+contexto de acesso (P1 e P2 da #1226). **O store não tem chamador e a capability está
+desligada**: nada é coletado, enviado ou exibido, e as duas issues seguem abertas. T-1, T-2 e T-4 foram
+aprovadas na mesma data; os outros detalhes técnicos em aberto estão no §14.1.
 
 Complementa o [ADR-0006](../adr/0006-read-cursor-source-of-truth.md), §§4, 7, 8 e 14.3.1.
 Base: `develop` em `95e9b742`. Experimentos:
@@ -370,8 +371,32 @@ Os contraexemplos do PoC rodam em canal privado. A E2 os repete em Go sobre o st
 canal geral, público e privado, DM direta e grupo, nas duas versões do PostgreSQL
 (`message_exposure_postgres_test.go`). A detecção na tela e os 500 ms do §2.3 têm testes com
 relógio controlado e foram conferidos à mão em Chromium, WebKit e Firefox, com a capacidade
-ligada só na página de teste. O E2E permanente do §15 (E4) espera E3 e E5. A gravação com a policy e
-o contexto de acesso no mesmo statement também não foi medida: eles não existem.
+ligada só na página de teste. O E2E permanente do §15 (E4) espera E3 e E5.
+
+### 6.7 Custo da policy e do contexto de acesso
+
+Medido em 30/12/2026, em PostgreSQL 16.10 local com o schema completo: 5.000 usuários, 500
+canais, 20.000 DMs e um leitor com 400 canais e 400 DMs visíveis. "Muitas marcas" é o pior caso:
+uma marca em cada escopo possível, 125.501 linhas. Valores p50, em ms.
+
+| Operação                                    | Uma marca | Muitas marcas |
+| ------------------------------------------- | --------- | ------------- |
+| Sidebar: estado de leitura, que já existia  | 70        | 73            |
+| Sidebar: contextos de 800 conversas         | 15        | 60            |
+| Gravar 1 id em canal, antes / depois        | 3,3 / 3,7 | 3,3 / 4,6     |
+| Gravar 100 ids em canal, antes / depois     | 4,1 / 4,4 | 5,6 / 4,4     |
+| Gravar 1 id em DM direta, antes / depois    | 7,0 / 6,7 | 6,8 / 6,8     |
+| Gravar 100 ids em DM direta, antes / depois | 14,6/14,6 | 14,1 / 14,7   |
+
+- **Gravação:** a diferença fica dentro da variação da medida. As cinco marcas são lidas pela
+  chave primária.
+- **Sidebar:** uma consulta a mais, só com a capability ligada. Lê duas marcas por conversa, pela
+  chave primária. Desligada, não há consulta alguma.
+- **JIT.** A subida de 15 para 60 ms é compilação JIT do PostgreSQL, que o custo estimado passa a
+  acionar. Com `jit=off`, são 17 e 23 ms, e o estado de leitura cai de 70 para 20 ms. Rever essa
+  configuração é assunto da operação e não foi feito aqui.
+
+São medidas de comparação em uma máquina de desenvolvimento, não uma previsão de produção.
 
 ## 7. Autorização e membership (D-2)
 
@@ -411,30 +436,43 @@ voltar, o navegador envia o que tinha guardado. O acesso atual é válido, mas n
 sob o qual a exposição ocorreu. O navegador pode nunca ter sabido da remoção, então conferir
 só a membership atual aceitaria a pendência.
 
-**Mecanismo proposto (T-1).** O servidor emite um **contexto de acesso** opaco por conversa e
-leitor. O cliente o anexa a cada exposição no momento em que ela se completa. O servidor
+**Mecanismo (T-1, aprovado e implementado).** O servidor emite um **contexto de acesso** opaco por
+conversa e leitor. O cliente o anexa a cada exposição no momento em que ela se completa. O servidor
 recalcula o contexto no statement da gravação e só grava se for igual.
 
-| Componente          | Muda quando                                                                                                        |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Leitor na conversa  | Perde a linha em `channel_members`, ou `dm_members` deixa de estar ativo                                           |
-| Leitor no workspace | `workspace_members` muda de status ou de papel, ou a linha é apagada. Um guest perde o alcance dos canais públicos |
-| Conversa            | É arquivada ou muda de tipo                                                                                        |
-| Workspace           | É desativado, ou a policy de receipts muda                                                                         |
-| Sessão              | Muda o `sid` do token. Cobre a suspensão da conta, que revoga as sessões                                           |
+| Componente          | Muda quando                                                                                                                                   |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Leitor na conversa  | Perde a linha em `channel_members`, ou muda o estado dela em `dm_members`                                                                     |
+| Leitor no workspace | `workspace_members` muda de status ou de papel, ou a linha é apagada. Um guest perde o alcance dos canais públicos                            |
+| Conversa            | É arquivada, muda de tipo ou de workspace, ou é apagada                                                                                       |
+| Workspace           | É desativado, ou a policy de receipts muda                                                                                                    |
+| Conta               | `auth.users` muda de status ou `deleted_at`. Acrescentado na implementação: SQL operacional pode suspender uma conta sem revogar suas sessões |
+| Sessão              | Muda o `sid` do token. A gravação também exige que a sessão esteja ativa                                                                      |
 
-Os quatro primeiros viriam de uma tabela pequena de **marcas**: um valor aleatório por
-escopo, trocado a cada perda de acesso. Sem linha, vale "nunca revogado".
+Os cinco primeiros vêm de `chat.access_marks` (migration 000087): um valor aleatório por escopo,
+trocado por trigger. Sem linha, vale "nunca revogado", exceto no workspace: ele sempre tem marca,
+e sem ela não há contexto.
 
+- **O que o cliente recebe.** Um SHA-256 em hexadecimal sobre leitor, sessão, workspace, conversa,
+  tipo e marcas. Não revela nenhum deles, e a marca do workspace impede que alguém o calcule fora
+  do servidor. É opaco: o cliente só guarda, compara e devolve.
 - **Não é um histórico de períodos.** Guarda só a última marca, sem datas, motivos ou
-  contagem de saídas. É a parte indispensável que A-4 deixou em aberto.
-- **Valor aleatório, não contador nem data.** Um valor nunca se repete, nem depois de um
-  restore. Um relógio não distinguiria com segurança duas mudanças próximas.
+  contagem de saídas. É no máximo uma linha por escopo, e nenhuma leitura cria linhas.
+- **Valor aleatório, não contador nem data.** Um relógio não distinguiria com segurança duas
+  mudanças próximas, e um contador repetiria valores depois de um restore.
 - **Gravada por trigger, na transação que revoga.** As revogações partem do chat-service, do
   admin-service e de SQL operacional. Durante o blue/green, uma release antiga também revoga
   sem conhecer a marca.
+- **Locks.** Cada marca pertence a uma linha que a transação já travou ao alterá-la, então os
+  triggers não criam ordem nova entre transações. Os testes cruzam revogações e gravações.
+- **Permissões.** A função é `SECURITY DEFINER`. `nchat_app` lê as marcas e não as altera.
 - **Por que não reaproveitar `joined_at`.** Ele não muda na reativação por menção, não existe
   em canal público e não registra suspensão.
+
+**Restore.** Um restore, um PITR ou um snapshot traz de volta as marcas da época, e um contexto
+emitido então voltaria a valer. Depois deles, e de um `TRUNCATE` ou de manutenção com os triggers
+desligados, é obrigatório rodar `scripts/db/invalidate-exposure-contexts.sql` antes de abrir o
+tráfego. O script troca a marca de todos os workspaces e não toca em receipts (runbook, §3b.7.3).
 
 **Quem emite.** Só uma resposta que acabou de autorizar o leitor: a linha da sidebar, no campo
 `exposure_context`. Ele falta quando a capability está desligada ou a policy não permite
@@ -461,8 +499,8 @@ pendências do anterior; reetiquetá-las anularia a proteção.
 - Uma gravação cujo snapshot é anterior ao commit da revogação ainda pode terminar (H3). Ela
   tinha acesso. O mesmo vale para a policy, e o caso está em T-2.
 
-O mecanismo **não foi prototipado**. Antes de aprovar T-1, falta medir as buscas extras na
-sidebar e na escrita, e verificar a ordem de locks dos triggers com os fluxos de membership.
+Os casos acima estão em `access_context_postgres_test.go`, em PostgreSQL 16 e 18. O custo está no
+§6.7. O comportamento do cliente é da E5 e não existe ainda.
 
 ## 8. Policy e privacidade (A-7, A-8, A-9)
 
@@ -504,6 +542,12 @@ Por workspace. O padrão é **Desativados**, inclusive para os workspaces existe
 | Desativar ou reduzir o modo | Coleta e consulta param nos tipos afetados. As pendências perdem a validade. As exposições gravadas ficam, sem poder ser consultadas |
 | Reativar ou ampliar         | Vale para exposições novas. As históricas válidas voltam a ser consultáveis. O intervalo desligado não é preenchido                  |
 | Ligar a lista nominal       | Revela nomes de leituras já registradas, feitas sob outra expectativa. Exige aviso antes (T-6)                                       |
+
+**Onde fica (T-4, aprovada e implementada).** Em `chat.workspaces`, colunas `read_receipts_mode` e
+`read_receipts_reader_names`. O admin-service administra (`/api/admin/policies/read-receipts`), com
+`admin.security.read` e `admin.security.manage`, e audita o valor anterior e o novo. Nenhum serviço guarda
+cópia para decidir: a gravação lê a linha. Administrar a policy não dá acesso a receipts, e nenhuma rota
+administrativa os devolve. A consulta (P6) ainda não existe.
 
 Desativar não apaga. Quem precisar apagar usa os caminhos do §8.3.
 
@@ -625,7 +669,7 @@ a ativação da capability.
 | ------------------------------------ | ---------------------------------------- | ------------------------------- |
 | Nova exposição                       | Sobe                                     | Sim, com a capability desligada |
 | **Exclusão definitiva de conta**     | **Desce**                                | Não. Fluxo inexistente          |
-| Policy                               | Deixa de poder ser consultada, ou volta  | Não                             |
+| Policy                               | Deixa de poder ser consultada, ou volta  | Preparado, sem chamador         |
 | Exclusão da mensagem                 | A mensagem deixa de ter contagem         | Evento da própria mensagem      |
 | Entrada, saída, suspensão, reentrada | Nenhum                                   | Não precisa                     |
 
@@ -648,7 +692,9 @@ ordena duas respostas entre si. Essa ordem é o que D-6 precisa decidir.
 
 1. `InvalidateReadCounts` parte da gravação que criou bits, da remoção por exclusão de conta e
    da mudança de policy. O avanço do cursor já não o aciona, e a primeira origem está pronta em
-   `ExposureRecorder` (E6): só sinaliza depois do commit e se houve bit novo. As outras duas são da #1226.
+   `ExposureRecorder` (E6): só sinaliza depois do commit e se houve bit novo. A da policy está
+   preparada em `ReceiptPolicyWatcher`, que compara a policy gravada com a última vista e sinaliza as
+   conversas afetadas, sem leitor nem nome; nada o executa. A da exclusão de conta é da #1226 (P4).
 2. Só mensagens da conversa, ativas, `kind = 'user'` e **do próprio solicitante**.
 3. Lote com teto, uma query, sem N+1, com acesso e policy no mesmo statement.
 4. `read_seq` não entra na contagem. A membership atual só entra na autorização.
@@ -686,9 +732,11 @@ pronto. A segunda é do workspace e diz que a coleta é permitida. **As duas pre
 - **Rollback.** Desligar a capability interrompe a coleta e preserva os dados; o intervalo fica
   sub-reportado. Voltar só a aplicação é seguro, com os triggers no lugar.
 - **Downs.** O da tabela de exposição destrói receipts e deve recusar rodar com linhas, como o
-  da 000084: é o que faz o da 000086. O das marcas exige a coleta desligada. Os da 000078 e 000079 ficam proibidos (§5.4).
+  da 000084: é o que faz o da 000086. O das marcas e da policy (000087) recusa enquanto algum workspace
+  permitir receipts, e a operação confere que a capability está desligada. Ele não apaga exposições. Os da 000078 e 000079 ficam proibidos (§5.4).
 
-Nenhuma capability foi criada ou ativada nesta etapa.
+`CHAT_MESSAGE_EXPOSURE_ENABLED` existe desde P2, desligada por padrão e em todos os ambientes.
+Hoje ela só faz a sidebar anunciar `exposure_context`. **Não deve ser ligada antes do gate.**
 
 ## 14. Decisões
 
@@ -708,19 +756,19 @@ Aprovadas pelo responsável de Produto em 30/12/2026. Aprovar não significa imp
 
 ### 14.1 Detalhes técnicos em aberto
 
-Nenhum deles está aprovado.
+T-1, T-2 e T-4 foram aprovadas em 30/12/2026 e implementadas na #1226. Os demais não estão aprovados.
 
-| Id  | Detalhe                                                                                                   | Proposta                                                                                            | Resolve | Bloqueia |
-| --- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------- | -------- |
-| T-1 | Contexto de acesso: tabela de marcas, triggers e campo `exposure_context`                                 | §7.2                                                                                                | #1226   | Coleta   |
-| T-2 | Gravação já iniciada quando a policy é desativada ou o acesso cai. Pode terminar milissegundos depois     | Aceitar o snapshot, como H3. A alternativa, travar a linha da policy a cada escrita, gera contenção | #1226   | Coleta   |
-| T-3 | **D-6:** ordem entre snapshots de contagem                                                                | Sem proposta                                                                                        | #1224   | Consulta |
-| T-4 | Onde guardar a policy e quem a administra                                                                 | Colunas em `chat.workspaces`, como as policies atuais. Papel administrador a definir                | #1226   | Coleta   |
-| T-5 | Remoção por conta: índice por `user_id`, lotes e integração com um fluxo de exclusão que ainda não existe | §8.3. Custo do índice não medido                                                                    | #1226   | Coleta   |
-| T-6 | Aviso: texto, canal, antecedência e registro de ciência, inclusive ao ligar a lista nominal               | §8.4                                                                                                | #1226   | Coleta   |
-| T-7 | Como apresentar ex-membros na lista nominal                                                               | Contar sem nomear                                                                                   | #1226   | #1225    |
-| T-8 | Bits de uma mensagem excluída                                                                             | Manter até o fim da conversa, sem consulta                                                          | #1226   | Nada     |
-| T-9 | Valores operacionais: 100 ids, 60 requests por minuto, janela de 2 s, 1.000 pendências                    | §9. A calibrar na implementação                                                                     | #1364   | Nada     |
+| Id  | Detalhe                                                                                                             | Proposta                                                                                         | Resolve | Bloqueia |
+| --- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------- | -------- |
+| T-1 | **Aprovado.** Contexto de acesso: tabela de marcas, triggers e campo `exposure_context`                             | §7.2                                                                                             | #1226   | Coleta   |
+| T-2 | **Aprovado.** Gravação já iniciada quando a policy é desativada ou o acesso cai. Pode terminar milissegundos depois | Vale o snapshot, como H3. A alternativa, travar a linha da policy a cada escrita, gera contenção | #1226   | Coleta   |
+| T-3 | **D-6:** ordem entre snapshots de contagem                                                                          | Sem proposta                                                                                     | #1224   | Consulta |
+| T-4 | **Aprovado.** Onde guardar a policy e quem a administra                                                             | Colunas em `chat.workspaces`, como as policies atuais. Administrada pelo admin-service           | #1226   | Coleta   |
+| T-5 | Remoção por conta: índice por `user_id`, lotes e integração com um fluxo de exclusão que ainda não existe           | §8.3. Custo do índice não medido                                                                 | #1226   | Coleta   |
+| T-6 | Aviso: texto, canal, antecedência e registro de ciência, inclusive ao ligar a lista nominal                         | §8.4                                                                                             | #1226   | Coleta   |
+| T-7 | Como apresentar ex-membros na lista nominal                                                                         | Contar sem nomear                                                                                | #1226   | #1225    |
+| T-8 | Bits de uma mensagem excluída                                                                                       | Manter até o fim da conversa, sem consulta                                                       | #1226   | Nada     |
+| T-9 | Valores operacionais: 100 ids, 60 requests por minuto, janela de 2 s, 1.000 pendências                              | §9. A calibrar na implementação                                                                  | #1364   | Nada     |
 
 ## 15. Plano de implementação
 
@@ -729,10 +777,11 @@ Nenhum deles está aprovado.
 **Situação em 30/12/2026.** E1, E2, E4 e E6 implementados e inativos, com as ressalvas abaixo.
 E3, E5 e E7 não começaram.
 
-- **E2:** a autorização está incompleta até P1 e P2. O store não pode ganhar chamador antes disso.
+- **E2:** a policy, a sessão e o contexto passaram a ser conferidos no statement da gravação (P1 e P2).
+  O store continua sem chamador até a E3.
 - **E4:** faltam os E2E de salto, deep link, rolagem rápida, foco e perda de acesso. Eles precisam
   de uma superfície com a detecção ligada, e nenhuma tem.
-- **E6:** faltam as origens da #1226 (exclusão de conta e policy).
+- **E6:** falta a origem da exclusão de conta (P4). A da policy está preparada, sem ser executada.
 
 | Item | Entrega                                                                                                    | Depende de  |
 | ---- | ---------------------------------------------------------------------------------------------------------- | ----------- |
@@ -745,6 +794,12 @@ E3, E5 e E7 não começaram.
 | E7   | Gate de coleta e runbook                                                                                   | E5, P1 a P5 |
 
 ### #1226
+
+**Situação em 30/12/2026.** P1 e P2 implementados e inativos. P3 a P6 não começaram.
+
+- **P1:** a policy já pode ser gravada, mas nada a consome fora do store sem chamador. O aviso aos
+  usuários (T-6) e a E7 continuam necessários antes de qualquer coleta.
+- **P2:** os testes cobrem o banco e a emissão na sidebar. Com cliente e endpoint reais, são da P3.
 
 | Item | Entrega                                                                                                                     | Depende de   |
 | ---- | --------------------------------------------------------------------------------------------------------------------------- | ------------ |
@@ -773,7 +828,8 @@ em `develop` antes da #1226, com a capability desligada, exceto E3, que precisa 
 
 - [x] A-1 a A-9 aprovadas (30/12/2026).
 - [ ] A-1 a A-9 registradas nas issues #1364, #1226 e #1224.
-- [ ] T-1, T-2 e T-7 resolvidas.
+- [x] T-1 e T-2 resolvidas (30/12/2026).
+- [ ] T-7 resolvida.
 - [ ] D-6 decidida (C1). É trabalho da própria #1224 e precede a consulta.
 - [ ] E2 e E6 em `develop`, com os contraexemplos passando em PostgreSQL 16 e 18.
 - [ ] P1, P2 e P6 em `develop`.

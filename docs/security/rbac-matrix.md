@@ -184,7 +184,7 @@ Onde essas capabilities decidem hoje (issue #579 fechou a maior parte da lacuna)
 | `admin.superuser`                  | `POST` e `DELETE /api/admin/users/{id}/admin-roles[/{slug}]` — alem de implicar as demais                                                                |
 | `admin.channels.read`              | `GET /api/admin/channels` (com o filtro `administered_by`), `GET /api/admin/channels/{id}`, `GET /api/admin/conversations`                               |
 | `admin.channels.manage`            | `PATCH /api/admin/channels/{id}/status`, `POST` e `DELETE /api/admin/channels/{id}/members[/{userID}]`, `GET /api/admin/channels/{id}/member-candidates` |
-| `admin.security.read/manage`       | `GET` e `PATCH /api/admin/policies/anti-spam[/{workspaceID}]`                                                                                            |
+| `admin.security.read/manage`       | `GET` e `PATCH /api/admin/policies/anti-spam[/{workspaceID}]` e `/api/admin/policies/read-receipts[/{workspaceID}]`                                      |
 | `admin.infrastructure.read/manage` | `GET` e `PATCH /api/admin/policies/upload[/{workspaceID}]`                                                                                               |
 | `admin.infrastructure.read`        | `GET /api/admin/overview`, `GET /api/admin/health/services`, `POST /api/admin/health/refresh`                                                            |
 | `admin.config.read`                | `GET /api/admin/config`, `POST /api/admin/config/preview`, `GET /api/admin/config/versions`                                                              |
@@ -295,6 +295,11 @@ escrevem, sob o mesmo `CHECK` e com os mesmos bounds compartilhados
 a autorizacao: o chat-service pergunta "esta pessoa administra este workspace", o
 admin-service pergunta "este principal detem a capability de plataforma". Nenhuma
 das duas e a outra, e nenhuma e pulada.
+
+A politica de confirmacao de leitura (`read-receipts`, #1226) so tem o caminho do
+admin-service: nenhum papel de workspace a altera. Configurar a politica nao
+autoriza consultar leituras. Nenhuma rota administrativa devolve recibo, contagem
+ou leitor.
 
 Nao ha exclusao administrativa de canal e nao ha apagamento de historico.
 

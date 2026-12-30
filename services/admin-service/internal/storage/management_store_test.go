@@ -11,6 +11,7 @@ import (
 	pgxmock "github.com/pashagolub/pgxmock/v2"
 
 	"github.com/nicrepository/nchat/libs/go/platform/channelmembership"
+	"github.com/nicrepository/nchat/libs/go/platform/readreceiptpolicy"
 	"github.com/nicrepository/nchat/libs/go/platform/uploadpolicy"
 	"github.com/nicrepository/nchat/services/admin-service/internal/domain"
 	"github.com/nicrepository/nchat/services/admin-service/internal/storage"
@@ -650,12 +651,12 @@ func TestUpdateUploadPolicy_UnknownWorkspace(t *testing.T) {
 }
 
 func TestListPolicies_PagesOnTheWorkspaceOrdering(t *testing.T) {
-	columns := []string{"id", "slug", "name", "status", "rate", "bytes", "created_at"}
+	columns := []string{"id", "slug", "name", "status", "rate", "bytes", "mode", "names", "created_at"}
 	mock := newMock(t)
 	mock.ExpectQuery(`FROM chat.workspaces AS w`).WithArgs(anyArgs(3)...).
 		WillReturnRows(pgxmock.NewRows(columns).
-			AddRow(userA, "a", "A", "active", 60, uploadpolicy.DefaultMaxUploadBytes, epoch).
-			AddRow(userB, "b", "B", "active", 30, uploadpolicy.MinMaxUploadBytes, epoch.Add(-time.Hour)))
+			AddRow(userA, "a", "A", "active", 60, uploadpolicy.DefaultMaxUploadBytes, readreceiptpolicy.Disabled, false, epoch).
+			AddRow(userB, "b", "B", "active", 30, uploadpolicy.MinMaxUploadBytes, readreceiptpolicy.Direct, true, epoch.Add(-time.Hour)))
 
 	page, err := storage.NewPGXPolicyStore(mock).
 		ListAntiSpamPolicies(context.Background(), domain.Cursor{}, 1)
@@ -672,11 +673,11 @@ func TestListPolicies_PagesOnTheWorkspaceOrdering(t *testing.T) {
 }
 
 func TestListUploadPolicies_ProjectsOnlyTheUploadLimit(t *testing.T) {
-	columns := []string{"id", "slug", "name", "status", "rate", "bytes", "created_at"}
+	columns := []string{"id", "slug", "name", "status", "rate", "bytes", "mode", "names", "created_at"}
 	mock := newMock(t)
 	mock.ExpectQuery(`FROM chat.workspaces AS w`).WithArgs(anyArgs(3)...).
 		WillReturnRows(pgxmock.NewRows(columns).
-			AddRow(userA, "a", "A", "active", 60, uploadpolicy.DefaultMaxUploadBytes, epoch))
+			AddRow(userA, "a", "A", "active", 60, uploadpolicy.DefaultMaxUploadBytes, readreceiptpolicy.Disabled, false, epoch))
 
 	page, err := storage.NewPGXPolicyStore(mock).
 		ListUploadPolicies(context.Background(), domain.Cursor{}, 25)
@@ -1399,5 +1400,90 @@ func TestLockChannelQuery_ObeysTheSharedProtocol(t *testing.T) {
 		if !strings.Contains(shared, clause) {
 			t.Fatalf("channelmembership.LockChannelSQL must still be %q", clause)
 		}
+	}
+}
+
+func TestListReadReceiptPolicies_ProjectsOnlyThePolicy(t *testing.T) {
+	mock := newMock(t)
+	mock.ExpectQuery(`read_receipts_mode, w.read_receipts_reader_names`).WithArgs(anyArgs(3)...).
+		WillReturnRows(pgxmock.NewRows([]string{"id", "slug", "name", "status", "rate", "bytes", "mode", "names", "created_at"}).
+			AddRow(userA, "a", "A", "active", 60, uploadpolicy.DefaultMaxUploadBytes, readreceiptpolicy.DirectAndGroups, true, epoch))
+	page, err := storage.NewPGXPolicyStore(mock).ListReadReceiptPolicies(t.Context(), domain.Cursor{}, 25)
+	want := domain.ReadReceiptPolicy{Workspace: domain.WorkspaceRef{ID: userA, Slug: "a", Name: "A", Status: "active"},
+		Policy: readreceiptpolicy.Policy{Mode: readreceiptpolicy.DirectAndGroups, ReaderNames: true}}
+	if err != nil || len(page.Items) != 1 || page.Items[0] != want {
+		t.Fatalf("page = %+v (%v)", page, err)
+	}
+}
+
+// Authority first, then the write, then the commit; whatever fails, nothing is
+// answered as written.
+func TestUpdateReadReceiptPolicy_WritesOnlyWhatItCouldAuthorize(t *testing.T) {
+	boom := errors.New("boom")
+	authorization := testAuthorization()
+	authorization.Capability = domain.CapabilitySecurityManage
+	row := func() *pgxmock.Rows {
+		return pgxmock.NewRows([]string{"pm", "pn", "m", "n", "id", "slug", "name", "status"}).
+			AddRow(readreceiptpolicy.Disabled, false, readreceiptpolicy.Direct, true, userB, "default", "NChat", "active")
+	}
+	for name, tc := range map[string]struct {
+		prepare func(pgxmock.PgxPoolIface)
+		want    error
+	}{
+		"written": {func(m pgxmock.PgxPoolIface) {
+			m.ExpectBegin()
+			expectAuthorized(m, string(domain.CapabilitySecurityManage))
+			m.ExpectQuery(`SET read_receipts_mode = \$2, read_receipts_reader_names = \$3`).WithArgs(userB, "direct", true).WillReturnRows(row())
+			m.ExpectCommit()
+		}, nil},
+		"no transaction": {func(m pgxmock.PgxPoolIface) { m.ExpectBegin().WillReturnError(boom) }, boom},
+		"capability gone": {func(m pgxmock.PgxPoolIface) {
+			m.ExpectBegin()
+			expectAuthorized(m, string(domain.CapabilitySecurityRead))
+			m.ExpectRollback()
+		}, domain.ErrForbidden},
+		"no such workspace": {func(m pgxmock.PgxPoolIface) {
+			m.ExpectBegin()
+			expectAuthorized(m, string(domain.CapabilitySecurityManage))
+			m.ExpectQuery(`UPDATE chat.workspaces`).WithArgs(anyArgs(3)...).WillReturnError(pgx.ErrNoRows)
+			m.ExpectRollback()
+		}, domain.ErrNotFound},
+		"write failed": {func(m pgxmock.PgxPoolIface) {
+			m.ExpectBegin()
+			expectAuthorized(m, string(domain.CapabilitySecurityManage))
+			m.ExpectQuery(`UPDATE chat.workspaces`).WithArgs(anyArgs(3)...).WillReturnError(boom)
+			m.ExpectRollback()
+		}, boom},
+		"commit failed": {func(m pgxmock.PgxPoolIface) {
+			m.ExpectBegin()
+			expectAuthorized(m, string(domain.CapabilitySecurityManage))
+			m.ExpectQuery(`UPDATE chat.workspaces`).WithArgs(anyArgs(3)...).WillReturnRows(row())
+			m.ExpectCommit().WillReturnError(boom)
+			m.ExpectRollback()
+		}, boom},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mock := newMock(t)
+			tc.prepare(mock)
+			updated, previous, err := storage.NewPGXPolicyStore(mock).UpdateReadReceiptPolicy(t.Context(), authorization, userB,
+				readreceiptpolicy.Policy{Mode: readreceiptpolicy.Direct, ReaderNames: true})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			written := updated.Mode == readreceiptpolicy.Direct && updated.ReaderNames && previous.Mode == readreceiptpolicy.Disabled
+			if written != (tc.want == nil) {
+				t.Fatalf("updated = %+v, previous = %+v", updated, previous)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	unwired := storage.NewPGXPolicyStore(nil)
+	if _, err := unwired.ListReadReceiptPolicies(t.Context(), domain.Cursor{}, 25); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("list: %v", err)
+	}
+	if _, _, err := unwired.UpdateReadReceiptPolicy(t.Context(), authorization, userB, readreceiptpolicy.Policy{}); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("update: %v", err)
 	}
 }

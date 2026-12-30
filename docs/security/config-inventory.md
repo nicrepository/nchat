@@ -126,60 +126,61 @@ ConfigMap, mas nao aparecem na Admin API porque o pod do `admin-service` nao
 carrega nenhuma delas com valor proprio a reportar. Estao aqui porque o
 inventario e do NChat, nao do console.
 
-| Variavel                                                                                           | Servico dono         | Impacto                                      |
-| -------------------------------------------------------------------------------------------------- | -------------------- | -------------------------------------------- |
-| `CHAT_CONVERSATION_NOTIFICATION_LEVELS_ENABLED`                                                    | chat-service         | #136; gate de rollout do writer granular     |
-| `CHAT_MANUAL_PRESENCE_ENABLED`                                                                     | chat-service         | #798; gate de rollout do status manual       |
-| `CHAT_MEETING_REALTIME_ENABLED`                                                                    | chat-service         | #1056; gate do writer meeting.updated        |
-| `CHAT_MEETING_TIMELINE_CARDS_ENABLED`                                                              | chat-service         | #1057; gate do writer da âncora do card      |
-| `CHAT_MEETING_CALLS_ENABLED`                                                                       | chat-service         | #1060; gate da entrada na chamada da reunião |
-| `CHAT_MESSAGE_SEQ_UNREAD_ENABLED`                                                                  | chat-service         | #1221; gate do não lido por message_seq      |
-| `CHAT_READ_COUNTS_INVALIDATION_ENABLED`                                                            | chat-service         | #1222; gate do sinal read_counts.invalidated |
-| `CHAT_LINK_SAFETY_ENABLED`                                                                         | chat-service         | RF-21; sem credencial o servico nao sobe     |
-| `CHAT_LINK_SAFETY_GOOGLE_WEBRISK_API_KEY`                                                          | chat-service         | Segredo. Provider primario (Google Web Risk) |
-| `CHAT_LINK_SAFETY_CLOUDFLARE_ACCOUNT_ID`                                                           | chat-service         | Segredo. Provider secundario (fallback)      |
-| `CHAT_LINK_SAFETY_CLOUDFLARE_API_TOKEN`                                                            | chat-service         | Segredo. Provider secundario (fallback)      |
-| `CHAT_LINK_SAFETY_WORKSPACE_BUDGET`                                                                | chat-service         | Orcamento de URLs novas por janela           |
-| `CHAT_LINK_SAFETY_BUDGET_WINDOW_SECONDS`                                                           | chat-service         | Janela do orcamento                          |
-| `CHAT_LINK_SAFETY_MAX_PENDING_JOBS`                                                                | chat-service         | Fila maxima de verificacao                   |
-| `CHAT_LINK_SAFETY_PROVIDER_SUBMIT_LIMIT`                                                           | chat-service         | Teto de submissoes ao provedor               |
-| `CHAT_LINK_SAFETY_PROVIDER_SUBMIT_WINDOW_SECONDS`                                                  | chat-service         | Janela do teto acima                         |
-| `CHAT_LINK_SAFETY_SUBMIT_UNCERTAIN_TIMEOUT_SECONDS`                                                | chat-service         | Prazo do veredito indefinido                 |
-| `REACTION_RATE_LIMIT_MAX_ACTIONS` / `_WINDOW_SECONDS`                                              | chat-service         | Limite de reacoes                            |
-| `TYPING_RATE_LIMIT_MAX_ACTIONS` / `_WINDOW_SECONDS`                                                | chat-service         | Limite de "digitando"                        |
-| `CALL_RING_TIMEOUT_SECONDS`                                                                        | chat-service         | Timeout de toque de chamada                  |
-| `CALL_START_RATE_LIMIT_MAX_ACTIONS` / `_WINDOW_SECONDS`                                            | chat-service         | Limite de inicio de chamada                  |
-| `WS_INBOUND_MESSAGES_PER_MINUTE` / `WS_INBOUND_BURST`                                              | chat-service         | Limite de entrada no WebSocket               |
-| `WS_MAX_CONNECTIONS_PER_USER`                                                                      | chat-service         | Conexoes simultaneas por usuario             |
-| `WS_MAX_INVALID_MESSAGES`                                                                          | chat-service         | Tolerancia a mensagem invalida               |
-| `MENTION_LABEL_CACHE_TTL_SECONDS`                                                                  | chat-service         | TTL do cache de mencoes                      |
-| `VALKEY_WS_BROADCAST_ENABLED`                                                                      | chat-service         | Broadcast entre instancias                   |
-| `FILE_UPLOADS_ENABLED`                                                                             | file-service         | Liga/desliga upload de anexos                |
-| `FILE_MAX_UPLOAD_BYTES`                                                                            | file-service         | Teto de upload do servico                    |
-| `FILE_MALWARE_SCAN_REQUIRED`                                                                       | file-service         | **Perigoso**: desligar aceita anexo sem scan |
-| `FILE_MALWARE_SCANNER_ADDRESS` / `_TIMEOUT_SECONDS`                                                | file-service         | Endereco e prazo do ClamAV                   |
-| `FILE_UPLOAD_MAX_CONCURRENT` / `_PER_USER`                                                         | file-service         | Admissao de upload                           |
-| `FILE_UPLOAD_RETRY_AFTER_SECONDS`                                                                  | file-service         | `Retry-After` na recusa por concorrencia     |
-| `FILE_LINK_PREVIEW_ENABLED` / `_TIMEOUT_SECONDS` / `_CACHE_TTL_SECONDS`                            | file-service         | Previa de link                               |
-| `FILE_LINK_SAFETY_ENABLED` e `FILES_LINK_SAFETY_*`                                                 | file-service         | RF-21 no file-service                        |
-| `FILE_DB_MAX_CONNECTIONS`                                                                          | file-service         | Pool de conexoes                             |
-| `SEAWEEDFS_TIMEOUT_SECONDS`                                                                        | file-service         | Prazo do armazenamento                       |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_FROM` / `SMTP_FROM_NAME`                       | notification-service | Relay de e-mail                              |
-| `SMTP_TLS_MODE`                                                                                    | notification-service | **Perigoso**: enfraquecer o TLS do relay     |
-| `SMTP_TIMEOUT_SECONDS` / `SMTP_MAX_ATTEMPTS` / `SMTP_BACKOFF_SECONDS` / `SMTP_WORKER_POLL_SECONDS` | notification-service | Politica de entrega                          |
-| `AUTH_PUBLIC_WEB_BASE_URL`                                                                         | notification-service | Base dos links enviados por e-mail           |
-| `NOTIFICATION_WORKER_ENABLED`                                                                      | notification-service | #742/#862; liga a entrega Web Push da outbox |
-| `NOTIFICATION_PUSH_TTL_SECONDS`                                                                    | notification-service | #746; validade de um push                    |
-| `AUTH_ACCESS_TOKEN_TTL_SECONDS` / `AUTH_REFRESH_TOKEN_TTL_SECONDS`                                 | auth-service         | Vida dos tokens de chat                      |
-| `AUTH_TOKEN_ENDPOINT_RATE_LIMIT_PER_MINUTE` / `_BURST`                                             | auth-service         | Limite do endpoint de token                  |
-| `AUTH_AVATAR_DIR` / `AUTH_AVATAR_BASE_URL`                                                         | auth-service         | Armazenamento de avatar                      |
-| `OIDC_HTTP_TIMEOUT_SECONDS` / `OIDC_STATE_TTL_MINUTES` / `OIDC_FRONTEND_CALLBACK_URL`              | auth-service         | Fluxo OIDC                                   |
-| `LIVEKIT_API_URL`                                                                                  | media-service        | Endpoint do LiveKit                          |
-| `READ_HEADER_TIMEOUT_SECONDS` / `READ_TIMEOUT_SECONDS` / `WRITE_TIMEOUT_SECONDS`                   | todos                | Prazos do servidor HTTP                      |
-| `DB_CONNECT_TIMEOUT_SECONDS`                                                                       | todos                | Prazo de conexao ao banco                    |
-| `PORT` / `SERVICE_NAME` / `WS_INSTANCE_ID`                                                         | todos                | Identidade do processo                       |
-| `OTEL_*` / `PROMETHEUS_METRICS_ENABLED`                                                            | todos                | Observabilidade                              |
-| `VITE_*_API_BASE_URL` / `VITE_CHAT_WS_URL`                                                         | apps/web             | Configuracao de build do frontend            |
+| Variavel                                                                                           | Servico dono         | Impacto                                                                                |
+| -------------------------------------------------------------------------------------------------- | -------------------- | -------------------------------------------------------------------------------------- |
+| `CHAT_CONVERSATION_NOTIFICATION_LEVELS_ENABLED`                                                    | chat-service         | #136; gate de rollout do writer granular                                               |
+| `CHAT_MANUAL_PRESENCE_ENABLED`                                                                     | chat-service         | #798; gate de rollout do status manual                                                 |
+| `CHAT_MEETING_REALTIME_ENABLED`                                                                    | chat-service         | #1056; gate do writer meeting.updated                                                  |
+| `CHAT_MEETING_TIMELINE_CARDS_ENABLED`                                                              | chat-service         | #1057; gate do writer da âncora do card                                                |
+| `CHAT_MEETING_CALLS_ENABLED`                                                                       | chat-service         | #1060; gate da entrada na chamada da reunião                                           |
+| `CHAT_MESSAGE_SEQ_UNREAD_ENABLED`                                                                  | chat-service         | #1221; gate do não lido por message_seq                                                |
+| `CHAT_READ_COUNTS_INVALIDATION_ENABLED`                                                            | chat-service         | #1222; gate do sinal read_counts.invalidated                                           |
+| `CHAT_MESSAGE_EXPOSURE_ENABLED`                                                                    | chat-service         | #1226; gate do contexto de exposição individual. Manter desligado até o gate de coleta |
+| `CHAT_LINK_SAFETY_ENABLED`                                                                         | chat-service         | RF-21; sem credencial o servico nao sobe                                               |
+| `CHAT_LINK_SAFETY_GOOGLE_WEBRISK_API_KEY`                                                          | chat-service         | Segredo. Provider primario (Google Web Risk)                                           |
+| `CHAT_LINK_SAFETY_CLOUDFLARE_ACCOUNT_ID`                                                           | chat-service         | Segredo. Provider secundario (fallback)                                                |
+| `CHAT_LINK_SAFETY_CLOUDFLARE_API_TOKEN`                                                            | chat-service         | Segredo. Provider secundario (fallback)                                                |
+| `CHAT_LINK_SAFETY_WORKSPACE_BUDGET`                                                                | chat-service         | Orcamento de URLs novas por janela                                                     |
+| `CHAT_LINK_SAFETY_BUDGET_WINDOW_SECONDS`                                                           | chat-service         | Janela do orcamento                                                                    |
+| `CHAT_LINK_SAFETY_MAX_PENDING_JOBS`                                                                | chat-service         | Fila maxima de verificacao                                                             |
+| `CHAT_LINK_SAFETY_PROVIDER_SUBMIT_LIMIT`                                                           | chat-service         | Teto de submissoes ao provedor                                                         |
+| `CHAT_LINK_SAFETY_PROVIDER_SUBMIT_WINDOW_SECONDS`                                                  | chat-service         | Janela do teto acima                                                                   |
+| `CHAT_LINK_SAFETY_SUBMIT_UNCERTAIN_TIMEOUT_SECONDS`                                                | chat-service         | Prazo do veredito indefinido                                                           |
+| `REACTION_RATE_LIMIT_MAX_ACTIONS` / `_WINDOW_SECONDS`                                              | chat-service         | Limite de reacoes                                                                      |
+| `TYPING_RATE_LIMIT_MAX_ACTIONS` / `_WINDOW_SECONDS`                                                | chat-service         | Limite de "digitando"                                                                  |
+| `CALL_RING_TIMEOUT_SECONDS`                                                                        | chat-service         | Timeout de toque de chamada                                                            |
+| `CALL_START_RATE_LIMIT_MAX_ACTIONS` / `_WINDOW_SECONDS`                                            | chat-service         | Limite de inicio de chamada                                                            |
+| `WS_INBOUND_MESSAGES_PER_MINUTE` / `WS_INBOUND_BURST`                                              | chat-service         | Limite de entrada no WebSocket                                                         |
+| `WS_MAX_CONNECTIONS_PER_USER`                                                                      | chat-service         | Conexoes simultaneas por usuario                                                       |
+| `WS_MAX_INVALID_MESSAGES`                                                                          | chat-service         | Tolerancia a mensagem invalida                                                         |
+| `MENTION_LABEL_CACHE_TTL_SECONDS`                                                                  | chat-service         | TTL do cache de mencoes                                                                |
+| `VALKEY_WS_BROADCAST_ENABLED`                                                                      | chat-service         | Broadcast entre instancias                                                             |
+| `FILE_UPLOADS_ENABLED`                                                                             | file-service         | Liga/desliga upload de anexos                                                          |
+| `FILE_MAX_UPLOAD_BYTES`                                                                            | file-service         | Teto de upload do servico                                                              |
+| `FILE_MALWARE_SCAN_REQUIRED`                                                                       | file-service         | **Perigoso**: desligar aceita anexo sem scan                                           |
+| `FILE_MALWARE_SCANNER_ADDRESS` / `_TIMEOUT_SECONDS`                                                | file-service         | Endereco e prazo do ClamAV                                                             |
+| `FILE_UPLOAD_MAX_CONCURRENT` / `_PER_USER`                                                         | file-service         | Admissao de upload                                                                     |
+| `FILE_UPLOAD_RETRY_AFTER_SECONDS`                                                                  | file-service         | `Retry-After` na recusa por concorrencia                                               |
+| `FILE_LINK_PREVIEW_ENABLED` / `_TIMEOUT_SECONDS` / `_CACHE_TTL_SECONDS`                            | file-service         | Previa de link                                                                         |
+| `FILE_LINK_SAFETY_ENABLED` e `FILES_LINK_SAFETY_*`                                                 | file-service         | RF-21 no file-service                                                                  |
+| `FILE_DB_MAX_CONNECTIONS`                                                                          | file-service         | Pool de conexoes                                                                       |
+| `SEAWEEDFS_TIMEOUT_SECONDS`                                                                        | file-service         | Prazo do armazenamento                                                                 |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_FROM` / `SMTP_FROM_NAME`                       | notification-service | Relay de e-mail                                                                        |
+| `SMTP_TLS_MODE`                                                                                    | notification-service | **Perigoso**: enfraquecer o TLS do relay                                               |
+| `SMTP_TIMEOUT_SECONDS` / `SMTP_MAX_ATTEMPTS` / `SMTP_BACKOFF_SECONDS` / `SMTP_WORKER_POLL_SECONDS` | notification-service | Politica de entrega                                                                    |
+| `AUTH_PUBLIC_WEB_BASE_URL`                                                                         | notification-service | Base dos links enviados por e-mail                                                     |
+| `NOTIFICATION_WORKER_ENABLED`                                                                      | notification-service | #742/#862; liga a entrega Web Push da outbox                                           |
+| `NOTIFICATION_PUSH_TTL_SECONDS`                                                                    | notification-service | #746; validade de um push                                                              |
+| `AUTH_ACCESS_TOKEN_TTL_SECONDS` / `AUTH_REFRESH_TOKEN_TTL_SECONDS`                                 | auth-service         | Vida dos tokens de chat                                                                |
+| `AUTH_TOKEN_ENDPOINT_RATE_LIMIT_PER_MINUTE` / `_BURST`                                             | auth-service         | Limite do endpoint de token                                                            |
+| `AUTH_AVATAR_DIR` / `AUTH_AVATAR_BASE_URL`                                                         | auth-service         | Armazenamento de avatar                                                                |
+| `OIDC_HTTP_TIMEOUT_SECONDS` / `OIDC_STATE_TTL_MINUTES` / `OIDC_FRONTEND_CALLBACK_URL`              | auth-service         | Fluxo OIDC                                                                             |
+| `LIVEKIT_API_URL`                                                                                  | media-service        | Endpoint do LiveKit                                                                    |
+| `READ_HEADER_TIMEOUT_SECONDS` / `READ_TIMEOUT_SECONDS` / `WRITE_TIMEOUT_SECONDS`                   | todos                | Prazos do servidor HTTP                                                                |
+| `DB_CONNECT_TIMEOUT_SECONDS`                                                                       | todos                | Prazo de conexao ao banco                                                              |
+| `PORT` / `SERVICE_NAME` / `WS_INSTANCE_ID`                                                         | todos                | Identidade do processo                                                                 |
+| `OTEL_*` / `PROMETHEUS_METRICS_ENABLED`                                                            | todos                | Observabilidade                                                                        |
+| `VITE_*_API_BASE_URL` / `VITE_CHAT_WS_URL`                                                         | apps/web             | Configuracao de build do frontend                                                      |
 
 Politicas por workspace (`chat.workspaces.message_rate_limit_per_minute` e
 `max_upload_bytes`) sao runtime e **ja tem tela propria** desde a issue #579

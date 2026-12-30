@@ -7,6 +7,7 @@ import (
 
 	"github.com/nicrepository/nchat/libs/go/platform/antispampolicy"
 	"github.com/nicrepository/nchat/libs/go/platform/httputil"
+	"github.com/nicrepository/nchat/libs/go/platform/readreceiptpolicy"
 	"github.com/nicrepository/nchat/libs/go/platform/uploadpolicy"
 	"github.com/nicrepository/nchat/services/admin-service/internal/domain"
 	"github.com/nicrepository/nchat/services/admin-service/internal/service"
@@ -18,6 +19,8 @@ type PolicyAdmin interface {
 	ListUpload(ctx context.Context, cursor domain.Cursor, limit int) (domain.Page[domain.UploadPolicy], error)
 	UpdateAntiSpam(ctx context.Context, actor service.Actor, workspaceID string, value int) (domain.AntiSpamPolicy, error)
 	UpdateUpload(ctx context.Context, actor service.Actor, workspaceID string, value int64) (domain.UploadPolicy, error)
+	ListReadReceipts(ctx context.Context, cursor domain.Cursor, limit int) (domain.Page[domain.ReadReceiptPolicy], error)
+	UpdateReadReceipts(ctx context.Context, actor service.Actor, workspaceID string, policy readreceiptpolicy.Policy) (domain.ReadReceiptPolicy, error)
 }
 
 type workspaceRefPayload struct {
@@ -265,4 +268,87 @@ func newWorkspaceRefPayload(workspace domain.WorkspaceRef) workspaceRefPayload {
 		Name:   workspace.Name,
 		Status: workspace.Status,
 	}
+}
+
+type readReceiptPolicyPayload struct {
+	Workspace   workspaceRefPayload    `json:"workspace"`
+	Mode        readreceiptpolicy.Mode `json:"mode"`
+	ReaderNames bool                   `json:"reader_names"`
+}
+
+func newReadReceiptPayload(policy domain.ReadReceiptPolicy) readReceiptPolicyPayload {
+	return readReceiptPolicyPayload{
+		Workspace: newWorkspaceRefPayload(policy.Workspace), Mode: policy.Mode, ReaderNames: policy.ReaderNames,
+	}
+}
+
+// ListReadReceiptPolicies serves where read receipts exist in every workspace
+// (issue #1226), and the modes there are, from the narrowest to the widest.
+//
+// Requires admin.security.read. It answers configuration only: no receipt, count
+// or reader is reachable from this service.
+func ListReadReceiptPolicies(policies PolicyAdmin) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if policies == nil {
+			writeUnavailable(w)
+			return
+		}
+		limit, cursor, err := parsePageParams(r.URL.Query())
+		if err != nil {
+			writeInvalidQuery(w)
+			return
+		}
+		page, err := policies.ListReadReceipts(r.Context(), cursor, limit)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		payload := make([]readReceiptPolicyPayload, 0, len(page.Items))
+		for _, policy := range page.Items {
+			payload = append(payload, newReadReceiptPayload(policy))
+		}
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{
+			"policies":   payload,
+			"modes":      readreceiptpolicy.Modes,
+			"pagination": newPagination(page.NextCursor),
+		})
+	})
+}
+
+// readReceiptRequest is the whole policy. Both fields are required: a missing or
+// null one must not read as "off", because the caller may not have known of it.
+type readReceiptRequest struct {
+	Mode        *readreceiptpolicy.Mode `json:"mode"`
+	ReaderNames *bool                   `json:"reader_names"`
+}
+
+// UpdateReadReceiptPolicy writes one workspace's read receipt policy.
+//
+// Requires admin.security.manage, proved again in the transaction that writes.
+func UpdateReadReceiptPolicy(policies PolicyAdmin) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if policies == nil {
+			writeUnavailable(w)
+			return
+		}
+		actor, ok := actorFrom(w, r)
+		if !ok {
+			return
+		}
+		var body readReceiptRequest
+		if !decodeJSONBody(w, r, &body) {
+			return
+		}
+		if body.Mode == nil || body.ReaderNames == nil || !body.Mode.Valid() {
+			writeDomainError(w, domain.ErrInvalidInput)
+			return
+		}
+		policy, err := policies.UpdateReadReceipts(r.Context(), actor, r.PathValue("workspaceID"),
+			readreceiptpolicy.Policy{Mode: *body.Mode, ReaderNames: *body.ReaderNames})
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{"policy": newReadReceiptPayload(policy)})
+	})
 }

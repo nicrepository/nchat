@@ -58,6 +58,12 @@ type sidebarMessageOrderProvider interface {
 	MessageSeqUnread() bool
 }
 
+// sidebarExposureProvider hands out the access contexts individual receipts need
+// (issue #1226). None while they are off.
+type sidebarExposureProvider interface {
+	ExposureContexts(ctx context.Context, workspaceID, userID, sessionID string) (map[string]string, error)
+}
+
 type sidebarReadProvider interface {
 	MarkConversationRead(ctx context.Context, userID, targetType, targetID string, lastReadMessageID *string, expectedUnreadEpoch *int64, sequenceOrder bool) (domain.ConversationReadState, error)
 }
@@ -198,6 +204,10 @@ type sidebarChannelJSON struct {
 	UnreadEpoch int64 `json:"unread_epoch"`
 	// Same contract as conversationReadStateJSON's first_unread_seq (issue #1221).
 	FirstUnreadSeq *int64 `json:"first_unread_seq,string,omitempty"`
+	// ExposureContext is opaque: the client sends it back with what was exposed
+	// under it (issue #1226). Absent, as it is wherever receipts are not allowed,
+	// nothing may be collected. Only the sidebar carries it.
+	ExposureContext string `json:"exposure_context,omitempty"`
 }
 
 // sidebarDMCounterpartJSON is the identity of the other participant of a 1:1
@@ -247,6 +257,8 @@ type sidebarDMJSON struct {
 	// and same reasoning as sidebarChannelJSON's pair.
 	Muted             bool   `json:"muted"`
 	NotificationLevel string `json:"notification_level"`
+	// Same contract as sidebarChannelJSON's exposure_context (issue #1226).
+	ExposureContext string `json:"exposure_context,omitempty"`
 }
 
 // sidebarResponseBody is the top-level JSON data object for the sidebar endpoint.
@@ -389,8 +401,31 @@ func (h *SidebarHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if body.DMConvs == nil {
 		body.DMConvs = []sidebarDMJSON{}
 	}
+	if err := h.addExposureContexts(r, data.Workspace.ID, userID, &body); err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "internal error")
+		return
+	}
 
 	httputil.WriteJSON(w, http.StatusOK, body)
+}
+
+// addExposureContexts fills the rows the policy allows receipts in, if any.
+func (h *SidebarHandler) addExposureContexts(r *http.Request, workspaceID, userID string, body *sidebarResponseBody) error {
+	provider, ok := h.svc.(sidebarExposureProvider)
+	if !ok {
+		return nil
+	}
+	contexts, err := provider.ExposureContexts(r.Context(), workspaceID, userID, GetContextSessionID(r))
+	if err != nil {
+		return err
+	}
+	for i := range body.Channels {
+		body.Channels[i].ExposureContext = contexts[service.ReadTargetChannel+"\x00"+body.Channels[i].ID]
+	}
+	for i := range body.DMConvs {
+		body.DMConvs[i].ExposureContext = contexts[service.ReadTargetDM+"\x00"+body.DMConvs[i].ID]
+	}
+	return nil
 }
 
 func mapChannels(channels []service.SidebarChannel) []sidebarChannelJSON {

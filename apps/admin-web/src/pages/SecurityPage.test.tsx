@@ -6,6 +6,13 @@ import { _resetCSRFToken } from "../api/client";
 import { errorResponse, jsonResponse, renderWithSession } from "../test/harness";
 import SecurityPage from "./SecurityPage";
 
+// It loads on its own and has its own specs; here only its presence matters.
+vi.mock("./ReadReceiptSection", () => ({
+  default: ({ editable }: { editable: boolean }) => (
+    <p>confirmações editáveis: {String(editable)}</p>
+  ),
+}));
+
 const READ = ["admin.security.read"];
 const MANAGE = ["admin.security.read", "admin.security.manage"];
 
@@ -38,6 +45,15 @@ describe("SecurityPage", () => {
     expect(screen.getByText("msg/min")).toBeInTheDocument();
     expect(screen.getByText(/Entre 1 e 600/)).toBeInTheDocument();
     expect(screen.getByLabelText("Mensagens por minuto, por usuário")).toHaveValue("60");
+  });
+
+  it("lets only a manager edit the read receipt policy", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(listResponse()));
+    const reader = renderWithSession(<SecurityPage />, READ);
+    expect(await screen.findByText("confirmações editáveis: false")).toBeInTheDocument();
+    reader.unmount();
+    renderWithSession(<SecurityPage />, MANAGE);
+    expect(await screen.findByText("confirmações editáveis: true")).toBeInTheDocument();
   });
 
   it("explains why the minimum is not zero", async () => {

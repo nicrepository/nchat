@@ -11,6 +11,7 @@ import QueryStates from "../components/QueryStates";
 import { rateLimitWarning, validateRateLimit } from "../lib/policyForm";
 import { classify, useAdminQuery } from "../lib/useAdminQuery";
 import { useAdminSession } from "../session/useAdminSession";
+import ReadReceiptSection from "./ReadReceiptSection";
 
 const PAGE_SIZE = 25;
 
@@ -75,6 +76,8 @@ export default function SecurityPage() {
           />
         </>
       )}
+
+      <ReadReceiptSection editable={canManage} />
 
       <h2>Controles que não são editáveis aqui</h2>
       <ul className="admin-fixed-list">

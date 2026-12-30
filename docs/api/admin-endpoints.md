@@ -5,7 +5,7 @@
 > (issue #581) and integration diagnostics (issue #582). This document covers
 > the endpoints that exist today: the administrative session handshake, the
 > console bootstrap, the audit trail, the platform user directory, the channel
-> and conversation directories, the two operational policies that are
+> and conversation directories, the operational policies that are
 > configurable at runtime, the platform configuration catalogue, the operational
 > dashboard and Health Center, and the integration inventory with its active
 > diagnostics. Integration **configuration** remains read-only here: every
@@ -776,15 +776,17 @@ searching their titles or their content.
 
 ## Operational policies
 
-| Method | Path                                          | Capability                    |
-| ------ | --------------------------------------------- | ----------------------------- |
-| GET    | `/api/admin/policies/anti-spam`               | `admin.security.read`         |
-| PATCH  | `/api/admin/policies/anti-spam/{workspaceID}` | `admin.security.manage`       |
-| GET    | `/api/admin/policies/upload`                  | `admin.infrastructure.read`   |
-| PATCH  | `/api/admin/policies/upload/{workspaceID}`    | `admin.infrastructure.manage` |
+| Method | Path                                              | Capability                    |
+| ------ | ------------------------------------------------- | ----------------------------- |
+| GET    | `/api/admin/policies/anti-spam`                   | `admin.security.read`         |
+| PATCH  | `/api/admin/policies/anti-spam/{workspaceID}`     | `admin.security.manage`       |
+| GET    | `/api/admin/policies/read-receipts`               | `admin.security.read`         |
+| PATCH  | `/api/admin/policies/read-receipts/{workspaceID}` | `admin.security.manage`       |
+| GET    | `/api/admin/policies/upload`                      | `admin.infrastructure.read`   |
+| PATCH  | `/api/admin/policies/upload/{workspaceID}`        | `admin.infrastructure.manage` |
 
-These are the **only two** operational policies that are configurable at
-runtime. Both are columns on `chat.workspaces` with a database `CHECK`, read by
+These are the **only three** operational policies that are configurable at
+runtime. All are columns on `chat.workspaces` with a database `CHECK`, read by
 the enforcing service on the path that enforces them, so an administrative
 change takes effect without a restart.
 
@@ -796,7 +798,7 @@ not a click, and this API offers no field that would store a number nobody
 reads. The upload listing names the ones that are real and fixed rather than
 staying silent about them.
 
-Both listings echo the server's own bounds so a client validates and renders
+The anti-spam and upload listings echo the server's own bounds so a client validates and renders
 against them instead of restating limits it decided:
 
 ```json
@@ -825,6 +827,38 @@ the platform capability". Propagation is unchanged — chat-service caches the
 policy per workspace for five seconds, so an instance other than the one serving
 the change picks it up within that window. This API claims no hot reload the
 platform does not perform.
+
+### Read receipts (issue #1226)
+
+**Nothing is collected or shown yet.** This stores a workspace's choice, for when
+individual receipts are enabled in the deployment, after notice to the users.
+
+```json
+{ "mode": "direct_and_groups", "reader_names": false }
+```
+
+| `mode`                       | Direct DM | Group | Channel |
+| ---------------------------- | --------- | ----- | ------- |
+| `disabled` (default)         | no        | no    | no      |
+| `direct`                     | yes       | no    | no      |
+| `direct_and_groups`          | yes       | yes   | no      |
+| `direct_groups_and_channels` | yes       | yes   | yes     |
+
+Both fields are required. An unknown mode, `null`, an absent field or any other
+field is a `400`. `reader_names` (default `false`) lets groups and channels list
+readers by name, and only where `mode` allows receipts. In a direct DM a receipt
+identifies the reader whatever it says, and in a small group the count alone may.
+
+The listing carries `policies` (`workspace`, `mode`, `reader_names`), `modes`,
+from the narrowest to the widest, and `pagination`. The update answers with the
+stored `policy`.
+
+- The capability is proved again in the transaction that writes, so one revoked
+  meanwhile writes nothing.
+- An effective change invalidates every exposure still pending under the previous
+  policy. It deletes no receipt, and turning the policy back on fills no gap.
+- Administering the policy gives no access to receipts. No administrative route
+  returns one, a count or a reader.
 
 ### Upload limit (RF-32)
 
@@ -865,20 +899,21 @@ Every mutation above writes one row to `auth.admin_audit_events` through the
 existing audit service, with the actor taken from the session and the
 correlation id minted by this service — never accepted from a header.
 
-| Action                         | Written by                                   |
-| ------------------------------ | -------------------------------------------- |
-| `admin.user.status.update`     | `PATCH /users/{id}/status`                   |
-| `admin.user.sessions.revoke`   | `DELETE /users/{id}/sessions`                |
-| `admin.user.role.grant`        | `POST /users/{id}/admin-roles`               |
-| `admin.user.role.revoke`       | `DELETE /users/{id}/admin-roles/{slug}`      |
-| `admin.channel.status.update`  | `PATCH /channels/{id}/status`                |
-| `admin.channel.member.add`     | `POST /channels/{id}/members`                |
-| `admin.channel.member.remove`  | `DELETE /channels/{id}/members/{userID}`     |
-| `admin.policy.antispam.update` | `PATCH /policies/anti-spam/{workspaceID}`    |
-| `admin.policy.upload.update`   | `PATCH /policies/upload/{workspaceID}`       |
-| `admin.config.update`          | `POST /config/apply`                         |
-| `admin.config.rollback`        | `POST /config/versions/{versionID}/rollback` |
-| `admin.authorization.deny`     | Any capability refusal on any guarded route  |
+| Action                              | Written by                                    |
+| ----------------------------------- | --------------------------------------------- |
+| `admin.user.status.update`          | `PATCH /users/{id}/status`                    |
+| `admin.user.sessions.revoke`        | `DELETE /users/{id}/sessions`                 |
+| `admin.user.role.grant`             | `POST /users/{id}/admin-roles`                |
+| `admin.user.role.revoke`            | `DELETE /users/{id}/admin-roles/{slug}`       |
+| `admin.channel.status.update`       | `PATCH /channels/{id}/status`                 |
+| `admin.channel.member.add`          | `POST /channels/{id}/members`                 |
+| `admin.channel.member.remove`       | `DELETE /channels/{id}/members/{userID}`      |
+| `admin.policy.antispam.update`      | `PATCH /policies/anti-spam/{workspaceID}`     |
+| `admin.policy.read_receipts.update` | `PATCH /policies/read-receipts/{workspaceID}` |
+| `admin.policy.upload.update`        | `PATCH /policies/upload/{workspaceID}`        |
+| `admin.config.update`               | `POST /config/apply`                          |
+| `admin.config.rollback`             | `POST /config/versions/{versionID}/rollback`  |
+| `admin.authorization.deny`          | Any capability refusal on any guarded route   |
 
 Refusals are recorded too, and `result` distinguishes them: `denied` is the
 platform saying no, `error` is the platform breaking. Collapsing the two would
@@ -886,7 +921,8 @@ make an attack look like an outage.
 
 Metadata is an allowlist by construction — a `map[string]string` each producer
 builds field by field from server-derived values. For a policy change it carries
-the field, the unit, the previous value, the new value and the permitted range;
+the field, the unit, the previous value, the new value and the permitted range
+(for read receipts, both fields as requested, before and after);
 for a status change, the previous status and how many sessions the transition
 closed; for a membership change, how many targets were requested, how many
 were added, how many were already members, and — for a removal — whether

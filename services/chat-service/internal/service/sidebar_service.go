@@ -106,6 +106,30 @@ type SidebarService struct {
 	// Optional: without it reads still commit, and other sessions converge on
 	// their next refetch.
 	readPublisher ConversationReadPublisher
+	// exposureContexts is present only while individual receipts are enabled in
+	// this deployment (issue #1226).
+	exposureContexts ExposureContextSource
+}
+
+// ExposureContextSource gives a reader the access context of each conversation
+// they may read and whose receipts the policy allows, keyed "kind\x00id".
+type ExposureContextSource interface {
+	ExposureContexts(ctx context.Context, workspaceID, userID, sessionID string) (map[string]string, error)
+}
+
+// WithExposureContexts makes the sidebar hand out access contexts (issue #1226).
+func (s *SidebarService) WithExposureContexts(source ExposureContextSource) *SidebarService {
+	s.exposureContexts = source
+	return s
+}
+
+// ExposureContexts is the source's answer, or none while receipts are off here.
+// workspaceID is the one GetSidebar resolved for this same request.
+func (s *SidebarService) ExposureContexts(ctx context.Context, workspaceID, userID, sessionID string) (map[string]string, error) {
+	if s.exposureContexts == nil {
+		return nil, nil
+	}
+	return s.exposureContexts.ExposureContexts(ctx, workspaceID, userID, sessionID)
 }
 
 // ConversationReadPublisher announces a committed read to the reader's own
