@@ -85,10 +85,12 @@ non-participant reads all return the same not-found style error:
 
 ## HTTP API
 
-`GET /api/chat/dm-candidates?query=<prefix>&limit=<n>` returns active users from
+`GET /api/chat/dm-candidates?query=<text>&limit=<n>` returns active users from
 the caller's default workspace. The caller and workspace come from the validated
-session/server-side workspace resolver. Queries contain 2–64 characters; results
-default to 20 and are capped at 50. The response exposes only `user_id` and
+session/server-side workspace resolver. The query, up to 64 characters, matches
+the beginning of any word of the name, ignoring case and accents, and who is
+called that comes first; empty, it returns the first page. Results default to 20
+and are capped at 50. The response exposes only `user_id` and
 `display_name` and excludes the caller.
 
 `POST /api/chat/dms` accepts `application/json` with the strict body

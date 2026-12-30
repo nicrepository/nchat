@@ -358,7 +358,9 @@ resposta carrega SQL, nome de constraint, ID de usuario ou o valor recusado.
 | GET    | `/api/chat/channels/{channelID}/member-candidates` |
 
 Parametros: `query` (2 a 64 caracteres) e `limit` opcional (padrao 20, maximo
-50, sempre clampado no servidor). Nada mais e aceito — workspace e ator vem da
+50, sempre clampado no servidor). O texto casa com o comeco de qualquer palavra do
+nome, sem diferenciar maiusculas nem acentos, e quem tem o nome comecando por ele
+vem primeiro. Nada mais e aceito — workspace e ator vem da
 sessao, e um `workspace_id` na query string e simplesmente ignorado.
 
 Autorizacao: a mesma de `POST .../members`: membro ativo com acesso canonico ao

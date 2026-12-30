@@ -1064,7 +1064,7 @@ func (s *PGXDMStore) SearchGroupParticipantCandidates(
 		WHERE wm.workspace_id = $1::uuid
 		  AND wm.status = 'active'
 		  AND wm.user_id <> $3::uuid
-		  AND left(lower(u.display_name), length($4)) = lower($4)
+		  AND `+personMatches("u.display_name", "$4")+`
 		  AND EXISTS (
 		      SELECT 1
 		      FROM chat.workspace_members caller
@@ -1082,7 +1082,7 @@ func (s *PGXDMStore) SearchGroupParticipantCandidates(
 		        AND dm.user_id = wm.user_id
 		        AND dm.status = 'active'
 		  )
-		ORDER BY lower(u.display_name), u.id
+		ORDER BY `+personOrder("$4")+`
 		LIMIT $5`, workspaceID, conversationID, callerID, prefix, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search group participant candidates: %w", err)

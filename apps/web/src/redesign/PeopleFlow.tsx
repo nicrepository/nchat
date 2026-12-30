@@ -116,6 +116,7 @@ export function PeopleFlow({
     search: searchDMCandidates,
     excludedUserIds: [currentUserId],
     enabled: active,
+    minLength: 0,
   });
   const submission = useSingleSubmission(onPendingChange);
   const [selected, setSelected] = useState<DMCandidate[]>([]);
@@ -179,7 +180,7 @@ export function PeopleFlow({
             aria-label="Pesquisar pessoa"
             autoComplete="off"
             maxLength={64}
-            placeholder={selected.length ? "Adicionar mais alguém" : "Digite um nome"}
+            placeholder={selected.length ? "Adicionar mais alguém" : "Busque por nome ou sobrenome"}
             value={search.query}
             onChange={(event) => {
               search.setQuery(event.target.value);

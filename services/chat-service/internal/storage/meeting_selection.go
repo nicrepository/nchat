@@ -123,7 +123,7 @@ func normalizeMeetingCandidateScope(scope MeetingCandidateScope) (domain.Meeting
 
 // Explicit memberships define the contextual set, even in public channels.
 // Visibility still uses the canonical policy; it does not imply selection of
-// every workspace member. Prefix matching follows member_store.go (no wildcard).
+// every workspace member. Names match as in every people search (personMatches).
 func queryMeetingCandidates(ctx context.Context, tx pgx.Tx, m domain.Meeting, exclude string, q MeetingPageQuery) ([]MeetingCandidate, error) {
 	rows, err := tx.Query(ctx, `SELECT u.id::text,
  COALESCE(NULLIF(btrim(u.full_name), ''), u.display_name)
@@ -137,8 +137,7 @@ func queryMeetingCandidates(ctx context.Context, tx pgx.Tx, m domain.Meeting, ex
  WHERE wm.workspace_id = $1 AND wm.status = 'active'
  AND wm.role IN ('owner', 'admin', 'moderator', 'member')
  AND u.id <> $4::uuid AND ($5::uuid IS NULL OR u.id > $5::uuid)
- AND (left(lower(u.display_name), length($6)) = lower($6)
-      OR left(lower(COALESCE(u.full_name, '')), length($6)) = lower($6))
+ AND (`+personMatches("u.display_name", "$6")+` OR `+personMatches("u.full_name", "$6")+`)
  ORDER BY u.id LIMIT $7`, m.WorkspaceID, m.Conversation.Kind, m.Conversation.ID, exclude, nullableMeetingCursor(q.After), q.Search, q.Limit+1)
 	if err != nil {
 		return nil, err
