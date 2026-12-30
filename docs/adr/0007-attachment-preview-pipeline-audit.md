@@ -273,6 +273,12 @@ A fonte de verdade de admissão e classificação é `services/file-service/inte
   admissão, o worker de scan e o conversor aplicam a mesma regra. A versão da
   política não muda: um serviço antigo não conhece o formato e o recusa, enquanto
   subir a versão pararia todos os uploads até o worker de scan ser atualizado.
+- **PPTX (#1210) — Slides:** o renderer é o mesmo dos documentos paginados, sem
+  modo de apresentação. A leitura abre com o slide inteiro na área visível e chama
+  as páginas de slides; o tipo do anexo decide, não o manifest. Slide oculto e
+  anotação do orador não saem do conversor, e o teste de integração garante isso.
+  Quando o arquivo tem mais páginas do que o teto de 20, a leitura termina com o
+  aviso de quantas foram mostradas, em qualquer documento paginado.
 - **D-6 (#1211) — Multi-aba em planilhas:** definir se `PreviewContentTypeSheet`
   passa a suportar seleção de abas via `attachment_preview_pages` (1 página por
   aba) ou metadados no manifest.
