@@ -204,9 +204,9 @@ test("opens format cards in the unified viewer shell and keeps WebP lazy on time
             preview_status: "unsupported",
           },
           {
-            id: "file-json",
-            filename: "config.json",
-            content_type: "application/json",
+            id: "file-eml",
+            filename: "convite.eml",
+            content_type: "message/rfc822",
             size: 512,
             status: "clean",
             preview_status: "unsupported",
@@ -232,8 +232,8 @@ test("opens format cards in the unified viewer shell and keeps WebP lazy on time
     webpContentCalls.push(route.request().url());
     return route.fulfill({ status: 200, contentType: "image/png", body: LANDSCAPE_PNG });
   });
-  await page.route("**/api/files/attachments/file-json/content", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: '{"safe":true}' }),
+  await page.route("**/api/files/attachments/file-eml/content", (route) =>
+    route.fulfill({ status: 200, contentType: "message/rfc822", body: "From: a@example.com" }),
   );
 
   await page.goto(`/chat/channel/${id}`);
@@ -260,10 +260,10 @@ test("opens format cards in the unified viewer shell and keeps WebP lazy on time
   await expect(webpDialog.locator(".attachment-lightbox__img")).toBeVisible();
   await page.keyboard.press("Escape");
 
-  // Unsupported JSON exposes "Detalhes" (never "Visualizar") and opens fallback viewer with safe download.
-  await expect(page.getByRole("button", { name: "Visualizar config.json" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Detalhes de config.json" }).click();
-  const fallbackDialog = page.getByRole("dialog", { name: "config.json" });
+  // An unsupported e-mail exposes "Detalhes" (never "Visualizar") and opens fallback viewer with safe download.
+  await expect(page.getByRole("button", { name: "Visualizar convite.eml" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Detalhes de convite.eml" }).click();
+  const fallbackDialog = page.getByRole("dialog", { name: "convite.eml" });
   await expect(
     fallbackDialog.getByText("Não é possível visualizar este formato no NChat."),
   ).toBeVisible();
@@ -271,7 +271,7 @@ test("opens format cards in the unified viewer shell and keeps WebP lazy on time
   const downloadPromise = page.waitForEvent("download");
   await fallbackDialog.getByRole("button", { name: "Baixar arquivo" }).click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toBe("config.json");
+  expect(download.suggestedFilename()).toBe("convite.eml");
 });
 
 test("shows coherent lifecycle states and retries failed document previews", async ({

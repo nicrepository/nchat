@@ -66,6 +66,7 @@ async function installDocument(
   page: Page,
   testInfo: TestInfo,
   document: Pick<PreviewDocument, "id" | "filename" | "contentType">,
+  { size = 640_000, previewStatus = "ready" } = {},
 ) {
   const channelId = uniqueId(testInfo, document.id);
   await installMessagingMocks(
@@ -83,9 +84,9 @@ async function installDocument(
               id: document.id,
               filename: document.filename,
               content_type: document.contentType,
-              size: 640_000,
+              size,
               status: "clean",
-              preview_status: "ready",
+              preview_status: previewStatus,
             },
           ],
         }),
@@ -235,4 +236,44 @@ export async function openSheetPreview(page: Page, testInfo: TestInfo, workbook:
   const viewer = await open();
   await expect(viewer.getByRole("grid")).toBeVisible();
   return { viewer, requests, loaded };
+}
+
+export interface TextFile {
+  id: string;
+  filename: string;
+  contentType?: string;
+  content: string | Buffer;
+  /** The answers of the first requests, before the file is served. */
+  refusals?: number;
+}
+
+/** Opens a conversation with one text file and serves its original, as the server does. */
+export async function openTextFile(page: Page, testInfo: TestInfo, file: TextFile) {
+  const { contentType = "text/plain", content } = file;
+  const body = Buffer.from(content);
+  const { base, open } = await installDocument(
+    page,
+    testInfo,
+    { ...file, contentType },
+    { size: body.length, previewStatus: "blocked" },
+  );
+  const ranges = new Set<string | undefined>();
+  let refusals = file.refusals ?? 0;
+  await page.route(`${base}/content`, (route) => {
+    const range = route.request().headers()["range"];
+    ranges.add(range);
+    if (refusals > 0) {
+      refusals -= 1;
+      return route.fulfill({ status: 503, json: { error: { code: "unavailable" } } });
+    }
+    const end = Number(range?.split("-")[1]) + 1 || body.length;
+    return route.fulfill({
+      status: 206,
+      contentType,
+      headers: { "Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff" },
+      body: body.subarray(0, end),
+    });
+  });
+  const dialog = await open();
+  return { dialog, text: dialog.getByRole("region", { name: "Conteúdo do arquivo" }), ranges };
 }

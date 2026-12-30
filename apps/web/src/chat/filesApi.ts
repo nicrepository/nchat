@@ -302,6 +302,24 @@ export async function fetchAttachmentContent(
 }
 
 /**
+ * Fetches the first `maxBytes` of an attachment, whatever its size (issue #1212).
+ * Same route, and so the same authorization and malware-scan gate, as the download.
+ */
+export async function fetchAttachmentStart(
+  attachmentId: string,
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<ArrayBuffer> {
+  const content = await authenticatedFetch<ArrayBuffer>(
+    `${FILES_BASE}/attachments/${encodeURIComponent(attachmentId)}/content`,
+    { method: "GET", headers: { Range: `bytes=0-${maxBytes - 1}` }, signal },
+    (response) => response.arrayBuffer(),
+  );
+  // Whoever answers may ignore the range.
+  return content.slice(0, maxBytes);
+}
+
+/**
  * Fetches an approved audio attachment re-encoded as MP3 (issue #1360). Same
  * authorization and malware-scan gate as the content route; file-service
  * converts on the fly through the document converter, and refuses anything

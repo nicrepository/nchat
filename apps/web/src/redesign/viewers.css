@@ -171,16 +171,14 @@
     outline-offset: 2px;
   }
 
-  .sheet-reader__cell,
-  .sheet-reader__notice,
-  .sheet-reader__footer {
+  .document-reader__bar {
     border-color: var(--stage-tile);
     background: var(--stage-base);
     color: var(--stage-ink);
   }
 
   .sheet-reader__tab:hover,
-  .sheet-reader__zoom:hover {
+  .document-reader__zoom:hover {
     background: var(--stage-control);
   }
 
@@ -188,8 +186,8 @@
     border-color: var(--stage-line);
   }
 
-  .sheet-reader__size,
-  .sheet-reader__notice,
+  .document-reader__size,
+  .document-reader__notice,
   .sheet-reader__tab:not([aria-selected="true"]) {
     color: var(--stage-muted);
   }

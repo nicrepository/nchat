@@ -1,15 +1,7 @@
 /*
- * What surrounds a sheet (issue #1211): the active cell above it, the tabs, the
- * search and the zoom below, as in a spreadsheet.
+ * Around a sheet (issue #1211): the active cell above it and the tabs below, as in
+ * a spreadsheet.
  */
-
-.sheet-reader {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
 
 .sheet-reader__panel {
   display: flex;
@@ -17,28 +9,6 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-}
-
-/* In its own row: over the sheet it would cover the first results. */
-.sheet-reader > .document-find {
-  position: relative;
-  top: auto;
-  left: auto;
-  flex-shrink: 0;
-  margin: 8px auto;
-  transform: none;
-}
-
-.sheet-reader__cell,
-.sheet-reader__notice,
-.sheet-reader__footer {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  border: 0 solid rgb(255 255 255 / 10%);
-  background: rgb(17 20 28 / 76%);
-  color: #f3f4f6;
-  font-size: 13px;
 }
 
 .sheet-reader__cell {
@@ -74,34 +44,6 @@
 .sheet-reader__content:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 2px;
-}
-
-.sheet-reader__match {
-  border-radius: 2px;
-  background: #fbd34d;
-  color: #211a29;
-}
-
-.sheet-reader__notice {
-  gap: 8px;
-  margin: 0;
-  padding: 8px 12px;
-  border-top-width: 1px;
-  color: #d1d5db;
-  line-height: 18px;
-  text-align: left;
-}
-
-.sheet-reader__notice .material-symbols-outlined {
-  flex-shrink: 0;
-  font-size: 18px;
-}
-
-.sheet-reader__footer {
-  gap: 12px;
-  justify-content: space-between;
-  padding: 0 12px env(safe-area-inset-bottom);
-  border-top-width: 1px;
 }
 
 .sheet-reader__tabs {
@@ -144,45 +86,14 @@
 }
 
 /* Inside, because the list clips what is outside of it. */
-.sheet-reader .sheet-reader__tab:focus-visible {
+.document-reader .sheet-reader__tab:focus-visible {
   outline: 2px solid #fff;
   outline-offset: -4px;
 }
 
-.sheet-reader__size {
-  color: #d1d5db;
-  font-variant-numeric: tabular-nums;
-}
-
-.sheet-reader__controls {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 4px;
-  padding-block: 4px;
-}
-
-.sheet-reader__zoom {
-  min-width: 52px;
-  height: 36px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-
-.sheet-reader__zoom:hover {
-  background: rgb(255 255 255 / 14%);
-}
-
 /* A phone held upright gives the tabs a row of their own. */
 @media (max-width: 480px) {
-  .sheet-reader__footer:has(> .sheet-reader__tabs) {
+  .document-reader__footer:has(> .sheet-reader__tabs) {
     flex-direction: column;
     align-items: stretch;
     gap: 0;
@@ -193,35 +104,18 @@
     height: 44px;
   }
 
-  .sheet-reader__controls {
+  .document-reader__footer:has(> .sheet-reader__tabs) .document-reader__controls {
     justify-content: center;
-  }
-
-  .sheet-reader__controls .attachment-viewer__icon-button {
-    width: 40px;
-    height: 40px;
   }
 }
 
 /* A phone on its side: what is around the sheet gives way to it. */
 @media (max-height: 480px) {
-  .sheet-reader > .document-find {
-    margin-block: 4px;
-  }
-
   .sheet-reader__cell {
     height: 32px;
   }
 
   .sheet-reader__content {
     max-height: 20px;
-  }
-
-  .sheet-reader__notice {
-    padding-block: 4px;
-  }
-
-  .sheet-reader:has(> .document-find) > .sheet-reader__notice {
-    display: none;
   }
 }

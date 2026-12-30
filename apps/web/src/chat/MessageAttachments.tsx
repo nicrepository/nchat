@@ -262,6 +262,30 @@ function AttachmentDetailsButton({
   );
 }
 
+/** Offered only when some viewer can read the file. */
+function AttachmentOpenButton({
+  attachment,
+  onOpen,
+}: {
+  attachment: ChannelAttachment;
+  onOpen: (attachment: ChannelAttachment, trigger: HTMLButtonElement) => void;
+}) {
+  if (!canOpenDocumentPreview(attachment)) return null;
+  return (
+    <button
+      type="button"
+      className="chat-msg-area__attachment-action"
+      aria-label={`Visualizar ${attachment.filename}`}
+      onClick={(event) => onOpen(attachment, event.currentTarget)}
+    >
+      <span className="material-symbols-outlined" aria-hidden="true">
+        visibility
+      </span>
+      Visualizar
+    </button>
+  );
+}
+
 function ImageAttachmentCard({
   attachment,
   rowRef,
@@ -342,19 +366,7 @@ function DocumentAttachmentCard({
       </div>
       {isClean && (
         <div className="chat-msg-area__attachment-actions">
-          {canOpenDocumentPreview(attachment) && (
-            <button
-              type="button"
-              className="chat-msg-area__attachment-action"
-              aria-label={`Visualizar ${attachment.filename}`}
-              onClick={(event) => onOpenDocument(attachment, event.currentTarget)}
-            >
-              <span className="material-symbols-outlined" aria-hidden="true">
-                visibility
-              </span>
-              Visualizar
-            </button>
-          )}
+          <AttachmentOpenButton attachment={attachment} onOpen={onOpenDocument} />
           {canOpenFallbackInViewer(attachment, family) && (
             <AttachmentDetailsButton attachment={attachment} onOpen={onOpenFallback} />
           )}
@@ -369,11 +381,13 @@ function GenericAttachmentCard({
   attachment,
   family,
   rowRef,
+  onOpenDocument,
   onOpenFallback,
 }: {
   attachment: ChannelAttachment;
   family: "video" | "audio" | "text" | "file";
   rowRef: Ref<HTMLLIElement>;
+  onOpenDocument: (attachment: ChannelAttachment, trigger: HTMLButtonElement) => void;
   onOpenFallback: (attachment: ChannelAttachment, trigger: HTMLButtonElement) => void;
 }) {
   const showDetails = canOpenFallbackInViewer(attachment, family);
@@ -390,6 +404,7 @@ function GenericAttachmentCard({
           fallback={<AttachmentFileIcon attachment={attachment} />}
         />
         <AttachmentMeta attachment={attachment} family={family} />
+        <AttachmentOpenButton attachment={attachment} onOpen={onOpenDocument} />
         {showDetails && <AttachmentDetailsButton attachment={attachment} onOpen={onOpenFallback} />}
         {showDownload && <AttachmentDownloadButton attachment={attachment} />}
       </div>
@@ -431,6 +446,7 @@ function AttachmentBody({
       attachment={attachment}
       family={family}
       rowRef={rowRef}
+      onOpenDocument={onOpenDocument}
       onOpenFallback={onOpenFallback}
     />
   );

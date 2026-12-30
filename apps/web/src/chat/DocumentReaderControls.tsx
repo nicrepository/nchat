@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, type ReactNode } from "react";
 
 import {
   MAX_DOCUMENT_ZOOM,
@@ -7,16 +7,31 @@ import {
   stepDocumentZoomOut,
 } from "./documentZoom";
 import { useDocumentZoomShortcuts } from "./useDocumentZoomShortcuts";
+import "./DocumentReader.css";
 
 interface Props {
   zoom: number;
   setZoom: (update: (zoom: number) => number) => void;
   searching: boolean;
   onSearch: () => void;
+  /** What only this kind of file has. */
+  children?: ReactNode;
 }
 
-/** Search and zoom of a spreadsheet. */
-export function DocumentSheetControls({ zoom, setZoom, searching, onSearch }: Props) {
+/** What is not here, and where to find it. */
+export function DocumentReaderNotice({ children }: { children: string }) {
+  return (
+    <p className="document-reader__bar document-reader__notice">
+      <span className="material-symbols-outlined" aria-hidden="true">
+        info
+      </span>
+      <span>{`${children} Baixe o arquivo para ver o restante.`}</span>
+    </p>
+  );
+}
+
+/** Search and zoom of a file read as a sheet or as text. */
+export function DocumentReaderControls({ zoom, setZoom, searching, onSearch, children }: Props) {
   const zoomIn = useCallback(() => setZoom(stepDocumentZoomIn), [setZoom]);
   const zoomOut = useCallback(() => setZoom(stepDocumentZoomOut), [setZoom]);
   const reset = useCallback(() => setZoom(() => 1), [setZoom]);
@@ -24,7 +39,8 @@ export function DocumentSheetControls({ zoom, setZoom, searching, onSearch }: Pr
   const percent = `${Math.round(zoom * 100)}%`;
 
   return (
-    <div className="sheet-reader__controls">
+    <div className="document-reader__controls">
+      {children}
       <button
         type="button"
         className={
@@ -60,7 +76,7 @@ export function DocumentSheetControls({ zoom, setZoom, searching, onSearch }: Pr
       </button>
       <button
         type="button"
-        className="sheet-reader__zoom"
+        className="document-reader__zoom"
         aria-label={`Zoom em ${percent}. Voltar para 100%`}
         title="Voltar para 100% (0)"
         onClick={reset}

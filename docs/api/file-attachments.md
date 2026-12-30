@@ -640,7 +640,7 @@ sair. Uma unica garantia nao se aplica a leitura parcial, por construcao: um
 intervalo que nao alcanca o frame final nao detecta truncamento da cauda do
 objeto. Os bytes servidos continuam autenticos e na posicao correta.
 
-#### Limitacao conhecida: o cliente web ainda nao usa Range
+#### Limitacao conhecida: o video do cliente web nao usa Range
 
 O `<video>` do navegador nao consegue enviar `Authorization: Bearer`, e as
 alternativas que permitiriam isso sao todas piores -- token na URL vaza por
@@ -788,6 +788,38 @@ rolagem, e só o que está na tela é desenhado. As setas, `Home`, `End`, `PageU
 acima da grade; `Ctrl/Cmd+C` copia essa célula. Cada aba guarda onde a leitura parou.
 A aba aberta é a única pedida ao serviço; as outras são pedidas, uma por vez, quando
 a pessoa pesquisa. O conteúdo é sempre texto: HTML, link e fórmula não têm efeito.
+
+### Texto e logs (#1212)
+
+TXT, Markdown, TSV, JSON e XML abrem no visualizador a partir do próprio original.
+Não há arquivo derivado, worker nem rota nova: o cliente pede o começo do arquivo em
+`GET /api/files/attachments/{attachmentID}/content` com `Range: bytes=0-2097151` e
+recebe `206`, com a autorização, o controle de varredura e os cabeçalhos dessa rota.
+Por isso os arquivos enviados antes desta versão também abrem. Um CSV que não é uma
+tabela válida, e por isso não tem grade, abre como texto.
+
+| Limite no visualizador | Valor                                                     |
+| ---------------------- | --------------------------------------------------------- |
+| Lido do arquivo        | 2 MiB                                                     |
+| Linhas mostradas       | 50.000                                                    |
+| Linha muito longa      | Continua na linha de baixo a cada 5.000 letras, sem corte |
+
+Quando o arquivo é maior, o visualizador diz até que linha mostra e oferece o
+original. A última linha lida só aparece se estiver inteira.
+
+**O conteúdo é sempre texto.** Cada linha entra na página como nó de texto do React,
+nunca como HTML, e não é criado endereço `blob:` do arquivo. Markup, script, link e
+Markdown aparecem como foram escritos, inclusive nos arquivos `text/html` e `text/xml`
+de antes da política atual. O formato vem do tipo detectado pelo servidor, nunca do
+nome. Bytes que não são texto, como os de UTF-16, mostram um aviso no lugar do
+conteúdo.
+
+O arquivo fica todo na página, em blocos que o navegador só posiciona perto da tela.
+Assim a seleção, a cópia e os leitores de tela alcançam o texto inteiro, e os números
+das linhas não entram na cópia. Quebra de linha, numeração e zoom mantêm a linha que
+está no topo. A pesquisa ignora maiúsculas e acentos e começa na linha que está sendo
+lida. Um resultado partido entre dois trechos de uma linha com mais de 5.000 letras não
+é encontrado.
 
 ### Navegação entre imagens da mensagem (#1204)
 

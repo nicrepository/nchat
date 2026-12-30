@@ -11,7 +11,8 @@ interface Props {
   place: string;
   /** What the search leaves out, when it does not cover the whole file. */
   coverage: string | null;
-  onRetry: () => void;
+  /** For a text that is loaded apart, and may fail. */
+  onRetry?: () => void;
 }
 
 const UNAVAILABLE: Record<Exclude<DocumentTextStatus, "ready">, string> = {
