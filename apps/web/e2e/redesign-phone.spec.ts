@@ -30,7 +30,7 @@ async function open(page: Page, testInfo: TestInfo, path: (id: string) => string
 
 const home = () => "/chat";
 const channel = (id: string) => `/chat/channel/${id}`;
-const row = (page: Page) => page.getByRole("option", { name: /Redesenho/ });
+const row = (page: Page) => page.getByRole("link", { name: /Redesenho/ });
 const bar = (page: Page) => page.getByRole("navigation", { name: "Seções", exact: true });
 const tab = (page: Page, name: string | RegExp) => bar(page).getByRole("link", { name });
 const more = (page: Page) => page.getByRole("button", { name: "Mais opções da mensagem" });
@@ -195,7 +195,7 @@ test("Back goes to the list from the second conversation too, not to the first",
   await expect(page.getByText("Bom dia")).toBeVisible();
   await back.tap();
   await expect(page).toHaveURL(/\/chat$/);
-  await page.getByRole("option", { name: new RegExp(OTHER_USER_NAME) }).tap();
+  await page.getByRole("link", { name: new RegExp(OTHER_USER_NAME) }).tap();
   await expect(page).toHaveURL(/\/chat\/dm\//);
   await back.tap();
   await expect(page).toHaveURL(/\/chat$/);

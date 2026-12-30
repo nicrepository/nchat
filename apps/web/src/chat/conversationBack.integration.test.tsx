@@ -245,7 +245,7 @@ async function expectHeader(name: string) {
 }
 
 async function openFromSidebar(name: RegExp) {
-  await user.click(await screen.findByRole("option", { name }));
+  await user.click(await screen.findByRole("link", { name }));
 }
 
 /** In-app navigation as any link drives the router: a PUSH on the document's history. */
@@ -480,7 +480,7 @@ describe("retorno seguro das superfícies (#1124)", () => {
       compact();
       favoritesGate.real = true;
       loadAt("/chat");
-      await screen.findByRole("option", { name: /geral/ });
+      await screen.findByRole("link", { name: /geral/ });
       await push(surface);
       if (surface.endsWith("search")) await screen.findByRole("searchbox");
       else await screen.findByText(/Nenhuma mensagem favoritada/);
@@ -502,8 +502,8 @@ describe("retorno seguro das superfícies (#1124)", () => {
     expect(path()).toBe(CHANNEL);
     expect(window.history.length).toBe(entries);
     expect(navToggle()).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("option", { name: /Canal geral/ })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: /Canal geral/ })).toHaveAttribute(
+      "aria-current",
       "true",
     );
   });
@@ -915,7 +915,7 @@ describe("Voltar contextual do cabeçalho (#1124)", () => {
     api.fetchSidebarData.mockResolvedValue(sidebarFor("other-2", [{ id: goneId, name: "Equipe" }]));
 
     act(() => setTokens("someone-else", "refresh"));
-    await screen.findByRole("option", { name: /Grupo Equipe/ });
+    await screen.findByRole("link", { name: /Grupo Equipe/ });
     await user.click(back());
 
     expect(path()).toBe(DM);
@@ -950,7 +950,7 @@ describe("Voltar contextual do cabeçalho (#1124)", () => {
     view.unmount();
     view = render(<App />);
     await expectHeader("Juliane");
-    await screen.findByRole("option", { name: /Grupo Projeto/ });
+    await screen.findByRole("link", { name: /Grupo Projeto/ });
     await pressBack();
     expect(path()).toBe(CHANNEL);
     await expectHeader("geral");
@@ -967,7 +967,7 @@ describe("Voltar contextual do cabeçalho (#1124)", () => {
         <App />
       </StrictMode>,
     );
-    await screen.findByRole("option", { name: /Grupo Equipe/ });
+    await screen.findByRole("link", { name: /Grupo Equipe/ });
     await user.click(back());
 
     expect(path()).toBe(DM);
@@ -1119,7 +1119,7 @@ describe("Voltar contextual do cabeçalho (#1124)", () => {
       expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
 
       check.resolve(OTHER());
-      await screen.findByRole("option", { name: /Grupo Equipe/ });
+      await screen.findByRole("link", { name: /Grupo Equipe/ });
 
       // Confirmed U2: U1's trail is gone — Back still opens the list.
       await expectBackStaysAt(GROUP);
@@ -1163,7 +1163,7 @@ describe("Voltar contextual do cabeçalho (#1124)", () => {
         await pressBack();
         expect(path()).toBe("/chat/favorites");
       } else {
-        await screen.findByRole("option", { name: /Grupo Equipe/ });
+        await screen.findByRole("link", { name: /Grupo Equipe/ });
         await expectBackStaysAt(GROUP);
       }
     });
@@ -1214,7 +1214,7 @@ describe("Voltar contextual do cabeçalho (#1124)", () => {
         expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
 
         check.resolve(OTHER());
-        await screen.findByRole("option", { name: /Grupo Equipe/ });
+        await screen.findByRole("link", { name: /Grupo Equipe/ });
         expect(await screen.findByRole("searchbox")).toHaveValue("");
         expect(screen.getByRole("tab", { name: "Tudo" })).toHaveAttribute("aria-selected", "true");
         expect(screen.queryByDisplayValue("segredo-u1")).not.toBeInTheDocument();
@@ -1251,7 +1251,7 @@ describe("Voltar contextual do cabeçalho (#1124)", () => {
 
       api.fetchSidebarData.mockResolvedValue(OTHER());
       act(() => setTokens("someone-else", "refresh"));
-      await screen.findByRole("option", { name: /Grupo Equipe/ });
+      await screen.findByRole("link", { name: /Grupo Equipe/ });
       const back = nextPopstate();
       act(() => window.history.back());
       await back();
@@ -1278,7 +1278,7 @@ describe("Voltar contextual do cabeçalho (#1124)", () => {
       expect(screen.queryByDisplayValue("segredo-u1")).not.toBeInTheDocument();
 
       check.resolve(OTHER());
-      await screen.findByRole("option", { name: /Grupo Equipe/ });
+      await screen.findByRole("link", { name: /Grupo Equipe/ });
       expect(await screen.findByRole("searchbox")).toHaveValue("");
     });
 
@@ -1300,7 +1300,7 @@ describe("Voltar contextual do cabeçalho (#1124)", () => {
       api.fetchSidebarData.mockResolvedValue(OTHER());
 
       await user.click(retry);
-      await screen.findByRole("option", { name: /Grupo Equipe/ });
+      await screen.findByRole("link", { name: /Grupo Equipe/ });
       await expectBackStaysAt(GROUP);
       expect(screen.queryByDisplayValue("segredo-u1")).not.toBeInTheDocument();
     });
@@ -1341,7 +1341,7 @@ describe("Voltar contextual do cabeçalho (#1124)", () => {
         if (confirmed().currentUserId === "me-1") {
           expect(field).toHaveValue("segredo-u1");
         } else {
-          expect(screen.getByRole("option", { name: /Grupo Equipe/ })).toBeInTheDocument();
+          expect(screen.getByRole("link", { name: /Grupo Equipe/ })).toBeInTheDocument();
           expect(field).toHaveValue("");
           expect(api.searchCategory).not.toHaveBeenCalledWith(
             expect.anything(),
@@ -1393,7 +1393,7 @@ describe("Voltar contextual do cabeçalho (#1124)", () => {
         if (confirmed().currentUserId === "me-1") {
           expect(field).toHaveValue("segredo-u1");
         } else {
-          expect(screen.getByRole("option", { name: /Grupo Equipe/ })).toBeInTheDocument();
+          expect(screen.getByRole("link", { name: /Grupo Equipe/ })).toBeInTheDocument();
           expect(field).toHaveValue("");
           expect(screen.queryByDisplayValue("segredo-u1")).not.toBeInTheDocument();
           expect(api.searchCategory).not.toHaveBeenCalledWith(

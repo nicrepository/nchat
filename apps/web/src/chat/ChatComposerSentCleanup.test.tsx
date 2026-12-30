@@ -374,7 +374,7 @@ describe("an acknowledgement is scoped to its own conversation (issue #875)", ()
   const badges = () => screen.queryAllByTestId("chat-sidebar-draft-badge");
   // Regexes, not exact names: a row's accessible name also carries presence
   // and pinned suffixes that have nothing to do with this test.
-  const rowFor = (name: RegExp) => screen.getByRole("option", { name });
+  const rowFor = (name: RegExp) => screen.getByRole("link", { name });
   const channelB = /canal geral/i;
   const dmA = /mensagem direta com caio/i;
 

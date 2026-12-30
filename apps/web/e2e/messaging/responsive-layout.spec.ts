@@ -403,7 +403,7 @@ async function leaveList(page: Page) {
 async function expectEntryNavigationOpen(page: Page, url = "/chat") {
   await expect(page).toHaveURL(url);
   await expect(page.getByTestId("chat-sidebar")).toBeVisible();
-  await expect(page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) })).toBeVisible();
+  await expect(page.getByRole("link", { name: new RegExp(OTHER_CHANNEL_NAME) })).toBeVisible();
   if (redesign) {
     await expect(listControl(page)).toHaveAttribute("aria-current", "page");
     // As the home, the list is the page itself: nothing was opened to be focused.
@@ -441,7 +441,7 @@ function settledScrollTop(list: Locator) {
 
 const pendingBadge = (page: Page) =>
   page
-    .getByRole("option", { name: new RegExp(PENDING_CHANNEL_NAME) })
+    .getByRole("link", { name: new RegExp(PENDING_CHANNEL_NAME) })
     .locator(".chat-sidebar__unread-badge");
 
 test.describe("layout responsivo", () => {
@@ -460,7 +460,7 @@ test.describe("layout responsivo", () => {
     await openConversationList(page);
     await expect(page.getByTestId("chat-sidebar")).toBeVisible();
     await expect(page.getByRole("main")).toHaveAttribute("inert", "");
-    await page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
+    await page.getByRole("link", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
     await expect(page.getByTestId("chat-sidebar")).toBeHidden();
     await expect(page.getByRole("main")).not.toHaveAttribute("inert", "");
     await expect(page.getByTestId("chat-msg-header")).toContainText(OTHER_CHANNEL_NAME);
@@ -469,7 +469,7 @@ test.describe("layout responsivo", () => {
     // Retorno à lista, e de volta para a conversa original.
     await openConversationList(page);
     await expect(page.getByTestId("chat-sidebar")).toBeVisible();
-    await page.getByRole("option", { name: new RegExp(LONG_NAME.slice(0, 20)) }).click();
+    await page.getByRole("link", { name: new RegExp(LONG_NAME.slice(0, 20)) }).click();
     await expect(page.getByTestId("chat-msg-header")).toContainText(LONG_NAME.slice(0, 20));
 
     // Detalhes ocupam a tela; a conversa fica atrás, intacta e fora de alcance.
@@ -775,7 +775,7 @@ test.describe("layout responsivo", () => {
 
     // A row near the end of a list taller than the viewport: reaching it is
     // what used to scroll the document rather than the nav.
-    const lastRow = page.getByRole("option", { name: "Canal de acompanhamento 39" });
+    const lastRow = page.getByRole("link", { name: "Canal de acompanhamento 39" });
     await lastRow.scrollIntoViewIfNeeded();
     await expectNoRootScroll(page, "última linha da sidebar visível");
 
@@ -1284,7 +1284,7 @@ test.describe("navegação de entrada após login (#1123)", () => {
       else expect(widths.sidebar).toBeLessThanOrEqual(300);
       await expectNoHorizontalScroll(page);
 
-      await page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
+      await page.getByRole("link", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
       await expect(page.getByTestId("chat-sidebar")).toBeHidden();
       await expect(page.getByRole("main")).not.toHaveAttribute("inert", "");
       await expect(page.getByTestId("chat-msg-header")).toContainText(OTHER_CHANNEL_NAME);
@@ -1320,7 +1320,7 @@ test.describe("navegação de entrada após login (#1123)", () => {
       await signInWithForm(page);
       await expectEntryNavigationOpen(page);
 
-      await page.getByRole("option", { name: new RegExp(name) }).click();
+      await page.getByRole("link", { name: new RegExp(name) }).click();
 
       await expect(page).toHaveURL(/\/chat\/dm\//);
       await expect(page.getByTestId("chat-sidebar")).toBeHidden();
@@ -1350,7 +1350,7 @@ test.describe("navegação de entrada após login (#1123)", () => {
     await expectEntryNavigationOpen(page);
     await expect(pendingBadge(page)).toHaveAttribute("aria-label", "4 não lidas");
 
-    await page.getByRole("option", { name: new RegExp(LONG_NAME.slice(0, 20)) }).click();
+    await page.getByRole("link", { name: new RegExp(LONG_NAME.slice(0, 20)) }).click();
     const list = page.locator(".chat-msg-area__list");
     await expect
       .poll(() => list.evaluate((el) => el.scrollHeight - el.clientHeight))
@@ -1433,7 +1433,7 @@ test.describe("navegação de entrada após login (#1123)", () => {
     await signInWithForm(page);
     await expectEntryNavigationOpen(page);
 
-    await page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
+    await page.getByRole("link", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
     await fillComposer(page, "rascunho que atravessa o breakpoint");
 
     for (const size of [{ width: 1024, height: 768 }, WIDE, { width: 1023, height: 768 }, PHONE]) {
@@ -1486,8 +1486,8 @@ test.describe("navegação de entrada após reload (#1130)", () => {
 
       await page.reload();
       await expectEntryNavigationOpen(page, url);
-      await expect(page.getByRole("option", { name: new RegExp(name) })).toHaveAttribute(
-        "aria-selected",
+      await expect(page.getByRole("link", { name: new RegExp(name) })).toHaveAttribute(
+        "aria-current",
         "true",
       );
       const sockets = await socketLifecycle(page);
@@ -1549,7 +1549,7 @@ test.describe("navegação de entrada após reload (#1130)", () => {
     await page.goto("/login");
     await signInWithForm(page);
     await expectEntryNavigationOpen(page);
-    await page.getByRole("option", { name: new RegExp(LONG_NAME.slice(0, 20)) }).click();
+    await page.getByRole("link", { name: new RegExp(LONG_NAME.slice(0, 20)) }).click();
     await expect(page).toHaveURL(`/chat/channel/${targetId}`);
 
     await page.reload();
@@ -1594,10 +1594,10 @@ test.describe("navegação de entrada após reload (#1130)", () => {
     await page.reload();
     await expectEntryNavigationOpen(page);
 
-    await page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
+    await page.getByRole("link", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
     await expect(page.getByTestId("chat-sidebar")).toBeHidden();
     await openConversationList(page);
-    await page.getByRole("option", { name: new RegExp(GROUP_DM_NAME) }).click();
+    await page.getByRole("link", { name: new RegExp(GROUP_DM_NAME) }).click();
     await expect(page).toHaveURL(/\/chat\/dm\//);
     await expect(page.getByTestId("chat-sidebar")).toBeHidden();
 

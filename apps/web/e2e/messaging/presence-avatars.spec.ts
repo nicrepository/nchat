@@ -43,7 +43,7 @@ const AWAY_AT = "2026-08-11T10:05:00.000Z";
 const OFFLINE_AT = "2026-08-11T10:10:00.000Z";
 
 function dmRow(page: Page) {
-  return page.getByRole("option", { name: new RegExp(`Mensagem direta com ${OTHER_USER_NAME}`) });
+  return page.getByRole("link", { name: new RegExp(`Mensagem direta com ${OTHER_USER_NAME}`) });
 }
 
 function dot(page: Page) {
@@ -372,7 +372,7 @@ test.describe("assinatura compartilhada e acessibilidade (#444)", () => {
     await expect(dot(page)).toHaveAttribute("data-presence", "online");
 
     // Sai da DM para um canal. A sidebar continua mostrando a DM.
-    await page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
+    await page.getByRole("link", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
     await expect(page.getByTestId("chat-msg-header")).toContainText(OTHER_CHANNEL_NAME);
 
     // Nenhum unsubscribe do alvo que a sidebar ainda observa.

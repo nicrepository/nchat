@@ -32,7 +32,7 @@ test.describe("mensagens em canal", () => {
     await installMessagingMocks(page, scenario);
     await page.goto(`/chat/channel/${targetId}`);
 
-    await page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
+    await page.getByRole("link", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
     const composer = page.getByTestId("chat-composer-input");
     await expect(composer).toBeFocused();
 

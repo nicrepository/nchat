@@ -89,7 +89,7 @@ function header(page: Page) {
 }
 
 function dmRow(page: Page) {
-  return page.getByRole("option", { name: new RegExp(`Mensagem direta com ${OTHER_USER_NAME}`) });
+  return page.getByRole("link", { name: new RegExp(`Mensagem direta com ${OTHER_USER_NAME}`) });
 }
 
 async function pings(page: Page): Promise<number> {

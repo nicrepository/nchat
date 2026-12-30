@@ -242,8 +242,8 @@ function renderAt(path: string) {
   return render(<App />);
 }
 
-const rowA = () => screen.getByRole("option", { name: /canal alfa/i });
-const rowB = () => screen.getByRole("option", { name: /canal beta/i });
+const rowA = () => screen.getByRole("link", { name: /canal alfa/i });
+const rowB = () => screen.getByRole("link", { name: /canal beta/i });
 
 async function openA() {
   await user.click(rowA());

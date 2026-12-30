@@ -166,7 +166,7 @@ function deferred<T>() {
 let user: ReturnType<typeof userEvent.setup>;
 
 async function clickTarget(name: RegExp) {
-  await user.click(await screen.findByRole("option", { name }));
+  await user.click(await screen.findByRole("link", { name }));
 }
 
 const clickChannel = () => clickTarget(/Canal geral/i);

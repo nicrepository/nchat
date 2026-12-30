@@ -86,7 +86,7 @@ test.describe("tamanho da conversa no cabeçalho", () => {
     await openChannel(page, uniqueId(testInfo, "size-nav"));
     const header = page.getByTestId("chat-msg-header");
     await expect(header.getByText(/^12 membros/)).toBeVisible();
-    await page.getByRole("option", { name: OTHER_CHANNEL_NAME }).click();
+    await page.getByRole("link", { name: OTHER_CHANNEL_NAME }).click();
     await expect(header.getByText(OTHER_CHANNEL_NAME)).toBeVisible();
     await expect(header.getByText(/^12 membros/)).toBeVisible();
     await page.goBack();
