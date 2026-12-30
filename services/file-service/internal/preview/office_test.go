@@ -76,6 +76,21 @@ func TestRenderDocumentConvertsOfficeDocumentsThenRasterizesPDF(t *testing.T) {
 	}
 }
 
+func TestRenderDocumentConvertsRTFThenRasterizesPDF(t *testing.T) {
+	document := []byte(`{\rtf1 relatorio}`)
+	client := &stubDocumentConverter{}
+	rendered, err := preview.NewWithDocumentConverter(client).RenderDocument(context.Background(), "application/rtf", "nota.rtf", bytes.NewReader(document))
+	if err != nil {
+		t.Fatalf("RenderDocument: %v", err)
+	}
+	if client.format != converterapi.FormatRTF || !bytes.Equal(client.body, document) {
+		t.Fatalf("converter received format/body %q/%d bytes", client.format, len(client.body))
+	}
+	if rendered.ContentType != domain.PreviewContentTypeJPEG || len(rendered.Pages) != 2 || len(rendered.TextLayer) == 0 {
+		t.Fatalf("content type/pages/text = %q/%d/%d", rendered.ContentType, len(rendered.Pages), len(rendered.TextLayer))
+	}
+}
+
 type erroringDocumentConverter struct{ err error }
 
 func (e erroringDocumentConverter) Convert(context.Context, converterapi.Format, io.Reader) ([]byte, error) {

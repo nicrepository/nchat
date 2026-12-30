@@ -214,6 +214,10 @@ const (
 // A plain-text file that is not delimited data similarly renders as a
 // (possibly single-column) table rather than being pre-filtered — see
 // internal/preview/csv.go's own comment on that trade-off.
+//
+// application/rtf is the exception: the coarse sniff reads RTF as text/plain, and
+// it only gets here from the format policy, which names the type after
+// inspecting the document (issue #1209).
 var previewableMIMEs = map[string]struct{}{
 	"image/jpeg":      {},
 	"image/png":       {},
@@ -221,6 +225,7 @@ var previewableMIMEs = map[string]struct{}{
 	"application/pdf": {},
 	"text/plain":      {},
 	"application/zip": {},
+	"application/rtf": {},
 }
 
 // NormalizeDetectedMIME reduces a stored detected type to the bare type for

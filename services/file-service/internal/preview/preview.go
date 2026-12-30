@@ -105,10 +105,8 @@ func (r *Renderer) Render(
 func (r *Renderer) RenderDocument(
 	ctx context.Context, detectedMIME, originalFilename string, src io.Reader,
 ) (Document, error) {
-	if !domain.PreviewSupported(detectedMIME) {
-		if domain.NormalizeDetectedMIME(detectedMIME) != "application/octet-stream" || !strings.EqualFold(filepath.Ext(originalFilename), ".ppt") {
-			return Document{}, fmt.Errorf("%w: no renderer for this content type", ErrUnsupported)
-		}
+	if !domain.PreviewSupported(detectedMIME) && !legacyPowerPoint(detectedMIME, originalFilename) {
+		return Document{}, fmt.Errorf("%w: no renderer for this content type", ErrUnsupported)
 	}
 	data, err := readBounded(src, domain.MaxPreviewSourceBytes)
 	if err != nil {
@@ -125,46 +123,61 @@ func (r *Renderer) RenderDocument(
 		// delimited text — CSV included, and indistinguishable from any other
 		// readable text at this layer. See previewableMIMEs' own comment.
 		page, err := renderCSV(data)
-		if err != nil {
-			return Document{}, err
-		}
-		return Document{Pages: [][]byte{page}, ContentType: domain.PreviewContentTypeSheet}, nil
+		return singlePage(page, domain.PreviewContentTypeSheet, err)
 	case "application/zip":
-		detected, err := inspectDocumentContainer(ctx, data)
-		if err != nil {
-			return Document{}, fmt.Errorf("%w: %w", ErrUnsupported, err)
-		}
-		var page []byte
-		switch detected {
-		case xlsxSpreadsheetMIME:
-			page, err = renderXLSX(data)
-		case odsSpreadsheetMIME:
-			page, err = renderODS(data)
-		case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
-			return r.convertAndRasterize(ctx, converterapi.FormatDOCX, data)
-		case "application/vnd.oasis.opendocument.text":
-			return r.convertAndRasterize(ctx, converterapi.FormatODT, data)
-		case "application/vnd.openxmlformats-officedocument.presentationml.presentation":
-			return r.convertAndRasterize(ctx, converterapi.FormatPPTX, data)
-		default:
-			return Document{}, fmt.Errorf("%w: no renderer for document container", ErrUnsupported)
-		}
-		if err != nil {
-			return Document{}, err
-		}
-		return Document{Pages: [][]byte{page}, ContentType: domain.PreviewContentTypeSheet}, nil
+		return r.renderPackage(ctx, data)
+	case "application/rtf":
+		return r.convertAndRasterize(ctx, converterapi.FormatRTF, data)
 	case "application/octet-stream":
-		if len(data) < 8 || !bytes.Equal(data[:8], []byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}) {
-			return Document{}, fmt.Errorf("%w: legacy PPT candidate is not CFB", ErrUnsupported)
-		}
-		return r.convertAndRasterize(ctx, converterapi.FormatPPT, data)
+		return r.renderLegacyPowerPoint(ctx, data)
 	default:
 		image, err := renderImage(data)
-		if err != nil {
-			return Document{}, err
-		}
-		return Document{Pages: [][]byte{image}, ContentType: domain.PreviewContentTypeJPEG}, nil
+		return singlePage(image, domain.PreviewContentTypeJPEG, err)
 	}
+}
+
+// legacyPowerPoint names the one candidate the extension may propose; its
+// content is checked before it is converted.
+func legacyPowerPoint(detectedMIME, filename string) bool {
+	return domain.NormalizeDetectedMIME(detectedMIME) == "application/octet-stream" && strings.EqualFold(filepath.Ext(filename), ".ppt")
+}
+
+func (r *Renderer) renderLegacyPowerPoint(ctx context.Context, data []byte) (Document, error) {
+	if !bytes.HasPrefix(data, []byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}) {
+		return Document{}, fmt.Errorf("%w: legacy PPT candidate is not CFB", ErrUnsupported)
+	}
+	return r.convertAndRasterize(ctx, converterapi.FormatPPT, data)
+}
+
+func singlePage(page []byte, contentType string, err error) (Document, error) {
+	if err != nil {
+		return Document{}, err
+	}
+	return Document{Pages: [][]byte{page}, ContentType: contentType}, nil
+}
+
+// renderPackage renders an OOXML or OpenDocument package by what it contains.
+func (r *Renderer) renderPackage(ctx context.Context, data []byte) (Document, error) {
+	detected, err := inspectDocumentContainer(ctx, data)
+	if err != nil {
+		return Document{}, fmt.Errorf("%w: %w", ErrUnsupported, err)
+	}
+	var page []byte
+	switch detected {
+	case xlsxSpreadsheetMIME:
+		page, err = renderXLSX(data)
+	case odsSpreadsheetMIME:
+		page, err = renderODS(data)
+	case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+		return r.convertAndRasterize(ctx, converterapi.FormatDOCX, data)
+	case "application/vnd.oasis.opendocument.text":
+		return r.convertAndRasterize(ctx, converterapi.FormatODT, data)
+	case "application/vnd.openxmlformats-officedocument.presentationml.presentation":
+		return r.convertAndRasterize(ctx, converterapi.FormatPPTX, data)
+	default:
+		return Document{}, fmt.Errorf("%w: no renderer for document container", ErrUnsupported)
+	}
+	return singlePage(page, domain.PreviewContentTypeSheet, err)
 }
 
 func (r *Renderer) convertAndRasterize(ctx context.Context, format converterapi.Format, data []byte) (Document, error) {

@@ -39,6 +39,7 @@ func TestClassifyPreviewCapabilityPolicyV1(t *testing.T) {
 		{name: "docx", in: domain.PreviewCapabilityInput{DetectedMIME: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", FormatID: filepolicy.IDDOCX, PolicyVersion: filepolicy.Version, Size: 4096}, want: domain.PreviewCapabilityFull},
 		{name: "xlsx", in: domain.PreviewCapabilityInput{DetectedMIME: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", FormatID: filepolicy.IDXLSX, PolicyVersion: filepolicy.Version, Size: 4096}, want: domain.PreviewCapabilityFull},
 		{name: "pptx", in: domain.PreviewCapabilityInput{DetectedMIME: "application/vnd.openxmlformats-officedocument.presentationml.presentation", FormatID: filepolicy.IDPPTX, PolicyVersion: filepolicy.Version, Size: 4096}, want: domain.PreviewCapabilityFull},
+		{name: "rtf", in: domain.PreviewCapabilityInput{DetectedMIME: "application/rtf", FormatID: filepolicy.IDRTF, PolicyVersion: filepolicy.Version, Size: 512}, want: domain.PreviewCapabilityFull},
 		{name: "odt", in: domain.PreviewCapabilityInput{DetectedMIME: "application/vnd.oasis.opendocument.text", FormatID: filepolicy.IDODT, PolicyVersion: filepolicy.Version, Size: 4096}, want: domain.PreviewCapabilityFull},
 		{name: "ods", in: domain.PreviewCapabilityInput{DetectedMIME: "application/vnd.oasis.opendocument.spreadsheet", FormatID: filepolicy.IDODS, PolicyVersion: filepolicy.Version, Size: 4096}, want: domain.PreviewCapabilityFull},
 
@@ -69,7 +70,7 @@ func TestClassifyPreviewCapabilityPolicyV1(t *testing.T) {
 		{name: "svg active", in: domain.PreviewCapabilityInput{DetectedMIME: "image/svg+xml", FormatID: filepolicy.IDUnknown, PolicyVersion: filepolicy.Version, Size: 512}, want: domain.PreviewCapabilityNone},
 		{name: "html active", in: domain.PreviewCapabilityInput{DetectedMIME: "text/html", FormatID: filepolicy.IDUnknown, PolicyVersion: filepolicy.Version, Size: 512}, want: domain.PreviewCapabilityNone},
 		{name: "javascript active", in: domain.PreviewCapabilityInput{DetectedMIME: "application/javascript", FormatID: filepolicy.IDUnknown, PolicyVersion: filepolicy.Version, Size: 512}, want: domain.PreviewCapabilityNone},
-		{name: "rtf restricted", in: domain.PreviewCapabilityInput{DetectedMIME: "application/rtf", FormatID: filepolicy.IDUnknown, PolicyVersion: filepolicy.Version, Size: 512}, want: domain.PreviewCapabilityNone},
+		{name: "rtf without a classification", in: domain.PreviewCapabilityInput{DetectedMIME: "application/rtf", FormatID: filepolicy.IDUnknown, PolicyVersion: filepolicy.Version, Size: 512}, want: domain.PreviewCapabilityNone},
 		{name: "cad dwg", in: domain.PreviewCapabilityInput{DetectedMIME: "image/vnd.dwg", FormatID: filepolicy.IDUnknown, PolicyVersion: filepolicy.Version, Size: 512}, want: domain.PreviewCapabilityNone},
 		{name: "octet-stream", in: domain.PreviewCapabilityInput{DetectedMIME: "application/octet-stream", FormatID: filepolicy.IDUnknown, PolicyVersion: filepolicy.Version, Size: 512}, want: domain.PreviewCapabilityNone},
 		{name: "empty mime", in: domain.PreviewCapabilityInput{DetectedMIME: "", FormatID: filepolicy.IDPDF, PolicyVersion: filepolicy.Version, Size: 512}, want: domain.PreviewCapabilityNone},

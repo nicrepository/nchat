@@ -249,7 +249,7 @@ func enterpriseCorpus(t *testing.T, name string) []byte {
 
 func TestIntegrationEnterpriseNativeOriginalRoundTrip(t *testing.T) {
 	e := newEnterpriseEnv(t)
-	names := []string{"notes.txt", "notes.md", "data.csv", "data.tsv", "data.json", "data.xml", "message.eml", "document.pdf", "document.docx", "document.xlsx", "document.pptx", "document.odt", "document.ods", "document.odp", "bundle.zip", "image.png", "image.jpg", "image.gif", "image.webp", "silence.mp3", "silence.ogg", "silence.wav", "video.mp4", "video.webm", "video.mov", "video.avi"}
+	names := []string{"notes.txt", "notes.md", "data.csv", "data.tsv", "data.json", "data.xml", "message.eml", "document.pdf", "document.docx", "document.xlsx", "document.pptx", "document.odt", "document.ods", "document.odp", "document.rtf", "bundle.zip", "image.png", "image.jpg", "image.gif", "image.webp", "silence.mp3", "silence.ogg", "silence.wav", "video.mp4", "video.webm", "video.mov", "video.avi"}
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			b := enterpriseCorpus(t, name)
@@ -282,7 +282,7 @@ func enterprisePreviewWorker(t *testing.T, e *enterpriseEnv) *service.PreviewSer
 func TestIntegrationEnterprisePreviewKeepsNativeOriginal(t *testing.T) {
 	e := newEnterpriseEnv(t)
 	worker := enterprisePreviewWorker(t, e)
-	for _, name := range []string{"image.png", "document.pdf", "data.csv", "document.xlsx", "document.ods", "document.docx", "document.odt", "document.pptx"} {
+	for _, name := range []string{"image.png", "document.pdf", "data.csv", "document.xlsx", "document.ods", "document.docx", "document.odt", "document.pptx", "document.rtf"} {
 		t.Run(name, func(t *testing.T) {
 			b := enterpriseCorpus(t, name)
 			view := e.uploadHTTP(t, name, b)
