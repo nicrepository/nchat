@@ -32,6 +32,160 @@
     margin-top: 15vh;
   }
 
+  /* Search and filters (issue #1398). */
+  .favorite-search {
+    display: grid;
+    gap: 10px;
+  }
+
+  /* Nothing kept yet: nothing to look for either. */
+  .favorite-search:has(~ .state-notice[data-testid="chat-favorites-empty"]) {
+    display: none;
+  }
+
+  .favorite-search__field {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    height: 44px;
+    padding: 0 6px 0 14px;
+    border: 1px solid var(--border-field);
+    border-radius: var(--radius-control);
+    background: var(--surface-inset);
+    box-shadow: var(--relief-inset);
+    color: var(--text-muted);
+  }
+
+  .favorite-search__field:focus-within {
+    border-color: var(--focus-ring);
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -1px;
+  }
+
+  .favorite-search__field > .material-symbols-outlined {
+    flex: none;
+    font-size: 20px;
+  }
+
+  .favorite-search__field > input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    color: var(--text-ink);
+    font: inherit;
+    font-size: 14px;
+    appearance: none;
+  }
+
+  .favorite-search__field > input::placeholder {
+    color: var(--text-muted);
+    opacity: 1;
+  }
+
+  .favorite-search__field > input::-webkit-search-cancel-button {
+    display: none;
+  }
+
+  .favorite-search__field > button {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  .favorite-search__field > button:focus-visible {
+    outline: 2px solid var(--focus-ring);
+  }
+
+  .favorite-search__views {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .favorite-search__views > legend {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .favorite-search__views > label {
+    position: relative;
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    height: 32px;
+    padding: 0 12px 0 9px;
+    border: 1px solid var(--border-field);
+    border-radius: 16px;
+    background: var(--surface-raised);
+    color: var(--text-ink);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .favorite-search__views > label:has(:checked) {
+    border-color: var(--text-brand);
+    background: var(--surface-own);
+    color: var(--text-brand);
+  }
+
+  .favorite-search__views > label:has(:focus-visible) {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  .favorite-search__views .material-symbols-outlined {
+    font-size: 16px;
+  }
+
+  .favorite-search__views input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  @media (hover: none), (max-width: 767px) {
+    .favorite-search__field > input {
+      font-size: 16px;
+    }
+
+    .favorite-search__field > button {
+      width: 44px;
+      height: 44px;
+    }
+
+    .favorite-search__views > label {
+      height: 44px;
+      border-radius: 22px;
+    }
+  }
+
+  /* An answer comes before anybody can read a placeholder: it waits its turn. */
+  .favorite-search ~ .loading-rows {
+    animation: favorite-search-wait 0s 250ms backwards;
+  }
+
   .favorite-group > h2 {
     margin: 0 0 8px;
     color: var(--text-muted);
@@ -314,5 +468,11 @@
     color: var(--text-brand);
     font: inherit;
     cursor: pointer;
+  }
+}
+
+@keyframes favorite-search-wait {
+  from {
+    visibility: hidden;
   }
 }

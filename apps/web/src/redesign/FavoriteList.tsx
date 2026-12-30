@@ -99,10 +99,12 @@ function KeptContent({ item: { message } }: { item: FavoriteItem }) {
 function FavoriteRow({
   item,
   conversations,
+  onOpen,
   onRemove,
 }: {
   item: FavoriteItem;
   conversations: Conversations;
+  onOpen?: () => void;
   onRemove: (item: FavoriteItem) => void;
 }) {
   const { message } = item;
@@ -145,7 +147,12 @@ function FavoriteRow({
       </div>
       <div className="favorite-row__actions">
         {origin && (
-          <Link to={origin.to} className="favorite-row__action" aria-describedby={whoId}>
+          <Link
+            to={origin.to}
+            className="favorite-row__action"
+            aria-describedby={whoId}
+            onClick={onOpen}
+          >
             <Icon name="chat_bubble" />
             Abrir na conversa
           </Link>
@@ -168,10 +175,13 @@ function FavoriteRow({
 export function FavoriteList({
   items,
   conversations,
+  onOpen,
   onRemove,
 }: {
   items: FavoriteItem[];
   conversations: Conversations;
+  /** Called on the way to a message, before the page is left. */
+  onOpen?: () => void;
   onRemove: (item: FavoriteItem) => void;
 }) {
   const id = useId();
@@ -184,6 +194,7 @@ export function FavoriteList({
             key={item.message.id}
             item={item}
             conversations={conversations}
+            onOpen={onOpen}
             onRemove={onRemove}
           />
         ))}
