@@ -291,7 +291,12 @@ A fonte de verdade de admissão e classificação é `services/file-service/inte
   `docs/api/file-attachments.md`.
 - **D-7 (#1212) — TXT/logs em v1:** definir se o viewer consome texto sanitizado
   derivado (ex.: `PreviewContentTypeText` ou JSON bounded) ou `/content` com
-  `Blob` limitado no cliente sob `nosniff`.
+  `Blob` limitado no cliente sob `nosniff`. **Decidido (#1212):** o original, por
+  `/content` com `Range` dos primeiros 2 MiB, e sem `Blob`: os bytes viram texto na
+  memória e entram na página só como nós de texto. Um derivado teria os mesmos bytes e
+  a mesma autorização, ao custo de worker, cifragem e retenção de mais uma cópia, e
+  não abriria o que já foi enviado. A segurança vem de nunca interpretar o conteúdo,
+  e não de sanitizá-lo. Contrato em `docs/api/file-attachments.md`.
 - **D-8 (#1213) — Evento `preview.ready`:** definir payload no barramento Valkey
   (`events/attachment_status.go`) e contrato no `chat-service` WebSocket sem
   vazar metadados internos além do já visível no canal/DM.
