@@ -101,6 +101,29 @@ func TestHandlerRejectsDisguisedOrActiveDocumentsBeforeRunner(t *testing.T) {
 	}
 }
 
+func TestHandlerConvertsOnlyPassiveRTF(t *testing.T) {
+	for _, tc := range []struct {
+		name, body    string
+		status, calls int
+	}{
+		{"passive", `{\rtf1 relatorio}`, http.StatusOK, 1},
+		{"embedded object", `{\rtf1{\object\objemb}}`, http.StatusUnprocessableEntity, 0},
+		{"remote picture", `{\rtf1{\field{\*\fldinst INCLUDEPICTURE "http://example.test/a.png"}{\fldrslt x}}}`, http.StatusUnprocessableEntity, 0},
+		{"other content", "PK\x03\x04", http.StatusUnprocessableEntity, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := &countingDocumentRunner{}
+			req := httptest.NewRequest(http.MethodPost, "/v1/convert", strings.NewReader(tc.body))
+			req.Header.Set("X-Document-Format", "rtf")
+			res := httptest.NewRecorder()
+			NewHandler(runner).ServeHTTP(res, req)
+			if res.Code != tc.status || runner.calls != tc.calls {
+				t.Fatalf("status/calls = %d/%d; body=%s", res.Code, runner.calls, res.Body.String())
+			}
+		})
+	}
+}
+
 func TestHandlerClassifiesRunnerFailureAndOversizedInput(t *testing.T) {
 	handler := NewHandler(stubRunner{err: ErrTimeout})
 	body := zipDocument(t, map[string]string{"word/document.xml": "<document/>"})

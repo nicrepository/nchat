@@ -480,7 +480,7 @@ func (z *zipInspection) inspectZIPArchiveEntry(ctx context.Context, f *zip.File,
 	if entryFormat.Strategy == ZIP {
 		return fmt.Errorf("%w: archive member %s", errOpaque, partLabel(f.Name))
 	}
-	if containerStrategy(entryFormat.Strategy) {
+	if entryFormat.Family == Office {
 		return z.inspectNestedDocument(ctx, f, entryFormat, p)
 	}
 	if !enabled(entryFormat, p) {
@@ -543,7 +543,7 @@ func (z *zipInspection) inspectZIPStreamEntry(ctx context.Context, f *zip.File, 
 	return nil
 }
 
-// inspectNestedDocument admits an Office or OpenDocument file inside a ZIP: one
+// inspectNestedDocument admits an Office, OpenDocument or RTF file inside a ZIP: one
 // level of nesting, read within the Office container ceiling and inspected by
 // the same rules a top-level upload of it meets, under the parent's deadline.
 // An archive inside the archive stays refused.

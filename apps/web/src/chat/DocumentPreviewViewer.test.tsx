@@ -3,7 +3,7 @@
  *
  * The shell (portal, dialog semantics, focus trap, Escape, backdrop click) is
  * the same pattern AttachmentLightbox already covers; these tests focus on
- * what is specific here: the manifest-driven pages/sheets branch, pagination,
+ * what is specific here: the manifest-driven pages/sheets branch, reading,
  * zoom, and the download action's idle/loading/failed states.
  */
 
@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import DocumentPreviewViewer from "./DocumentPreviewViewer";
+import { nativeDocumentCases } from "./attachmentDocumentFixtures";
 import type { ChannelAttachment } from "./chatTypes";
 import { parseDocumentText } from "./documentText";
 import type { DocumentPreviewManifest, DocumentPreviewSheet } from "./filesApi";
@@ -140,7 +141,7 @@ describe("shell", () => {
 
     const buttons = screen.getAllByRole("button");
     const first = buttons[0];
-    const last = screen.getByRole("region", { name: "Páginas do PDF" });
+    const last = screen.getByRole("region", { name: "Páginas do documento" });
     last.focus();
     await user.tab();
     expect(first).toHaveFocus();
@@ -182,26 +183,32 @@ describe("pages", () => {
     expect(screen.getByRole("button", { name: "Próxima página" })).toBeDisabled();
   });
 
-  it("keeps single-page navigation and errors for Office documents", async () => {
-    mockManifest.mockResolvedValue(pagesManifest());
-    const user = userEvent.setup();
-    render(
-      <DocumentPreviewViewer
-        attachment={attachment({
-          contentType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        })}
-        onClose={onClose}
-      />,
-    );
-    expect(await screen.findByRole("img", { name: "1" })).toBeVisible();
-    expect(mockPage).toHaveBeenCalledTimes(1);
-    mockPage.mockRejectedValue(new Error("boom"));
-    await user.click(screen.getByRole("button", { name: "Próxima página" }));
+  it.each(nativeDocumentCases.filter(({ kind }) => kind === "pages"))(
+    "reads a converted $extension like any other document",
+    async ({ extension, contentType }) => {
+      mockManifest.mockResolvedValue(pagesManifest({ textLayer: true }));
+      mockText.mockResolvedValue(null);
+      mockPage.mockImplementation((_id: string, page: number) =>
+        page === 2
+          ? Promise.reject(new Error("boom"))
+          : Promise.resolve(new Blob(["page"], { type: "image/jpeg" })),
+      );
+      const user = userEvent.setup();
+      render(
+        <DocumentPreviewViewer
+          attachment={attachment({ filename: `ata.${extension}`, contentType })}
+          onClose={onClose}
+        />,
+      );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Não foi possível carregar a pré-visualização.",
-    );
-  });
+      expect(await screen.findByRole("img", { name: "Página 1" })).toBeVisible();
+      expect(screen.getByRole("region", { name: "Páginas do documento" })).toBeVisible();
+      // One page that fails says so in its place and leaves the others readable.
+      expect(await screen.findByRole("alert")).toHaveTextContent("página 2");
+      await user.keyboard("{Control>}f{/Control}");
+      expect(screen.getByRole("textbox", { name: "Pesquisar no documento" })).toHaveFocus();
+    },
+  );
 
   it("zooms in and out within bounds", async () => {
     mockManifest.mockResolvedValue(pagesManifest());
@@ -216,11 +223,15 @@ describe("pages", () => {
     expect(screen.getByText("100%")).toBeInTheDocument();
   });
 
-  it("shows a manifest fetch failure as an alert", async () => {
-    mockManifest.mockRejectedValue(new Error("boom"));
+  it("shows a manifest fetch failure as an alert and loads on a retry", async () => {
+    mockManifest.mockRejectedValueOnce(new Error("boom")).mockResolvedValue(pagesManifest());
+    const user = userEvent.setup();
     render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByRole("img", { name: "Página 1" })).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 
@@ -237,7 +248,7 @@ describe("continuous PDF", () => {
       }),
     );
     render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
-    const canvas = await screen.findByRole("region", { name: "Páginas do PDF" });
+    const canvas = await screen.findByRole("region", { name: "Páginas do documento" });
     const stage = screen.getByTestId("pdf-virtual-stage");
     expect(stage).toBeInTheDocument();
     const mounted = canvas.querySelectorAll("[data-pdf-page]");
@@ -256,7 +267,7 @@ describe("continuous PDF", () => {
     }));
     mockManifest.mockResolvedValue(pagesManifest({ pageCount: 60, pages }));
     render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
-    const canvas = await screen.findByRole("region", { name: "Páginas do PDF" });
+    const canvas = await screen.findByRole("region", { name: "Páginas do documento" });
     await screen.findByRole("img", { name: "Página 1" });
     expect(canvas.querySelector('[data-pdf-page="1"]')).toBeInTheDocument();
 
@@ -275,7 +286,7 @@ describe("continuous PDF", () => {
   it("compensates scrollTop when a legacy page above the viewport finishes measuring", async () => {
     mockManifest.mockResolvedValue(pagesManifest({ pageCount: 20 }));
     render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
-    const canvas = await screen.findByRole("region", { name: "Páginas do PDF" });
+    const canvas = await screen.findByRole("region", { name: "Páginas do documento" });
     await screen.findByRole("img", { name: "Página 1" });
 
     Object.defineProperties(canvas, {
@@ -299,7 +310,7 @@ describe("continuous PDF", () => {
   it("does not shift scrollTop when a legacy page straddling the viewport top resizes", async () => {
     mockManifest.mockResolvedValue(pagesManifest({ pageCount: 20 }));
     render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
-    const canvas = await screen.findByRole("region", { name: "Páginas do PDF" });
+    const canvas = await screen.findByRole("region", { name: "Páginas do documento" });
     const img1 = await screen.findByRole("img", { name: "Página 1" });
 
     Object.defineProperties(canvas, {
@@ -332,7 +343,7 @@ describe("continuous PDF", () => {
       />,
     );
     await screen.findByRole("img", { name: "Página 3" });
-    const canvas = screen.getByRole("region", { name: "Páginas do PDF" });
+    const canvas = screen.getByRole("region", { name: "Páginas do documento" });
     expect(screen.getAllByRole("img").map((image) => image.getAttribute("alt"))).toEqual([
       "Página 1",
       "Página 2",
@@ -363,7 +374,7 @@ describe("continuous PDF", () => {
   it("debounces prefetch pages while jumping across a long PDF", async () => {
     mockManifest.mockResolvedValue(pagesManifest({ pageCount: 40 }));
     render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
-    const canvas = await screen.findByRole("region", { name: "Páginas do PDF" });
+    const canvas = await screen.findByRole("region", { name: "Páginas do documento" });
     mockPage.mockClear();
 
     vi.useFakeTimers();
@@ -397,7 +408,7 @@ describe("continuous PDF", () => {
     { pageCount: 0 },
     { pageCount: 1.5 },
     { pageCount: 1001 },
-    { kind: "sheets" as const },
+    { kind: "video" as never },
     { attachmentId: "another" },
     { pages: [{ number: 1, width: 905 }] },
     { pages: [{ number: 99, width: 905, height: 1280 }] },
@@ -419,7 +430,7 @@ describe("continuous PDF", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("página 1");
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "Tentar novamente" }));
-    expect(screen.getByRole("region", { name: "Páginas do PDF" })).toHaveFocus();
+    expect(screen.getByRole("region", { name: "Páginas do documento" })).toHaveFocus();
     const image = await screen.findByRole("img", { name: "Página 1" });
     expect(mockPage).toHaveBeenCalledTimes(3);
     expect(mockPage).toHaveBeenLastCalledWith("att-1", 1, expect.any(AbortSignal));
@@ -448,7 +459,7 @@ describe("continuous PDF", () => {
     const user = userEvent.setup();
     mockManifest.mockResolvedValue(pagesManifest({ pageCount: 12 }));
     render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
-    const canvas = await screen.findByRole("region", { name: "Páginas do PDF" });
+    const canvas = await screen.findByRole("region", { name: "Páginas do documento" });
     const scrollTo = vi.fn();
     Object.defineProperty(canvas, "scrollTo", { value: scrollTo });
 
@@ -482,7 +493,7 @@ describe("continuous PDF", () => {
     const user = userEvent.setup();
     mockManifest.mockResolvedValue(pagesManifest({ pageCount: 10 }));
     render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
-    const canvas = await screen.findByRole("region", { name: "Páginas do PDF" });
+    const canvas = await screen.findByRole("region", { name: "Páginas do documento" });
     Object.defineProperties(canvas, {
       clientWidth: { value: 1128, configurable: true },
       clientHeight: { value: 640, configurable: true },
@@ -523,7 +534,7 @@ describe("continuous PDF", () => {
     const user = userEvent.setup();
     mockManifest.mockResolvedValue(pagesManifest({ pageCount: 6 }));
     render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
-    await screen.findByRole("region", { name: "Páginas do PDF" });
+    await screen.findByRole("region", { name: "Páginas do documento" });
 
     const zoomTrigger = screen.getByRole("button", { name: /Opções de zoom/ });
     await user.click(zoomTrigger);
@@ -555,6 +566,50 @@ describe("sheets", () => {
     expect(screen.getByRole("columnheader", { name: "A" })).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "1" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Próxima página" })).not.toBeInTheDocument();
+  });
+
+  it("zooms the table with the buttons and the keyboard, within bounds", async () => {
+    mockManifest.mockResolvedValue(sheetsManifest());
+    const user = userEvent.setup();
+    render(
+      <DocumentPreviewViewer
+        attachment={attachment({ contentType: "text/csv", filename: "report.csv" })}
+        onClose={onClose}
+      />,
+    );
+    await screen.findByRole("table");
+
+    await user.click(screen.getByRole("button", { name: "Aumentar zoom" }));
+    expect(screen.getByText("125%")).toBeInTheDocument();
+    await user.keyboard("+++++");
+    expect(screen.getByText("250%")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Aumentar zoom" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Reduzir zoom" }));
+    expect(screen.getByText("200%")).toBeInTheDocument();
+    await user.keyboard("0");
+    expect(screen.getByText("100%")).toBeInTheDocument();
+    await user.keyboard("-");
+    expect(screen.getByText("75%")).toBeInTheDocument();
+  });
+
+  it("never shows the table of the document opened before", async () => {
+    mockManifest.mockImplementation((id: string) =>
+      Promise.resolve(sheetsManifest({ attachmentId: id })),
+    );
+    const csv = { contentType: "text/csv", filename: "report.csv" };
+    const { rerender } = render(
+      <DocumentPreviewViewer attachment={attachment(csv)} onClose={onClose} />,
+    );
+    await screen.findByRole("cell", { name: "1" });
+    mockSheet.mockReturnValue(new Promise(() => {}));
+    rerender(
+      <DocumentPreviewViewer attachment={attachment({ ...csv, id: "att-2" })} onClose={onClose} />,
+    );
+
+    await waitFor(() =>
+      expect(mockSheet).toHaveBeenLastCalledWith("att-2", 1, expect.any(AbortSignal)),
+    );
+    expect(screen.queryByRole("cell")).not.toBeInTheDocument();
   });
 
   it("shows a truncation note when the sheet was cut", async () => {
@@ -676,7 +731,7 @@ describe("search inside the document", () => {
   async function openSearch() {
     const user = userEvent.setup();
     render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
-    const pages = await screen.findByRole("region", { name: "Páginas do PDF" });
+    const pages = await screen.findByRole("region", { name: "Páginas do documento" });
     pages.focus();
     await user.keyboard("{Control>}f{/Control}");
     const field = screen.getByRole("textbox", { name: "Pesquisar no documento" });

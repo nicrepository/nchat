@@ -34,6 +34,7 @@ func TestPolicyV1PreviewEligibilityContract(t *testing.T) {
 		{name: "v1 tsv unsupported", mime: "text/tab-separated-values", formatID: filepolicy.IDTSV, version: filepolicy.Version, size: 1024, want: domain.PreviewStatusUnsupported},
 		{name: "v1 json unsupported", mime: "application/json", formatID: filepolicy.IDJSON, version: filepolicy.Version, size: 1024, want: domain.PreviewStatusUnsupported},
 		{name: "v1 xml unsupported", mime: "application/xml", formatID: filepolicy.IDXML, version: filepolicy.Version, size: 1024, want: domain.PreviewStatusUnsupported},
+		{name: "rtf pages", mime: "application/rtf", formatID: filepolicy.IDRTF, version: filepolicy.Version, size: 1024, want: domain.PreviewStatusPending},
 		{name: "v1 odp unsupported", mime: "application/vnd.oasis.opendocument.presentation", formatID: filepolicy.IDODP, version: filepolicy.Version, size: 1024, want: domain.PreviewStatusUnsupported},
 		{name: "v1 zip unsupported", mime: "application/zip", formatID: filepolicy.IDZIP, version: filepolicy.Version, size: 1024, want: domain.PreviewStatusUnsupported},
 		{name: "v1 webp unsupported", mime: "image/webp", formatID: filepolicy.IDWEBP, version: filepolicy.Version, size: 1024, want: domain.PreviewStatusUnsupported},
@@ -44,7 +45,7 @@ func TestPolicyV1PreviewEligibilityContract(t *testing.T) {
 		// Active/restricted/unknown formats and size boundaries
 		{name: "v1 svg blocked", mime: "image/svg+xml", formatID: filepolicy.IDUnknown, version: filepolicy.Version, size: 1024, want: domain.PreviewStatusUnsupported},
 		{name: "v1 html blocked", mime: "text/html", formatID: filepolicy.IDUnknown, version: filepolicy.Version, size: 1024, want: domain.PreviewStatusUnsupported},
-		{name: "v1 rtf restricted", mime: "application/rtf", formatID: filepolicy.IDUnknown, version: filepolicy.Version, size: 1024, want: domain.PreviewStatusUnsupported},
+		{name: "rtf without a classification", mime: "application/rtf", formatID: filepolicy.IDUnknown, version: filepolicy.Version, size: 1024, want: domain.PreviewStatusUnsupported},
 		{name: "size zero", mime: "application/pdf", formatID: filepolicy.IDPDF, version: filepolicy.Version, size: 0, want: domain.PreviewStatusUnsupported},
 		{name: "size negative", mime: "application/pdf", formatID: filepolicy.IDPDF, version: filepolicy.Version, size: -1, want: domain.PreviewStatusUnsupported},
 		{name: "size exact max", mime: "application/pdf", formatID: filepolicy.IDPDF, version: filepolicy.Version, size: domain.MaxPreviewSourceBytes, want: domain.PreviewStatusPending},

@@ -10,6 +10,7 @@ const documentRenderers = new Map<string, DocumentPreviewKind>([
   ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "sheets"],
   ["application/vnd.openxmlformats-officedocument.presentationml.presentation", "pages"],
   ["application/vnd.oasis.opendocument.text", "pages"],
+  ["application/rtf", "pages"],
   ["application/vnd.oasis.opendocument.spreadsheet", "sheets"],
 ]);
 const documentMIMEsWithoutRenderer = new Set([

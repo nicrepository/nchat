@@ -92,7 +92,7 @@ async function openMixedPdf(page: Page, testInfo: TestInfo, prefix: string, tota
 
   await page.goto(`/chat/channel/${channelId}`);
   await page.getByTestId(`chat-message-attachment-document-${attachmentId}`).click();
-  const canvas = page.getByRole("region", { name: "Páginas do PDF" });
+  const canvas = page.getByRole("region", { name: "Páginas do documento" });
   const rail = page.getByRole("toolbar", { name: "Controles do documento" });
   await expect(rail).toBeVisible();
   await expect(canvas.getByRole("img", { name: "Página 1", exact: true })).toBeVisible();

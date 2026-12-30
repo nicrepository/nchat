@@ -2,8 +2,10 @@
 
 All files are synthetic and contain no customer/SAP documents or personal data.
 Office/ODF packages contain a minimal cost document/table/slide, without macros,
-external relationships, embedded objects or formulas. PDF offsets are computed;
-images are uniform 16×16 pixels. Media files contain generated silence/black video.
+external relationships, embedded objects or formulas. The RTF was written by
+LibreOffice 26.8 from the same kind of document, with its author and dates
+removed. PDF offsets are computed; images are uniform 16×16 pixels. Media files
+contain generated silence/black video.
 Every allowed catalog extension needs a file in this directory. The isolated
 receipt integration uploads the same files and checks the downloaded originals.
 The M4A is AAC and has an `M4A ` major brand. The OGA contains Vorbis and the OPUS

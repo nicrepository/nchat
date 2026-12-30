@@ -16,6 +16,7 @@ export const nativeDocumentCases = [
     kind: "pages",
   },
   { extension: "odt", contentType: "application/vnd.oasis.opendocument.text", kind: "pages" },
+  { extension: "rtf", contentType: "application/rtf", kind: "pages" },
   {
     extension: "ods",
     contentType: "application/vnd.oasis.opendocument.spreadsheet",
