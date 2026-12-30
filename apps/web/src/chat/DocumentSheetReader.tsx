@@ -8,6 +8,7 @@ import { DocumentSheetGrid } from "./DocumentSheetGrid";
 import { DocumentSheetTabs } from "./DocumentSheetTabs";
 import {
   cellAddress,
+  describeEmptySheet,
   describeSheetCut,
   describeSheetSize,
   searchDocumentSheets,
@@ -81,7 +82,7 @@ export function DocumentSheetReader({ manifest }: { manifest: DocumentPreviewMan
               />
             </>
           ) : (
-            <EmptySheet unreadable={sheet?.unreadable} />
+            <EmptySheet sheet={sheet} />
           )}
         </AttachmentViewerContent>
       </div>
@@ -136,17 +137,13 @@ function CellBar({ sheet, cell, query }: { sheet: DocumentSheet; cell: SheetCell
   );
 }
 
-function EmptySheet({ unreadable }: { unreadable: boolean }) {
+function EmptySheet({ sheet }: { sheet: DocumentSheet }) {
   return (
     <div className="attachment-viewer__state">
       <span className="material-symbols-outlined attachment-viewer__state-icon" aria-hidden="true">
-        {unreadable ? "error_outline" : "grid_off"}
+        {sheet.unreadable ? "error_outline" : "grid_off"}
       </span>
-      <p className="attachment-viewer__state-text">
-        {unreadable
-          ? "Não foi possível ler esta aba. Baixe o arquivo para abri-la."
-          : "Esta aba está vazia."}
-      </p>
+      <p className="attachment-viewer__state-text">{describeEmptySheet(sheet)}</p>
     </div>
   );
 }

@@ -159,9 +159,9 @@ export function scrollToShow(
 
 /** Folds every tab once, for as many queries as the reader types. */
 export function searchDocumentSheets(sheets: readonly DocumentSheet[]) {
-  // A row is discarded in one comparison. The query is one line, so it never
-  // matches across the break between two cells.
-  const index = sheets.map(({ rows }) => rows.map((row) => foldText(row.join("\n"))));
+  // A row is discarded in one comparison, and nobody can type what is between two
+  // of its cells.
+  const index = sheets.map(({ rows }) => rows.map((row) => foldText(row.join("\0"))));
   return (query: string): DocumentSheetMatch[] => {
     const wanted = foldText(query.trim());
     if (!wanted) return [];
@@ -169,8 +169,8 @@ export function searchDocumentSheets(sheets: readonly DocumentSheet[]) {
     index.forEach((rows, sheet) => {
       rows.forEach((text, row) => {
         if (!text.includes(wanted)) return;
-        sheets[sheet].rows[row].forEach((cell, column) => {
-          if (foldText(cell).includes(wanted)) matches.push({ page: sheet + 1, row, column });
+        text.split("\0").forEach((cell, column) => {
+          if (cell.includes(wanted)) matches.push({ page: sheet + 1, row, column });
         });
       });
     });
@@ -186,6 +186,7 @@ function firsts(count: number, one: string, many: string): string {
 
 /** What the reader is not seeing in this tab, or `null` when it is all there. */
 export function describeSheetCut(sheet: DocumentSheet): string | null {
+  if (sheet.rows.length === 0) return null;
   const kept: string[] = [];
   if (sheet.truncatedRows) kept.push(firsts(sheet.rows.length, "a primeira linha", "linhas"));
   if (sheet.truncatedColumns) {
@@ -196,6 +197,15 @@ export function describeSheetCut(sheet: DocumentSheet): string | null {
     sheet.truncatedCells && "Os textos mais longos foram cortados.",
   ].filter(Boolean);
   return cut.length > 0 ? cut.join(" ") : null;
+}
+
+/** Why a tab has no rows to show. */
+export function describeEmptySheet(sheet: DocumentSheet): string {
+  if (sheet.unreadable) return "Não foi possível ler esta aba. Baixe o arquivo para abri-la.";
+  // The tabs before it can take all the room there is.
+  return sheet.truncatedRows || sheet.truncatedColumns
+    ? "O conteúdo desta aba não coube na visualização. Baixe o arquivo para vê-lo."
+    : "Esta aba está vazia.";
 }
 
 function count(value: number, one: string, many: string): string {

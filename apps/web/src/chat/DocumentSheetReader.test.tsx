@@ -69,6 +69,22 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
+it.each([
+  [{}, "Esta aba está vazia."],
+  [{ unreadable: true }, "Não foi possível ler esta aba. Baixe o arquivo para abri-la."],
+  // The tabs before it can take all the room there is.
+  [
+    { truncatedRows: true },
+    "O conteúdo desta aba não coube na visualização. Baixe o arquivo para vê-lo.",
+  ],
+])("says why there is no grid: %o", async (overrides, message) => {
+  serve([sheet([], overrides)]);
+  render(<DocumentSheetReader manifest={manifest(1)} />);
+  expect(await screen.findByText(message)).toBeInTheDocument();
+  expect(screen.queryByText(/Mostrando/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("grid")).not.toBeInTheDocument();
+});
+
 describe("one sheet", () => {
   it("is a read-only grid with letters, numbers and the size of the file", async () => {
     render(<DocumentSheetReader manifest={manifest(1)} />);
