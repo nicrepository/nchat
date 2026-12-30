@@ -73,6 +73,24 @@ servidor (§10.5). `read_counts.invalidated` segue inativo e sem consumidor. As
 duas capabilities seguem desligadas, e nenhuma decisão pendente foi tomada, D-6
 inclusive.
 
+**Atualização da #1364 (30/12/2026): arquitetura aprovada, não implementada.** Produto
+aprovou as diretrizes de D-1, D-2 e D-5 e as decisões A-1 a A-9:
+
+- "Lido" representa exposição individual, com 500 ms contínuos na tela (A-6). Marcar como não
+  lida preserva os receipts. Nada é fabricado por backfill, seeding ou cursor cumulativo;
+- as exposições ficam em **tabela própria**, um bitmap por bloco de 256 sequências (A-1), e
+  chegam por um **endpoint independente**, `POST …/exposures` (A-2). São exceções aprovadas ao
+  §4 e substituem as faixas do §14.3.1;
+- horário em minutos, só em DM direta (A-3); mensagem antiga exposta após a ativação conta (A-5);
+- modelo M4 sem histórico completo de períodos, com proteção contra pendências anteriores a uma
+  revogação (A-4);
+- conta excluída definitivamente perde as evidências (A-7); retenção pela vida da conversa (A-8);
+- policy por workspace, desativada por padrão, que condiciona coleta e consulta (A-9).
+
+O desenho, os detalhes ainda abertos (T-1 a T-9) e o plano estão em
+[`chat-read-exposure-1364.md`](../architecture/chat-read-exposure-1364.md). D-6 segue
+pendente, nada foi ativado e a #1364 continua aberta.
+
 **Como ler.** Cada afirmação pertence a uma destas categorias:
 
 - **Fato:** comportamento atual, com evidência no código (arquivo e função ou
@@ -139,17 +157,20 @@ autoridade; o cliente mantém só projeções (§9). O unread é **derivado** do
 cursor (`readStateSelect`) e não é guardado separadamente. O estado de scroll
 não escreve leitura: `useReadCursor` só observa e nunca navega.
 
-**Recomendada:** manter a **mesma tabela e o mesmo endpoint** como a única fonte
-de verdade para unread **e** receipts. A linha continua sendo por
-`(user, conversa)` e não vira uma tabela mensagem × leitor. Não criar
-`read_receipt_state` paralelo nem `PATCH /read-cursor` novo.
+**Para a leitura cumulativa (unread):** manter a mesma tabela e o mesmo endpoint como a
+única fonte de verdade. A linha continua sendo por `(user, conversa)`. Não criar
+`PATCH /read-cursor` novo.
+
+**Para a exposição individual (receipts), decisão de 30/12/2026 (A-1 e A-2):** tabela
+própria e operação própria, `POST …/exposures`. Não duplica a fonte de verdade: são dois
+fatos distintos, cada um com um só lugar. A tabela guarda blocos de 256 sequências por
+leitor, e não uma linha por mensagem e leitor.
 
 Isso **não** significa que "cursor de unread ≥ seq" já seja um receipt: o §7
 mostra que o cursor cumulativo e a exposição individual não são equivalentes, e
-o §8 mostra que a membership acrescenta outra dimensão. Qualquer reivindicação
-adicional que D-1/D-2 venham a exigir fica **na mesma linha, escrita pela mesma
-request**, com invariante explícito em relação ao cursor de unread. Ela não
-pode ser uma segunda fonte independente.
+o §8 mostra que a membership acrescenta outra dimensão. Nenhum dos dois estados é
+derivado do outro: a exposição não move o cursor, e o cursor não cria exposição. A
+versão anterior deste ADR exigia "mesma linha, mesma request"; A-1 e A-2 a substituem.
 
 ## 5. Estratégia de reuso
 
@@ -378,8 +399,10 @@ o SHA-256 de cada migration; valem esta seção e o runbook.
 Um novo up da 000080 recomeça todas as reivindicações em nulo. Restore lógico
 de um único snapshot mantém `read_seq` coerente com `message_seq`, e a
 recuperação de atribuição preserva os contadores. Um procedimento futuro que
-renumere uma conversa precisa zerar `read_seq` e `read_seq_advanced_at` dela
-na mesma mudança aprovada, sem remapear.
+renumere uma conversa **sem exposições** precisa zerar `read_seq` e
+`read_seq_advanced_at` dela na mesma mudança aprovada, sem remapear. **Renumerar uma
+conversa com exposições é proibido**, assim como apagá-las para permitir isso: a
+sequência permanece estável enquanto houver evidência associada (#1364).
 
 **Revogação concorrente (H3).** A autorização vale no snapshot do primeiro
 statement. Se o acesso cai entre ele e o SELECT de retorno, `MarkRead`
@@ -678,19 +701,18 @@ tratados como equivalentes.
 | Mensagem tornada visível atrás do cursor                         | **Não produz** (§6)                                                                          |
 | Enviar ou responder na conversa                                  | Hoje não move o cursor. **Exige decisão de produto** (D-1)                                   |
 
-### 7.6 Alternativas para D-1 (decisão pendente)
+### 7.6 Alternativas para D-1 (decidida em 30/12/2026)
 
 | Alternativa                                                                                                                                                                                                                                    | Atende §16    | Atende §11/§21 | Custo e risco                                                                                                                                       |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **A.** Receipt = cursor de unread. A UI comunica "leu até aqui"                                                                                                                                                                                | Sim           | Não            | Menor custo. Afirma leitura nos casos "não" do §7.5                                                                                                 |
 | **B.** Cursor único com regra de contiguidade no cliente: só avança até a maior linha tal que todas as elegíveis entre o cursor e ela foram expostas                                                                                           | Sim           | Parcial        | Muda o unread: saltos deixam unread, o que afeta `↓ N` e #880. O mark-all continua movendo o mesmo cursor, então não pode ser excluído dos receipts |
 | **C.** Mesma linha, segunda reivindicação monotônica `receipt_seq ≤ cursor de unread`, avançada só por escritas de exposição contígua (origem declarada na mesma `POST …/read`). Nunca avança por mark-all, legado, backfill ou âncora própria | Não (literal) | Sim            | Uma coluna e uma origem no protocolo. Unread e receipt divergem só num sentido (receipt ≤ unread) e por regra, sem segunda fonte                    |
-| **D.** Conjunto de faixas expostas por linha (§8, M4)                                                                                                                                                                                          | Não (literal) | Sim            | Resolve também a reentrada. É uma estrutura nova e mais cara                                                                                        |
+| **D.** Conjunto exato de mensagens expostas (§8, M4). **Aprovada**, como bitmap em tabela própria (A-1)                                                                                                                                        | Não (literal) | Sim            | Resolve também a reentrada. É uma estrutura nova e mais cara                                                                                        |
 
-Recomendação técnica, revista no Design Review da #1218: **D**, condicionada ao
-§14.3.1. **C isolada não representa exposição individual**: a contiguidade que a
+**Decidido em 30/12/2026: D**, com a representação de A-1 (§14.3.1). **C isolada não representa exposição individual**: a contiguidade que a
 tabela supõe não cobre lacunas, ordens divergentes, limite inferior nem deep
-links. **Não está decidido aqui.** Depende de produto (o que "Lido"
+links. A decisão coube a Produto (o que "Lido"
 afirma ao remetente e se mark-all conta) e das subissues:
 
 - **#1217:** coluna do horário do último avanço (§6.2.1); `404`
@@ -747,16 +769,17 @@ leitor avançou até 101.
 | **M1. Piso único** `read_floor_seq` = tail no primeiro avanço pós-reentrada (recomendação anterior) | **Apagadas**                | Nunca contam, mesmo se o leitor rolar de 41 a 100 e as vir                               | Conta | §20 (recibo regride) e §21 (vistas e acessíveis, não contam)                                                                               |
 | **M2. Só o cursor** (hoje)                                                                          | Contam                      | **Todas** contam, inclusive se o leitor saltou para o tail sem ver                       | Conta | §21 e §11 quando não houve exposição                                                                                                       |
 | **M3. Períodos de elegibilidade com reivindicação congelada na saída**                              | Contam (período 1)          | Contam só com evidência de exposição no período 2 (depende de D-1). Nunca por inferência | Conta | Nenhuma, se D-1 fornecer evidência por exposição                                                                                           |
-| **M4. Faixas de seq efetivamente expostas** (multirange por linha, sem tabela mensagem × leitor)    | Contam (`[1,40]`)           | Contam exatamente as faixas vistas                                                       | Conta | Nenhuma, **se** as faixas forem preservadas sem fusão através de lacunas e sem descarte (§8.4). O armazenamento não tem limite demonstrado |
+| **M4. Sequências efetivamente expostas** (**aprovado em A-4**, como bitmap por bloco)               | Contam (`[1,40]`)           | Contam exatamente as faixas vistas                                                       | Conta | Nenhuma, **se** as faixas forem preservadas sem fusão através de lacunas e sem descarte (§8.4). O armazenamento não tem limite demonstrado |
 
 O piso único **deixa de ser recomendado**: ele apaga recibos válidos e ainda
 não credita leituras reais de histórico acessível. Sem piso, o cursor credita
 períodos sem exposição.
 
-### 8.4 Decisão pendente D-2 (#1226)
+### 8.4 Decisão D-2: M4 (#1226)
 
-O modelo de elegibilidade é uma decisão arquitetural da **#1226**, tomada em
-conjunto com D-1. Requisitos que qualquer escolha precisa cumprir:
+**Aprovado em 30/12/2026 (A-4): M4, sem histórico completo de períodos**, com proteção
+contra exposições pendentes anteriores a uma revogação. A implementação é da **#1226**,
+com a #1364. Requisitos:
 
 1. preservar os recibos válidos de períodos anteriores (§20);
 2. não creditar automaticamente mensagens nunca vistas, nem da ausência nem do
@@ -764,7 +787,9 @@ conjunto com D-1. Requisitos que qualquer escolha precisa cumprir:
 3. permitir que histórico acessível e de fato visto após a entrada ou
    reentrada conte (§21);
 4. ter um registro de períodos. Hoje o canal apaga a linha e a DM sobrescreve
-   `joined_at`, então esse registro não existe;
+   `joined_at`, então esse registro não existe. **Dispensado por A-4**, porque cada
+   exposição é gravada sob acesso comprovado. Continua obrigatório que o servidor
+   distinga o acesso anterior a uma revogação do acesso restabelecido;
 5. definir o "membro" de canal público (#883);
 6. não fazer join com a membership atual para contar, embora a policy de
    nomes de ex-membros possa restringir **quem aparece**, não **quantos**.
@@ -795,12 +820,14 @@ estritamente limitado e preservação exata: o número de faixas cresce com as
 alternâncias entre leitura e salto e com os períodos de membership, e nenhum
 limite foi demonstrado.
 
-**Pendente em D-2 (#1226):** o modelo (M3, M4 ou outro), a estratégia de
-armazenamento, a compactação permitida pelas I-1 a I-4, os limites e o que
-fazer quando um limite for atingido. Esse comportamento precisa ser explícito,
-como recusar ou sinalizar, nunca uma perda silenciosa. A comparação M4 contra
-M3 + D-1(C) continua como insumo, sem escolha. Nada disso é implementado
-nesta issue.
+**Resolvido na #1364:** o bitmap preserva exposições e lacunas sem compactação, portanto
+cumpre as I-1 a I-4. Ele limita o tamanho **por bloco**, não o da tabela, que cresce com os
+blocos ocupados por leitor.
+
+**Pendente na #1226:** o mecanismo que identifica a revogação (T-1), a policy no servidor e a
+remoção por exclusão de conta. Ver [`chat-read-exposure-1364.md`](../architecture/chat-read-exposure-1364.md), §§7, 8 e 14.1. A
+remoção por exclusão definitiva de conta (A-7) é a exceção aprovada à I-1: atende à
+privacidade, não ao espaço.
 
 ## 9. Projeções do cliente: unread, FIRST_UNREAD e virtualização
 
@@ -1036,10 +1063,8 @@ Nenhum teste ofensivo foi executado contra ambientes reais.
 - O contador de seq por conversa serializa os inserts da conversa até o commit
   (§6.2). O custo em conversas quentes deve ser medido (#1232).
 - **Count de receipts (#1224):** uma query por lote de mensagens visíveis,
-  nunca por mensagem. Com a alternativa C (§7.6), precisa de um índice novo
-  `(alvo, receipt_seq)`. Com M4 (§8), de um GiST sobre as faixas. Hoje só existe
-  o único `(user_id, alvo)`, então contar "leitores com cursor ≥ seq" seria um
-  scan da conversa.
+  nunca por mensagem. Com o modelo aprovado (A-1), usa o único
+  `(conversa, bloco, leitor)` da tabela de exposição e não precisa de GiST.
 - Lista nominal (#1225): keyset por `(horário efetivo, user_id)`, sob demanda.
 
 ## 13. Alternativas descartadas
@@ -1060,6 +1085,8 @@ Nenhum teste ofensivo foi executado contra ambientes reais.
 | Contar receipts pela membership atual                                | O receipt regride quando alguém sai (#687 §20)                                               |
 | `max()` sobre counts de respostas batch                              | Counts podem cair legitimamente, e respostas são snapshots não ordenáveis sem versão (§10.2) |
 | Versão incrementada só no avanço de cursor                           | Outras transições mudam counts sem mudar a versão (§10.3)                                    |
+| `int8multirange` na linha do cursor, para exposição                  | Cresce com a fragmentação e é regravado a cada escrita. Medido na #1364                      |
+| Exigir "mesma linha, mesma request" para a exposição                 | Substituído por A-1 e A-2 (§4)                                                               |
 | Fundir faixas de leitura através de lacunas, ou descartar faixas     | Credita sem evidência ou apaga recibos válidos (§8.4)                                        |
 | Converter token legado em seq só pelo id                             | Omite ou duplica mensagens reordenadas (§6.6)                                                |
 
@@ -1069,17 +1096,17 @@ Nenhum teste ofensivo foi executado contra ambientes reais.
 
 "Responsável" é a subissue que decide, não um sinal de que a decisão foi tomada.
 
-| Id  | Decisão                                                                                                                                                                       | Tipo                   | Responsável                                                            | Bloqueia               |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------- | ---------------------- |
-| D-1 | O que "Lido" afirma: cumulativo (A) ou exposição (B/C/D). Se mark-all, saltos e envio contam. Se marcar como não lida afeta um "Lido" já afirmado                             | Produto + arquitetura  | #1364, com #1226 (atribuída em 23/12/2026, §14.3.3); detecção na #1219 | #1224, #1227, #1228    |
-| D-2 | Modelo de elegibilidade e histórico de membership (M3, M4 ou outro), armazenamento, compactação e limites sob as I-1 a I-4 (§8.4). Membro de canal público                    | Arquitetura + policy   | #1226 (com #883)                                                       | #1224, #1225           |
-| D-3 | Posição da mensagem liberada pelo Link Safety: tail (a) ou posição original (b)                                                                                               | Produto                | #1221                                                                  | #1221                  |
-| D-4 | Atribuição da seq por trigger ou pela aplicação                                                                                                                               | Arquitetura            | #1216                                                                  | #1216                  |
-| D-5 | Mensagens anteriores ao corte ficam sem receipt (sub-reporte)                                                                                                                 | Produto                | #1216                                                                  | #1227                  |
-| D-6 | Estratégia de versão e consistência dos snapshots batch e dos sinais (§10.3)                                                                                                  | Arquitetura            | #1222, #1223, #1224                                                    | #1224                  |
-| D-7 | **Decidida (H2):** colunas `read_seq` e `read_seq_advanced_at` (§6.2.1), com os mesmos nomes na API (#1218)                                                                   | Arquitetura            | #1218                                                                  | #1227 (`Lido · 10:08`) |
-| D-8 | Política de rollback semântico com ordens divergentes (§6.5.1), seeding de `read_seq`, recuo manual recorrente (§14.3.2) e gate operacional de ativação e backfill verificado | Arquitetura + operação | #1221, integralmente (atribuída em 23/12/2026, §14.3.3)                | #1221                  |
-| D-9 | Política de tokens e paginação na troca de ordem (§6.6)                                                                                                                       | Arquitetura            | #1221                                                                  | #1221                  |
+| Id  | Decisão                                                                                                                                                                                             | Tipo                   | Responsável                                                            | Bloqueia               |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------- | ---------------------- |
+| D-1 | **Decidida em 30/12/2026:** exposição individual, em bitmap próprio e endpoint próprio (A-1, A-2, A-3, A-5, A-6). Mark-unread preserva. Mark-all, saltos e envio não contam. Falta implementar      | Produto + arquitetura  | #1364, com #1226 (atribuída em 23/12/2026, §14.3.3); detecção na #1219 | #1224, #1227, #1228    |
+| D-2 | **Decidida em 30/12/2026:** M4 sem histórico completo de períodos, exclusão, retenção e policy (A-4, A-7, A-8, A-9). Falta aprovar o mecanismo contra pendências após revogação (T-1) e implementar | Arquitetura + policy   | #1226 (com #883)                                                       | #1224, #1225           |
+| D-3 | Posição da mensagem liberada pelo Link Safety: tail (a) ou posição original (b)                                                                                                                     | Produto                | #1221                                                                  | #1221                  |
+| D-4 | Atribuição da seq por trigger ou pela aplicação                                                                                                                                                     | Arquitetura            | #1216                                                                  | #1216                  |
+| D-5 | **Decidida em 30/12/2026.** Leituras anteriores ao corte ficam sem receipt (sub-reporte). Mensagem antiga exposta depois dele pode gerar receipt (A-5)                                              | Produto                | #1216                                                                  | #1227                  |
+| D-6 | Estratégia de versão e consistência dos snapshots batch e dos sinais (§10.3)                                                                                                                        | Arquitetura            | #1222, #1223, #1224                                                    | #1224                  |
+| D-7 | **Decidida (H2):** colunas `read_seq` e `read_seq_advanced_at` (§6.2.1), com os mesmos nomes na API (#1218)                                                                                         | Arquitetura            | #1218                                                                  | #1227 (`Lido · 10:08`) |
+| D-8 | Política de rollback semântico com ordens divergentes (§6.5.1), seeding de `read_seq`, recuo manual recorrente (§14.3.2) e gate operacional de ativação e backfill verificado                       | Arquitetura + operação | #1221, integralmente (atribuída em 23/12/2026, §14.3.3)                | #1221                  |
+| D-9 | Política de tokens e paginação na troca de ordem (§6.6)                                                                                                                                             | Arquitetura            | #1221                                                                  | #1221                  |
 
 ### 14.2 Encaminhamentos por subissue
 
@@ -1149,16 +1176,23 @@ Registrados aqui, sem alterar issues remotas:
 8. **#1224/#1225:** batch com teto; versão conforme D-6 (§10.3); índices
    conforme D-1/D-2; policy. A #1224 não consome `read_seq` como receipt
    antes de D-1, D-2 e D-5 e dos contratos da #1221 e da #1226 (H4).
-9. **#1226:** D-2, incluindo armazenamento e compactação sob I-1 a I-4.
+9. **#1226:** policy, identificação de revogações, exclusão de conta, retenção e verificações
+   reutilizáveis pela #1224 e pela #1225. A coleta da #1364 não é ativada antes disso.
 10. **#1231:** limite de taxa por réplica e os itens do §11.
 11. Fora deste épico: o `COUNT` de unread em canais enormes nunca lidos (§12).
 
-### 14.3 Proposta de resolução de D-1 e D-8 (não aprovada)
+### 14.3 Resolução de D-1 e proposta para D-8
 
-Recomendação para decisão. Nada aqui está implementado, decidido ou aprovado. O
-que foi aprovado em 23/12/2026 é só quem responde por cada decisão (§14.3.3).
+**D-1 foi decidida em 30/12/2026** (§14.3.1) e não está implementada. A parte de D-8
+continua sendo proposta, sem aprovação. Em 23/12/2026 foi aprovado só quem responde por
+cada decisão (§14.3.3).
 
 #### 14.3.1 D-1: exposição individual
+
+**Decisão vigente (30/12/2026):** A-1 a A-9, em
+[`chat-read-exposure-1364.md`](../architecture/chat-read-exposure-1364.md). As faixas
+`int8multirange` **não** foram adotadas. O restante desta seção registra a análise que levou à
+decisão; onde divergir, vale o documento da #1364.
 
 **`receipt_seq` isolado não basta.** A versão anterior desta proposta
 recomendava a alternativa C (§7.6): um segundo número monotônico na linha. Ela
@@ -1172,19 +1206,19 @@ número só afirma "tudo até aqui", e a exposição não tem essa forma:
 | Sem limite inferior                        | O número não diz onde a evidência começa. A primeira exposição na seq 500 credita 1–499, inclusive o que é anterior à entrada do leitor, a uma ausência (§8.3) ou ao corte de D-5                                                                                  |
 | Deep link para mensagem anterior ao cursor | Com `read_seq = 100` por mark-all e `receipt_seq = 40`, abrir a 70 é exposição real. Gravar 70 credita 41–69; não gravar perde a 70. Além disso, nem o cursor legado nem `read_seq` avançam, e o `WHERE` atual do upsert (`L OR S`, §6.2.1) não escreveria a linha |
 
-**Alternativa recomendada, ainda não aprovada: faixas descontínuas** (D no §7.6,
-M4 no §8.3), a avaliar como uma coluna `int8multirange` **na mesma linha** de
+**Alternativa avaliada antes da #1364, não adotada: faixas descontínuas** (D no §7.6,
+M4 no §8.3), como uma coluna `int8multirange` **na mesma linha** de
 `chat.conversation_read_state`. A fonte de verdade continua única, sem tabela
 mensagem × leitor.
 
-**Condições.** A recomendação só vale se as duas se confirmarem:
+**Condições da época,** ambas resolvidas em 30/12/2026:
 
 1. **Produto** decide que "Lido" afirma exposição individual, e não leitura
    cumulativa. Se escolher a cumulativa (A), as faixas não são necessárias.
 2. **D-2 (#1226)** é resolvida em conjunto: elegibilidade, períodos de
    membership, compactação e limites sob as I-1 a I-4 (§8.4).
 
-**Regras propostas**
+**Regras** (mantidas pela decisão, com o horário definido em A-3)
 
 | Operação                            | Proposta                                                                                                                                                 |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1194,7 +1228,7 @@ mensagem × leitor.
 | Responder ou enviar mensagem        | Não gera receipt automaticamente                                                                                                                         |
 | `ACKNOWLEDGED`                      | Continua independente: não gera receipt nem é gerado por ele                                                                                             |
 | Backfill e seeding                  | Nunca fabricam evidência                                                                                                                                 |
-| Horário individual (`Lido · 10:08`) | Exige decisão específica. As faixas não guardam horário, e `read_seq_advanced_at` é do cursor cumulativo (§6.2.1)                                        |
+| Horário individual (`Lido · 10:08`) | Minuto do primeiro registro, só em DM direta (A-3). O bitmap não guarda horário, e `read_seq_advanced_at` é do cursor cumulativo (§6.2.1)                |
 | Protocolo                           | O cliente declara os ids expostos e o servidor resolve a seq de cada um. Informar só os extremos creditaria o que está entre eles                        |
 | Capability                          | Desligada por padrão e anunciada só quando todos os slots que podem receber tráfego, inclusive o alvo de rollback, forem #1218+ e aceitarem a declaração |
 
@@ -1203,7 +1237,7 @@ só responde `400` a um campo novo se o corpo chegar com tamanho conhecido. Sem
 isso, ignora o corpo, faz mark-all e responde `200` (SEC-02; contrato da API,
 seção _Unknown body length and pods before #1218_).
 
-**A validar antes de aprovar**
+**O que faltava validar** (respondido na #1364)
 
 - **Fragmentação.** Faixas de inteiros adjacentes se fundem sem creditar nada
   (`[1,41)` e `[41,51)` viram `[1,51)`). Tudo o que não gera receipt, porém, abre
@@ -1231,15 +1265,16 @@ isso. Pontos a considerar, sem escolha:
 - `read_seq` não recua nessa operação, mas isso é regra do cursor cumulativo e não
   responde à pergunta.
 
-A resposta entra no contrato de D-1.
+A resposta entra no contrato de D-1. **Respondida em 30/12/2026:** o "Lido"
+permanece.
 
-- **Responsáveis:** Produto decide o que "Lido" afirma e a questão acima, na
-  #1364 e com a #1226. Propostos: Arquitetura e chat-service, o modelo e o
-  protocolo; Web, a detecção (#1219); Segurança revisa.
-- **Critérios de aceite propostos:** nenhuma linha da tabela de regras gera
+**Validação feita na #1364** (§§4 e 6 do documento). As faixas são exatas, mas não têm limite
+de recursos, e o GiST não filtra leitores. Por isso foi aprovado o bitmap por bloco.
+
+- **Critérios de aceite da implementação:** nenhuma linha da tabela de regras gera
   receipt onde ela diz que não; cada um dos quatro casos acima tem teste; deep
   link anterior ao cursor é registrado sem mover o cursor; concorrência preserva
-  a união das faixas; mistura de versões não fabrica nem perde evidência em
+  a união das exposições; mistura de versões não fabrica nem perde evidência em
   silêncio.
 
 #### 14.3.2 D-8: da ordem legada para a sequência
@@ -1326,14 +1361,15 @@ e nenhum consumidor pode exibi-lo como horário de leitura.
 Aprovada em 23/12/2026 e registrada nas issues. A transferência atribui a
 responsabilidade; não aprova modelo, armazenamento nem predicado.
 
-| Item                             | Responsável (aprovado)              | O que continua sem decisão                                                                                                                                                          |
-| -------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D-1                              | #1364, coordenada com a #1226 (D-2) | O que "Lido" afirma, o efeito de marcar como não lida e a representação. `receipt_seq` isolado está rejeitado como prova de exposição; `int8multirange` não está aprovado (§14.3.1) |
-| D-8                              | #1221, integralmente                | Predicado, seeding, recuo manual, gate, capability e cutover (§14.3.2)                                                                                                              |
-| Timeout de leitura HTTP (SR-004) | #1365                               | O prazo. O chat-service define `ReadHeaderTimeout`, mas não um prazo para o corpo, que a #1218 passou a ler em todo caso. Risco preexistente, não bloqueia a entrega parcial        |
+| Item                             | Responsável (aprovado)              | O que continua sem decisão                                                                                                                                                   |
+| -------------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D-1                              | #1364, coordenada com a #1226 (D-2) | Nada em D-1, decidida em 30/12/2026 (§14.3.1). Falta a implementação. `receipt_seq` isolado e `int8multirange` não foram adotados                                            |
+| D-8                              | #1221, integralmente                | Predicado, seeding, recuo manual, gate, capability e cutover (§14.3.2)                                                                                                       |
+| Timeout de leitura HTTP (SR-004) | #1365                               | O prazo. O chat-service define `ReadHeaderTimeout`, mas não um prazo para o corpo, que a #1218 passou a ler em todo caso. Risco preexistente, não bloqueia a entrega parcial |
 
-A #1224 e os demais usos de receipts continuam bloqueados: D-1, D-2 e D-5 e os
-contratos da #1221 e da #1226 (H4), além de D-6 para a #1224.
+A #1224 e os demais usos de receipts continuam bloqueados: D-1, D-2 e D-5 estão
+decididas, mas faltam a implementação da #1364, os contratos da #1221 e da #1226 (H4) e, para
+a #1224, D-6.
 
 A #1218 **não está concluída**: segue aberta até o merge, a validação em
 `nchat-dev` e a confirmação das transferências.
