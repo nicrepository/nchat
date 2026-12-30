@@ -65,7 +65,13 @@ const TONE_MATCHERS: ReadonlyArray<readonly [(mime: string) => boolean, Attachme
     "spreadsheet",
   ],
   [(mime) => mime.includes("presentation") || mime.includes("powerpoint"), "presentation"],
-  [(mime) => mime.includes("wordprocessing") || mime.includes("opendocument.text"), "document"],
+  [
+    (mime) =>
+      mime.includes("wordprocessing") ||
+      mime.includes("opendocument.text") ||
+      mime === "application/rtf",
+    "document",
+  ],
   [(mime) => mime === "application/zip", "archive"],
   [
     (mime) => mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/"),

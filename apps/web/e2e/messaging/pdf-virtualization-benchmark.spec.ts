@@ -181,7 +181,7 @@ test.describe("PDF virtualization benchmark (#1206)", () => {
     await page.goto(`/chat/channel/${channelId}`);
     await page.getByTestId(`chat-message-attachment-document-${attachmentId}`).click();
 
-    const canvas = page.getByRole("region", { name: "Páginas do PDF" });
+    const canvas = page.getByRole("region", { name: "Páginas do documento" });
     const stage = page.getByTestId("pdf-virtual-stage");
     await expect(stage).toBeVisible();
 
@@ -306,7 +306,7 @@ test.describe("PDF virtualization benchmark (#1206)", () => {
 
     await page.goto(`/chat/channel/${channelId}`);
     await page.getByTestId(`chat-message-attachment-document-${attachmentId}`).click();
-    const canvas = page.getByRole("region", { name: "Páginas do PDF" });
+    const canvas = page.getByRole("region", { name: "Páginas do documento" });
     await expect(canvas.getByRole("img", { name: "Página 1", exact: true })).toBeVisible();
 
     // Scroll near page 10 first so it mounts, then align its top edge with the viewport top

@@ -64,7 +64,7 @@ async function openPdf(page: Page, id: string) {
   await page.goto(`/chat/channel/${id}`);
   const trigger = page.getByTestId("chat-message-attachment-document-pdf-pages");
   await trigger.click();
-  const canvas = page.getByRole("region", { name: "Páginas do PDF" });
+  const canvas = page.getByRole("region", { name: "Páginas do documento" });
   const image = (number: number) =>
     canvas.getByRole("img", { name: `Página ${number}`, exact: true });
   await expect(image(1)).toBeInViewport();

@@ -22,6 +22,7 @@ const FULL_PREVIEW_MIMES = new Set([
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   "application/vnd.oasis.opendocument.text",
+  "application/rtf",
   "application/vnd.oasis.opendocument.spreadsheet",
 ]);
 

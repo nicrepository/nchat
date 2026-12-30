@@ -129,7 +129,7 @@ test.describe("Text and search inside a PDF (#1208)", () => {
     page,
   }, testInfo) => {
     const { viewer } = await openDocumentPreview(page, testInfo, report);
-    const pages = viewer.getByRole("region", { name: "Páginas do PDF" });
+    const pages = viewer.getByRole("region", { name: "Páginas do documento" });
     await pages.evaluate((element) => {
       element.scrollTop = 3000;
     });
