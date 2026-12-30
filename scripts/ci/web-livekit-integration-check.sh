@@ -312,4 +312,25 @@ print(f"  [OK] connect-src == {sorted(tokens)}")
 print(f"  [OK] $host resolved to {observed_host_wss.removeprefix('wss://')!r} at request time")
 PY
 
+# --- 7. A missing static file is a 404 nobody keeps (issue #1392) ----------
+#
+# Answering it with the app would let the CDN keep a page under the address of a
+# script for hours, when two releases answer side by side during a rollout.
+while read -r path want_status want_type want_cache; do
+  got="$(curl -sS --max-time 10 -o /dev/null \
+    -w '%{http_code} %{content_type} [%header{cache-control}]' "http://127.0.0.1:$HOST_PORT$path")"
+  case "$got" in
+    "$want_status $want_type"*" [$want_cache]") ;;
+    *)
+      echo "error: $path answered '$got', expected '$want_status $want_type [$want_cache]'." >&2
+      exit 1
+      ;;
+  esac
+done <<'CASES'
+/appearance.js?v=2 200 application/javascript
+/assets/of-another-release.js 404 text/html no-store
+/of-another-release.js?v=2 404 text/html no-store
+/chat/channel/some-id 200 text/html
+CASES
+
 echo "Web LiveKit integration check passed."
