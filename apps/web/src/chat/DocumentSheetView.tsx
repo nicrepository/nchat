@@ -1,3 +1,9 @@
+import {
+  MAX_DOCUMENT_ZOOM,
+  MIN_MANUAL_DOCUMENT_ZOOM,
+  stepDocumentZoomIn,
+  stepDocumentZoomOut,
+} from "./documentZoom";
 import type { DocumentPreviewSheet } from "./filesApi";
 
 interface ToolbarProps {
@@ -13,8 +19,8 @@ export function DocumentSheetToolbar({ zoom, setZoom }: ToolbarProps) {
         type="button"
         className="attachment-viewer__icon-button"
         aria-label="Reduzir zoom"
-        disabled={zoom <= 0.5}
-        onClick={() => setZoom(zoom - 0.25)}
+        disabled={zoom <= MIN_MANUAL_DOCUMENT_ZOOM}
+        onClick={() => setZoom(stepDocumentZoomOut(zoom))}
       >
         <span className="material-symbols-outlined" aria-hidden="true">
           zoom_out
@@ -25,8 +31,8 @@ export function DocumentSheetToolbar({ zoom, setZoom }: ToolbarProps) {
         type="button"
         className="attachment-viewer__icon-button"
         aria-label="Aumentar zoom"
-        disabled={zoom >= 2}
-        onClick={() => setZoom(zoom + 0.25)}
+        disabled={zoom >= MAX_DOCUMENT_ZOOM}
+        onClick={() => setZoom(stepDocumentZoomIn(zoom))}
       >
         <span className="material-symbols-outlined" aria-hidden="true">
           zoom_in

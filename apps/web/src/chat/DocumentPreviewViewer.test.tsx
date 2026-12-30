@@ -223,11 +223,15 @@ describe("pages", () => {
     expect(screen.getByText("100%")).toBeInTheDocument();
   });
 
-  it("shows a manifest fetch failure as an alert", async () => {
-    mockManifest.mockRejectedValue(new Error("boom"));
+  it("shows a manifest fetch failure as an alert and loads on a retry", async () => {
+    mockManifest.mockRejectedValueOnce(new Error("boom")).mockResolvedValue(pagesManifest());
+    const user = userEvent.setup();
     render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByRole("img", { name: "Página 1" })).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 
@@ -562,6 +566,50 @@ describe("sheets", () => {
     expect(screen.getByRole("columnheader", { name: "A" })).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "1" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Próxima página" })).not.toBeInTheDocument();
+  });
+
+  it("zooms the table with the buttons and the keyboard, within bounds", async () => {
+    mockManifest.mockResolvedValue(sheetsManifest());
+    const user = userEvent.setup();
+    render(
+      <DocumentPreviewViewer
+        attachment={attachment({ contentType: "text/csv", filename: "report.csv" })}
+        onClose={onClose}
+      />,
+    );
+    await screen.findByRole("table");
+
+    await user.click(screen.getByRole("button", { name: "Aumentar zoom" }));
+    expect(screen.getByText("125%")).toBeInTheDocument();
+    await user.keyboard("+++++");
+    expect(screen.getByText("250%")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Aumentar zoom" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Reduzir zoom" }));
+    expect(screen.getByText("200%")).toBeInTheDocument();
+    await user.keyboard("0");
+    expect(screen.getByText("100%")).toBeInTheDocument();
+    await user.keyboard("-");
+    expect(screen.getByText("75%")).toBeInTheDocument();
+  });
+
+  it("never shows the table of the document opened before", async () => {
+    mockManifest.mockImplementation((id: string) =>
+      Promise.resolve(sheetsManifest({ attachmentId: id })),
+    );
+    const csv = { contentType: "text/csv", filename: "report.csv" };
+    const { rerender } = render(
+      <DocumentPreviewViewer attachment={attachment(csv)} onClose={onClose} />,
+    );
+    await screen.findByRole("cell", { name: "1" });
+    mockSheet.mockReturnValue(new Promise(() => {}));
+    rerender(
+      <DocumentPreviewViewer attachment={attachment({ ...csv, id: "att-2" })} onClose={onClose} />,
+    );
+
+    await waitFor(() =>
+      expect(mockSheet).toHaveBeenLastCalledWith("att-2", 1, expect.any(AbortSignal)),
+    );
+    expect(screen.queryByRole("cell")).not.toBeInTheDocument();
   });
 
   it("shows a truncation note when the sheet was cut", async () => {
