@@ -14,7 +14,13 @@
  */
 
 import { findFirstUnreadBoundary, isEligibleUnreadMessage } from "./chatViewportState";
-import { compareTimelinePositions, type TimelinePosition } from "./messages/messageOrder";
+import { parseInstant } from "./instant";
+import {
+  compareTimelinePositions,
+  inSameOrder,
+  parseMessageSeq,
+  type TimelinePosition,
+} from "./messages/messageOrder";
 
 /** A message's own position: what a reader can be observed to have read. */
 export interface ReadPosition {
@@ -31,6 +37,62 @@ export interface ReadPosition {
  */
 export interface ReadProgress {
   readThrough: ReadPosition;
+}
+
+/** A read point the server confirmed, and the epoch it stands under. */
+export interface ConfirmedRead {
+  readThrough: TimelinePosition | null;
+  unreadEpoch?: number;
+}
+
+/** What read_cursor.updated says (issue #1223): a stored position, no count. */
+export interface ReadCursorUpdate extends ConfirmedRead {
+  unreadEpoch: number;
+  /** The cumulative claim. Absent is "not said here", never "none". */
+  readSeq?: string;
+}
+
+/**
+ * The server's read point off the wire (issue #1082): a message position, an
+ * instant (`message_id` null), or null when the viewer never read here.
+ * Anything malformed is treated as absent, never as a position.
+ */
+export function parseReadThrough(raw: unknown): TimelinePosition | null | undefined {
+  if (raw === null) return null;
+  if (typeof raw !== "object") return undefined;
+  const point = raw as Record<string, unknown>;
+  const { created_at: createdAt, message_id: messageId } = point;
+  const messageSeq = parseMessageSeq(point.message_seq);
+  if (typeof createdAt !== "string" || createdAt === "") return undefined;
+  if (messageId !== null && typeof messageId !== "string") return undefined;
+  return { createdAt, id: messageId, ...(messageSeq === undefined ? {} : { messageSeq }) };
+}
+
+export function isUnreadEpoch(raw: unknown): raw is number {
+  return typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0;
+}
+
+/**
+ * The read_cursor block of read_cursor.updated. Refused whole when any part of
+ * it cannot be read: half of a position is another position.
+ */
+export function parseReadCursor(raw: unknown): ReadCursorUpdate | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const {
+    unread_epoch: unreadEpoch,
+    read_through: rawPoint,
+    read_seq: rawSeq,
+  } = raw as Record<string, unknown>;
+  const readThrough = parseReadThrough(rawPoint);
+  if (!isUnreadEpoch(unreadEpoch) || readThrough === undefined) return undefined;
+  if (readThrough) {
+    const { message_seq: sentSeq } = rawPoint as Record<string, unknown>;
+    if (!parseInstant(readThrough.createdAt)) return undefined;
+    if (sentSeq !== undefined && readThrough.messageSeq === undefined) return undefined;
+  }
+  if (rawSeq === undefined) return { unreadEpoch, readThrough };
+  const readSeq = parseMessageSeq(rawSeq);
+  return readSeq === undefined ? undefined : { unreadEpoch, readThrough, readSeq };
 }
 
 interface PositionedMessage extends ReadPosition {
@@ -70,14 +132,16 @@ export function isReadThrough(
  * every confirmed read frontier is held to (#1082). The server's read point
  * never moves back, so an answer whose point is behind one already confirmed
  * was computed before that point was written: it is stale, whatever order the
- * requests started or the answers arrived in.
+ * requests started or the answers arrived in. Points in different orders are
+ * neither behind nor ahead of each other (#1223).
  */
 export function isBehind(
   point: TimelinePosition | null,
   frontier: TimelinePosition | null | undefined,
 ): boolean {
   if (!frontier) return false;
-  return point === null || compareTimelinePositions(point, frontier) < 0;
+  if (point === null) return true;
+  return inSameOrder(point, frontier) && compareTimelinePositions(point, frontier) < 0;
 }
 
 /** Normalized manual mark-as-unread epoch (issue #1316). */
@@ -90,21 +154,21 @@ export function readEpochOf(state?: { unreadEpoch?: number } | null): number {
  * readThrough) order (issue #1316). A higher epoch always wins even when its
  * read cursor is earlier.
  */
-export function isReadStateBehind(
-  candidate: { readThrough: TimelinePosition | null; unreadEpoch?: number },
-  frontier: { readThrough: TimelinePosition | null; unreadEpoch?: number },
-): boolean {
+export function isReadStateBehind(candidate: ConfirmedRead, frontier: ConfirmedRead): boolean {
   const candidateEpoch = readEpochOf(candidate);
   const frontierEpoch = readEpochOf(frontier);
   if (candidateEpoch !== frontierEpoch) return candidateEpoch < frontierEpoch;
   return isBehind(candidate.readThrough, frontier.readThrough);
 }
 
-export function isReadStateAhead(
-  candidate: { readThrough: TimelinePosition | null; unreadEpoch?: number },
-  frontier: { readThrough: TimelinePosition | null; unreadEpoch?: number },
-): boolean {
+export function isReadStateAhead(candidate: ConfirmedRead, frontier: ConfirmedRead): boolean {
   return isReadStateBehind(frontier, candidate);
+}
+
+/** Whether only the server can say which of the two is later (#1223). */
+export function isReadStateIncomparable(a: ConfirmedRead, b: ConfirmedRead): boolean {
+  if (readEpochOf(a) !== readEpochOf(b) || !a.readThrough || !b.readThrough) return false;
+  return !inSameOrder(a.readThrough, b.readThrough);
 }
 
 /**

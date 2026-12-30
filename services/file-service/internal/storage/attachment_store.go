@@ -227,6 +227,22 @@ func (s *PGXAttachmentStore) MarkFailed(ctx context.Context, attachmentID, failu
 	return nil
 }
 
+// queueDraftObjects reclaims everything a removed draft had in storage: the
+// file and the preview made of it before it was sent (issue #1396), first page
+// and others. The sweep of expired previews skips removed attachments, so what
+// is not queued here is never reclaimed.
+const queueDraftObjects = `queued AS (
+			INSERT INTO files.object_cleanup_jobs (object_key)
+			SELECT storage_object_key FROM removed
+			UNION
+			SELECT ` + previewObjectKeyExpr + ` FROM removed WHERE preview_object_id IS NOT NULL
+			UNION
+			SELECT 'nchat/previews/' || pages.object_id::text
+			FROM files.attachment_preview_pages AS pages
+			JOIN removed ON removed.id = pages.attachment_id
+			ON CONFLICT (object_key) DO NOTHING
+		)`
+
 // CancelDraft atomically hides a caller-owned, unpublished message draft and
 // queues its stored object for deletion. The candidate intentionally includes
 // an already deleted row, making a repeated cancellation return success.
@@ -259,12 +275,8 @@ func (s *PGXAttachmentStore) CancelDraft(ctx context.Context, attachmentID, uplo
 				updated_at = now()
 			FROM candidate AS c
 			WHERE a.id = c.id
-			RETURNING c.storage_object_key
-		), queued AS (
-			INSERT INTO files.object_cleanup_jobs (object_key)
-			SELECT storage_object_key FROM removed
-			ON CONFLICT (object_key) DO NOTHING
-		)
+			RETURNING a.id, c.storage_object_key, a.preview_object_id
+		), `+queueDraftObjects+`
 		SELECT EXISTS (SELECT 1 FROM candidate)`, attachmentID, uploaderID).Scan(&found)
 	if err != nil {
 		return fmt.Errorf("cancel attachment draft: %w", err)
@@ -308,12 +320,8 @@ func (s *PGXAttachmentStore) ExpireDrafts(ctx context.Context, limit int) (int, 
 				updated_at = now()
 			FROM candidates AS c
 			WHERE a.id = c.id
-			RETURNING c.storage_object_key
-		), queued AS (
-			INSERT INTO files.object_cleanup_jobs (object_key)
-			SELECT storage_object_key FROM removed
-			ON CONFLICT (object_key) DO NOTHING
-		)
+			RETURNING a.id, c.storage_object_key, a.preview_object_id
+		), `+queueDraftObjects+`
 		SELECT count(*) FROM removed`, limit).Scan(&expired)
 	if err != nil {
 		return 0, fmt.Errorf("expire attachment drafts: %w", err)
@@ -979,6 +987,9 @@ func (s *PGXAttachmentStore) GetPreviewPage(
 //	$1 workspace_id   $2 destination id   $3 listable statuses   $4 limit
 //	$5 cursor created_at   $6 cursor id   (only with listAttachmentsAfterCursor)
 //
+// An attachment still waiting for its message is not listed, for its uploader
+// either: nothing was sent to this conversation yet.
+//
 // Each constant is the filter only; listAttachmentsSQL appends the optional
 // cursor predicate and the fixed order. Every fragment is a compile-time
 // constant, so no request value ever becomes SQL text.
@@ -993,6 +1004,7 @@ const (
 		  AND a.workspace_id = $1
 		  AND a.channel_id = $2
 		  AND a.status = ANY($3)
+		  AND a.draft_expires_at IS NULL
 		  AND NOT EXISTS (
 		      SELECT 1
 		      FROM chat.message_attachments AS ma
@@ -1011,6 +1023,7 @@ const (
 		  AND a.workspace_id = $1
 		  AND a.conversation_id = $2
 		  AND a.status = ANY($3)
+		  AND a.draft_expires_at IS NULL
 		  AND NOT EXISTS (
 		      SELECT 1
 		      FROM chat.message_attachments AS ma
@@ -1256,6 +1269,10 @@ func listableStatuses() []string {
 // onto a one-row source guarantees a single result row so an invalid session
 // (401) stays distinguishable from an invisible attachment (404) without a
 // second query.
+//
+// An attachment nobody has sent yet (draft_expires_at is cleared by the message
+// that carries it) belongs to its uploader alone: being in the conversation is
+// what lets someone read what was sent there, not what is still being written.
 const authorizedAttachmentQuery = authsession.ActiveSessionCTE + `,
 	authorized AS (
 		SELECT a.id, a.workspace_id, a.destination_kind, a.status,
@@ -1274,6 +1291,7 @@ const authorizedAttachmentQuery = authsession.ActiveSessionCTE + `,
 		CROSS JOIN active_session AS active
 		WHERE a.id = $3
 		  AND a.deleted_at IS NULL
+		  AND (a.draft_expires_at IS NULL OR a.uploader_id = active.user_id)
 		  AND NOT EXISTS (
 		      SELECT 1
 		      FROM chat.message_attachments AS ma

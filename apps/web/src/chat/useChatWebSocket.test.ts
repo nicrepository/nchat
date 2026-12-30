@@ -924,39 +924,76 @@ describe("useChatWebSocket", () => {
     expect(onConversationAvailable).not.toHaveBeenCalled();
   });
 
-  // Issue #1222: until #1223 consumes them, both events are inert here, even for
-  // the open conversation. conversation.read stays the one that refetches.
-  it("ignores read_cursor.updated and read_counts.invalidated", () => {
-    const handlers = {
-      onMessageCreated: vi.fn(),
-      onMessageUpdated: vi.fn(),
-      onConversationAvailable: vi.fn(),
-      onConversationRead: vi.fn(),
-      onConversationUnread: vi.fn(),
-      onConversationUpdated: vi.fn(),
-      onConversationEvent: vi.fn(),
-      onReactionError: vi.fn(),
-    };
-    renderHook(() => useChatWebSocket({ kind: "channel", targetId: "ch-1", ...handlers }));
-    const socket = FakeWebSocket.instances[0];
-    const sent = socket.sentMessages.length;
-    act(() => {
-      for (const target_id of ["ch-1", "ch-elsewhere"]) {
-        socket.simulateMessage({
-          type: "read_cursor.updated",
-          target_type: "channel",
-          target_id,
-          read_cursor: { unread_epoch: 1, read_through: null, read_seq: "9007199254740993" },
-        });
-        socket.simulateMessage({
-          type: "read_counts.invalidated",
-          target_type: "channel",
-          target_id,
-        });
-      }
+  describe("read_cursor.updated (issue #1223)", () => {
+    const frame = (over: Record<string, unknown> = {}) => ({
+      schema_version: 1,
+      type: "read_cursor.updated",
+      workspace_id: "workspace-1",
+      target_type: "channel",
+      target_id: "ch-elsewhere",
+      recipient_user_id: "user-1",
+      event_id: "event-1",
+      created_at: "2026-07-15T10:04:00Z",
+      read_cursor: {
+        unread_epoch: 3,
+        read_through: { created_at: "2026-07-15T10:03:00Z", message_id: "m-1" },
+        read_seq: "9007199254740993",
+      },
+      ...over,
     });
-    for (const handler of Object.values(handlers)) expect(handler).not.toHaveBeenCalled();
-    expect(socket.sentMessages).toHaveLength(sent);
+
+    function receive(message: Record<string, unknown>) {
+      const onReadCursorUpdated = vi.fn();
+      const others = {
+        onMessageCreated: vi.fn(),
+        onConversationAvailable: vi.fn(),
+        onConversationRead: vi.fn(),
+        onConversationUnread: vi.fn(),
+        onConversationUpdated: vi.fn(),
+        onConversationEvent: vi.fn(),
+        onReactionError: vi.fn(),
+      };
+      renderHook(() =>
+        useChatWebSocket({ kind: "channel", targetId: "ch-1", onReadCursorUpdated, ...others }),
+      );
+      const socket = FakeWebSocket.instances[0];
+      const sent = socket.sentMessages.length;
+      act(() => socket.simulateMessage(message));
+      for (const handler of Object.values(others)) expect(handler).not.toHaveBeenCalled();
+      expect(socket.sentMessages).toHaveLength(sent);
+      return onReadCursorUpdated;
+    }
+
+    it("hands on the parsed cursor, for a conversation this hook is not subscribed to too", () => {
+      expect(receive(frame())).toHaveBeenCalledExactlyOnceWith({
+        workspaceId: "workspace-1",
+        recipientUserId: "user-1",
+        target: { kind: "channel", targetId: "ch-elsewhere" },
+        cursor: {
+          unreadEpoch: 3,
+          readThrough: { createdAt: "2026-07-15T10:03:00Z", id: "m-1" },
+          readSeq: "9007199254740993",
+        },
+      });
+    });
+
+    it.each([
+      ["no cursor", { read_cursor: undefined }],
+      ["a cursor it cannot read", { read_cursor: { unread_epoch: 3 } }],
+      ["no recipient", { recipient_user_id: undefined }],
+      ["no workspace", { workspace_id: undefined }],
+      ["a target that is no conversation", { target_type: "user" }],
+      ["no target", { target_id: "" }],
+    ])("drops a frame with %s", (_name, over) => {
+      expect(receive(frame(over))).not.toHaveBeenCalled();
+    });
+
+    // Off on the server, and nothing here consumes it until #1224.
+    it("leaves read_counts.invalidated inert", () => {
+      expect(
+        receive({ type: "read_counts.invalidated", target_type: "channel", target_id: "ch-1" }),
+      ).not.toHaveBeenCalled();
+    });
   });
 
   it("routes conversation.available for a dm target too", () => {

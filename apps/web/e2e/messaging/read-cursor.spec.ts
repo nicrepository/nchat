@@ -1,4 +1,4 @@
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
 
 import {
   CURRENT_USER_ID,
@@ -8,6 +8,7 @@ import {
   dropWebSocket,
   emitConversationAvailable,
   emitMessageCreated,
+  emitReadCursorUpdated,
   installMessagingMocks,
   makeMessage,
   uniqueId,
@@ -503,6 +504,136 @@ test.describe("read cursor (#1082)", () => {
     // Tab A's next authoritative read converges on B's cursor.
     await tabA.reload();
     await expect.poll(() => sidebarUnread(tabA)).toBe(0);
+  });
+});
+
+/**
+ * #1223 — two contexts of one user over one mocked server. The frames are the
+ * ones the backend sends, but the mock sends them: that it publishes them after
+ * the commit, and to whom, is proven by chat-service's own tests.
+ */
+test.describe("read cursor across sessions (#1223)", () => {
+  /** A context of its own, and every read write and sidebar fetch it makes. */
+  async function session(browser: Browser, scenario: MessagingScenario) {
+    const context = await browser.newContext({
+      storageState: test.info().project.use.storageState,
+    });
+    const page = await context.newPage();
+    const sent = { writes: [] as string[], sidebar: 0 };
+    page.on("request", (request) => {
+      const { pathname } = new URL(request.url());
+      if (/\/(read|unread)$/.test(pathname)) sent.writes.push(pathname);
+      if (pathname.endsWith("/api/chat/sidebar")) sent.sidebar += 1;
+    });
+    await installMessagingMocks(page, scenario);
+    return { context, page, sent };
+  }
+
+  const scrollTop = (page: Page) => page.locator(LIST).evaluate((el) => el.scrollTop);
+
+  test("a read elsewhere converges here: no reload, no write back, nothing moves", async ({
+    browser,
+  }, testInfo) => {
+    const { targetId, scenario, lastId } = conversation(testInfo, "cross-read", 20, 30);
+    const target = { kind: "channel" as const, targetId };
+    const here = await session(browser, scenario);
+    const there = await session(browser, scenario);
+    try {
+      await here.page.goto(`/chat/channel/${targetId}`);
+      await landedOnBoundary(here.page);
+      await expect.poll(() => here.sent.writes.length).toBeGreaterThan(0);
+      await expect.poll(() => sidebarUnread(here.page)).toBe(serverUnread(scenario, targetId));
+      const readHere = scenario.readCursors.get(`channel:${targetId}`)!;
+
+      await there.page.goto(`/chat/channel/${targetId}`);
+      await landedOnBoundary(there.page);
+      await there.page.getByRole("button", { name: /^Ir para o final da conversa/ }).click();
+      await expect.poll(() => cursorWrites(scenario).at(-1)).toBe(lastId);
+      expect(await sidebarUnread(here.page)).toBeGreaterThan(0);
+
+      const before = { top: await scrollTop(here.page), ...structuredClone(here.sent) };
+      await emitReadCursorUpdated(here.page, scenario, target, { legacy: "read" });
+      await expect.poll(() => sidebarUnread(here.page)).toBe(0);
+      await expect(
+        here.page.getByRole("button", { name: "Ir para o final da conversa", exact: true }),
+      ).toBeVisible();
+      await expect(here.page.getByRole("separator", { name: "Novas mensagens" })).toBeInViewport();
+
+      // The same again, and one from before it all.
+      await emitReadCursorUpdated(here.page, scenario, target);
+      await emitReadCursorUpdated(here.page, scenario, target, { cursor: readHere });
+      await here.page.waitForTimeout(1_000);
+      expect(await sidebarUnread(here.page)).toBe(0);
+      expect(await scrollTop(here.page)).toBe(before.top);
+      expect(here.sent.writes).toEqual(before.writes);
+      expect(here.sent.sidebar).toBe(before.sidebar + 1);
+    } finally {
+      await here.context.close();
+      await there.context.close();
+    }
+  });
+
+  test("a mark-as-unread elsewhere brings the count back and is not read again here", async ({
+    browser,
+  }, testInfo) => {
+    const { targetId, scenario } = conversation(testInfo, "cross-unread", 30, 0);
+    const target = { kind: "channel" as const, targetId };
+    const here = await session(browser, scenario);
+    const there = await session(browser, scenario);
+    try {
+      for (const { page } of [here, there]) {
+        await page.goto(`/chat/channel/${targetId}`);
+        await landedOnTail(page);
+      }
+      const row = there.page.locator("[data-message-id]").filter({ hasText: "Mensagem lida 27" });
+      await row.hover();
+      await row.getByRole("button", { name: "Mais ações" }).click();
+      await there.page.getByRole("menuitem", { name: "Marcar como não lida" }).click();
+      await expect.poll(() => sidebarUnread(there.page)).toBe(3);
+
+      const top = await scrollTop(here.page);
+      await emitReadCursorUpdated(here.page, scenario, target, { legacy: "unread" });
+      await expect.poll(() => sidebarUnread(here.page)).toBe(3);
+      // A read from before the rewind turns up late, with the tail on screen.
+      await emitReadCursorUpdated(here.page, scenario, target, { cursor: 29, epoch: 0 });
+      await here.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await here.page.waitForTimeout(1_000);
+      expect(await sidebarUnread(here.page)).toBe(3);
+      expect(await scrollTop(here.page)).toBe(top);
+      expect(here.sent.writes).toEqual([]);
+      expect(serverUnread(scenario, targetId)).toBe(3);
+    } finally {
+      await here.context.close();
+      await there.context.close();
+    }
+  });
+
+  test("a reconnect recovers the event missed while the socket was down", async ({
+    browser,
+  }, testInfo) => {
+    const { targetId, scenario, lastId } = conversation(testInfo, "cross-missed", 20, 30);
+    const here = await session(browser, scenario);
+    const there = await session(browser, scenario);
+    try {
+      await here.page.goto(`/chat/channel/${targetId}?message=${targetId}-read-5`);
+      await expect(here.page.getByText("Mensagem lida 5", { exact: true })).toBeInViewport();
+      await expect.poll(() => sidebarUnread(here.page)).toBe(30);
+
+      await there.page.goto(`/chat/channel/${targetId}`);
+      await landedOnBoundary(there.page);
+      await there.page.getByRole("button", { name: /^Ir para o final da conversa/ }).click();
+      await expect.poll(() => cursorWrites(scenario).at(-1)).toBe(lastId);
+      expect(await sidebarUnread(here.page)).toBe(30);
+
+      const top = await scrollTop(here.page);
+      await dropWebSocket(here.page);
+      await expect.poll(() => sidebarUnread(here.page), { timeout: 15_000 }).toBe(0);
+      expect(await scrollTop(here.page)).toBe(top);
+      expect(here.sent.writes).toEqual([]);
+    } finally {
+      await here.context.close();
+      await there.context.close();
+    }
   });
 });
 

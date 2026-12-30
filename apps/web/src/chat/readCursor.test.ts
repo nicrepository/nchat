@@ -6,6 +6,7 @@ import {
   isReadThrough,
   laterReadPosition,
   openingReadCursor,
+  parseReadCursor,
   pointInWindow,
   projectUnread,
   readEpochOf,
@@ -234,5 +235,60 @@ describe("positions by message_seq (#1221)", () => {
   it("opens just before the first unread the server names, not the counted one", () => {
     const messages = Array.from({ length: 150 }, (_, i) => seq(i + 1, String(i + 1)));
     expect(openingReadCursor(messages, ME, 100, "5")?.messageSeq).toBe("4");
+  });
+});
+
+describe("parseReadCursor — the read_cursor block of read_cursor.updated (#1223)", () => {
+  const point = { created_at: "2026-07-15T10:03:00.123456Z", message_id: "m-1" };
+
+  it("reads a point, and keeps its sequences as the strings they are", () => {
+    expect(
+      parseReadCursor({
+        unread_epoch: 3,
+        read_through: { ...point, message_seq: "9007199254740993" },
+        read_seq: "9007199254740995",
+      }),
+    ).toEqual({
+      unreadEpoch: 3,
+      readThrough: {
+        createdAt: point.created_at,
+        id: "m-1",
+        messageSeq: "9007199254740993",
+      },
+      readSeq: "9007199254740995",
+    });
+  });
+
+  it("reads nothing read, an instant without a message, and an absent read_seq", () => {
+    expect(parseReadCursor({ unread_epoch: 0, read_through: null })).toEqual({
+      unreadEpoch: 0,
+      readThrough: null,
+    });
+    expect(
+      parseReadCursor({ unread_epoch: 0, read_through: { ...point, message_id: null } }),
+    ).toEqual({ unreadEpoch: 0, readThrough: { createdAt: point.created_at, id: null } });
+  });
+
+  it.each([
+    ["nothing", undefined],
+    ["null", null],
+    ["text", "cursor"],
+    ["no epoch", { read_through: point }],
+    ["a negative epoch", { unread_epoch: -1, read_through: point }],
+    ["an epoch in text", { unread_epoch: "3", read_through: point }],
+    ["a fractional epoch", { unread_epoch: 1.5, read_through: point }],
+    ["no point at all", { unread_epoch: 1 }],
+    ["a point without an instant", { unread_epoch: 1, read_through: { message_id: "m-1" } }],
+    [
+      "an instant that is none",
+      { unread_epoch: 1, read_through: { ...point, created_at: "yesterday" } },
+    ],
+    ["a numeric id", { unread_epoch: 1, read_through: { ...point, message_id: 7 } }],
+    // Half of a position is another position, so it is no position.
+    ["a numeric message_seq", { unread_epoch: 1, read_through: { ...point, message_seq: 7 } }],
+    ["a numeric read_seq", { unread_epoch: 1, read_through: point, read_seq: 7 }],
+    ["a read_seq that is no number", { unread_epoch: 1, read_through: point, read_seq: "7.0" }],
+  ])("refuses %s whole", (_name, raw) => {
+    expect(parseReadCursor(raw)).toBeUndefined();
   });
 });

@@ -25,6 +25,8 @@ export function ScheduledEditor({ item, mentionTarget, onSave, onCancel }: Sched
     bodyFormat: format,
     initialContent,
     clearOnSend: false,
+    // Its files are enough of a message.
+    canSendEmpty: Boolean(item.attachmentIds?.length),
     testId: `scheduled-edit-input-${item.id}`,
     onSend: async (body): Promise<SendResult> =>
       (await onSave(body, format)) ? { status: "sent" } : { status: "stale" },

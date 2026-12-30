@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
 
+import { isImagePreviewableDocument } from "../chat/attachmentDocumentRules";
 import ComposerButton from "../chat/ComposerButton";
 import { formatFileSize } from "../chat/conversationDetailsDisplay";
 import { uploadPercent, uploadStateLabel } from "../chat/uploadDisplay";
 import type { AttachmentUploadItem, AttachmentUploadState } from "../chat/useAttachmentUpload";
+import { DraftDocumentPreview } from "./DraftDocumentPreview";
 import { LocalImagePreview } from "./LocalImagePreview";
 
 type Status = AttachmentUploadItem["status"];
@@ -47,13 +49,18 @@ function FileCard({
   upload: AttachmentUploadState;
   alone: boolean;
 }) {
-  const { file, status, progress, localId } = item;
+  const { file, status, progress, localId, attachment } = item;
+  const picture = <LocalImagePreview file={file} />;
   return (
     <li
       className={`composer-file composer-file--${status}`}
       data-testid={status === "success" ? "chat-composer-pending-attachment" : undefined}
     >
-      <LocalImagePreview file={file} />
+      {attachment && isImagePreviewableDocument(attachment) ? (
+        <DraftDocumentPreview key={attachment.id} attachment={attachment} fallback={picture} />
+      ) : (
+        picture
+      )}
       <span className="composer-file__size">{formatFileSize(file.size)}</span>
       {status === "uploading" && progress && (
         <progress

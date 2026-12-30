@@ -21,6 +21,7 @@ import {
   type MessagingScenario,
   type RawMessageAttachment,
 } from "../helpers/messagingApi";
+import { redesign } from "../helpers/look";
 
 type Surface = {
   kind: "dm" | "channel";
@@ -315,17 +316,26 @@ for (const [label, surface] of Object.entries(surfaces)) {
       // First attempt returns invalid confirmation
       await sendBtn.click();
       await expect.poll(() => postAttempts.length).toBe(1);
-      await expect(
-        page.getByText("Não foi possível confirmar o envio da mensagem. Tente novamente."),
-      ).toBeVisible();
-      await expect(editor).toHaveText(expectedText);
-      await expect(page.getByTestId("chat-composer-pending-attachment")).toContainText(
-        "comprovante.pdf",
-      );
-      await expect(sendBtn).toBeEnabled();
+      let retry = sendBtn;
+      if (redesign) {
+        // Issue #1397: it waits in the conversation, whole, and is sent again from there.
+        const failed = page.getByTestId("failed-message");
+        await expect(failed).toContainText(expectedText);
+        await expect(failed).toContainText("comprovante.pdf");
+        retry = failed.getByRole("button", { name: "Tentar novamente" });
+      } else {
+        await expect(
+          page.getByText("Não foi possível confirmar o envio da mensagem. Tente novamente."),
+        ).toBeVisible();
+        await expect(editor).toHaveText(expectedText);
+        await expect(page.getByTestId("chat-composer-pending-attachment")).toContainText(
+          "comprovante.pdf",
+        );
+      }
+      await expect(retry).toBeEnabled();
 
       // Retry without retyping or re-attaching
-      await sendBtn.click();
+      await retry.click();
       await expect.poll(() => postAttempts.length).toBe(2);
       expect(uploadCount).toBe(1);
       expect(postAttempts[1].idempotencyKey).toBeTruthy();

@@ -33,6 +33,7 @@ import {
   hydratedDraft,
   isDraftEmpty,
   isTextMeaningful,
+  joinTexts,
   releaseVoice,
   type ConversationDraft,
   type DraftVoiceMessage,
@@ -45,7 +46,13 @@ import {
 } from "./draftSendSnapshot";
 import { useDraftBoundary, type DraftBoundaryApi } from "./useDraftBoundary";
 import { useDraftMirrorSync, type DraftMirrorSyncApi } from "./useDraftMirrorSync";
-import { useDraftSendLifecycle, type DraftSendLifecycleApi } from "./useDraftSendLifecycle";
+import {
+  useDraftSendLifecycle,
+  type DraftSendLifecycleApi,
+  type SendAttempt,
+} from "./useDraftSendLifecycle";
+import { takeUnsent } from "./messages/unsentMessage";
+import { useFailedSends, type FailedSend, type FailedSendsApi } from "./useFailedSends";
 import {
   clearDraftPersistence,
   clearUserDraftPersistence,
@@ -84,7 +91,8 @@ export interface ConversationDraftsApi
   extends
     Omit<DraftSendLifecycleApi, "clearSendLifecycle">,
     Omit<DraftMirrorSyncApi, "clearMirrorSync">,
-    Omit<DraftBoundaryApi, "endSession"> {
+    Omit<DraftBoundaryApi, "endSession">,
+    Omit<FailedSendsApi, "addFailedSend" | "clearFailedSends"> {
   getDraft: (draftKey: string) => ConversationDraft | undefined;
   setText: (draftKey: string, text: TTNode | null) => void;
   setAttachments: (draftKey: string, attachments: AttachmentUploadItem[]) => void;
@@ -117,6 +125,14 @@ export interface ConversationDraftsApi
    * summary and removes the entry only if what remains is empty.
    */
   consumeSentSnapshot: (snapshot: SendSnapshot) => void;
+  /**
+   * Moves what `attempt` carried out of the draft and into the messages that
+   * did not go out (issue #1397). False when there is nothing to move whole:
+   * a recording, which has its own way back, or a text edited meanwhile.
+   */
+  keepFailedSend: (attempt: SendAttempt, error: unknown, reference: unknown) => boolean;
+  /** Gives a failed message back to the draft, above what is there now. */
+  reopenFailedSend: (draftKey: string, failed: FailedSend) => void;
   /** Removes the draft entirely — a confirmed send, or GC of an emptied draft. */
   clearDraft: (draftKey: string) => void;
   /** Logout / account switch (issue #769, "FASE 14 — LOGOUT"): every draft, every object URL. */
@@ -146,6 +162,11 @@ export const noopConversationDrafts: ConversationDraftsApi = {
   setReply: () => undefined,
   createSendSnapshot: (draftKey, parts) => sendSnapshotOf(draftKey, undefined, parts),
   consumeSentSnapshot: () => undefined,
+  failedSends: new Map(),
+  keepFailedSend: () => false,
+  updateFailedSend: () => undefined,
+  removeFailedSend: () => undefined,
+  reopenFailedSend: () => undefined,
   clearDraft: () => undefined,
   clearAllDrafts: () => undefined,
   summaries: new Map(),
@@ -417,7 +438,60 @@ export function useConversationDrafts(userId: string): ConversationDraftsApi {
   );
 
   const lifecycle = useDraftSendLifecycle(consumeSentSnapshot);
-  const { clearSendLifecycle } = lifecycle;
+  const { clearSendLifecycle, hasPendingSend, settleSend } = lifecycle;
+
+  const failures = useFailedSends();
+  const { failedSends, addFailedSend, updateFailedSend, removeFailedSend, clearFailedSends } =
+    failures;
+
+  const keepFailedSend = useCallback(
+    (attempt: SendAttempt, error: unknown, reference: unknown) => {
+      const { draftKey, textRevision, replyToMessageId, attachmentLocalIds } = attempt.snapshot;
+      const draft = getDraft(draftKey);
+      // Asked first: a session that ended meanwhile has no attempt left to keep.
+      if (!hasPendingSend(draftKey) || draft?.textRevision !== textRevision) return false;
+      const message = takeUnsent(error);
+      if (!message) return false;
+      const { text } = draft;
+      const attachments = draft.attachments.filter((item) =>
+        attachmentLocalIds.includes(item.localId),
+      );
+      settleSend(attempt, "sent");
+      addFailedSend(draftKey, {
+        message,
+        draft: { text, attachments, replyToMessageId },
+        reference,
+        error,
+        retrying: false,
+      });
+      return true;
+    },
+    [addFailedSend, getDraft, hasPendingSend, settleSend],
+  );
+
+  const reopenFailedSend = useCallback(
+    (draftKey: string, failed: FailedSend) => {
+      applyMutation(draftKey, (current) => ({
+        ...current,
+        text: joinTexts(failed.draft.text, current.text),
+        textRevision: current.textRevision + 1,
+        attachments: [...failed.draft.attachments, ...current.attachments],
+        replyToMessageId: current.replyToMessageId ?? failed.draft.replyToMessageId,
+      }));
+      removeFailedSend(draftKey, failed.message.key);
+      notifyMirrors(draftKey);
+    },
+    [applyMutation, notifyMirrors, removeFailedSend],
+  );
+
+  // The sidebar marks a conversation holding a message that did not go out as
+  // it marks one holding a draft: both are words of the reader's still here.
+  const marked = useMemo(() => {
+    if (failedSends.size === 0) return summaries;
+    const all = new Map(summaries);
+    for (const draftKey of failedSends.keys()) all.set(draftKey, summaryOf());
+    return all;
+  }, [failedSends, summaries]);
 
   const clearAllDrafts = useCallback(() => {
     // First: the session being cleared ends here — for the operations
@@ -425,6 +499,7 @@ export function useConversationDrafts(userId: string): ConversationDraftsApi {
     // screen holding its content (the reset revision). See useDraftBoundary.
     endSession();
     clearSendLifecycle();
+    clearFailedSends();
     clearMirrorSync();
     for (const timer of persistTimersRef.current.values()) clearTimeout(timer);
     persistTimersRef.current.clear();
@@ -440,9 +515,9 @@ export function useConversationDrafts(userId: string): ConversationDraftsApi {
     // DraftSummariesContext: any identity change re-renders every row in
     // the sidebar, which a popup menu mid-interaction does not appreciate.
     setSummaries((prev) => (prev.size === 0 ? prev : new Map()));
-  }, [clearMirrorSync, clearSendLifecycle, endSession]);
+  }, [clearFailedSends, clearMirrorSync, clearSendLifecycle, endSession]);
 
-  const { sendLifecycle, hasPendingSend, beginSend, settleSend } = lifecycle;
+  const { sendLifecycle, beginSend } = lifecycle;
   const { mirrorRevisions, getMirrorRevision, hasUnreconciledMirror } = mirrors;
   return useMemo(
     () => ({
@@ -456,7 +531,12 @@ export function useConversationDrafts(userId: string): ConversationDraftsApi {
       consumeSentSnapshot,
       clearDraft,
       clearAllDrafts,
-      summaries,
+      summaries: marked,
+      failedSends,
+      keepFailedSend,
+      updateFailedSend,
+      removeFailedSend,
+      reopenFailedSend,
       captureGeneration,
       isGenerationCurrent,
       resetRevision,
@@ -482,7 +562,12 @@ export function useConversationDrafts(userId: string): ConversationDraftsApi {
       consumeSentSnapshot,
       clearDraft,
       clearAllDrafts,
-      summaries,
+      marked,
+      failedSends,
+      keepFailedSend,
+      updateFailedSend,
+      removeFailedSend,
+      reopenFailedSend,
       captureGeneration,
       isGenerationCurrent,
       resetRevision,

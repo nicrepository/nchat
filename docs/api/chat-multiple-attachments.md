@@ -25,6 +25,22 @@ can cancel it, associated attachments cannot be cancelled, and all denied
 outcomes use the same non-enumerating response. A bounded worker expires stale
 drafts and queues their objects for durable cleanup.
 
+Until its message is sent, an attachment belongs to its uploader alone: nobody
+else can read its metadata, content or previews (`404`), and the destination's
+attachment list leaves it out. Sending the message clears `draft_expires_at`,
+and from then on the destination's own access rules apply.
+
 For idempotency, zero or one attachment retains the `create.v1` request
 fingerprint. Ordered batches use `create.v2`; changing either the caption or
 the attachment order requires a new `Idempotency-Key`.
+
+## Files on a scheduled message
+
+A scheduled message (`POST …/scheduled-messages`) takes the same
+`attachment_ids`, under the same rules and limits. Its files are drafts until it
+is sent: `draft_expires_at` is moved to 30 days past the scheduled time in the
+statement that creates or reschedules it. Cancelling it, or taking a file off
+with `remove_attachment_ids`, expires those drafts at once. The send authorizes
+every file again; one that is gone leaves the message `failed` with
+`failure_reason: "attachment"`, listed in `attachment_ids` and absent from
+`attachments`.

@@ -1,7 +1,6 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { standardPriorityIntent } from "../chat/messagePriority";
 import { ApiRequestError } from "../lib/api";
 import { scheduleDisabledReason } from "./scheduleDisabledReason";
 import { SchedulePicker } from "./SchedulePicker";
@@ -69,27 +68,12 @@ describe("SchedulePicker", () => {
 });
 
 describe("scheduleDisabledReason", () => {
-  const base = {
-    canSend: true,
-    attachments: false,
-    reply: null as unknown,
-    reference: "idle",
-    priority: standardPriorityIntent,
-  };
   it.each([
-    [{}, undefined],
-    [{ canSend: false }, "Escreva a mensagem para agendar"],
-    [{ attachments: true }, "Mensagens com anexos não podem ser agendadas"],
-    [{ reply: { id: "m" } }, "Respostas e citações não podem ser agendadas"],
-    [{ reference: "ready" }, "Respostas e citações não podem ser agendadas"],
-    [
-      {
-        priority: { ...standardPriorityIntent, priority: "urgent", acknowledgementRequired: true },
-      },
-      "Confirmação de leitura e lembretes não podem ser agendados",
-    ],
-  ] as const)("%o → %s", (change, reason) => {
-    expect(scheduleDisabledReason({ ...base, ...change } as typeof base)).toBe(reason);
+    [true, false, undefined],
+    [false, false, "Escreva a mensagem ou anexe um arquivo para agendar"],
+    [true, true, "Aguarde os anexos ou remova o que falhou para agendar"],
+  ])("can send: %s, files pending: %s → %s", (canSend, filesPending, reason) => {
+    expect(scheduleDisabledReason({ canSend, filesPending })).toBe(reason);
   });
 });
 
@@ -204,6 +188,15 @@ describe("useScheduledMessages", () => {
     );
     expect(scheduledErrorMessage(new ApiRequestError(404, "not_found", ""))).toMatch(
       /não existe mais/,
+    );
+    expect(scheduledErrorMessage(new ApiRequestError(404, "not_found", ""), true)).toMatch(
+      /anexo ou a mensagem respondida/,
+    );
+    expect(scheduledErrorMessage(new ApiRequestError(400, "bad_request", ""), true)).toMatch(
+      /respondida ou citada/,
+    );
+    expect(scheduledErrorMessage(new ApiRequestError(400, "bad_request", ""))).toMatch(
+      /^Confira o horário/,
     );
     expect(scheduledErrorMessage(new Error("offline"))).toMatch(/Tente de novo/);
   });

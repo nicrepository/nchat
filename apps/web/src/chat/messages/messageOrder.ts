@@ -68,6 +68,15 @@ function compareCreatedAt(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
+/**
+ * Whether two read points are in the same order. A server's point by
+ * message_seq (#1221) and one by (created_at, id) cover different messages, so
+ * neither is before the other, whatever their timestamps say (#1223).
+ */
+export function inSameOrder(a: TimelinePosition, b: TimelinePosition): boolean {
+  return (a.messageSeq === undefined) === (b.messageSeq === undefined);
+}
+
 export function compareSequences(a: string, b: string): number {
   if (a === b) return 0;
   return BigInt(a) < BigInt(b) ? -1 : 1;

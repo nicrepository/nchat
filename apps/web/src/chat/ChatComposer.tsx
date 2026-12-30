@@ -34,6 +34,7 @@ import {
 import { useVoiceRecorder } from "./useVoiceRecorder";
 import VoiceRecorderPanel from "./VoiceRecorderPanel";
 import type { WorkspaceAttachmentLimits } from "./chatApi";
+import type { SendAttempt } from "./useDraftSendLifecycle";
 import type { SendResult } from "./useMessages";
 import ComposerToolbar, { type ComposerEmojiOptions } from "./ComposerToolbar";
 import {
@@ -52,7 +53,7 @@ import {
   type SendSnapshot,
 } from "./useConversationDrafts";
 import type { CodecFormat, TTNode } from "./tiptapSerializer";
-import type { MentionTarget, Message, MessageBodyFormat, MessagePriority } from "./chatTypes";
+import type { MentionTarget, Message, MessageBodyFormat } from "./chatTypes";
 import { ComposerScheduleButton } from "../scheduled/ComposerScheduleButton";
 import { scheduleDisabledReason } from "../scheduled/scheduleDisabledReason";
 import { formatFileSize } from "./conversationDetailsDisplay";
@@ -93,7 +94,12 @@ function IconSend() {
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 export interface ComposerScheduleOptions {
-  onSchedule: (body: string, priority: MessagePriority, sendAt: Date) => Promise<SendResult>;
+  onSchedule: (
+    sendAt: Date,
+    body: string,
+    attachmentIds?: string[],
+    priority?: MessagePriorityIntent,
+  ) => Promise<SendResult>;
 }
 
 export interface ChatComposerProps {
@@ -119,6 +125,13 @@ export interface ChatComposerProps {
     priority?: MessagePriorityIntent,
   ) => Promise<SendResult>;
   /**
+   * Issue #1397: takes a message that failed to go out off the composer's hands.
+   * True when it did, and the composer is free for the next one.
+   */
+  onUnsent?: (attempt: SendAttempt, error: unknown) => boolean;
+  /** Issue #1397: the priority of a failed message that is being edited again. */
+  reopenedPriority?: { priority: MessagePriorityIntent } | null;
+  /**
    * Destination for attachments (RF-32, issue #458). One prop serves channels
    * and DMs — the composer is already the single place both render — so the
    * picker and the drop zone below need no per-kind branch.
@@ -134,8 +147,6 @@ export interface ChatComposerProps {
    */
   schedule?: ComposerScheduleOptions;
   attachmentLimits?: WorkspaceAttachmentLimits;
-  /** Called after a successful upload so the caller can refresh its file list. */
-  onAttachmentUploaded?: () => void;
   /**
    * Typing indicator: real, content-changing composer activity. See
    * UseChatEditorOptions.onActivity — this is a straight passthrough, so the
@@ -1012,10 +1023,11 @@ export default function ChatComposer({
   uploadTarget = null,
   schedule,
   attachmentLimits,
-  onAttachmentUploaded,
   onActivity,
   emoji,
   drafts: draftsProp,
+  onUnsent,
+  reopenedPriority,
 }: ChatComposerProps) {
   const hadContextRef = useRef(false);
   const initialFocusOwnerRef = useRef(document.activeElement);
@@ -1030,13 +1042,7 @@ export default function ChatComposer({
   // composer by target and the whole subtree — picker included — is remounted.
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const { drafts, draftKey, textOptions } = composerDraft(draftsProp, uploadTarget);
-  const upload = useAttachmentUpload(
-    uploadTarget,
-    attachmentLimits,
-    onAttachmentUploaded,
-    draftsProp,
-    draftKey,
-  );
+  const upload = useAttachmentUpload(uploadTarget, attachmentLimits, draftsProp, draftKey);
   const attachEnabled = Boolean(uploadTarget) && !disabled;
   const uploading = upload.busy;
   // Whether any attachment — queued, uploading, ready or even failed-but-not-
@@ -1055,6 +1061,11 @@ export default function ChatComposer({
    * the *applied* value — the popover's own draft never reaches here.
    */
   const [priority, setPriority] = useState<MessagePriorityIntent>(standardPriorityIntent);
+  const [appliedReopening, setAppliedReopening] = useState(reopenedPriority);
+  if (reopenedPriority !== appliedReopening) {
+    setAppliedReopening(reopenedPriority);
+    if (reopenedPriority) setPriority(reopenedPriority.priority);
+  }
   // Issue #1367: set only for the one send that a picked time turns into a schedule.
   const scheduleAtRef = useRef<Date | null>(null);
 
@@ -1110,6 +1121,10 @@ export default function ChatComposer({
         setPriority(standardPriorityIntent);
       }
       return result;
+    } catch (error) {
+      if (!onUnsent?.(attempt, error)) throw error;
+      setPriority(standardPriorityIntent);
+      return { status: "sent" };
     } finally {
       // A failure, a stale result or a throw leaves the draft whole for the
       // retry and only releases the attempt; a no-op once settled as sent.
@@ -1161,17 +1176,10 @@ export default function ChatComposer({
   // onUpdate, so they cannot disagree.
   const handleComposerSend = async (body: string): Promise<SendResult> => {
     const at = scheduleAtRef.current;
-    if (at && schedule) {
-      scheduleAtRef.current = null;
-      const snapshot = drafts.createSendSnapshot(draftKey ?? "", {
-        text: true,
-        attachmentLocalIds: [],
-        voice: false,
-      });
-      return sendStatingPriority(body, undefined, snapshot, (text, _ids, intent) =>
-        schedule.onSchedule(text, intent?.priority ?? "standard", at),
-      );
-    }
+    scheduleAtRef.current = null;
+    // Issue #1395: a schedule takes the files and the priority exactly as a send does.
+    const deliver: typeof onSend =
+      at && schedule ? (...message) => schedule.onSchedule(at, ...message) : onSend;
     const readyAttachments = resolvePublishableAttachments(upload.getItems());
     if (readyAttachments === null) return { status: "stale" };
     const publishedLocalIds = readyAttachments.map((item) => item.localId);
@@ -1185,6 +1193,7 @@ export default function ChatComposer({
       body,
       publishedAttachmentIds.length ? publishedAttachmentIds : undefined,
       snapshot,
+      deliver,
     );
     if (result.status === "sent") {
       // The queue's own bookkeeping for what the draft just consumed — by
@@ -1385,10 +1394,7 @@ export default function ChatComposer({
               canSchedule={Boolean(schedule)}
               scheduleDisabledReason={scheduleDisabledReason({
                 canSend: sendable,
-                attachments: hasComposerAttachments,
-                reply: replyPreview,
-                reference: referencePreview.status,
-                priority,
+                filesPending: resolvePublishableAttachments(upload.items) === null,
               })}
               onSchedulePick={pickScheduleTime}
             />

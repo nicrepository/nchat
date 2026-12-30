@@ -94,6 +94,53 @@ test("a picture is seen before it is sent, whatever its format", async ({ page }
   await expect(files(page).getByRole("button", { name: "Adicionar" })).toHaveCount(0);
 });
 
+test("the first page of a document is seen before it is sent", async ({ page }, testInfo) => {
+  const channel = uniqueId(testInfo, "page");
+  await openChannel(page, channel);
+  const page1 = await picture(page, "image/jpeg", 300, 420);
+  const pdf = (status: string, previewStatus: string) => ({
+    data: {
+      id: "doc-1",
+      filename: "relatorio-de-vendas.pdf",
+      contentType: "application/pdf",
+      size: 2048,
+      status,
+      previewStatus,
+    },
+  });
+  const answers = [pdf("clean", "pending"), pdf("clean", "ready")];
+  let asked = 0;
+  await page.route(`**/api/files/channels/${channel}/attachments`, (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 201, json: pdf("pending_scan", "pending") })
+      : route.fallback(),
+  );
+  await page.route("**/api/files/attachments/doc-1", (route) => {
+    if (route.request().method() === "DELETE") return route.fulfill({ status: 204 });
+    return route.fulfill({ json: answers[Math.min(asked++, 1)] });
+  });
+  await page.route("**/api/files/attachments/doc-1/preview", (route) =>
+    route.fulfill({ contentType: "image/jpeg", body: page1 }),
+  );
+
+  await attach(page, [
+    {
+      name: "relatorio-de-vendas.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF-1.7"),
+    },
+  ]);
+  // Nobody waits for the page to send.
+  await expect(files(page).getByText("Pronto para enviar")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Enviar mensagem" })).toBeEnabled();
+  const shown = files(page).getByTestId("composer-file-page");
+  await expect(shown).toBeVisible();
+  await expect.poll(() => shown.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(300);
+  expect(asked).toBe(2);
+  await page.getByTestId("chat-composer-remove-attachment").click();
+  await expect(files(page)).toHaveCount(0);
+});
+
 test("a file that fails is tried again or removed, and Enviar waits for it", async ({
   page,
 }, testInfo) => {
