@@ -40,8 +40,8 @@ const surfaces: Record<"canal" | "dm" | "grupo", Surface> = {
     targetName: "Canal Anexo #1100",
     uploadUrlPart: (id) => `/api/files/channels/${id}/attachments`,
     postUrl: (id) => `/api/chat/channels/${id}/messages`,
-    row: (page, name) => page.getByRole("option", { name: `Canal ${name}` }),
-    otherRow: (page) => page.getByRole("option", { name: new RegExp(GROUP_DM_NAME) }),
+    row: (page, name) => page.getByRole("link", { name: `Canal ${name}` }),
+    otherRow: (page) => page.getByRole("link", { name: new RegExp(GROUP_DM_NAME) }),
     posts: (scenario) => scenario.requests.channelPosts,
   },
   dm: {
@@ -49,8 +49,8 @@ const surfaces: Record<"canal" | "dm" | "grupo", Surface> = {
     targetName: "DM Anexo #1100",
     uploadUrlPart: (id) => `/api/files/dm/${id}/attachments`,
     postUrl: (id) => `/api/chat/dm/${id}/messages`,
-    row: (page, name) => page.getByRole("option", { name: `Mensagem direta com ${name}` }),
-    otherRow: (page) => page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) }),
+    row: (page, name) => page.getByRole("link", { name: `Mensagem direta com ${name}` }),
+    otherRow: (page) => page.getByRole("link", { name: new RegExp(OTHER_CHANNEL_NAME) }),
     posts: (scenario) => scenario.requests.dmPosts,
   },
   grupo: {
@@ -59,8 +59,8 @@ const surfaces: Record<"canal" | "dm" | "grupo", Surface> = {
     targetName: "Grupo Anexo #1100",
     uploadUrlPart: (id) => `/api/files/dm/${id}/attachments`,
     postUrl: (id) => `/api/chat/dm/${id}/messages`,
-    row: (page, name) => page.getByRole("option", { name: `Grupo ${name}` }),
-    otherRow: (page) => page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) }),
+    row: (page, name) => page.getByRole("link", { name: `Grupo ${name}` }),
+    otherRow: (page) => page.getByRole("link", { name: new RegExp(OTHER_CHANNEL_NAME) }),
     posts: (scenario) => scenario.requests.dmPosts,
   },
 };

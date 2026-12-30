@@ -102,7 +102,7 @@ test.describe("canal privado — membros iniciais (#1025)", () => {
 
     await expect(dialog).toBeHidden();
     await expect(page).toHaveURL(new RegExp(`/chat/channel/${CREATED_ID}$`));
-    await expect(page.getByRole("option", { name: new RegExp(CHANNEL_NAME) })).toHaveCount(1);
+    await expect(page.getByRole("link", { name: new RegExp(CHANNEL_NAME) })).toHaveCount(1);
 
     expect(scenario.requests.channelCreates).toHaveLength(1);
     const [{ body, idempotencyKey }] = scenario.requests.channelCreates;
@@ -137,7 +137,7 @@ test.describe("canal privado — membros iniciais (#1025)", () => {
 
     await expect(page).toHaveURL(new RegExp(`/chat/channel/${CREATED_ID}$`));
     expect(scenario.requests.channelCreates).toHaveLength(1);
-    await expect(page.getByRole("option", { name: new RegExp(CHANNEL_NAME) })).toHaveCount(1);
+    await expect(page.getByRole("link", { name: new RegExp(CHANNEL_NAME) })).toHaveCount(1);
   });
 
   test("resposta perdida: o draft fica, o retry reusa a chave e não duplica o canal", async ({
@@ -162,7 +162,7 @@ test.describe("canal privado — membros iniciais (#1025)", () => {
     await submit.click();
     await expect(dialog).toBeHidden();
     await expect(page).toHaveURL(new RegExp(`/chat/channel/${CREATED_ID}$`));
-    await expect(page.getByRole("option", { name: new RegExp(CHANNEL_NAME) })).toHaveCount(1);
+    await expect(page.getByRole("link", { name: new RegExp(CHANNEL_NAME) })).toHaveCount(1);
 
     const [first, retry] = scenario.requests.channelCreates;
     expect(retry.idempotencyKey).toBe(first.idempotencyKey);
@@ -298,7 +298,7 @@ test.describe("canal privado — visibilidade para convidado e não convidado (#
 
   test("convidado: o canal aparece sem recarregar e abre", async ({ page }, testInfo) => {
     const { scenario, channelId } = await viewerPage(page, testInfo, false);
-    const row = page.getByRole("option", { name: new RegExp(CHANNEL_NAME) });
+    const row = page.getByRole("link", { name: new RegExp(CHANNEL_NAME) });
     await expect(row).toHaveCount(0);
 
     scenario.sidebarChannels.push({
@@ -320,7 +320,7 @@ test.describe("canal privado — visibilidade para convidado e não convidado (#
 
   test("não convidado: não lista, não abre e não vê conteúdo", async ({ page }, testInfo) => {
     const { channelId } = await viewerPage(page, testInfo, true);
-    await expect(page.getByRole("option", { name: new RegExp(CHANNEL_NAME) })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: new RegExp(CHANNEL_NAME) })).toHaveCount(0);
 
     await page.goto(`/chat/channel/${channelId}`);
     await expect(page.getByTestId("chat-msg-access-denied")).toBeVisible();

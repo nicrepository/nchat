@@ -185,6 +185,10 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
+  margin: 0;
+  padding: 0;
+  /* Not `none`: with it Safari stops announcing the list. */
+  list-style-type: "";
 }
 
 .chat-sidebar__item-row {
@@ -195,6 +199,10 @@
 .chat-sidebar__item-row > .chat-sidebar__dm-item {
   flex: 1;
   min-width: 0;
+  text-decoration: none;
+  /* A held finger or a drag is the row's, not the link's. */
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 /* ── Row trailing area (issue #527) ───────────────────────────────────────────
    One stable slot at the end of every row, wide enough for what can appear

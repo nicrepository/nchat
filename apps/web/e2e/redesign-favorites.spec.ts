@@ -76,6 +76,46 @@ test("removes and undoes with the keyboard alone", async ({ page }, testInfo) =>
   await expect(page.getByRole("heading", { name: "Guardados hoje" })).toBeVisible();
 });
 
+/** The server's side of issue #1398, as far as this page depends on it. */
+async function serveSearch(page: Page) {
+  const asked: string[] = [];
+  await page.route("**/api/chat/favorites?**", async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    asked.push(params.toString());
+    if (params.get("q") !== "30") return route.fulfill({ json: { data: { favorites: [] } } });
+    return route.fallback();
+  });
+  return asked;
+}
+
+test("finds a favorite, opens it, and comes back to the same search", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const messages = await openFavorites(page, uniqueId(testInfo, "search"));
+  const asked = await serveSearch(page);
+  const field = page.getByRole("searchbox", { name: "Buscar nos favoritos" });
+
+  await field.fill("sem igual");
+  await expect(page.getByTestId("chat-favorites-no-match")).toBeVisible();
+  await field.fill("30");
+  await expect(row(page, "mensagem 30")).toBeVisible();
+  await field.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("radio", { name: "Canais" })).toBeChecked();
+  await expect.poll(() => asked.at(-1)).toBe("q=30&kind=channel");
+  expect(page.url()).not.toContain("30");
+
+  await row(page, "mensagem 30").hover();
+  await row(page, "mensagem 30").getByRole("link", { name: "Abrir na conversa" }).click();
+  await expect(messageBubble(page, messages[30].id)).toBeInViewport();
+  await page.goBack();
+  await expect(field).toHaveValue("30");
+  await expect(page.getByRole("radio", { name: "Canais" })).toBeChecked();
+  await expect(row(page, "mensagem 30")).toBeVisible();
+});
+
 test.describe("on a phone", () => {
   test.use({ hasTouch: true, viewport: { width: 360, height: 640 } });
 
@@ -93,6 +133,8 @@ test.describe("on a phone", () => {
     await expect(undo).toBeInViewport({ ratio: 1 });
     await undo.tap();
     await expect(kept).toHaveCount(1);
+    const files = page.locator("label").filter({ hasText: "Com anexo" });
+    expect((await files.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     const root = page.getByTestId("chat-favorites");
     expect(await root.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
   });

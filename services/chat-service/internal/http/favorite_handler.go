@@ -100,7 +100,8 @@ func (h *MessageHandler) UnfavoriteMessage(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ListFavorites handles GET /api/chat/favorites?before=&limit=.
+// ListFavorites handles GET /api/chat/favorites?before=&limit=&q=&kind=&has_attachment=.
+// The last three are optional filters (issue #1398).
 // Always scoped to the authenticated caller — there is no way to address
 // another user's favorites. Entries whose channel/DM the caller can no longer
 // read are filtered by the query.
@@ -120,11 +121,15 @@ func (h *MessageHandler) ListFavorites(w http.ResponseWriter, r *http.Request) {
 
 	// Cursor validation is the FavoriteService's responsibility; malformed
 	// cursors surface as domain.ErrInvalidCursor → 400 via mapServiceError.
+	query := r.URL.Query()
 	out, err := h.favorites.ListFavorites(r.Context(), service.ListFavoritesInput{
-		WorkspaceID:  wsID,
-		UserID:       userID,
-		BeforeCursor: r.URL.Query().Get("before"),
-		Limit:        parseLimitParam(r),
+		WorkspaceID:    wsID,
+		UserID:         userID,
+		BeforeCursor:   query.Get("before"),
+		Limit:          parseLimitParam(r),
+		Query:          query.Get("q"),
+		Kind:           query.Get("kind"),
+		WithAttachment: query.Get("has_attachment") == "true",
 	})
 	if err != nil {
 		mapServiceError(w, err)

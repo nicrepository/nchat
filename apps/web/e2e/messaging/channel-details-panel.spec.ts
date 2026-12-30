@@ -161,7 +161,7 @@ test.describe("painel de detalhes do canal", () => {
     await expect(composer).toContainText("rascunho que precisa sobreviver e continua editável");
 
     // ── 4. trocar de canal com o painel aberto ───────────────────────────
-    await page.getByRole("option", { name: /Canal E2E/ }).click();
+    await page.getByRole("link", { name: /Canal E2E/ }).click();
     await expect(panel).toBeVisible();
     // The whole About block moved to the other channel: its own description,
     // and its own neutral creator state. Neither field is one channel behind.
@@ -658,8 +658,8 @@ test.describe("renomeação inline do canal no painel", () => {
     await expect(panel.getByTestId("chat-details-channel-name")).toHaveText("Plataforma E2E");
     await expect(panel.getByRole("textbox", { name: "Nome do canal" })).toHaveCount(0);
     await expect(page.getByTestId("chat-msg-header")).toContainText("Plataforma E2E");
-    await expect(page.getByRole("option", { name: /Plataforma E2E/ })).toBeVisible();
-    await expect(page.getByRole("option", { name: /Infraestrutura E2E/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /Plataforma E2E/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Infraestrutura E2E/ })).toHaveCount(0);
 
     // O servidor recebeu o nome já trimado, uma única vez.
     expect(scenario.requests.channelRenames).toEqual([
@@ -839,7 +839,7 @@ test.describe("renomeação inline do canal no painel", () => {
     await emitConversationUpdated(page, { kind: "channel", targetId: OTHER_CHANNEL_ID });
 
     // A linha converge, como já convergia…
-    await expect(page.getByRole("option", { name: /Canal Renomeado Remotamente/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Canal Renomeado Remotamente/ })).toBeVisible();
     // …e agora o painel também, sem ser fechado e reaberto.
     await expect(panel.getByTestId("chat-details-channel-name")).toHaveText(
       "Canal Renomeado Remotamente",
@@ -1436,7 +1436,7 @@ test.describe("arquivos recentes no painel do canal", () => {
     // user back and forth without a reload — and without touching the modal
     // backdrop, whose own click would close the viewer and prove nothing.
     await page.goto(`/chat/channel/${OTHER_CHANNEL_ID}`);
-    await page.getByRole("option", { name: /Documentos do Canal/ }).click();
+    await page.getByRole("link", { name: /Documentos do Canal/ }).click();
     await page.getByRole("button", { name: "Detalhes do canal", exact: true }).click();
     const panel = page.getByRole("complementary", { name: "Detalhes do canal" });
     const list = panel.getByRole("list", { name: "Arquivos recentes" });
@@ -1494,7 +1494,7 @@ test.describe("arquivos recentes no painel do canal", () => {
     const panel = page.getByRole("complementary", { name: "Detalhes do canal" });
     await expect(panel.getByText("Carregando arquivos…")).toBeVisible();
 
-    await page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
+    await page.getByRole("link", { name: new RegExp(OTHER_CHANNEL_NAME) }).click();
     const list = panel.getByRole("list", { name: "Arquivos recentes" });
     await expect(list.getByText("somente-do-canal-b.pdf")).toBeVisible();
 

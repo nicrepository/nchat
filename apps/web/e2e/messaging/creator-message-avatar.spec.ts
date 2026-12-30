@@ -278,7 +278,7 @@ function roomRow(page: Page, room: Room) {
   const region = room.kind === "channel" ? "Canais" : "Grupos";
   return page
     .getByRole("region", { name: region })
-    .getByRole("option", { name: new RegExp(room.name) });
+    .getByRole("link", { name: new RegExp(room.name) });
 }
 
 async function openRoom(session: Session, room: Room) {

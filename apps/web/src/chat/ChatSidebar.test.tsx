@@ -212,6 +212,10 @@ afterEach(() => {
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
 
+/** Every conversation of the sidebar, whatever its section; not the footer's links. */
+const conversationRows = () =>
+  screen.queryAllByRole("link", { name: /^(Canal|Grupo|Mensagem direta com)\b/ });
+
 describe("ChatShell — route protection", () => {
   it("redirects unauthenticated user to /login", async () => {
     mockFetchSidebarData.mockResolvedValue({ currentUserId: "", channels: [], dms: [] });
@@ -314,9 +318,7 @@ describe("ChatSidebar — channels", () => {
     });
     renderChat();
 
-    expect(
-      await screen.findByRole("option", { name: /canal infraestrutura/i }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: /canal infraestrutura/i })).toBeInTheDocument();
   });
 
   it("renders the channels section", async () => {
@@ -341,7 +343,7 @@ describe("ChatSidebar — channels", () => {
     renderChat();
 
     await waitFor(() => {
-      expect(screen.getByRole("option", { name: /canal geral/i })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /canal geral/i })).toBeInTheDocument();
     });
   });
 
@@ -354,11 +356,11 @@ describe("ChatSidebar — channels", () => {
     renderChat();
 
     await waitFor(() => {
-      expect(screen.getByRole("option", { name: /canal geral/i })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /canal geral/i })).toBeInTheDocument();
     });
 
-    expect(screen.getByRole("option", { name: /canal infraestrutura/i })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /canal privado projetos/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /canal infraestrutura/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /canal privado projetos/i })).toBeInTheDocument();
   });
 
   it("renders private channel indicator in accessible label", async () => {
@@ -370,7 +372,7 @@ describe("ChatSidebar — channels", () => {
     renderChat();
 
     await waitFor(() => {
-      const privateBtn = screen.getByRole("option", { name: /privado projetos/i });
+      const privateBtn = screen.getByRole("link", { name: /privado projetos/i });
       expect(privateBtn).toBeInTheDocument();
     });
   });
@@ -403,7 +405,7 @@ describe("ChatSidebar — DMs", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("option", { name: /mensagem direta com juliane lino/i }),
+        screen.getByRole("link", { name: /mensagem direta com juliane lino/i }),
       ).toBeInTheDocument();
     });
   });
@@ -413,7 +415,7 @@ describe("ChatSidebar — DMs", () => {
     renderChat();
 
     await waitFor(() => {
-      expect(screen.getByRole("option", { name: /grupo equipe infra/i })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /grupo equipe infra/i })).toBeInTheDocument();
     });
   });
 
@@ -432,11 +434,11 @@ describe("ChatSidebar — DMs", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("option", { name: /mensagem direta com juliane lino/i }),
+        screen.getByRole("link", { name: /mensagem direta com juliane lino/i }),
       ).toBeInTheDocument();
     });
     expect(
-      screen.getByRole("option", { name: /mensagem direta com caio almeida/i }),
+      screen.getByRole("link", { name: /mensagem direta com caio almeida/i }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Mensagem Direta")).not.toBeInTheDocument();
   });
@@ -453,7 +455,7 @@ describe("ChatSidebar — DMs", () => {
     renderChat();
 
     await waitFor(() => {
-      expect(screen.getByRole("option", { name: /grupo equipe infra/i })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /grupo equipe infra/i })).toBeInTheDocument();
     });
   });
 
@@ -467,7 +469,7 @@ describe("ChatSidebar — DMs", () => {
     });
     renderChat();
 
-    const option = await screen.findByRole("option", { name: "Grupo Equipe Infra" });
+    const option = await screen.findByRole("link", { name: "Grupo Equipe Infra" });
     expect(option.textContent).toContain("EI");
   });
 
@@ -479,7 +481,7 @@ describe("ChatSidebar — DMs", () => {
     });
     renderChat();
 
-    const option = await screen.findByRole("option", { name: "Grupo Infra" });
+    const option = await screen.findByRole("link", { name: "Grupo Infra" });
     expect(option.textContent).toContain("I");
   });
 
@@ -491,7 +493,7 @@ describe("ChatSidebar — DMs", () => {
     });
     renderChat();
 
-    const option = await screen.findByRole("option", { name: "Grupo Equipe Infra" });
+    const option = await screen.findByRole("link", { name: "Grupo Equipe Infra" });
     expect(option.textContent).toContain("EI");
   });
 
@@ -503,7 +505,7 @@ describe("ChatSidebar — DMs", () => {
     });
     renderChat();
 
-    const option = await screen.findByRole("option", { name: "Grupo Órgão Ágil" });
+    const option = await screen.findByRole("link", { name: "Grupo Órgão Ágil" });
     expect(option.textContent).toContain("ÓÁ");
   });
 
@@ -518,8 +520,8 @@ describe("ChatSidebar — DMs", () => {
     });
     renderChat();
 
-    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(2));
-    for (const option of screen.getAllByRole("option")) {
+    await waitFor(() => expect(conversationRows()).toHaveLength(2));
+    for (const option of conversationRows()) {
       expect(option.textContent).toContain("?");
     }
   });
@@ -532,13 +534,13 @@ describe("ChatSidebar — DMs", () => {
     });
     renderChat();
 
-    const option = await screen.findByRole("option", { name: "Grupo Equipe Infra" });
+    const option = await screen.findByRole("link", { name: "Grupo Equipe Infra" });
     const avatar = option.querySelector("[aria-hidden='true']");
     expect(avatar).not.toBeNull();
     expect(avatar?.textContent).toBe("EI");
     // The initials are hidden from the accessible name, so "EI" is not announced
     // on top of "Equipe Infra".
-    expect(screen.queryByRole("option", { name: /EI/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /EI/ })).toBeNull();
   });
 
   // Issue #1026: a group is drawn by its own identity only — the initials of its
@@ -554,14 +556,14 @@ describe("ChatSidebar — DMs", () => {
     });
     renderChat();
 
-    const option = await screen.findByRole("option", { name: "Grupo Equipe Infra" });
+    const option = await screen.findByRole("link", { name: "Grupo Equipe Infra" });
     const auto = option.querySelector(".group-avatar") as HTMLElement;
     expect(auto.textContent).toBe("EI");
     expect(auto.dataset.mode).toBe("auto");
     expect(option.textContent).not.toContain("JL");
     expect(option.querySelector("[class*='chat-sidebar__avatar--']")).toBeNull();
 
-    const emoji = screen.getByRole("option", { name: "Grupo Plataforma" });
+    const emoji = screen.getByRole("link", { name: "Grupo Plataforma" });
     expect(emoji.querySelector(".group-avatar")?.textContent).toBe("🚀");
   });
 
@@ -585,7 +587,7 @@ describe("ChatSidebar — DMs", () => {
     });
     renderChat();
 
-    const option = await screen.findByRole("option", { name: /mensagem direta com juliane lino/i });
+    const option = await screen.findByRole("link", { name: /mensagem direta com juliane lino/i });
     const image = option.querySelector("img");
     expect(image).not.toBeNull();
     expect(image).toHaveAttribute("src", "/media/avatars/juliane.png");
@@ -611,7 +613,7 @@ describe("ChatSidebar — DMs", () => {
     });
     renderChat();
 
-    const option = await screen.findByRole("option", { name: /mensagem direta com juliane lino/i });
+    const option = await screen.findByRole("link", { name: /mensagem direta com juliane lino/i });
     expect(option.querySelector("img")).toBeNull();
     expect(option.textContent).toContain("JL");
   });
@@ -632,7 +634,7 @@ describe("ChatSidebar — DMs", () => {
     });
     renderChat();
 
-    const option = await screen.findByRole("option", { name: /mensagem direta com juliane lino/i });
+    const option = await screen.findByRole("link", { name: /mensagem direta com juliane lino/i });
     const image = option.querySelector("img");
     expect(image).not.toBeNull();
     fireEvent.error(image as HTMLImageElement);
@@ -640,7 +642,7 @@ describe("ChatSidebar — DMs", () => {
     await waitFor(() => expect(option.querySelector("img")).toBeNull());
     expect(option.textContent).toContain("JL");
     // A broken image must never stay visible in the row.
-    expect(screen.getByRole("option", { name: /mensagem direta com juliane lino/i })).toBeVisible();
+    expect(screen.getByRole("link", { name: /mensagem direta com juliane lino/i })).toBeVisible();
   });
 
   it("still renders an initials avatar when the server sends no counterpart", async () => {
@@ -651,7 +653,7 @@ describe("ChatSidebar — DMs", () => {
     });
     renderChat();
 
-    const option = await screen.findByRole("option", { name: /mensagem direta com juliane lino/i });
+    const option = await screen.findByRole("link", { name: /mensagem direta com juliane lino/i });
     expect(option.textContent).toContain("JL");
   });
 
@@ -678,8 +680,8 @@ describe("ChatSidebar — DMs", () => {
     });
     renderChat();
 
-    const first = await screen.findByRole("option", { name: /mensagem direta com juliane lino/i });
-    const second = screen.getByRole("option", { name: /mensagem direta com caio almeida/i });
+    const first = await screen.findByRole("link", { name: /mensagem direta com juliane lino/i });
+    const second = screen.getByRole("link", { name: /mensagem direta com caio almeida/i });
     expect(first.querySelector("img")).toHaveAttribute("src", "/a.png");
     expect(second.querySelector("img")).toHaveAttribute("src", "/b.png");
   });
@@ -707,8 +709,8 @@ describe("ChatSidebar — DMs", () => {
     });
     renderChat();
 
-    const first = await screen.findByRole("option", { name: /mensagem direta com juliane lino/i });
-    const second = screen.getByRole("option", { name: /mensagem direta com caio almeida/i });
+    const first = await screen.findByRole("link", { name: /mensagem direta com juliane lino/i });
+    const second = screen.getByRole("link", { name: /mensagem direta com caio almeida/i });
 
     // Fail A's image only; B must keep showing its own picture.
     fireEvent.error(first.querySelector("img") as HTMLImageElement);
@@ -745,8 +747,7 @@ describe("ChatSidebar — DMs", () => {
     );
 
     const { rerender } = render(tree("/a.png"));
-    const dmOption = () =>
-      screen.getByRole("option", { name: /mensagem direta com juliane lino/i });
+    const dmOption = () => screen.getByRole("link", { name: /mensagem direta com juliane lino/i });
 
     // A renders, then fails → initials.
     expect(dmOption().querySelector("img")).toHaveAttribute("src", "/a.png");
@@ -780,7 +781,7 @@ describe("ChatSidebar — DMs", () => {
     });
     renderChat();
 
-    const option = await screen.findByRole("option", { name: /mensagem direta com juliane lino/i });
+    const option = await screen.findByRole("link", { name: /mensagem direta com juliane lino/i });
     const image = option.querySelector("img") as HTMLImageElement;
     fireEvent.error(image);
     await waitFor(() => expect(option.querySelector("img")).toBeNull());
@@ -804,7 +805,7 @@ describe("ChatSidebar — DMs", () => {
     });
     renderChat();
 
-    const option = await screen.findByRole("option", { name: "Mensagem direta com Juliane Lino" });
+    const option = await screen.findByRole("link", { name: "Mensagem direta com Juliane Lino" });
     expect(option.querySelector("img")?.closest("[aria-hidden='true']")).not.toBeNull();
   });
 
@@ -833,7 +834,7 @@ describe("ChatSidebar — DMs", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("option", { name: /mensagem direta com mensagem direta/i }),
+        screen.getByRole("link", { name: /mensagem direta com mensagem direta/i }),
       ).toBeInTheDocument();
     });
   });
@@ -954,9 +955,9 @@ describe("ChatSidebar — DMs", () => {
     expect(mockGetOrCreateDirectDM).toHaveBeenCalledWith("juliane", expect.any(AbortSignal));
     expect(mockFetchSidebarData).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(
-      screen.getAllByRole("option", { name: /mensagem direta com juliane lino/i }),
-    ).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: /mensagem direta com juliane lino/i })).toHaveLength(
+      1,
+    );
 
     const trigger = screen.getByRole("button", { name: "Nova conversa" });
     expect(trigger).toHaveFocus();
@@ -983,7 +984,7 @@ describe("ChatSidebar — DMs", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("option", { name: /mensagem direta com juliane lino/i }),
+        screen.getByRole("link", { name: /mensagem direta com juliane lino/i }),
       ).toBeInTheDocument();
     });
     expect(screen.queryByText("Mensagem Direta")).not.toBeInTheDocument();
@@ -1040,7 +1041,7 @@ describe("ChatSidebar — ad-hoc group creation", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     // The sidebar is refetched, not patched by hand.
     expect(mockFetchSidebarData).toHaveBeenCalledTimes(2);
-    expect(screen.getAllByRole("option", { name: "Grupo Equipe Infra" })).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: "Grupo Equipe Infra" })).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Nova conversa" })).toHaveFocus();
   });
 
@@ -1061,7 +1062,7 @@ describe("ChatSidebar — ad-hoc group creation", () => {
     await user.click(screen.getByRole("button", { name: "Criar grupo" }));
 
     await waitFor(() => expect(screen.getByTestId("chat-dm")).toBeInTheDocument());
-    expect(screen.getAllByRole("option", { name: "Grupo Equipe Infra" })).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: "Grupo Equipe Infra" })).toHaveLength(1);
   });
 
   it("creates a group without a name and shows the server-side fallback label", async () => {
@@ -1087,7 +1088,7 @@ describe("ChatSidebar — ad-hoc group creation", () => {
       undefined,
       expect.any(AbortSignal),
     );
-    expect(await screen.findByRole("option", { name: "Grupo Grupo DM" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Grupo Grupo DM" })).toBeInTheDocument();
   });
 
   it("keeps the modal, the selection and the retry after a failed creation", async () => {
@@ -1156,7 +1157,7 @@ describe("ChatSidebar — section classification", () => {
   const section = (name: string) => screen.getByRole("region", { name });
   const optionNamesIn = (name: string) =>
     within(section(name))
-      .queryAllByRole("option")
+      .queryAllByRole("link")
       .map((option) => option.getAttribute("aria-label"));
 
   it("renders the three sections as headings, in product order", async () => {
@@ -1168,7 +1169,7 @@ describe("ChatSidebar — section classification", () => {
     expect(headings).toEqual(["Canais", "Mensagens diretas", "Grupos"]);
     // Each section's list is labelled by its own heading, so a screen reader
     // never has to guess which category a row belongs to.
-    expect(screen.getAllByRole("listbox").map((l) => l.getAttribute("aria-labelledby"))).toEqual([
+    expect(screen.getAllByRole("list").map((l) => l.getAttribute("aria-labelledby"))).toEqual([
       screen.getByRole("heading", { name: "Canais" }).id,
       screen.getByRole("heading", { name: "Mensagens diretas" }).id,
       screen.getByRole("heading", { name: "Grupos" }).id,
@@ -1216,7 +1217,7 @@ describe("ChatSidebar — section classification", () => {
     expect(all).toHaveLength(4);
     expect(new Set(all).size).toBe(4);
     // No row is duplicated in the accessibility tree either.
-    expect(screen.getAllByRole("option")).toHaveLength(4);
+    expect(conversationRows()).toHaveLength(4);
   });
 
   it("classifies on the discriminator, not on the displayed name", async () => {
@@ -1288,7 +1289,7 @@ describe("ChatSidebar — section classification", () => {
     await screen.findByTestId("chat-sidebar");
     expect(screen.getByRole("status", { name: /carregando/i })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Grupos" })).not.toBeInTheDocument();
-    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(conversationRows()).toHaveLength(0);
   });
 
   it("replaces the sections with a single retryable error, exposing no internals", async () => {
@@ -1321,8 +1322,7 @@ describe("ChatSidebar — section classification", () => {
 
     await screen.findByRole("heading", { name: "Canais" });
     const badgeOf = (label: string) =>
-      within(screen.getByRole("option", { name: label })).queryByLabelText(/não lidas/i)
-        ?.textContent;
+      within(screen.getByRole("link", { name: label })).queryByLabelText(/não lidas/i)?.textContent;
 
     expect(badgeOf("Canal geral")).toBe("3");
     expect(badgeOf("Mensagem direta com Juliane Lino")).toBe("7");
@@ -1341,7 +1341,7 @@ describe("ChatSidebar — section classification", () => {
 
     await screen.findByRole("heading", { name: "Canais" });
     const badge = () =>
-      within(screen.getByRole("option", { name: "Canal geral" })).getByLabelText(/não lidas/i);
+      within(screen.getByRole("link", { name: "Canal geral" })).getByLabelText(/não lidas/i);
 
     // A visible "@" mark (not aria-hidden text alone) plus the accessible
     // name spelling it out — two independent signals, neither is color.
@@ -1372,7 +1372,7 @@ describe("ChatSidebar — section classification", () => {
 
       await screen.findByRole("heading", { name: "Canais" });
       for (const option of ["Canal geral", "Mensagem direta com Juliane Lino"]) {
-        const shown = within(screen.getByRole("option", { name: option })).getAllByLabelText(
+        const shown = within(screen.getByRole("link", { name: option })).getAllByLabelText(
           /não lidas?/i,
         );
         expect(shown.map((badge) => badge.textContent)).toEqual(badges);
@@ -1390,7 +1390,7 @@ describe("ChatSidebar — section classification", () => {
     renderChat();
 
     await screen.findByRole("heading", { name: "Canais" });
-    const badge = within(screen.getByRole("option", { name: "Canal geral" })).getByLabelText(
+    const badge = within(screen.getByRole("link", { name: "Canal geral" })).getByLabelText(
       /não lidas/i,
     );
 
@@ -1409,10 +1409,55 @@ describe("ChatSidebar — section classification", () => {
 
     await screen.findByRole("heading", { name: "Canais" });
     const badge = within(
-      screen.getByRole("option", { name: "Mensagem direta com Juliane Lino" }),
+      screen.getByRole("link", { name: "Mensagem direta com Juliane Lino" }),
     ).getByLabelText(/não lidas/i);
     expect(badge.textContent).toBe("@5");
     expect(badge).toHaveAccessibleName("5 não lidas, incluindo menção");
+  });
+
+  it("is a list of links, each with its menu beside it (issue #1413)", async () => {
+    mockFetchSidebarData.mockResolvedValue({
+      currentUserId: "user-a",
+      preciseReadCursor: true,
+      channels: [
+        {
+          ...PUBLIC_CHANNEL,
+          muted: true,
+          unreadCount: 7,
+          readState: { unreadCount: 7, unreadMentionCount: 2, readThrough: null },
+        },
+        PRIVATE_CHANNEL,
+      ],
+      dms: [{ ...DIRECT, unreadCount: 3, hasMentionUnread: true }],
+    });
+    renderChat();
+
+    const row = await screen.findByRole("link", { name: "Canal geral" });
+    expect(row).toHaveAttribute("href", `/chat/channel/${PUBLIC_CHANNEL.id}`);
+    // The name replaces the row's content, so what the badges show is said here.
+    expect(row).toHaveAccessibleDescription("Silenciada, 2 menções não lidas, 7 não lidas");
+    const items = within(section("Canais")).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toContainElement(row);
+    expect(
+      within(items[0]).getByRole("button", { name: "Mais opções para canal geral" }),
+    ).toBeInTheDocument();
+    expect(within(items[1]).getByRole("link")).not.toHaveAccessibleDescription();
+    expect(
+      screen.getByRole("link", { name: "Mensagem direta com Juliane Lino" }),
+    ).toHaveAccessibleDescription("3 não lidas, incluindo menção");
+  });
+
+  it("leaves a click with a modifier to the browser (issue #1413)", async () => {
+    mockFetchSidebarData.mockResolvedValue(mixedSidebar());
+    renderChat();
+    const row = await screen.findByRole("link", { name: "Canal geral" });
+
+    // fireEvent returns false when the click was prevented.
+    expect(fireEvent.click(row, { ctrlKey: true })).toBe(true);
+    expect(row).toHaveAttribute("aria-current", "false");
+    expect(fireEvent.click(row)).toBe(false);
+    await waitFor(() => expect(row).toHaveAttribute("aria-current", "true"));
   });
 
   it("reaches items of all three sections by keyboard, with focus never trapped", async () => {
@@ -1429,15 +1474,15 @@ describe("ChatSidebar — section classification", () => {
     // its rows (issue #1005 removed the second, "show unread" switch stop).
     const expected = [
       ["button", "Canais"],
-      ["option", "Canal geral"],
+      ["link", "Canal geral"],
       ["button", "Mais opções para canal geral"],
-      ["option", "Canal privado projetos"],
+      ["link", "Canal privado projetos"],
       ["button", "Mais opções para canal projetos"],
       ["button", "Mensagens diretas"],
-      ["option", "Mensagem direta com Juliane Lino"],
+      ["link", "Mensagem direta com Juliane Lino"],
       ["button", "Mais opções para conversa com Juliane Lino"],
       ["button", "Grupos"],
-      ["option", "Grupo Equipe Infra"],
+      ["link", "Grupo Equipe Infra"],
       ["button", "Mais opções para grupo Equipe Infra"],
     ] as const;
     for (const [role, label] of expected) {
@@ -1447,7 +1492,7 @@ describe("ChatSidebar — section classification", () => {
 
     // Tab order continues past the last section into the footer.
     await user.tab();
-    expect(screen.getByRole("option", { name: "Grupo Equipe Infra" })).not.toHaveFocus();
+    expect(screen.getByRole("link", { name: "Grupo Equipe Infra" })).not.toHaveFocus();
   });
 
   it("keeps the selected group selected across a refetch that rebuilds the list", async () => {
@@ -1467,20 +1512,21 @@ describe("ChatSidebar — section classification", () => {
     );
 
     const { rerender } = render(tree([{ ...DIRECT }, { ...GROUP }]));
-    expect(screen.getByRole("option", { name: "Grupo Equipe Infra" })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: "Grupo Equipe Infra" })).toHaveAttribute(
+      "aria-current",
       "true",
     );
 
     // Reordered and rebuilt: selection follows the id, not the position.
     rerender(tree([{ ...GROUP }, { ...DIRECT }, { ...DIRECT, id: "dm-2", name: "Caio Almeida" }]));
-    expect(screen.getByRole("option", { name: "Grupo Equipe Infra" })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: "Grupo Equipe Infra" })).toHaveAttribute(
+      "aria-current",
       "true",
     );
-    expect(
-      screen.getByRole("option", { name: "Mensagem direta com Juliane Lino" }),
-    ).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByRole("link", { name: "Mensagem direta com Juliane Lino" })).toHaveAttribute(
+      "aria-current",
+      "false",
+    );
     expect(optionNamesIn("Grupos")).toEqual(["Grupo Equipe Infra"]);
   });
 
@@ -1489,11 +1535,11 @@ describe("ChatSidebar — section classification", () => {
     mockFetchSidebarData.mockResolvedValue(mixedSidebar());
     renderChat();
 
-    await user.click(await screen.findByRole("option", { name: "Grupo Equipe Infra" }));
+    await user.click(await screen.findByRole("link", { name: "Grupo Equipe Infra" }));
 
     await waitFor(() => expect(screen.getByTestId("chat-dm")).toBeInTheDocument());
-    expect(screen.getByRole("option", { name: "Grupo Equipe Infra" })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: "Grupo Equipe Infra" })).toHaveAttribute(
+      "aria-current",
       "true",
     );
   });
@@ -1525,7 +1571,7 @@ describe("ChatSidebar — activity ordering", () => {
   // initials, and this is about which rows are where, not how they look.
   const optionNamesIn = (name: string) =>
     within(section(name))
-      .queryAllByRole("option")
+      .queryAllByRole("link")
       .map((option) => option.getAttribute("aria-label"));
 
   const readyState = (channels: Channel[], dms: DMConversation[]) => ({
@@ -1579,10 +1625,10 @@ describe("ChatSidebar — activity ordering", () => {
     );
 
     expect(
-      within(section("Canais")).getByRole("option", { name: "Canal geral, fixado" }),
+      within(section("Canais")).getByRole("link", { name: "Canal geral, fixado" }),
     ).toBeInTheDocument();
     expect(
-      within(section("Grupos")).getByRole("option", { name: "Grupo projeto" }),
+      within(section("Grupos")).getByRole("link", { name: "Grupo projeto" }),
     ).toBeInTheDocument();
 
     await user.click(
@@ -1591,7 +1637,7 @@ describe("ChatSidebar — activity ordering", () => {
     await user.click(screen.getByRole("menuitem", { name: "Desafixar" }));
     expect(setPinned).toHaveBeenCalledWith({ kind: "channel", targetId: "geral" }, false);
     expect(
-      within(section("Grupos")).getByRole("option", { name: "Grupo projeto" }),
+      within(section("Grupos")).getByRole("link", { name: "Grupo projeto" }),
     ).toBeInTheDocument();
   });
 
@@ -1668,8 +1714,8 @@ describe("ChatSidebar — activity ordering", () => {
     ]);
     // Sections stay independent, and the open conversation stays selected.
     expect(optionNamesIn("Grupos")).toEqual([]);
-    expect(screen.getByRole("option", { name: "Mensagem direta com Juliane" })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: "Mensagem direta com Juliane" })).toHaveAttribute(
+      "aria-current",
       "true",
     );
 
@@ -1698,8 +1744,8 @@ describe("ChatSidebar — activity ordering", () => {
     ]);
     // The channels did not move: a DM event is a DM event.
     expect(optionNamesIn("Canais")).toEqual(["Canal posterior", "Canal anterior"]);
-    expect(screen.getByRole("option", { name: "Mensagem direta com Juliane" })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: "Mensagem direta com Juliane" })).toHaveAttribute(
+      "aria-current",
       "true",
     );
   });
@@ -1729,8 +1775,8 @@ describe("ChatSidebar — activity ordering", () => {
       "Mensagem direta com Juliane",
       "Mensagem direta com Caio",
     ]);
-    const selected = screen.getByRole("option", { name: "Mensagem direta com Caio" });
-    expect(selected).toHaveAttribute("aria-selected", "true");
+    const selected = screen.getByRole("link", { name: "Mensagem direta com Caio" });
+    expect(selected).toHaveAttribute("aria-current", "true");
     // Focus survives the move because rows are keyed by conversation id.
     selected.focus();
 
@@ -1753,8 +1799,8 @@ describe("ChatSidebar — activity ordering", () => {
       "Mensagem direta com Caio",
       "Mensagem direta com Juliane",
     ]);
-    const promoted = screen.getByRole("option", { name: "Mensagem direta com Caio" });
-    expect(promoted).toHaveAttribute("aria-selected", "true");
+    const promoted = screen.getByRole("link", { name: "Mensagem direta com Caio" });
+    expect(promoted).toHaveAttribute("aria-current", "true");
     expect(promoted).toHaveFocus();
   });
 
@@ -1788,12 +1834,12 @@ describe("ChatSidebar — activity ordering", () => {
 
     for (const [role, label] of [
       ["button", "Canais"],
-      ["option", "Canal canal-novo"],
+      ["link", "Canal canal-novo"],
       ["button", "Mais opções para canal canal-novo"],
-      ["option", "Canal canal-antigo"],
+      ["link", "Canal canal-antigo"],
       ["button", "Mais opções para canal canal-antigo"],
       ["button", "Mensagens diretas"],
-      ["option", "Mensagem direta com Juliane"],
+      ["link", "Mensagem direta com Juliane"],
     ] as const) {
       await user.tab();
       expect(screen.getByRole(role, { name: label })).toHaveFocus();
@@ -1808,7 +1854,7 @@ describe("ChatSidebar — activity ordering", () => {
 describe("ChatSidebar — post-creation placement", () => {
   const sectionOptions = (name: string) =>
     within(screen.getByRole("region", { name }))
-      .queryAllByRole("option")
+      .queryAllByRole("link")
       .map((option) => option.getAttribute("aria-label"));
 
   it("puts a newly created person in Mensagens diretas", async () => {
@@ -1914,12 +1960,12 @@ describe("ChatSidebar — active selection", () => {
     });
     renderChat();
 
-    const btn = await screen.findByRole("option", { name: /canal geral/i });
+    const btn = await screen.findByRole("link", { name: /canal geral/i });
     await user.click(btn);
 
     await waitFor(() => {
-      expect(screen.getByRole("option", { name: /canal geral/i })).toHaveAttribute(
-        "aria-selected",
+      expect(screen.getByRole("link", { name: /canal geral/i })).toHaveAttribute(
+        "aria-current",
         "true",
       );
     });
@@ -1930,13 +1976,13 @@ describe("ChatSidebar — active selection", () => {
     mockFetchSidebarData.mockResolvedValue({ currentUserId: "", channels: [], dms: SAMPLE_DMS });
     renderChat();
 
-    const btn = await screen.findByRole("option", { name: /mensagem direta com juliane lino/i });
+    const btn = await screen.findByRole("link", { name: /mensagem direta com juliane lino/i });
     await user.click(btn);
 
     await waitFor(() => {
       expect(
-        screen.getByRole("option", { name: /mensagem direta com juliane lino/i }),
-      ).toHaveAttribute("aria-selected", "true");
+        screen.getByRole("link", { name: /mensagem direta com juliane lino/i }),
+      ).toHaveAttribute("aria-current", "true");
     });
   });
 
@@ -1949,7 +1995,7 @@ describe("ChatSidebar — active selection", () => {
     });
     renderChat();
 
-    const btn = await screen.findByRole("option", { name: /canal geral/i });
+    const btn = await screen.findByRole("link", { name: /canal geral/i });
     await user.click(btn);
 
     await waitFor(() => {
@@ -1962,7 +2008,7 @@ describe("ChatSidebar — active selection", () => {
     mockFetchSidebarData.mockResolvedValue({ currentUserId: "", channels: [], dms: SAMPLE_DMS });
     renderChat();
 
-    const btn = await screen.findByRole("option", { name: /mensagem direta com juliane lino/i });
+    const btn = await screen.findByRole("link", { name: /mensagem direta com juliane lino/i });
     await user.click(btn);
 
     await waitFor(() => {
@@ -1978,16 +2024,16 @@ describe("ChatSidebar — active selection", () => {
     });
     renderChat("/chat/channel/geral");
 
-    const btn = await screen.findByRole("option", { name: /canal geral/i });
-    expect(btn).toHaveAttribute("aria-selected", "true");
+    const btn = await screen.findByRole("link", { name: /canal geral/i });
+    expect(btn).toHaveAttribute("aria-current", "true");
   });
 
   it("DM active on matching route param", async () => {
     mockFetchSidebarData.mockResolvedValue({ currentUserId: "", channels: [], dms: SAMPLE_DMS });
     renderChat("/chat/dm/dm-juliane");
 
-    const btn = await screen.findByRole("option", { name: /mensagem direta com juliane lino/i });
-    expect(btn).toHaveAttribute("aria-selected", "true");
+    const btn = await screen.findByRole("link", { name: /mensagem direta com juliane lino/i });
+    expect(btn).toHaveAttribute("aria-current", "true");
   });
 });
 
@@ -2026,7 +2072,7 @@ describe("ChatSidebar — error state", () => {
     await user.click(retryBtn);
 
     await waitFor(() => {
-      expect(screen.getByRole("option", { name: /canal geral/i })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /canal geral/i })).toBeInTheDocument();
     });
   });
 
@@ -2084,7 +2130,7 @@ describe("ChatSidebar — storage safety", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole("option", { name: /canal geral/i })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /canal geral/i })).toBeInTheDocument();
     });
 
     // Sidebar mount + data load must write nothing to storage.
@@ -2465,13 +2511,13 @@ describe("ChatSidebar — route encoding", () => {
     });
     renderChat();
 
-    const btn = await screen.findByRole("option", { name: /canal equipe infra/i });
+    const btn = await screen.findByRole("link", { name: /canal equipe infra/i });
     await user.click(btn);
 
     // After clicking, the channel should become active (route changed, location decoded)
     await waitFor(() => {
-      expect(screen.getByRole("option", { name: /canal equipe infra/i })).toHaveAttribute(
-        "aria-selected",
+      expect(screen.getByRole("link", { name: /canal equipe infra/i })).toHaveAttribute(
+        "aria-current",
         "true",
       );
     });
@@ -2492,8 +2538,8 @@ describe("ChatSidebar — route encoding", () => {
     // Simulate pre-encoded URL: /chat/channel/equipe%20infra
     renderChat("/chat/channel/equipe%20infra");
 
-    const btn = await screen.findByRole("option", { name: /canal equipe infra/i });
-    expect(btn).toHaveAttribute("aria-selected", "true");
+    const btn = await screen.findByRole("link", { name: /canal equipe infra/i });
+    expect(btn).toHaveAttribute("aria-current", "true");
   });
 
   it("does not crash with malformed percent-encoded route segment", async () => {
@@ -2601,11 +2647,11 @@ describe("ChatSidebar — single creation entry point", () => {
     expect(mockFetchSidebarData.mock.calls.length).toBeGreaterThan(loadsBefore);
     expect(await screen.findByTestId("chat-channel")).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByRole("option", { name: "Canal Novo" })).toBeInTheDocument(),
+      expect(screen.getByRole("link", { name: "Canal Novo" })).toBeInTheDocument(),
     );
     // The new channel never lands among the direct messages.
-    expect(screen.queryByRole("option", { name: /mensagem direta com novo/i })).toBeNull();
-    expect(screen.queryByRole("option", { name: "Grupo Novo" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /mensagem direta com novo/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Grupo Novo" })).toBeNull();
     expect(screen.getByRole("button", { name: "Nova conversa" })).toHaveFocus();
   });
 
@@ -2675,8 +2721,8 @@ describe("ChatSidebar — collapsible categories", () => {
     expect(screen.getByRole("button", { name: /Infra/i })).toBeInTheDocument();
 
     // Verify channels are rendered under their headers
-    expect(screen.getByRole("option", { name: /canal-1/i })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /canal-2/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /canal-1/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /canal-2/i })).toBeInTheDocument();
   });
 
   it("collapses and expands categories when clicked", async () => {
@@ -2701,17 +2747,17 @@ describe("ChatSidebar — collapsible categories", () => {
     // Category button should be expanded by default
     const headerBtn = await screen.findByRole("button", { name: /Projetos/i });
     expect(headerBtn).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("option", { name: /canal-1/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /canal-1/i })).toBeInTheDocument();
 
     // Click to collapse
     await user.click(headerBtn);
     expect(headerBtn).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("option", { name: /canal-1/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /canal-1/i })).not.toBeInTheDocument();
 
     // Click to expand again
     await user.click(headerBtn);
     expect(headerBtn).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("option", { name: /canal-1/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /canal-1/i })).toBeInTheDocument();
   });
 });
 
@@ -2781,7 +2827,7 @@ describe("ChatSidebar — collapsible sections with unread filter", () => {
   const section = (name: string) => screen.getByRole("region", { name });
   const optionNamesIn = (name: string) =>
     within(section(name))
-      .queryAllByRole("option")
+      .queryAllByRole("link")
       .map((option) => option.getAttribute("aria-label"));
   const collapseButton = (title: string) => screen.getByRole("button", { name: title });
 
@@ -2849,7 +2895,7 @@ describe("ChatSidebar — collapsible sections with unread filter", () => {
       await user.click(collapseButton(title));
 
       expect(collapseButton(title)).toBeInTheDocument();
-      expect(within(section(title)).queryByRole("listbox")).not.toBeInTheDocument();
+      expect(within(section(title)).queryByRole("list")).not.toBeInTheDocument();
       expect(optionNamesIn(title)).toEqual([]);
       expect(within(section(title)).queryByText(empty)).not.toBeInTheDocument();
       expect(within(section(title)).queryByLabelText(/conversas? não lidas?$/)).toBeNull();
@@ -3060,8 +3106,8 @@ describe("ChatSidebar — collapsible sections with unread filter", () => {
     expect(markRead).not.toHaveBeenCalled();
 
     await user.click(collapseButton("Mensagens diretas"));
-    expect(screen.getByRole("option", { name: "Mensagem direta com open" })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: "Mensagem direta com open" })).toHaveAttribute(
+      "aria-current",
       "true",
     );
   });
@@ -3077,8 +3123,8 @@ describe("ChatSidebar — collapsible sections with unread filter", () => {
 
     await user.click(collapseButton("Canais"));
 
-    expect(screen.getByRole("option", { name: "Canal geral" })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: "Canal geral" })).toHaveAttribute(
+      "aria-current",
       "true",
     );
   });
@@ -3235,7 +3281,7 @@ describe("ChatSidebar — collapsible sections with unread filter", () => {
 
     // No switch between the header and its rows any more.
     await user.tab();
-    expect(screen.getByRole("option", { name: "Canal b" })).toHaveFocus();
+    expect(screen.getByRole("link", { name: "Canal b" })).toHaveFocus();
 
     collapse.focus();
     await user.keyboard(" ");
@@ -3399,14 +3445,14 @@ describe("ChatSidebar — row action menu", () => {
     renderSidebar({ channels: [channel("geral")], dms: [dm("Juliane", "1:1")] });
 
     expect(screen.queryAllByTestId("chat-sidebar-pinned")).toHaveLength(0);
-    expect(screen.getByRole("option", { name: "Canal geral" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Canal geral" })).toBeInTheDocument();
   });
 
   it("draws a pin on a pinned row and says so in the row's accessible name", () => {
     renderSidebar({ channels: [channel("geral", { pinnedAt: "2026-08-12T10:00:00Z" })] });
 
     expect(screen.getAllByTestId("chat-sidebar-pinned")).toHaveLength(1);
-    expect(screen.getByRole("option", { name: "Canal geral, fixado" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Canal geral, fixado" })).toBeInTheDocument();
   });
 
   // The pin used to be the way to unpin. It must not be reachable as a control
@@ -3578,7 +3624,7 @@ describe("ChatSidebar — row action menu", () => {
     await user.click(within(dialog).getByRole("radio", { name: "Automático" }));
     // Still the persisted emoji on the row until the server confirms.
     expect(
-      screen.getByRole("option", { name: "Grupo Equipe" }).querySelector(".group-avatar")
+      screen.getByRole("link", { name: "Grupo Equipe" }).querySelector(".group-avatar")
         ?.textContent,
     ).toBe("🎉");
     await user.click(within(dialog).getByRole("button", { name: "Salvar" }));
@@ -3653,8 +3699,8 @@ describe("ChatSidebar — row action menu", () => {
     expect(setMuted).toHaveBeenCalledWith({ kind: "channel", targetId: "infra" }, true);
 
     // The selected conversation is untouched throughout.
-    expect(screen.getByRole("option", { name: /Canal geral/ })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: /Canal geral/ })).toHaveAttribute(
+      "aria-current",
       "true",
     );
   });
@@ -3675,8 +3721,8 @@ describe("ChatSidebar — row action menu", () => {
     // review): the panel opens elsewhere, and closing it has to know where to
     // hand focus back to.
     expect(onOpenDetails).toHaveBeenCalledWith("channel", "infra", trigger("canal infra"));
-    expect(screen.getByRole("option", { name: /Canal geral/ })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: /Canal geral/ })).toHaveAttribute(
+      "aria-current",
       "true",
     );
   });
@@ -3780,12 +3826,12 @@ describe("ChatSidebar — row action menu", () => {
 
     await user.click(trigger("canal geral"));
 
-    expect(screen.getByRole("option", { name: "Canal infra" })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: "Canal infra" })).toHaveAttribute(
+      "aria-current",
       "true",
     );
-    expect(screen.getByRole("option", { name: "Canal geral" })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: "Canal geral" })).toHaveAttribute(
+      "aria-current",
       "false",
     );
   });
@@ -3800,8 +3846,8 @@ describe("ChatSidebar — row action menu", () => {
     await user.click(trigger("canal geral"));
     await user.click(screen.getByRole("menuitem", { name: "Fixar no topo" }));
 
-    expect(screen.getByRole("option", { name: "Canal infra" })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: "Canal infra" })).toHaveAttribute(
+      "aria-current",
       "true",
     );
   });
@@ -3924,7 +3970,7 @@ describe("ChatSidebar — row action menu", () => {
 
     expect(
       within(screen.getByRole("region", { name: "Canais" }))
-        .getAllByRole("option")
+        .getAllByRole("link")
         .map((option) => option.getAttribute("aria-label")),
     ).toEqual(["Canal novo", "Canal antigo"]);
 
@@ -3944,7 +3990,7 @@ describe("ChatSidebar — row action menu", () => {
       </MemoryRouter>,
     );
     const pinnedOrder = within(screen.getByRole("region", { name: "Canais" }))
-      .getAllByRole("option")
+      .getAllByRole("link")
       .map((option) => option.getAttribute("aria-label"));
     expect(pinnedOrder).toEqual(["Canal antigo, fixado", "Canal novo"]);
     expect(screen.getAllByTestId("chat-sidebar-pinned")).toHaveLength(1);
@@ -3960,7 +4006,7 @@ describe("ChatSidebar — row action menu", () => {
     );
     expect(
       within(screen.getByRole("region", { name: "Canais" }))
-        .getAllByRole("option")
+        .getAllByRole("link")
         .map((option) => option.getAttribute("aria-label")),
     ).toEqual(["Canal novo", "Canal antigo"]);
     expect(screen.queryAllByTestId("chat-sidebar-pinned")).toHaveLength(0);
@@ -4039,8 +4085,8 @@ describe("ChatSidebar — renaming a channel", () => {
     expect(within(dialog).getByLabelText("Nome do canal")).toHaveFocus();
     // The menu closed, and the open conversation did not change.
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "Canal geral" })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: "Canal geral" })).toHaveAttribute(
+      "aria-current",
       "true",
     );
   });
@@ -4152,7 +4198,7 @@ describe("ChatSidebar — renaming a channel", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.getByLabelText("Nome do canal")).toHaveValue("Plataforma");
     // The sidebar still shows the persisted name.
-    expect(screen.getByRole("option", { name: "Canal infra" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Canal infra" })).toBeInTheDocument();
   });
 
   it("submits once however many times Salvar is pressed", async () => {
@@ -4238,7 +4284,7 @@ describe("ChatSidebar — channel identity (#1024)", () => {
     </MemoryRouter>
   );
 
-  const row = (name: string) => screen.getByRole("option", { name });
+  const row = (name: string) => screen.getByRole("link", { name });
   const iconOf = (option: HTMLElement) => option.querySelector("svg[data-channel-icon]");
 
   it("draws a public channel as # and a private one as # + lock", () => {
@@ -4283,13 +4329,13 @@ describe("ChatSidebar — channel identity (#1024)", () => {
     );
 
     const privateRow = row("Canal privado financeiro");
-    expect(privateRow).toHaveAttribute("aria-selected", "true");
+    expect(privateRow).toHaveAttribute("aria-current", "true");
     expect(privateRow).toHaveClass("chat-sidebar__nav-item--active");
     expect(iconOf(privateRow)).toHaveAttribute("data-channel-icon", "private");
     expect(within(privateRow).getByLabelText("5 não lidas, incluindo menção")).toBeInTheDocument();
 
     const publicRow = row("Canal geral");
-    expect(publicRow).toHaveAttribute("aria-selected", "false");
+    expect(publicRow).toHaveAttribute("aria-current", "false");
     expect(iconOf(publicRow)).toHaveAttribute("data-channel-icon", "public");
     expect(within(publicRow).getByLabelText("2 não lidas")).toBeInTheDocument();
   });
@@ -4304,7 +4350,7 @@ describe("ChatSidebar — channel identity (#1024)", () => {
       ]),
     );
 
-    expect(screen.queryByRole("option", { name: "Canal geral" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Canal geral" })).not.toBeInTheDocument();
     expect(iconOf(row("Canal anuncios"))).toHaveAttribute("data-channel-icon", "public");
     expect(iconOf(row("Canal privado diretoria"))).toHaveAttribute("data-channel-icon", "private");
   });

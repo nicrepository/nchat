@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -268,9 +269,8 @@ interface SectionProps {
  * something to count (issue #787) — a literal "0" beside every quiet section
  * was noise, and an absent element also stops reserving width in the header.
  *
- * The listbox lives inside each list component rather than here so that an
- * empty section renders its message *instead of* an options container — an
- * empty `role="listbox"` with a paragraph inside is not a valid one.
+ * The list lives inside each list component rather than here so that an empty
+ * section renders its message *instead of* a list with nothing in it.
  */
 function Section({
   labelId,
@@ -327,17 +327,15 @@ function unreadBadgeLabel(count: number, hasMentionUnread?: boolean): string {
   return hasMentionUnread ? `${count} não lidas, incluindo menção` : `${count} não lidas`;
 }
 
+type UnreadCounts = Pick<Channel, "unreadCount" | "unreadMentionCount" | "hasMentionUnread">;
+
 /**
  * The unread badges of a row. A server that counts mentions (#1393) gets them
  * in a badge of their own, "@2", before the total; the total is left out when
  * every unread message is a mention, since it would repeat the number. One that
  * does not keeps the single badge, marked with the "@".
  */
-function UnreadBadges({
-  row,
-}: {
-  row: Pick<Channel, "unreadCount" | "unreadMentionCount" | "hasMentionUnread">;
-}) {
+function UnreadBadges({ row }: { row: UnreadCounts }) {
   const total = row.unreadCount ?? 0;
   if (total <= 0) return null;
   const mentions = row.unreadMentionCount;
@@ -450,8 +448,8 @@ function targetKey(target: ConversationTarget): string {
 /**
  * One row's trailing controls: the pinned state, then the actions menu.
  *
- * Both live outside the row's `role="option"` button — a control inside an
- * option is neither valid nor reachable — and the container reserves its width
+ * Both live outside the row's link — a control inside a link is neither valid
+ * nor reachable — and the container reserves its width
  * unconditionally, so a menu appearing on hover cannot shift the name, the
  * avatar or the unread badge by a pixel.
  */
@@ -484,11 +482,77 @@ function hasUnread(count: number | undefined): boolean {
  * The row's accessible name carries the pinned state in words.
  *
  * That is what lets the pin itself stay decorative: a screen-reader user hears
- * "Canal geral, fixado" from the one element that is actually in the listbox,
- * instead of meeting a second focusable control whose only job is to say so.
+ * "Canal geral, fixado" from the one link of the row, instead of meeting a
+ * second focusable control whose only job is to say so.
  */
 function withPinnedSuffix(label: string, pinned: boolean): string {
   return pinned ? `${label}, fixado` : label;
+}
+
+/** What the badges of a row show, in words: the link's name replaces its content. */
+function rowStateDescription(muted: boolean, row: UnreadCounts): string {
+  const total = row.unreadCount ?? 0;
+  const mentions = row.unreadMentionCount ?? 0;
+  const marked = row.unreadMentionCount === undefined && row.hasMentionUnread;
+  return [
+    muted && "Silenciada",
+    mentions > 0 && mentionBadgeLabel(mentions),
+    total > mentions && unreadBadgeLabel(total, marked),
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/**
+ * The conversation of a row, as a link in a list (issue #1413). It used to be an
+ * `option` of a `listbox`, which may hold nothing but options — and every row
+ * also has its actions menu.
+ */
+function ConversationLink({
+  target,
+  label,
+  isActive,
+  unread,
+  className,
+  onSelect,
+  children,
+}: {
+  target: ConversationTarget;
+  label: string;
+  isActive: boolean;
+  unread: UnreadCounts;
+  className: "chat-sidebar__nav-item" | "chat-sidebar__dm-item";
+  onSelect: (id: string) => void;
+  children: React.ReactNode;
+}) {
+  const descriptionId = useId();
+  const description = rowStateDescription(target.muted, unread);
+  const kind = target.kind === "channel" ? "channel" : "dm";
+  return (
+    <>
+      <a
+        href={`/chat/${kind}/${encodeURIComponent(target.id)}`}
+        draggable={false}
+        aria-current={isActive}
+        aria-label={withPinnedSuffix(label, target.pinned)}
+        aria-describedby={description ? descriptionId : undefined}
+        className={`${className}${isActive ? ` ${className}--active` : ""}${target.hasUnread ? ` ${className}--unread` : ""}`}
+        onClick={(event) => {
+          // With a modifier it is the browser's: another tab, another window.
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          onSelect(target.id);
+        }}
+      >
+        {children}
+      </a>
+      {description && (
+        <span id={descriptionId} hidden>
+          {description}
+        </span>
+      )}
+    </>
+  );
 }
 
 // ── Channel list ──────────────────────────────────────────────────────────────
@@ -512,7 +576,7 @@ function ChannelList({ channels, activeChannelId, onSelect, labelId, actions }: 
   }
 
   return (
-    <div className="chat-sidebar__section-list" role="listbox" aria-labelledby={labelId}>
+    <ul className="chat-sidebar__section-list" aria-labelledby={labelId}>
       {channels.map((ch) => {
         const isActive = ch.id === activeChannelId;
         const isPrivate = ch.type === "private";
@@ -527,17 +591,14 @@ function ChannelList({ channels, activeChannelId, onSelect, labelId, actions }: 
           hasUnread: hasUnread(ch.unreadCount),
         };
         return (
-          <div key={ch.id} className="chat-sidebar__item-row">
-            <button
-              type="button"
-              role="option"
-              aria-selected={isActive}
-              aria-label={withPinnedSuffix(
-                channelAccessibleName(ch.name, isPrivate),
-                target.pinned,
-              )}
-              className={`chat-sidebar__nav-item${isActive ? " chat-sidebar__nav-item--active" : ""}${target.hasUnread ? " chat-sidebar__nav-item--unread" : ""}`}
-              onClick={() => onSelect(ch.id)}
+          <li key={ch.id} className="chat-sidebar__item-row">
+            <ConversationLink
+              target={target}
+              label={channelAccessibleName(ch.name, isPrivate)}
+              isActive={isActive}
+              unread={ch}
+              className="chat-sidebar__nav-item"
+              onSelect={onSelect}
             >
               <ChannelIcon isPrivate={isPrivate} className="chat-sidebar__icon" />
               <span className="chat-sidebar__row-lines">
@@ -550,12 +611,12 @@ function ChannelList({ channels, activeChannelId, onSelect, labelId, actions }: 
                   isActive={isActive}
                 />
               </span>
-            </button>
+            </ConversationLink>
             <RowActions target={target} {...actions} />
-          </div>
+          </li>
         );
       })}
-    </div>
+    </ul>
   );
 }
 
@@ -625,14 +686,14 @@ function DMRow({
   };
 
   return (
-    <div className="chat-sidebar__item-row">
-      <button
-        type="button"
-        role="option"
-        aria-selected={isActive}
-        aria-label={withPinnedSuffix(label, target.pinned)}
-        className={`chat-sidebar__dm-item${isActive ? " chat-sidebar__dm-item--active" : ""}${target.hasUnread ? " chat-sidebar__dm-item--unread" : ""}`}
-        onClick={() => onSelect(dm.id)}
+    <li className="chat-sidebar__item-row">
+      <ConversationLink
+        target={target}
+        label={label}
+        isActive={isActive}
+        unread={dm}
+        className="chat-sidebar__dm-item"
+        onSelect={onSelect}
       >
         {/* The 1:1 avatar always renders — with a picture when there is
           one, with initials otherwise — so the row height never shifts
@@ -664,9 +725,9 @@ function DMRow({
             isActive={isActive}
           />
         </span>
-      </button>
+      </ConversationLink>
       <RowActions target={target} {...actions} />
-    </div>
+    </li>
   );
 }
 
@@ -688,7 +749,7 @@ function DMList({
   }
 
   return (
-    <div className="chat-sidebar__section-list" role="listbox" aria-labelledby={labelId}>
+    <ul className="chat-sidebar__section-list" aria-labelledby={labelId}>
       {dms.map((dm) => (
         <DMRow
           key={dm.id}
@@ -699,7 +760,7 @@ function DMList({
           workspaceId={workspaceId}
         />
       ))}
-    </div>
+    </ul>
   );
 }
 

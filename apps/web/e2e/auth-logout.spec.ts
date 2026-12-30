@@ -334,7 +334,7 @@ test.describe("logoff seguro da sessão", () => {
     await installLogoutAuthRoutes(page, state, "logout-race-1", "Oi", "Oi B");
     await signInAs(page, "usera@example.test");
     await expect(
-      page.getByRole("region", { name: "Canais" }).getByRole("option").first(),
+      page.getByRole("region", { name: "Canais" }).getByRole("link").first(),
     ).toBeVisible();
 
     // Next sidebar request (after reload) returns 401 so authenticatedFetch triggers a slow /api/auth/refresh.

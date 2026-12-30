@@ -226,15 +226,15 @@ test("navigation preserves drafts, untouched unread, socket and an active signal
   );
   await expect(page.getByRole("button", { name: "Encerrar chamada", exact: true })).toBeVisible();
   await openConversationList(page);
-  const untouched = page.getByRole("option", { name: new RegExp(OTHER_CHANNEL_NAME) });
+  const untouched = page.getByRole("link", { name: new RegExp(OTHER_CHANNEL_NAME) });
   await expect(untouched.getByLabel("4 não lidas")).toBeVisible();
-  await page.getByRole("option", { name: new RegExp(OTHER_USER_NAME) }).click();
+  await page.getByRole("link", { name: new RegExp(OTHER_USER_NAME) }).click();
   await expect(page).toHaveURL(/\/chat\/dm\//);
   await page.getByRole("button", { name: "Voltar", exact: true }).click();
   if (redesign) {
     // The list is a page of its own there, and Back returns to it.
     await expect(page).toHaveURL(/\/chat$/);
-    await page.getByRole("option", { name: /Origem/ }).click();
+    await page.getByRole("link", { name: /Origem/ }).click();
   }
   await expect(page).toHaveURL(/\/chat\/channel\/continuity$/);
   await expect(page.getByTestId("chat-composer-input")).toContainText(

@@ -73,7 +73,7 @@ test.describe("mark conversation as unread (#1316)", () => {
 
     await expect.poll(() => sidebarUnread(page)).toBe(3);
     await expect(page.getByRole("separator", { name: "Novas mensagens" })).toBeVisible();
-    await expect(page.getByRole("option", { name: /Canal Geral/ })).toHaveClass(
+    await expect(page.getByRole("link", { name: /Canal Geral/ })).toHaveClass(
       /chat-sidebar__nav-item--unread/,
     );
     expect(scenario.requests.unreads).toEqual([{ targetId, messageId: `${targetId}-m-3` }]);
@@ -114,7 +114,7 @@ test.describe("mark conversation as unread (#1316)", () => {
 
       await emitConversationUnread(pageB, { kind: "channel", targetId });
       await expect.poll(() => sidebarUnread(pageB)).toBe(3);
-      await expect(pageB.getByRole("option", { name: /Canal Geral/ })).toHaveClass(
+      await expect(pageB.getByRole("link", { name: /Canal Geral/ })).toHaveClass(
         /chat-sidebar__nav-item--unread/,
       );
     } finally {

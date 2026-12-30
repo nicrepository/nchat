@@ -99,7 +99,7 @@ test.describe("menção individual abre DM (issue #795)", () => {
     await expect(
       page
         .getByRole("region", { name: "Mensagens diretas" })
-        .getByRole("option", { name: new RegExp(`^Mensagem direta com ${MENTIONED_USER_NAME}`) }),
+        .getByRole("link", { name: new RegExp(`^Mensagem direta com ${MENTIONED_USER_NAME}`) }),
     ).toBeVisible();
   });
 
@@ -162,7 +162,7 @@ test.describe("menção individual abre DM (issue #795)", () => {
     await expect(page).toHaveURL(new RegExp(`/chat/dm/e2e-dm-with-${MENTIONED_USER_ID}$`));
 
     // Voltar ao canal de origem pela sidebar — exatamente como um usuário real.
-    await page.getByRole("option", { name: "Canal Suporte" }).click();
+    await page.getByRole("link", { name: "Canal Suporte" }).click();
     await expect(page).toHaveURL(new RegExp(`/chat/channel/${targetId}$`));
 
     await expect(page.getByTestId("chat-composer-input")).toContainText("vou verificar e te aviso");

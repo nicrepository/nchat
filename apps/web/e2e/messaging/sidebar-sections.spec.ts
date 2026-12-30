@@ -31,7 +31,7 @@ function section(page: Page, name: string) {
 }
 
 function optionsIn(page: Page, name: string) {
-  return section(page, name).getByRole("option");
+  return section(page, name).getByRole("link");
 }
 
 async function openChatWithAllThreeCategories(
@@ -71,19 +71,21 @@ test.describe("sidebar — seções de conversas", () => {
     await expect(optionsIn(page, "Grupos")).toHaveText([new RegExp(GROUP_DM_NAME)]);
 
     // Exclusividade: nenhum item aparece em duas seções, nem duplicado.
-    await expect(page.getByRole("option")).toHaveCount(3);
     await expect(
-      page.getByRole("option", { name: `Mensagem direta com ${OTHER_USER_NAME}` }),
+      page.getByRole("link", { name: /^(Canal|Grupo|Mensagem direta com) / }),
+    ).toHaveCount(3);
+    await expect(
+      page.getByRole("link", { name: `Mensagem direta com ${OTHER_USER_NAME}` }),
     ).toHaveCount(1);
-    await expect(page.getByRole("option", { name: `Grupo ${GROUP_DM_NAME}` })).toHaveCount(1);
+    await expect(page.getByRole("link", { name: `Grupo ${GROUP_DM_NAME}` })).toHaveCount(1);
     await expect(
-      section(page, "Grupos").getByRole("option", { name: /Mensagem direta/ }),
+      section(page, "Grupos").getByRole("link", { name: /Mensagem direta/ }),
     ).toHaveCount(0);
     await expect(
-      section(page, "Mensagens diretas").getByRole("option", { name: /^Grupo / }),
+      section(page, "Mensagens diretas").getByRole("link", { name: /^Grupo / }),
     ).toHaveCount(0);
     await expect(
-      section(page, "Canais").getByRole("option", { name: /Grupo|Mensagem direta/ }),
+      section(page, "Canais").getByRole("link", { name: /Grupo|Mensagem direta/ }),
     ).toHaveCount(0);
 
     // A conversa aberta segue selecionada em sua própria seção.
@@ -93,21 +95,21 @@ test.describe("sidebar — seções de conversas", () => {
   test("navega de um grupo para um canal preservando a seleção", async ({ page }, testInfo) => {
     await openChatWithAllThreeCategories(page, testInfo);
 
-    const group = page.getByRole("option", { name: `Grupo ${GROUP_DM_NAME}` });
+    const group = page.getByRole("link", { name: `Grupo ${GROUP_DM_NAME}` });
     await group.click();
     await expect(page).toHaveURL(new RegExp(`/chat/dm/${GROUP_DM_ID}$`));
-    await expect(group).toHaveAttribute("aria-selected", "true");
+    await expect(group).toHaveAttribute("aria-current", "true");
     // O grupo permanece na seção Grupos depois de selecionado.
     await expect(optionsIn(page, "Grupos")).toHaveCount(1);
-    await expect(
-      section(page, "Mensagens diretas").getByRole("option", { selected: true }),
-    ).toHaveCount(0);
+    await expect(section(page, "Mensagens diretas").locator('a[aria-current="true"]')).toHaveCount(
+      0,
+    );
 
     const channel = optionsIn(page, "Canais").first();
     await channel.click();
     await expect(page).toHaveURL(/\/chat\/channel\//);
-    await expect(channel).toHaveAttribute("aria-selected", "true");
-    await expect(group).toHaveAttribute("aria-selected", "false");
+    await expect(channel).toHaveAttribute("aria-current", "true");
+    await expect(group).toHaveAttribute("aria-current", "false");
   });
 });
 
@@ -164,7 +166,7 @@ test.describe("sidebar — ordenação por atividade", () => {
     return { scenario, primaryChannelId };
   }
 
-  const names = (page: Page, sectionName: string) => section(page, sectionName).getByRole("option");
+  const names = (page: Page, sectionName: string) => section(page, sectionName).getByRole("link");
 
   test("ordena cada seção pela atividade mais recente, de forma independente", async ({
     page,
@@ -227,7 +229,7 @@ test.describe("sidebar — ordenação por atividade", () => {
     ]);
     // The conversation on screen stays open and stays selected where it landed.
     await expect(page).toHaveURL(new RegExp(`/chat/channel/${primaryChannelId}$`));
-    await expect(names(page, "Canais").first()).toHaveAttribute("aria-selected", "true");
+    await expect(names(page, "Canais").first()).toHaveAttribute("aria-current", "true");
   });
 
   test("mensagem enviada move a DM ao topo quando o servidor confirma", async ({
@@ -330,8 +332,8 @@ test.describe("sidebar — conversas fixadas", () => {
       new RegExp(channel.display_name),
       /Canal Fixável/,
     ]);
-    await expect(section(page, "Mensagens diretas").getByRole("option")).toHaveCount(1);
-    await expect(section(page, "Grupos").getByRole("option")).toHaveCount(1);
+    await expect(section(page, "Mensagens diretas").getByRole("link")).toHaveCount(1);
+    await expect(section(page, "Grupos").getByRole("link")).toHaveCount(1);
     // Neither opening the menu nor running an action changed the conversation.
     await expect(page).toHaveURL(new RegExp(`/chat/dm/${targetId}$`));
     // The first menu closes after its action, and the row's reorder settles,
@@ -738,12 +740,12 @@ test.describe("sidebar — renomear grupo", () => {
       .poll(() => scenario.requests.groupRenames)
       .toEqual([{ conversationId: group.id, title: "Piloto MVP" }]);
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(section(page, "Grupos").getByRole("option")).toHaveText([/Piloto MVP/]);
+    await expect(section(page, "Grupos").getByRole("link")).toHaveText([/Piloto MVP/]);
     // The rename did not open the renamed group.
     await expect(page).toHaveURL(new RegExp(`/chat/dm/${targetId}$`));
 
     await page.reload();
-    await expect(section(page, "Grupos").getByRole("option")).toHaveText([/Piloto MVP/]);
+    await expect(section(page, "Grupos").getByRole("link")).toHaveText([/Piloto MVP/]);
   });
 
   test("mostra o evento de renomeação na timeline do grupo", async ({ page }, testInfo) => {
@@ -760,7 +762,7 @@ test.describe("sidebar — renomear grupo", () => {
 
     // Open the group and read the event the server persisted. It is a discrete
     // timeline line, never a message bubble.
-    await section(page, "Grupos").getByRole("option").first().click();
+    await section(page, "Grupos").getByRole("link").first().click();
     const event = page.getByTestId("chat-system-message");
     await expect(event).toContainText(
       `${CURRENT_USER_NAME} renomeou o grupo de ${previousName} para Piloto MVP`,
@@ -789,7 +791,7 @@ test.describe("sidebar — sair da conversa", () => {
       .poll(() => scenario.requests.leaves)
       .toEqual([{ targetType: "dm", targetId: group.id }]);
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(section(page, "Grupos").getByRole("option")).toHaveCount(0);
+    await expect(section(page, "Grupos").getByRole("link")).toHaveCount(0);
   });
 
   test("cancela a saída sem chamar o servidor", async ({ page }, testInfo) => {
@@ -803,7 +805,7 @@ test.describe("sidebar — sair da conversa", () => {
 
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(scenario.requests.leaves).toEqual([]);
-    await expect(section(page, "Grupos").getByRole("option")).toHaveCount(1);
+    await expect(section(page, "Grupos").getByRole("link")).toHaveCount(1);
   });
 
   /**
@@ -828,7 +830,7 @@ test.describe("sidebar — sair da conversa", () => {
       .toEqual([{ targetType: "channel", targetId: channel.id }]);
     await expect(page).toHaveURL(/\/chat$/);
     await expect(
-      section(page, "Canais").getByRole("option").filter({ hasText: channel.display_name }),
+      section(page, "Canais").getByRole("link").filter({ hasText: channel.display_name }),
     ).toHaveCount(0);
   });
 
@@ -844,7 +846,7 @@ test.describe("sidebar — sair da conversa", () => {
       .poll(() => scenario.requests.leaves)
       .toEqual([{ targetType: "channel", targetId: channel.id }]);
     await expect(
-      section(page, "Canais").getByRole("option").filter({ hasText: channel.display_name }),
+      section(page, "Canais").getByRole("link").filter({ hasText: channel.display_name }),
     ).toHaveCount(0);
   });
 });
@@ -987,7 +989,7 @@ test.describe("sidebar — seções recolhíveis mostram só não lidas", () => 
     // Nova DM não lida aparece sem expandir.
     await emitIncoming(page, scenario, "dm", "e2e-dm-other");
     await expect(
-      section(page, "Mensagens diretas").getByRole("option", {
+      section(page, "Mensagens diretas").getByRole("link", {
         name: new RegExp(`Mensagem direta com ${OTHER_USER_NAME}`),
       }),
     ).toBeVisible();
@@ -995,7 +997,7 @@ test.describe("sidebar — seções recolhíveis mostram só não lidas", () => 
 
     // Abrir e ler tira a DM da seção recolhida; o app segue utilizável.
     await section(page, "Mensagens diretas")
-      .getByRole("option", { name: /Pessoa Com Não Lidas/ })
+      .getByRole("link", { name: /Pessoa Com Não Lidas/ })
       .click();
     await expect(page).toHaveURL(/\/chat\/dm\/e2e-dm-unread$/);
     await expect(optionsIn(page, "Mensagens diretas")).toHaveText([new RegExp(OTHER_USER_NAME)]);
@@ -1018,7 +1020,7 @@ test.describe("sidebar — seções recolhíveis mostram só não lidas", () => 
     await expect(optionsIn(page, "Grupos")).toHaveCount(2);
 
     await section(page, "Grupos")
-      .getByRole("option", { name: /Grupo Com Não Lidas/ })
+      .getByRole("link", { name: /Grupo Com Não Lidas/ })
       .click();
     await expect(page).toHaveURL(/\/chat\/dm\/e2e-group-unread$/);
     await expect(optionsIn(page, "Grupos")).toHaveText([new RegExp(GROUP_DM_NAME)]);
@@ -1090,7 +1092,7 @@ test.describe("sidebar — seções recolhíveis mostram só não lidas", () => 
     await expect(collapse).toHaveAttribute("aria-expanded", "false");
     await page.keyboard.press("Tab");
     await expect(
-      section(page, "Grupos").getByRole("option", { name: /Grupo Com Não Lidas/ }),
+      section(page, "Grupos").getByRole("link", { name: /Grupo Com Não Lidas/ }),
     ).toBeFocused();
 
     await collapse.focus();

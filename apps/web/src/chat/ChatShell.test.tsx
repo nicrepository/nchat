@@ -1744,7 +1744,7 @@ describe("ChatShell — leaving the conversation on screen", () => {
       ]),
     );
     renderShellAt(`/chat/channel/${readingId}`);
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     await user.click(screen.getByRole("button", { name: "Mais opções para canal Infra" }));
     await user.click(screen.getByRole("menuitem", { name: "Detalhes do canal" }));
@@ -1775,7 +1775,7 @@ describe("ChatShell — leaving the conversation on screen", () => {
       sidebarWith([{ id: readingId, name: "Plataforma" }]),
     );
     renderShellAt(`/chat/channel/${readingId}`);
-    await screen.findByRole("option", { name: /Plataforma/ });
+    await screen.findByRole("link", { name: /Plataforma/ });
 
     vi.mocked(fetchSidebarData).mockResolvedValue(sidebarWith([]));
     await user.click(screen.getByRole("button", { name: "Mais opções para canal Plataforma" }));
@@ -1911,7 +1911,7 @@ describe("ChatShell — abre detalhes de uma conversa direta", () => {
         </Routes>
       </MemoryRouter>,
     );
-    await screen.findByRole("option", { name: /Juliane Lino/ });
+    await screen.findByRole("link", { name: /Juliane Lino/ });
 
     await user.click(
       screen.getByRole("button", { name: "Mais opções para conversa com Juliane Lino" }),
@@ -1964,7 +1964,7 @@ describe("ChatShell — trava de rolagem do documento", () => {
 
   it("trava o documento enquanto está montado e devolve a rolagem ao desmontar", async () => {
     const { unmount } = renderShell();
-    await screen.findByRole("option", { name: /Plataforma/ });
+    await screen.findByRole("link", { name: /Plataforma/ });
 
     expect(document.documentElement).toHaveClass(ROOT_LOCK_CLASS);
     expect(document.body).toHaveClass(ROOT_LOCK_CLASS);
@@ -1984,7 +1984,7 @@ describe("ChatShell — trava de rolagem do documento", () => {
     const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
 
     renderShell();
-    await screen.findByRole("option", { name: /Plataforma/ });
+    await screen.findByRole("link", { name: /Plataforma/ });
 
     expect(scrollTo).toHaveBeenCalledWith(0, 0);
     scrollTo.mockRestore();
@@ -2034,7 +2034,7 @@ describe("ChatShell — navegação responsiva", () => {
   it("mantém a conversa interativa ao abrir a navegação em coluna", async () => {
     const user = userEvent.setup();
     renderShellAt(`/chat/channel/${readingId}`);
-    await screen.findByRole("option", { name: /Plataforma/ });
+    await screen.findByRole("link", { name: /Plataforma/ });
 
     await user.click(toggle());
 
@@ -2052,7 +2052,7 @@ describe("ChatShell — navegação responsiva", () => {
     stubViewport(true);
     const user = userEvent.setup();
     renderShellAt(`/chat/channel/${readingId}`);
-    await screen.findByRole("option", { name: /Plataforma/ });
+    await screen.findByRole("link", { name: /Plataforma/ });
 
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
     expect(toggle()).toHaveAttribute("aria-controls", "chat-navigation");
@@ -2070,7 +2070,7 @@ describe("ChatShell — navegação responsiva", () => {
     stubViewport(true);
     const user = userEvent.setup();
     renderShellAt(`/chat/channel/${readingId}`);
-    await screen.findByRole("option", { name: /Plataforma/ });
+    await screen.findByRole("link", { name: /Plataforma/ });
 
     await user.click(toggle());
     await user.keyboard("{Escape}");
@@ -2087,7 +2087,7 @@ describe("ChatShell — navegação responsiva", () => {
     stubViewport(true);
     const user = userEvent.setup();
     renderShellAt(`/chat/channel/${readingId}`);
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     await user.click(toggle());
     await user.click(screen.getByRole("button", { name: "Mais opções para canal Infra" }));
@@ -2104,7 +2104,7 @@ describe("ChatShell — navegação responsiva", () => {
     stubViewport(true);
     const user = userEvent.setup();
     renderShellAt(`/chat/channel/${readingId}`);
-    await screen.findByRole("option", { name: /Plataforma/ });
+    await screen.findByRole("link", { name: /Plataforma/ });
 
     await user.click(toggle());
     await user.click(screen.getByTestId("chat-nav-backdrop"));
@@ -2117,22 +2117,22 @@ describe("ChatShell — navegação responsiva", () => {
     stubViewport(true);
     const user = userEvent.setup();
     renderShellAt(`/chat/channel/${readingId}`);
-    await screen.findByRole("option", { name: /Plataforma/ });
+    await screen.findByRole("link", { name: /Plataforma/ });
 
     await user.click(toggle());
-    await user.click(screen.getByRole("option", { name: /Infra/ }));
+    await user.click(screen.getByRole("link", { name: /Infra/ }));
 
     expect(screen.getByTestId("chat-shell")).not.toHaveAttribute("data-nav-open");
     expect(main()).not.toHaveAttribute("inert");
     expect(screen.getByText("mensagens")).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /Infra/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: /Infra/ })).toHaveAttribute("aria-current", "true");
   });
 
   it("fecha a navegação ao abrir os detalhes de uma conversa pelo menu da linha", async () => {
     stubViewport(true);
     const user = userEvent.setup();
     renderShellAt(`/chat/channel/${readingId}`);
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     await user.click(toggle());
     await user.click(screen.getByRole("button", { name: "Mais opções para canal Infra" }));
@@ -2146,7 +2146,7 @@ describe("ChatShell — navegação responsiva", () => {
     const viewport = stubViewport(true);
     const user = userEvent.setup();
     renderShellAt(`/chat/channel/${readingId}`);
-    await screen.findByRole("option", { name: /Plataforma/ });
+    await screen.findByRole("link", { name: /Plataforma/ });
 
     await user.click(toggle());
     expect(main()).toHaveAttribute("inert");
@@ -2162,8 +2162,8 @@ describe("ChatShell — navegação responsiva", () => {
     expect(FakeWebSocket.instances).toHaveLength(socketsWhileDrawerOpen);
     expect(vi.mocked(fetchSidebarData).mock.calls).toHaveLength(sidebarFetches);
     expect(screen.getByText("mensagens")).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /Plataforma/ })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: /Plataforma/ })).toHaveAttribute(
+      "aria-current",
       "true",
     );
   });
@@ -2200,7 +2200,7 @@ describe("ChatShell — navegação de entrada após login (#1123)", () => {
     markFreshLogin("/");
     const user = userEvent.setup();
     renderShellAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(shell()).toHaveAttribute("data-nav-open", "true");
     expect(main()).toHaveAttribute("inert");
@@ -2210,12 +2210,12 @@ describe("ChatShell — navegação de entrada após login (#1123)", () => {
     );
     expect(isFreshLogin()).toBe(false);
 
-    await user.click(screen.getByRole("option", { name: /Infra/ }));
+    await user.click(screen.getByRole("link", { name: /Infra/ }));
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
     expect(main()).not.toHaveAttribute("inert");
     expect(screen.getByText("mensagens")).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /Infra/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: /Infra/ })).toHaveAttribute("aria-current", "true");
   });
 
   it("a navegação de entrada fecha com Escape e devolve o foco ao acionador", async () => {
@@ -2223,7 +2223,7 @@ describe("ChatShell — navegação de entrada após login (#1123)", () => {
     markFreshLogin("/");
     const user = userEvent.setup();
     renderShellAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     // The sign-in form that had focus is gone; focus starts on the toggle, so
     // the very first keystroke already reaches the drawer.
@@ -2245,7 +2245,7 @@ describe("ChatShell — navegação de entrada após login (#1123)", () => {
     stubViewport(true);
     markFreshLogin("/");
     renderShellAt("/chat/");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(screen.getByText("vazio")).toBeInTheDocument();
     expect(shell()).toHaveAttribute("data-nav-open", "true");
@@ -2256,7 +2256,7 @@ describe("ChatShell — navegação de entrada após login (#1123)", () => {
     stubViewport(true);
     markFreshLogin("/");
     renderShellAt("/chat/search");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(screen.getByText("busca")).toBeInTheDocument();
     expect(shell()).not.toHaveAttribute("data-nav-open");
@@ -2267,7 +2267,7 @@ describe("ChatShell — navegação de entrada após login (#1123)", () => {
     stubViewport(true);
     markFreshLogin("/");
     renderShellAt(`/chat/channel/${readingId}`);
-    await screen.findByRole("option", { name: /Plataforma/ });
+    await screen.findByRole("link", { name: /Plataforma/ });
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
     expect(main()).not.toHaveAttribute("inert");
@@ -2279,7 +2279,7 @@ describe("ChatShell — navegação de entrada após login (#1123)", () => {
   it("recuperação silenciosa ou nova aba, sem login nem reload, não abre a navegação", async () => {
     stubViewport(true);
     renderShellAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
     expect(main()).not.toHaveAttribute("inert");
@@ -2292,7 +2292,7 @@ describe("ChatShell — navegação de entrada após login (#1123)", () => {
     setTokens("at-a");
     markFreshLogin("/");
     renderShellAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(shell()).toHaveAttribute("data-nav-open", "true");
   });
@@ -2304,7 +2304,7 @@ describe("ChatShell — navegação de entrada após login (#1123)", () => {
     clearTokens();
     setTokens("at-b");
     renderShellAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
     expect(main()).not.toHaveAttribute("inert");
@@ -2316,7 +2316,7 @@ describe("ChatShell — navegação de entrada após login (#1123)", () => {
     markFreshLogin("/");
     setTokens("at-b");
     renderShellAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
   });
@@ -2327,7 +2327,7 @@ describe("ChatShell — navegação de entrada após login (#1123)", () => {
       setTokens("at-a");
       markFreshLogin(destination);
       renderShellAt("/chat");
-      await screen.findByRole("option", { name: /Infra/ });
+      await screen.findByRole("link", { name: /Infra/ });
 
       expect(shell()).not.toHaveAttribute("data-nav-open");
     });
@@ -2337,12 +2337,12 @@ describe("ChatShell — navegação de entrada após login (#1123)", () => {
     stubViewport(true);
     markFreshLogin("/");
     const first = renderShellAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
     expect(shell()).toHaveAttribute("data-nav-open", "true");
     first.unmount();
 
     renderShellAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
   });
@@ -2351,7 +2351,7 @@ describe("ChatShell — navegação de entrada após login (#1123)", () => {
     const viewport = stubViewport(false);
     markFreshLogin("/");
     renderShellAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
     expect(screen.queryByTestId("chat-nav-backdrop")).not.toBeInTheDocument();
@@ -2366,7 +2366,7 @@ describe("ChatShell — navegação de entrada após login (#1123)", () => {
     const viewport = stubViewport(true);
     markFreshLogin("/");
     renderShellAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
     expect(shell()).toHaveAttribute("data-nav-open", "true");
     const sockets = FakeWebSocket.instances.length;
     const sidebarFetches = vi.mocked(fetchSidebarData).mock.calls.length;
@@ -2542,7 +2542,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
       await act(async () => {
         recover(recoveredSession);
       });
-      await screen.findByRole("option", { name: /Infra/ });
+      await screen.findByRole("link", { name: /Infra/ });
     };
   }
 
@@ -2580,7 +2580,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     expect(location()).toBe("/chat");
 
     view.rerender(shellTree());
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
     expect(main()).not.toHaveAttribute("inert");
@@ -2679,7 +2679,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
       stubViewport(true);
       stubDocumentEntry("reload");
       renderAt(path);
-      await screen.findByRole("option", { name: /Infra/ });
+      await screen.findByRole("link", { name: /Infra/ });
 
       expect(screen.getByText("vazio")).toBeInTheDocument();
       expect(shell()).toHaveAttribute("data-nav-open", "true");
@@ -2698,7 +2698,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
       stubDocumentEntry("reload");
       const user = userEvent.setup();
       renderAt(path);
-      await screen.findByRole("option", { name: /Infra/ });
+      await screen.findByRole("link", { name: /Infra/ });
 
       expect(shell()).toHaveAttribute("data-nav-open", "true");
       expect(screen.getByText(content)).toBeInTheDocument();
@@ -2724,10 +2724,10 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     stubDocumentEntry("reload");
     const user = userEvent.setup();
     renderAt(`/chat/channel/${readingId}`);
-    await screen.findByRole("option", { name: /Plataforma/ });
+    await screen.findByRole("link", { name: /Plataforma/ });
 
-    expect(screen.getByRole("option", { name: /Plataforma/ })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: /Plataforma/ })).toHaveAttribute(
+      "aria-current",
       "true",
     );
 
@@ -2735,8 +2735,8 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
     expect(screen.getByText("mensagens")).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /Plataforma/ })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: /Plataforma/ })).toHaveAttribute(
+      "aria-current",
       "true",
     );
   });
@@ -2746,16 +2746,16 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     stubDocumentEntry("reload");
     const user = userEvent.setup();
     renderAt(`/chat/channel/${readingId}`);
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
-    await user.click(screen.getByRole("option", { name: /Infra/ }));
+    await user.click(screen.getByRole("link", { name: /Infra/ }));
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
     expect(location()).toBe(`/chat/channel/${otherId}`);
 
     // Opening and picking again: each route change closes, none reopens.
     await user.click(screen.getByRole("button", { name: "Conversas" }));
-    await user.click(screen.getByRole("option", { name: /Plataforma/ }));
+    await user.click(screen.getByRole("link", { name: /Plataforma/ }));
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
     expect(main()).not.toHaveAttribute("inert");
@@ -2766,7 +2766,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     stubViewport(true);
     stubDocumentEntry("navigate");
     renderAt(`/chat/channel/${readingId}`);
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
     expect(main()).not.toHaveAttribute("inert");
@@ -2777,7 +2777,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     stubViewport(true);
     stubDocumentEntry("back_forward");
     renderAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
   });
@@ -2790,7 +2790,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     expect(screen.getByText("chamada")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "ir para o chat" }));
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(location()).toBe("/chat");
     expect(shell()).not.toHaveAttribute("data-nav-open");
@@ -2801,13 +2801,13 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     stubDocumentEntry("reload");
     const user = userEvent.setup();
     renderAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
     expect(shell()).toHaveAttribute("data-nav-open", "true");
 
     await user.click(screen.getByRole("button", { name: "ir para a chamada" }));
     expect(screen.queryByTestId("chat-shell")).not.toBeInTheDocument();
     await goBack(user);
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(location()).toBe("/chat");
     expect(shell()).not.toHaveAttribute("data-nav-open");
@@ -2819,9 +2819,9 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     stubDocumentEntry("reload");
     const user = userEvent.setup();
     renderAt(`/chat/channel/${readingId}`);
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
-    await user.click(screen.getByRole("option", { name: /Infra/ }));
+    await user.click(screen.getByRole("link", { name: /Infra/ }));
     expect(location()).toBe(`/chat/channel/${otherId}`);
     await goBack(user);
 
@@ -2837,7 +2837,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     // No token, the way a session is recovered: RequireAuth asks for one.
     sessionStorage.removeItem("nchat_at");
     renderAt("/chat", { requireAuth: true });
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(refresh).toHaveBeenCalled();
     expect(shell()).toHaveAttribute("data-nav-open", "true");
@@ -2867,7 +2867,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     const user = userEvent.setup();
     loadDocumentAt("/chat");
     const reloaded = render(<StrictMode>{shellTree()}</StrictMode>);
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
     expect(shell()).toHaveAttribute("data-nav-open", "true");
     reloaded.unmount();
 
@@ -2877,7 +2877,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     await user.click(screen.getByRole("button", { name: "ir para a chamada" }));
     await goBack(user);
     view.rerender(<StrictMode>{shellTree()}</StrictMode>);
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
   });
@@ -2891,7 +2891,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     });
     try {
       renderAt("/chat");
-      await screen.findByRole("option", { name: /Infra/ });
+      await screen.findByRole("link", { name: /Infra/ });
 
       expect(shell()).not.toHaveAttribute("data-nav-open");
     } finally {
@@ -2906,7 +2906,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     stubViewport(true);
     stubDocumentEntry("reload");
     renderShellAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
   });
@@ -2915,7 +2915,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     stubViewport(true);
     stubDocumentEntry("reload");
     renderAt("/entrar");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(location()).toBe("/chat");
     expect(shell()).not.toHaveAttribute("data-nav-open");
@@ -2925,12 +2925,12 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     stubViewport(true);
     stubDocumentEntry("reload");
     const first = renderAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
     expect(shell()).toHaveAttribute("data-nav-open", "true");
     first.unmount();
 
     renderAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
   });
@@ -2940,7 +2940,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     stubDocumentEntry("reload");
     const user = userEvent.setup();
     renderAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
     await user.click(screen.getByRole("button", { name: "Fechar conversas" }));
 
     act(() => setTokens("at-rotated", "refresh"));
@@ -2955,7 +2955,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     const viewport = stubViewport(false);
     stubDocumentEntry("reload");
     renderAt("/chat");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(shell()).not.toHaveAttribute("data-nav-open");
     expect(screen.queryByTestId("chat-nav-backdrop")).not.toBeInTheDocument();
@@ -2974,7 +2974,7 @@ describe("ChatShell — navegação de entrada após reload (#1130)", () => {
     stubDocumentEntry("reload");
     markFreshLogin("/");
     renderAt("/entrar");
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     expect(location()).toBe("/chat");
     expect(shell()).toHaveAttribute("data-nav-open", "true");
@@ -3038,7 +3038,7 @@ describe("ChatShell — ponto de entrada da busca global (#550)", () => {
   it("o botão abre a busca com o campo focado e Escape volta à conversa com o foco no botão", async () => {
     const user = userEvent.setup();
     renderShell();
-    await screen.findByRole("option", { name: /Plataforma/ });
+    await screen.findByRole("link", { name: /Plataforma/ });
     const sockets = FakeWebSocket.instances.length;
     const sidebarFetches = vi.mocked(fetchSidebarData).mock.calls.length;
 
@@ -3050,8 +3050,8 @@ describe("ChatShell — ponto de entrada da busca global (#550)", () => {
 
     expect(await screen.findByText("mensagens")).toBeInTheDocument();
     expect(searchButton()).toHaveFocus();
-    expect(screen.getByRole("option", { name: /Plataforma/ })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("link", { name: /Plataforma/ })).toHaveAttribute(
+      "aria-current",
       "true",
     );
     // Opening and closing the search is navigation only: no new connection,
@@ -3079,7 +3079,7 @@ describe("ChatShell — ponto de entrada da busca global (#550)", () => {
   it("acionar Buscar com a busca já aberta não empilha outra entrada: Escape volta à conversa", async () => {
     const user = userEvent.setup();
     renderShell();
-    await screen.findByRole("option", { name: /Plataforma/ });
+    await screen.findByRole("link", { name: /Plataforma/ });
 
     await user.click(searchButton());
     await searchField();
@@ -3097,7 +3097,7 @@ describe("ChatShell — ponto de entrada da busca global (#550)", () => {
     stubViewport(true);
     const user = userEvent.setup();
     renderShell();
-    await screen.findByRole("option", { name: /Plataforma/ });
+    await screen.findByRole("link", { name: /Plataforma/ });
 
     await user.click(screen.getByTestId("chat-nav-toggle"));
     await user.click(searchButton());
@@ -3113,14 +3113,14 @@ describe("ChatShell — ponto de entrada da busca global (#550)", () => {
   it("escolher outra conversa a partir da busca não devolve o foco ao botão", async () => {
     const user = userEvent.setup();
     renderShell();
-    await screen.findByRole("option", { name: /Infra/ });
+    await screen.findByRole("link", { name: /Infra/ });
 
     await user.click(searchButton());
     await searchField();
-    await user.click(screen.getByRole("option", { name: /Infra/ }));
+    await user.click(screen.getByRole("link", { name: /Infra/ }));
 
     expect(await screen.findByText("mensagens")).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /Infra/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: /Infra/ })).toHaveAttribute("aria-current", "true");
     expect(searchButton()).not.toHaveFocus();
   });
 });

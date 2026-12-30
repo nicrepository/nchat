@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nicrepository/nchat/services/chat-service/internal/domain"
 	"github.com/nicrepository/nchat/services/chat-service/internal/storage"
@@ -22,7 +23,11 @@ type ListFavoritesInput struct {
 	WorkspaceID  string
 	UserID       string
 	BeforeCursor string // opaque encoded cursor; empty = most recent page
-	Limit        int
+	// The filter of issue #1398; every zero value means "do not filter".
+	Query          string // words of the author's name or of the text
+	Kind           string // "channel" or "dm"
+	WithAttachment bool
+	Limit          int
 }
 
 // ListFavoritesOutput is one page of the caller's favorites, newest first.
@@ -73,6 +78,28 @@ func (s *FavoriteService) UnfavoriteMessage(ctx context.Context, input FavoriteM
 	return s.favorites.RemoveFavorite(ctx, input.UserID, input.MessageID)
 }
 
+// maxFavoriteQuery bounds what is searched for, as the search field does.
+const maxFavoriteQuery = 100
+
+// favoriteFilter refuses what no client of ours sends, instead of guessing.
+func favoriteFilter(input ListFavoritesInput) (storage.FavoriteFilter, error) {
+	switch input.Kind {
+	case "", storage.FavoriteKindChannel, storage.FavoriteKindDM:
+	default:
+		return storage.FavoriteFilter{}, fmt.Errorf("%w: unknown kind of conversation", domain.ErrInvalidInput)
+	}
+	if !utf8.ValidString(input.Query) || strings.ContainsRune(input.Query, 0) ||
+		utf8.RuneCountInString(input.Query) > maxFavoriteQuery {
+		return storage.FavoriteFilter{}, fmt.Errorf("%w: invalid search text", domain.ErrInvalidInput)
+	}
+	return storage.FavoriteFilter{
+		// Escapes are not part of what is read, nor of what is searched.
+		Words:          strings.Fields(strings.ReplaceAll(input.Query, `\`, "")),
+		Kind:           input.Kind,
+		WithAttachment: input.WithAttachment,
+	}, nil
+}
+
 // ListFavorites returns one page of the caller's favorites, filtered by
 // current read access. Returns ErrInvalidCursor for malformed cursors.
 func (s *FavoriteService) ListFavorites(ctx context.Context, input ListFavoritesInput) (ListFavoritesOutput, error) {
@@ -82,7 +109,12 @@ func (s *FavoriteService) ListFavorites(ctx context.Context, input ListFavorites
 		return ListFavoritesOutput{}, fmt.Errorf("%w: workspace and user are required", domain.ErrInvalidInput)
 	}
 
+	filter, err := favoriteFilter(input)
+	if err != nil {
+		return ListFavoritesOutput{}, err
+	}
 	storageInput := storage.ListFavoritesInput{
+		Filter:      filter,
 		WorkspaceID: workspaceID,
 		UserID:      userID,
 		Limit:       input.Limit,
