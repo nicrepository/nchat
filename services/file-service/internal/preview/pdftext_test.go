@@ -183,13 +183,17 @@ func TestTextLayerSkipsAnUnreadablyDensePage(t *testing.T) {
 	for line := range 90 {
 		fmt.Fprintf(&dense, "BT /F1 1 Tf 0 %d Td (%s) Tj ET\n", line+5, strings.Repeat("ab ", 80))
 	}
-	document, layer := renderText(t, context.Background(),
-		textPDF("", dense.String(), drawText(20, 50, "depois")))
-	if len(document.Pages) != 2 || len(layer.Pages) != 2 {
-		t.Fatalf("%d pages and %d text pages, want 2 of each", len(document.Pages), len(layer.Pages))
+	pages, err := preview.ReadTextPages(context.Background(),
+		textPDF("", dense.String(), drawText(20, 50, "depois")), 2)
+	if err != nil || len(pages) != 2 {
+		t.Fatalf("%d text pages, want 2: %v", len(pages), err)
 	}
-	if len(layer.Pages[0]) != 0 || pageText(layer.Pages[1]) != "depois" {
-		t.Fatalf("text = %d lines then %q", len(layer.Pages[0]), pageText(layer.Pages[1]))
+	var after [][]textLayerRun
+	if err := json.Unmarshal(pages[1], &after); err != nil {
+		t.Fatal(err)
+	}
+	if string(pages[0]) != "[]" || pageText(after) != "depois" {
+		t.Fatalf("text = %.80s then %q", pages[0], pageText(after))
 	}
 }
 
