@@ -15,7 +15,7 @@ func rtf(body string) string {
 
 func TestInspectRTFAdmitsPassiveDocuments(t *testing.T) {
 	for name, document := range map[string]string{
-		"plain":        rtf(`\pard Rela\'e7\'e3o de servi\u231?os\par`),
+		"plain":        rtf(`\pard Presta\'e7\'e3o de servi\u231?os\par`),
 		"trailing NUL": rtf(`text`) + "\r\n\x00",
 		"escaped brace": rtf(`a \{ b \} c \\ d \~ e \- f \_ g \
 h`),
