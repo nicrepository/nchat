@@ -100,6 +100,35 @@ func TestODFNamespacesAndRepresentations(t *testing.T) {
 	}
 }
 
+func TestOpenDocumentAnchorsOnlyLinkToAddressesOpenedByAClick(t *testing.T) {
+	anchor := func(namespace, element, target string) string {
+		return `<doc xmlns:t="` + namespace + `" xmlns:l="` + XLinkNS + `"><t:` + element + ` l:type="simple" l:href="` + target + `">x</t:` + element + `></doc>`
+	}
+	for name, tc := range map[string]struct {
+		body  string
+		allow bool
+	}{
+		"web address":           {anchor(odfTextNS, "a", "https://example.test/a?b=1#c"), true},
+		"mail address":          {anchor(odfTextNS, "a", "mailto:ops@example.test"), true},
+		"linked drawing":        {anchor(odfDrawingNS, "a", "http://example.test/"), true},
+		"same document":         {anchor(odfTextNS, "a", "#section"), true},
+		"script":                {anchor(odfTextNS, "a", "javascript:alert(1)"), false},
+		"file":                  {anchor(odfTextNS, "a", "file:///etc/passwd"), false},
+		"macro":                 {anchor(odfTextNS, "a", "vnd.sun.star.script:x?language=Basic"), false},
+		"network path":          {anchor(odfTextNS, "a", "//example.test/x"), false},
+		"credentials":           {anchor(odfTextNS, "a", "https://user:pass@example.test/"), false},
+		"image fetched on open": {anchor(odfDrawingNS, "image", "https://example.test/p.png"), false},
+		"section from a file":   {anchor(odfTextNS, "section-source", "https://example.test/x.odt"), false},
+		"other namespace":       {anchor("urn:other", "a", "https://example.test/"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := Inspect(context.Background(), []byte(tc.body), "content.xml", nil); (err == nil) != tc.allow {
+				t.Fatalf("Inspect = %v, want allow=%v", err, tc.allow)
+			}
+		})
+	}
+}
+
 func TestXMLBudgetsAndCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
