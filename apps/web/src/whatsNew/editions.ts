@@ -7,15 +7,18 @@
  * is about to be shown. Keep each edition's media small (target ≤ 1.5 MB in
  * total): short muted loops, images as WebP.
  */
-import markUnreadMp4 from "./media/mark-unread.mp4";
-import markUnreadPoster from "./media/mark-unread-poster.webp";
-import markUnreadWebm from "./media/mark-unread.webm";
-import pdfScrollMp4 from "./media/pdf-scroll.mp4";
-import pdfScrollPoster from "./media/pdf-scroll-poster.webp";
-import pdfScrollWebm from "./media/pdf-scroll.webm";
-import scheduleMp4 from "./media/schedule-message.mp4";
-import schedulePoster from "./media/schedule-message-poster.webp";
-import scheduleWebm from "./media/schedule-message.webm";
+import documentMp4 from "./media/document-preview.mp4";
+import documentPoster from "./media/document-preview-poster.webp";
+import documentWebm from "./media/document-preview.webm";
+import failedMp4 from "./media/failed-message.mp4";
+import failedPoster from "./media/failed-message-poster.webp";
+import failedWebm from "./media/failed-message.webm";
+import favoritesMp4 from "./media/favorites-search.mp4";
+import favoritesPoster from "./media/favorites-search-poster.webp";
+import favoritesWebm from "./media/favorites-search.webm";
+import newLookMp4 from "./media/new-look.mp4";
+import newLookPoster from "./media/new-look-poster.webp";
+import newLookWebm from "./media/new-look.webm";
 
 export type WhatsNewMedia =
   | { kind: "image"; src: string; alt: string }
@@ -41,46 +44,59 @@ export interface WhatsNewEdition {
 // MP4 (H.264) first: every current browser plays it, and for screen recordings
 // it is smaller than VP9 at the same sharpness. WebM stays as the fallback.
 export const LATEST_EDITION: WhatsNewEdition = {
-  seq: 1,
-  version: "1.6.0",
+  seq: 2,
+  version: "1.7.0",
   items: [
     {
-      title: "Agende o envio de uma mensagem",
-      body: "Escreva agora e escolha quando ela sai: clique no relógio ao lado de Enviar. As agendadas aparecem acima da caixa de texto, para enviar antes, reagendar, editar ou excluir.",
+      title: "O nChat está de cara nova",
+      body: "As suas mensagens ficam à direita e as recebidas, à esquerda. Em Perfil, na parte Aparência, escolha claro, escuro ou igual ao sistema. Se preferir, volte ao visual anterior por ali.",
       media: {
         kind: "video",
         sources: [
-          { src: scheduleMp4, type: "video/mp4" },
-          { src: scheduleWebm, type: "video/webm" },
+          { src: newLookMp4, type: "video/mp4" },
+          { src: newLookWebm, type: "video/webm" },
         ],
-        poster: schedulePoster,
-        alt: "Mensagem escrita no canal e agendada para amanhã às 09:00 pelo relógio ao lado de Enviar; a faixa acima da caixa de texto confirma o horário.",
+        poster: newLookPoster,
+        alt: "Canal no visual novo, com as mensagens enviadas à direita; no perfil a pessoa escolhe o tema Escuro e a mesma conversa aparece escura.",
       },
     },
     {
-      title: "Marque uma conversa como não lida",
-      body: "Em Mais ações de uma mensagem, escolha Marcar como não lida. A conversa volta a contar como nova a partir dali, em todos os seus aparelhos.",
+      title: "Veja o documento antes de enviar",
+      body: "Ao anexar um PDF ou documento, a primeira página aparece na caixa de texto. E Agendar envio, ao lado de Enviar, agora aceita mensagens com arquivos, resposta e prioridade.",
       media: {
         kind: "video",
         sources: [
-          { src: markUnreadMp4, type: "video/mp4" },
-          { src: markUnreadWebm, type: "video/webm" },
+          { src: documentMp4, type: "video/mp4" },
+          { src: documentWebm, type: "video/webm" },
         ],
-        poster: markUnreadPoster,
-        alt: "Menu Mais ações de uma mensagem com a opção Marcar como não lida; depois o separador Novas mensagens aparece acima dela.",
+        poster: documentPoster,
+        alt: "Relatório em PDF anexado com a prévia da primeira página acima da caixa de texto; depois a mensagem é agendada para amanhã com o arquivo.",
       },
     },
     {
-      title: "Leia PDFs rolando as páginas",
-      body: "A prévia de um PDF mostra as páginas em sequência: role com o mouse, o trackpad ou o dedo, e use as setas para pular de página.",
+      title: "Mensagem que não saiu não se perde",
+      body: "Se a conexão cair na hora de enviar, a mensagem fica na conversa com o motivo ao lado. É só tentar novamente, editar ou excluir.",
       media: {
         kind: "video",
         sources: [
-          { src: pdfScrollMp4, type: "video/mp4" },
-          { src: pdfScrollWebm, type: "video/webm" },
+          { src: failedMp4, type: "video/mp4" },
+          { src: failedWebm, type: "video/webm" },
         ],
-        poster: pdfScrollPoster,
-        alt: "Prévia de um relatório em PDF rolando da página 1 até a página 3, com o indicador de página no topo.",
+        poster: failedPoster,
+        alt: "Mensagem que não saiu por falta de conexão continua na conversa; depois de Tentar novamente ela aparece enviada.",
+      },
+    },
+    {
+      title: "Encontre o que você guardou",
+      body: "Os favoritos agora têm busca, com ou sem acento, e filtros para ver só canais, só diretas e grupos, ou só mensagens com anexo.",
+      media: {
+        kind: "video",
+        sources: [
+          { src: favoritesMp4, type: "video/mp4" },
+          { src: favoritesWebm, type: "video/webm" },
+        ],
+        poster: favoritesPoster,
+        alt: "Busca pela palavra orcamento nos favoritos encontra duas mensagens; com o filtro Com anexo fica só a que tem arquivo.",
       },
     },
   ],

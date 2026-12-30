@@ -37,7 +37,13 @@ afterEach(() => {
 });
 
 describe("appearance", () => {
+  it("is the redesign for whoever never chose (issue #1392)", () => {
+    stop = startAppearance();
+    expect(look()).toEqual({ ui: "redesign", theme: "light" });
+  });
+
   it("leaves the document untouched while the switch is off", () => {
+    localStorage.setItem("nchat.appearance.redesign", "off");
     localStorage.setItem("nchat.appearance.theme", "dark");
     stop = startAppearance();
     expect(look()).toEqual({ ui: undefined, theme: undefined });
@@ -79,16 +85,16 @@ describe("appearance", () => {
     const listener = vi.fn();
     const unsubscribe = subscribeToAppearance(listener);
 
-    localStorage.setItem("nchat.appearance.redesign", "on");
+    localStorage.setItem("nchat.appearance.redesign", "off");
     window.dispatchEvent(new StorageEvent("storage", { key: "something.else" }));
     expect(listener).not.toHaveBeenCalled();
 
     window.dispatchEvent(new StorageEvent("storage", { key: "nchat.appearance.redesign" }));
-    expect(look().ui).toBe("redesign");
+    expect(look().ui).toBeUndefined();
 
     localStorage.clear();
     window.dispatchEvent(new StorageEvent("storage", { key: null }));
-    expect(look().ui).toBeUndefined();
+    expect(look().ui).toBe("redesign");
     expect(listener).toHaveBeenCalledTimes(2);
     unsubscribe();
   });
@@ -108,8 +114,8 @@ describe("appearance", () => {
 
   it("stops listening after teardown", () => {
     startAppearance()();
-    localStorage.setItem("nchat.appearance.redesign", "on");
+    localStorage.setItem("nchat.appearance.redesign", "off");
     window.dispatchEvent(new StorageEvent("storage", { key: "nchat.appearance.redesign" }));
-    expect(look().ui).toBeUndefined();
+    expect(look().ui).toBe("redesign");
   });
 });

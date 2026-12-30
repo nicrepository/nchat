@@ -11,6 +11,7 @@ import { type KeyboardEvent, type PointerEvent, useEffect, useId, useRef, useSta
 import { createPortal } from "react-dom";
 
 import "./WhatsNewDialog.css";
+import "../redesign/whatsNew.css";
 import { LATEST_EDITION, type WhatsNewEdition } from "./editions";
 import { WhatsNewMediaStage } from "./WhatsNewMediaStage";
 

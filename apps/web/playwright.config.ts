@@ -2,8 +2,8 @@ import { defineConfig, devices } from "@playwright/test";
 
 const baseURL = process.env.E2E_BASE_URL ?? "http://localhost:5173";
 const shardIndex = process.env.NCHAT_E2E_SHARD;
-// Which look the suite runs in (issue #1392): the current one, or the redesign
-// as a browser that already chose it. e2e/helpers/look.ts reads the same variable.
+// Which look the suite runs in (issue #1392), as a browser that already chose it:
+// the previous one, or the redesign. e2e/helpers/look.ts reads the same variable.
 const redesign = process.env.NCHAT_E2E_LOOK === "redesign";
 
 export default defineConfig({
@@ -19,14 +19,15 @@ export default defineConfig({
   use: {
     baseURL,
     trace: "on-first-retry",
-    storageState: redesign
-      ? {
-          cookies: [],
-          origins: [
-            { origin: baseURL, localStorage: [{ name: "nchat.appearance.redesign", value: "on" }] },
-          ],
-        }
-      : undefined,
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: baseURL,
+          localStorage: [{ name: "nchat.appearance.redesign", value: redesign ? "on" : "off" }],
+        },
+      ],
+    },
   },
   projects: [
     {

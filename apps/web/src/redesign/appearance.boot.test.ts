@@ -39,6 +39,10 @@ afterEach(() => {
 });
 
 describe("appearance.js", () => {
+  it("is asked for by a versioned address, past the copy a cache kept", () => {
+    expect(readFileSync("index.html", "utf8")).toMatch(/src="\/appearance\.js\?v=\d+"/);
+  });
+
   const themes = [null, "system", "light", "dark", "sepia"];
   const cases = [null, "on", "off"].flatMap((redesign) =>
     themes.flatMap((theme) => [true, false].map((dark) => ({ redesign, theme, dark }))),
@@ -84,7 +88,7 @@ describe("appearance.js", () => {
   it("ignores any other value of the parameter", () => {
     window.history.replaceState(null, "", "/chat?visual=%3Cscript%3E");
     boot();
-    expect(root.dataset.ui).toBeUndefined();
+    expect(root.dataset.ui).toBe("redesign");
     expect(localStorage.length).toBe(0);
     expect(window.location.search).toBe("?visual=%3Cscript%3E");
   });
@@ -93,8 +97,11 @@ describe("appearance.js", () => {
     vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
       throw new Error("denied");
     });
-    window.history.replaceState(null, "", "/chat?visual=novo");
     expect(boot).not.toThrow();
     expect(root.dataset.ui).toBe("redesign");
+    reset();
+    window.history.replaceState(null, "", "/chat?visual=atual");
+    expect(boot).not.toThrow();
+    expect(root.dataset.ui).toBeUndefined();
   });
 });

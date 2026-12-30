@@ -14,9 +14,12 @@ afterEach(() => {
 });
 
 describe("AppearanceSettings", () => {
-  it("does not exist in the current look", () => {
-    const { container } = render(<AppearanceSettings />);
-    expect(container).toBeEmptyDOMElement();
+  it("offers only the way to the new look in the previous one", async () => {
+    render(<AppearanceSettings />);
+    expect(screen.queryByRole("radio")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Usar o visual novo" }));
+    expect(getAppearance().redesign).toBe(true);
+    expect(screen.getByRole("radio", { name: "Igual ao sistema" })).toBeChecked();
   });
 
   it("changes the theme by keyboard and shows the choice", async () => {
@@ -31,11 +34,12 @@ describe("AppearanceSettings", () => {
     expect(document.documentElement.dataset.theme).toBe("dark");
   });
 
-  it("goes back to the current look", async () => {
+  it("goes back to the previous look, and remembers it", async () => {
     setRedesign(true);
-    const { container } = render(<AppearanceSettings />);
+    render(<AppearanceSettings />);
     await userEvent.click(screen.getByRole("button", { name: "Voltar ao visual anterior" }));
     expect(getAppearance().redesign).toBe(false);
-    expect(container).toBeEmptyDOMElement();
+    expect(localStorage.getItem("nchat.appearance.redesign")).toBe("off");
+    expect(screen.getByRole("button", { name: "Usar o visual novo" })).toBeVisible();
   });
 });

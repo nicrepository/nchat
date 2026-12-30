@@ -1,0 +1,79 @@
+/*
+ * What's New in the redesign (issue #1392): glass over a veil, like every dialog
+ * that opens on top of the page, and the stage in the brand's violet.
+ */
+:root[data-ui="redesign"] {
+  .whats-new__backdrop {
+    background: var(--overlay-veil);
+    backdrop-filter: none;
+  }
+
+  .whats-new {
+    border: 1px solid var(--overlay-edge);
+    border-radius: var(--radius-panel);
+    background: var(--overlay-glass);
+    backdrop-filter: blur(var(--overlay-blur));
+    box-shadow: var(--overlay-shadow);
+    color: var(--text-ink);
+  }
+
+  /* The same in both themes: a dark room, so the picture is what shines. */
+  .whats-new__stage {
+    background:
+      radial-gradient(120% 90% at 50% 110%, rgba(201, 176, 255, 0.34), rgba(201, 176, 255, 0) 60%),
+      linear-gradient(180deg, #4c1d95 0%, #1f1535 100%);
+  }
+
+  .whats-new__close:focus-visible {
+    outline-color: #fff;
+  }
+
+  .whats-new__edition {
+    color: var(--text-on-glass);
+  }
+
+  .whats-new__title,
+  .whats-new__body {
+    color: var(--text-ink);
+  }
+
+  .whats-new__segment[data-seen]::before {
+    background: var(--text-brand);
+  }
+
+  .whats-new__primary,
+  .whats-new__secondary {
+    border-radius: var(--radius-control);
+  }
+
+  .whats-new__primary {
+    background: var(--brand-violet);
+    box-shadow: var(--relief-low);
+    color: var(--text-on-brand);
+  }
+
+  .whats-new__primary:hover {
+    background: var(--brand-hover);
+  }
+
+  .whats-new__secondary {
+    border: 1px solid var(--border-on-glass);
+    background: var(--overlay-control);
+    color: var(--text-ink);
+  }
+
+  .whats-new__secondary:hover {
+    background: var(--surface-raised);
+  }
+
+  .whats-new button:not(.whats-new__close):focus-visible {
+    outline-color: var(--focus-ring);
+  }
+
+  @media (max-width: 600px) {
+    .whats-new {
+      border-width: 1px 0 0;
+      border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+    }
+  }
+}

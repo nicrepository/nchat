@@ -6,4 +6,4 @@
  * to LATEST_EDITION.seq: bump both together, one per release that announces
  * something.
  */
-export const LATEST_WHATS_NEW_SEQ = 1;
+export const LATEST_WHATS_NEW_SEQ = 2;

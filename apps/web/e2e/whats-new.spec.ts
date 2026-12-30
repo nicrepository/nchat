@@ -44,11 +44,13 @@ test("aparece uma vez, percorre as novidades e não volta ao recarregar", async 
   await expect(dialog(page)).toBeVisible();
   expect(claims).toHaveLength(1);
 
-  await expect(dialog(page)).toHaveAccessibleName("Agende o envio de uma mensagem");
+  await expect(dialog(page)).toHaveAccessibleName("O nChat está de cara nova");
   await page.keyboard.press("ArrowRight");
-  await expect(dialog(page)).toHaveAccessibleName("Marque uma conversa como não lida");
+  await expect(dialog(page)).toHaveAccessibleName("Veja o documento antes de enviar");
   await page.getByRole("button", { name: "Próximo" }).click();
-  await expect(dialog(page)).toHaveAccessibleName("Leia PDFs rolando as páginas");
+  await expect(dialog(page)).toHaveAccessibleName("Mensagem que não saiu não se perde");
+  await page.getByRole("button", { name: "Próximo" }).click();
+  await expect(dialog(page)).toHaveAccessibleName("Encontre o que você guardou");
   await page.getByRole("button", { name: "Entendi" }).click();
   await expect(dialog(page)).toHaveCount(0);
 
@@ -92,8 +94,17 @@ test("mostra o pôster parado quando o sistema pede menos movimento", async ({ p
   await expect(dialog(page)).toBeVisible();
   await expect(dialog(page).locator("video")).toHaveCount(0);
   await expect(
-    dialog(page).getByRole("img", { name: /agendada para amanhã às 09:00/ }),
+    dialog(page).getByRole("img", { name: /mensagens enviadas à direita/ }),
   ).toBeVisible();
+});
+
+test("numa janela baixa de notebook, os botões aparecem sem rolar", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 620 });
+  await openApp(page, [true]);
+  await expect(dialog(page)).toBeVisible();
+  await expect
+    .poll(() => dialog(page).evaluate((el) => el.scrollHeight - el.clientHeight))
+    .toBeLessThanOrEqual(0);
 });
 
 test.describe("no celular", () => {
@@ -106,9 +117,14 @@ test.describe("no celular", () => {
     const sheet = dialog(page);
     await expect(sheet).toBeVisible();
 
-    const box = await sheet.boundingBox();
-    expect(box?.width).toBe(390);
-    expect(Math.round((box?.y ?? 0) + (box?.height ?? 0))).toBe(844);
+    expect((await sheet.boundingBox())?.width).toBe(390);
+    // Polled: the sheet is still rising when it becomes visible.
+    await expect
+      .poll(async () => {
+        const box = await sheet.boundingBox();
+        return Math.round((box?.y ?? 0) + (box?.height ?? 0));
+      })
+      .toBe(844);
 
     const video = sheet.locator("video");
     await expect(video).toHaveAttribute("loop", "");
@@ -119,6 +135,6 @@ test.describe("no celular", () => {
     const primary = page.getByTestId("whats-new-primary");
     expect((await primary.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
     await primary.tap();
-    await expect(sheet).toHaveAccessibleName("Marque uma conversa como não lida");
+    await expect(sheet).toHaveAccessibleName("Veja o documento antes de enviar");
   });
 });
