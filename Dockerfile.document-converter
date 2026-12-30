@@ -32,8 +32,13 @@ COPY services/document-converter ./services/document-converter
 RUN cd services/document-converter && GOWORK=off CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags='-s -w' -o /out/document-converter ./cmd/document-converter
 
 FROM debian:bookworm-slim
+# Carlito, Caladea and Liberation have the measures of Calibri, Cambria and
+# Arial/Times New Roman/Courier New. Without them every Office document is laid
+# out in DejaVu, which is wider: lines and pages break where the author did not
+# break them (issue #1209).
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y libreoffice-calc libreoffice-impress libreoffice-writer fonts-dejavu-core ffmpeg \
+    && apt-get install --no-install-recommends -y libreoffice-calc libreoffice-impress libreoffice-writer \
+        fonts-crosextra-caladea fonts-crosextra-carlito fonts-dejavu-core fonts-liberation ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 65532 --home-dir /nonexistent --shell /usr/sbin/nologin converter
 COPY --from=build /out/document-converter /usr/local/bin/document-converter
