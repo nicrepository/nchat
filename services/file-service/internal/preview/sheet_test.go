@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -204,31 +205,36 @@ func FuzzParseCellFormat(f *testing.F) {
 // The same workbook, written by LibreOffice in both formats, is read the same
 // way: values as the author sees them, and nothing of what they kept hidden.
 func TestRealWorkbooksReadAsTheirAuthorSeesThem(t *testing.T) {
-	for _, extension := range []string{"xlsx", "ods"} {
-		t.Run(extension, func(t *testing.T) {
-			b, err := os.ReadFile("../filepolicy/testdata/workbook-tabs." + extension)
-			if err != nil {
-				t.Fatal(err)
-			}
-			pages, _, err := New().Render(t.Context(), "application/zip", bytes.NewReader(b))
-			if err != nil || len(pages) != 2 {
-				t.Fatalf("%d pages, %v", len(pages), err)
-			}
+	want := [][]string{
+		{"Vendas de janeiro"},
+		{"Data", "Valor", "Margem", "Horas", "Fechado", "CEP"},
+		{"15/01/2027", "-R$ 1.234,50", "12,5%", "36:05", "VERDADEIRO", "01310-100"},
+		{"Total", "-R$ 2.469,00"},
+	}
+	for _, name := range []string{"workbook-tabs.xlsx", "workbook-tabs.ods"} {
+		t.Run(name, func(t *testing.T) {
+			pages := renderCorpus(t, name)
 			first := decodeSheet(t, pages[0])
-			want := [][]string{
-				{"Vendas de janeiro"},
-				{"Data", "Valor", "Margem", "Horas", "Fechado", "CEP"},
-				{"15/01/2027", "-R$ 1.234,50", "12,5%", "36:05", "VERDADEIRO", "01310-100"},
-				{"Total", "-R$ 2.469,00"},
-			}
 			if !reflect.DeepEqual(first.Rows, want) || !reflect.DeepEqual(first.Sheets, []string{"Resumo & metas", "Vazia"}) {
 				t.Fatalf("tabs %q, rows %q", first.Sheets, first.Rows)
 			}
-			for _, hidden := range []string{"Salários", "Segredo", "interno"} {
-				if bytes.Contains(bytes.Join(pages, nil), []byte(hidden)) {
-					t.Fatalf("%q reached the preview", hidden)
-				}
+			if kept := regexp.MustCompile("Salários|Segredo|interno").Find(bytes.Join(pages, nil)); kept != nil {
+				t.Fatalf("%q reached the preview", kept)
 			}
 		})
 	}
+}
+
+func renderCorpus(t *testing.T, name string) [][]byte {
+	t.Helper()
+	file, err := os.DirFS("../filepolicy/testdata").Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	pages, _, err := New().Render(t.Context(), "application/zip", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pages
 }

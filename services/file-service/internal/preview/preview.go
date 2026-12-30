@@ -132,10 +132,7 @@ func (r *Renderer) RenderDocument(
 		return r.renderLegacyPowerPoint(ctx, data)
 	default:
 		image, err := renderImage(data)
-		if err != nil {
-			return Document{}, err
-		}
-		return Document{Pages: [][]byte{image}, ContentType: domain.PreviewContentTypeJPEG}, nil
+		return rendered([][]byte{image}, domain.PreviewContentTypeJPEG, err)
 	}
 }
 
@@ -153,10 +150,14 @@ func (r *Renderer) renderLegacyPowerPoint(ctx context.Context, data []byte) (Doc
 }
 
 func sheetPages(pages [][]byte, err error) (Document, error) {
+	return rendered(pages, domain.PreviewContentTypeSheet, err)
+}
+
+func rendered(pages [][]byte, contentType string, err error) (Document, error) {
 	if err != nil {
 		return Document{}, err
 	}
-	return Document{Pages: pages, ContentType: domain.PreviewContentTypeSheet}, nil
+	return Document{Pages: pages, ContentType: contentType}, nil
 }
 
 // renderPackage renders an OOXML or OpenDocument package by what it contains.
