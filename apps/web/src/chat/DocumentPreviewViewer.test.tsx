@@ -13,17 +13,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import DocumentPreviewViewer from "./DocumentPreviewViewer";
 import type { ChannelAttachment } from "./chatTypes";
+import { parseDocumentText } from "./documentText";
 import type { DocumentPreviewManifest, DocumentPreviewSheet } from "./filesApi";
 
 const mockManifest = vi.hoisted(() => vi.fn());
 const mockPage = vi.hoisted(() => vi.fn());
 const mockSheet = vi.hoisted(() => vi.fn());
 const mockContent = vi.hoisted(() => vi.fn());
+const mockText = vi.hoisted(() => vi.fn());
 vi.mock("./filesApi", () => ({
   fetchDocumentPreviewManifest: (...args: unknown[]) => mockManifest(...args),
   fetchDocumentPreviewPage: (...args: unknown[]) => mockPage(...args),
   fetchDocumentPreviewSheet: (...args: unknown[]) => mockSheet(...args),
   fetchAttachmentContent: (...args: unknown[]) => mockContent(...args),
+  fetchDocumentPreviewText: (...args: unknown[]) => mockText(...args),
 }));
 
 const createObjectURL = vi.fn();
@@ -644,5 +647,139 @@ describe("download", () => {
     await user.click(screen.getByRole("button", { name: "Ir para mensagem" }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onJumpToMessage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("search inside the document", () => {
+  const line = (t: string, top: number) => [{ t, b: [1000, top, 4000, 200] }];
+  const documentText = (pages: unknown[], sourcePages = pages.length) =>
+    parseDocumentText({ version: 1, sourcePages, pages });
+
+  beforeEach(() => {
+    mockManifest.mockResolvedValue(pagesManifest({ textLayer: true }));
+    mockText
+      .mockReset()
+      .mockResolvedValue(
+        documentText([
+          [line("Contrato de serviço", 1000), line("primeiro contrato", 2000)],
+          [line("nada", 1000)],
+          [line("fim do contrato", 9000)],
+        ]),
+      );
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      measureText: (text: string) => ({ width: text.length * 50 }),
+    } as unknown as CanvasRenderingContext2D);
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  async function openSearch() {
+    const user = userEvent.setup();
+    render(<DocumentPreviewViewer attachment={attachment()} onClose={onClose} />);
+    const pages = await screen.findByRole("region", { name: "Páginas do PDF" });
+    pages.focus();
+    await user.keyboard("{Control>}f{/Control}");
+    const field = screen.getByRole("textbox", { name: "Pesquisar no documento" });
+    expect(field).toHaveFocus();
+    return { user, pages, field };
+  }
+
+  const marks = () => Array.from(document.querySelectorAll("mark"));
+  const count = () => document.querySelector(".document-find__count")?.textContent;
+
+  it("walks the results in both directions and marks the current one", async () => {
+    const { user, field } = await openSearch();
+    await screen.findByText("primeiro contrato");
+    await user.type(field, "CONTRATO");
+    expect(count()).toBe("1 de 3, página 1");
+    expect(marks().map((mark) => mark.className.includes("--current"))).toEqual([
+      true,
+      false,
+      false,
+    ]);
+
+    await user.keyboard("{Enter}");
+    expect(count()).toBe("2 de 3, página 1");
+    await user.click(screen.getByRole("button", { name: "Próximo resultado" }));
+    expect(count()).toBe("3 de 3, página 3");
+    await user.click(screen.getByRole("button", { name: "Próximo resultado" }));
+    expect(count()).toBe("1 de 3, página 1");
+    await user.click(screen.getByRole("button", { name: "Resultado anterior" }));
+    expect(count()).toBe("3 de 3, página 3");
+    field.focus();
+    await user.keyboard("{Shift>}{Enter}{/Shift}");
+    expect(count()).toBe("2 de 3, página 1");
+  });
+
+  it("starts from the page being read", async () => {
+    const { user, field } = await openSearch();
+    await screen.findByText("primeiro contrato");
+    await user.click(screen.getByRole("button", { name: "Próxima página" }));
+    await user.type(field, "contrato");
+    expect(count()).toBe("3 de 3, página 3");
+  });
+
+  it("scrolls to a result that is off the screen", async () => {
+    const { user, pages, field } = await openSearch();
+    await screen.findByText("primeiro contrato");
+    const scrollTo = vi.fn();
+    pages.scrollTo = scrollTo;
+    await user.type(field, "fim do");
+    // Pages 1 and 2 are 960px wide A4 pages, and the result is near the end of page 3.
+    expect(scrollTo.mock.lastCall?.[0].top).toBeGreaterThan(2 * 1357);
+  });
+
+  it("closes with Escape before the viewer and gives the focus back", async () => {
+    const { user, pages } = await openSearch();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("search")).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(pages).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("selects what was typed when it is called again", async () => {
+    const { user, field } = await openSearch();
+    await user.type(field, "abc");
+    await user.click(screen.getByRole("button", { name: "Pesquisar no documento" }));
+    expect(field).toHaveFocus();
+    await user.keyboard("x");
+    expect(field).toHaveValue("x");
+  });
+
+  it("answers why nothing can be searched", async () => {
+    mockText.mockResolvedValue(documentText([[], []]));
+    await openSearch();
+    expect(await screen.findByText(/não tem texto para pesquisar/)).toBeInTheDocument();
+  });
+
+  it("does not ask for a text the preview does not have", async () => {
+    mockManifest.mockResolvedValue(pagesManifest());
+    await openSearch();
+    expect(screen.getByText(/não está disponível nesta visualização/)).toBeInTheDocument();
+    expect(mockText).not.toHaveBeenCalled();
+  });
+
+  it("tries again after a failure and tells what the search does not reach", async () => {
+    mockText.mockRejectedValueOnce(new Error("offline"));
+    mockText.mockResolvedValueOnce(documentText([[line("Contrato", 1000)]], 52));
+    const { user } = await openSearch();
+    await user.click(await screen.findByRole("button", { name: "Tentar novamente" }));
+    expect(
+      await screen.findByText("A pesquisa cobre a primeira página de 52."),
+    ).toBeInTheDocument();
+    expect(mockText).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops loading the text when the viewer closes", async () => {
+    mockText.mockReturnValue(new Promise(() => {}));
+    const { unmount } = render(
+      <DocumentPreviewViewer attachment={attachment()} onClose={onClose} />,
+    );
+    await waitFor(() => expect(mockText).toHaveBeenCalled());
+    const signal = mockText.mock.calls[0][1] as AbortSignal;
+    unmount();
+    expect(signal.aborted).toBe(true);
   });
 });

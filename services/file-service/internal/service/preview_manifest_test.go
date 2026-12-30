@@ -192,3 +192,49 @@ func TestPreviewManifestPopulatesDocumentAndImageDimensions(t *testing.T) {
 		t.Fatalf("image dims = %dx%d, want 905x1280", imgManifest.Width, imgManifest.Height)
 	}
 }
+
+type textLayerStoreStub struct {
+	dimensionStoreStub
+	hasText bool
+	textErr error
+	asked   int
+}
+
+func (s *textLayerStoreStub) HasPreviewTextLayer(context.Context, string) (bool, error) {
+	s.asked++
+	return s.hasText, s.textErr
+}
+
+func TestDocumentPreviewManifestReportsTheTextLayer(t *testing.T) {
+	boom := errors.New("text lookup failed")
+	for name, test := range map[string]struct {
+		contentType string
+		hasText     bool
+		storeErr    error
+		want        bool
+		wantAsked   int
+	}{
+		"document with text":    {domain.PreviewContentTypeJPEG, true, nil, true, 1},
+		"document without text": {domain.PreviewContentTypeJPEG, false, nil, false, 1},
+		"sheet is never asked":  {domain.PreviewContentTypeSheet, true, nil, false, 0},
+		"store failure":         {domain.PreviewContentTypeJPEG, true, boom, false, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			record := baseManifestRecord()
+			record.PreviewContentType = test.contentType
+			store := &textLayerStoreStub{
+				dimensionStoreStub: dimensionStoreStub{record: record},
+				hasText:            test.hasText, textErr: test.storeErr,
+			}
+			info, err := newManifestService(t, store).DocumentPreviewManifest(
+				context.Background(), manifestAuthInput(record.ID),
+			)
+			if !errors.Is(err, test.storeErr) {
+				t.Fatalf("error = %v, want %v", err, test.storeErr)
+			}
+			if info.TextLayer != test.want || store.asked != test.wantAsked {
+				t.Fatalf("textLayer = %v after %d lookups", info.TextLayer, store.asked)
+			}
+		})
+	}
+}

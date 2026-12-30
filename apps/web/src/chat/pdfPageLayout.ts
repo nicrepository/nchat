@@ -258,3 +258,14 @@ export function tierForPdfPage(page: number, window: PdfRenderWindow): PdfPageTi
   if (page >= window.prefetchStart && page <= window.prefetchEnd) return "prefetch";
   return "retained";
 }
+
+/**
+ * Scroll offset that shows `target` on one axis. It stays put while the target is
+ * already comfortably in view, so stepping through matches on the same screen
+ * does not move the page.
+ */
+export function scrollToReveal(current: number, viewport: number, target: number): number {
+  const position = target - current;
+  if (position >= viewport * 0.25 && position <= viewport * 0.75) return current;
+  return Math.max(0, target - viewport * 0.35);
+}

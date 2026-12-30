@@ -905,6 +905,26 @@ func (s *PGXAttachmentStore) ListPreviewPageDimensions(
 	return pages, nil
 }
 
+// HasPreviewTextLayer reports whether the document's text was stored with its
+// pages (issue #1208). Like the page queries around it, it answers only that:
+// authorization and the scan gate belong to the caller.
+func (s *PGXAttachmentStore) HasPreviewTextLayer(ctx context.Context, attachmentID string) (bool, error) {
+	if s == nil || s.pool == nil {
+		return false, domain.ErrDependenciesUnavailable
+	}
+	var exists bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM files.attachment_preview_pages
+			 WHERE attachment_id = $1 AND page_number = $2
+		)`, attachmentID, domain.PreviewTextLayerSlot,
+	).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("find preview text layer: %w", err)
+	}
+	return exists, nil
+}
+
 // getPreviewPageQuery reads one page beyond the first. Page one is never read
 // through this: it lives on files.attachments itself and is served by the
 // existing preview path unchanged (see attachment_service.go's

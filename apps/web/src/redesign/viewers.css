@@ -41,6 +41,10 @@
   .attachment-viewer__meta,
   .attachment-viewer__meta-sep,
   .attachment-viewer__details-term,
+  .document-find__icon,
+  .document-find__count,
+  .document-find__note,
+  .document-find__input::placeholder,
   .document-viewer-rail__counter-total,
   .document-viewer-rail__counter-sep,
   .document-viewer-rail__menu-hint {
@@ -76,6 +80,7 @@
   .attachment-viewer__icon-button,
   .image-renderer__control-button,
   .image-renderer__reset-button,
+  .document-find__button,
   .document-viewer-rail__icon-button,
   .document-viewer-rail__zoom-trigger,
   .document-viewer-rail__menu-item {
@@ -108,6 +113,7 @@
   }
 
   .image-renderer__controls,
+  .document-find,
   .document-viewer-rail,
   .attachment-viewer__details-popover,
   .document-viewer-rail__popover {
@@ -154,6 +160,10 @@
     border-radius: var(--radius-control);
     background: var(--stage-control);
     color: var(--stage-ink);
+  }
+
+  .document-find__note {
+    border-color: var(--stage-line);
   }
 
   :is(.attachment-viewer, .document-viewer-rail) :is(button, input):focus-visible {

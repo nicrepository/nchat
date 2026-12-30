@@ -112,6 +112,7 @@
   height: 100%;
   object-fit: contain;
   border-radius: 2px;
+  user-select: none;
   box-shadow: 0 3px 16px rgb(0 0 0 / 28%);
 }
 

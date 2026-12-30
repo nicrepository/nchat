@@ -50,6 +50,7 @@ func TestScanQueueFencingPostgreSQL(t *testing.T) {
 	t.Run("pre remediation counterexamples", e.preRemediation)
 	t.Run("real runtime grants and legacy barriers", e.grants)
 	t.Run("restricted lifecycle and legitimate cancellation", e.lifecycleRemediation)
+	t.Run("text layer has a slot of its own", e.textLayerSlot)
 	t.Run("privileged identities cannot be forged", e.privilegesRemediation)
 	t.Run("persisted retry categories", e.retryReasons)
 	t.Run("lease is valid at authority acquisition", e.leaseLinearization)

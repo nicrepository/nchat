@@ -79,6 +79,16 @@ export function resolveViewerStep(event: KeyboardEvent): -1 | 1 | null {
   return event.key === "ArrowRight" ? 1 : null;
 }
 
+/**
+ * Ctrl/Cmd+F belongs to the open document viewer (issue #1208): its pages are
+ * virtualised, so the browser's own search would miss most of the document.
+ * Outside a viewer nothing listens for it and the browser keeps it.
+ */
+export function isViewerFindShortcut(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.altKey || event.shiftKey) return false;
+  return (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f";
+}
+
 /** Commands without native editor semantics remain available while the composer has focus. */
 export function allowsShortcutInEditableTarget(command: CommandId): boolean {
   return (

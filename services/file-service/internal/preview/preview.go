@@ -67,6 +67,16 @@ type DocumentConverter interface {
 
 type Renderer struct{ converter DocumentConverter }
 
+// Document is everything one render produced.
+type Document struct {
+	// Pages is every rendered page, and ContentType the one type they all share.
+	Pages       [][]byte
+	ContentType string
+	// TextLayer is the text of those pages (issue #1208). Nil for anything that
+	// is not a document, and for a document whose text could not be read in time.
+	TextLayer []byte
+}
+
 // New returns the renderer used by the preview job.
 func New() *Renderer { return &Renderer{} }
 
@@ -88,44 +98,41 @@ func NewWithDocumentConverter(converter DocumentConverter) *Renderer {
 func (r *Renderer) Render(
 	ctx context.Context, detectedMIME string, src io.Reader,
 ) ([][]byte, string, error) {
-	return r.RenderDocument(ctx, detectedMIME, "", src)
+	document, err := r.RenderDocument(ctx, detectedMIME, "", src)
+	return document.Pages, document.ContentType, err
 }
 
 func (r *Renderer) RenderDocument(
 	ctx context.Context, detectedMIME, originalFilename string, src io.Reader,
-) ([][]byte, string, error) {
+) (Document, error) {
 	if !domain.PreviewSupported(detectedMIME) {
 		if domain.NormalizeDetectedMIME(detectedMIME) != "application/octet-stream" || !strings.EqualFold(filepath.Ext(originalFilename), ".ppt") {
-			return nil, "", fmt.Errorf("%w: no renderer for this content type", ErrUnsupported)
+			return Document{}, fmt.Errorf("%w: no renderer for this content type", ErrUnsupported)
 		}
 	}
 	data, err := readBounded(src, domain.MaxPreviewSourceBytes)
 	if err != nil {
-		return nil, "", err
+		return Document{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, "", err
+		return Document{}, err
 	}
 	switch filepolicy.PreviewMIME(domain.NormalizeDetectedMIME(detectedMIME)) {
 	case "application/pdf":
-		pages, err := renderPDFPages(ctx, data)
-		if err != nil {
-			return nil, "", err
-		}
-		return pages, domain.PreviewContentTypeJPEG, nil
+		return renderPDFDocument(ctx, data)
 	case "text/plain":
 		// The only sniff net/http.DetectContentType ever produces for
 		// delimited text — CSV included, and indistinguishable from any other
 		// readable text at this layer. See previewableMIMEs' own comment.
 		page, err := renderCSV(data)
 		if err != nil {
-			return nil, "", err
+			return Document{}, err
 		}
-		return [][]byte{page}, domain.PreviewContentTypeSheet, nil
+		return Document{Pages: [][]byte{page}, ContentType: domain.PreviewContentTypeSheet}, nil
 	case "application/zip":
 		detected, err := inspectDocumentContainer(ctx, data)
 		if err != nil {
-			return nil, "", fmt.Errorf("%w: %w", ErrUnsupported, err)
+			return Document{}, fmt.Errorf("%w: %w", ErrUnsupported, err)
 		}
 		var page []byte
 		switch detected {
@@ -140,46 +147,56 @@ func (r *Renderer) RenderDocument(
 		case "application/vnd.openxmlformats-officedocument.presentationml.presentation":
 			return r.convertAndRasterize(ctx, converterapi.FormatPPTX, data)
 		default:
-			return nil, "", fmt.Errorf("%w: no renderer for document container", ErrUnsupported)
+			return Document{}, fmt.Errorf("%w: no renderer for document container", ErrUnsupported)
 		}
 		if err != nil {
-			return nil, "", err
+			return Document{}, err
 		}
-		return [][]byte{page}, domain.PreviewContentTypeSheet, nil
+		return Document{Pages: [][]byte{page}, ContentType: domain.PreviewContentTypeSheet}, nil
 	case "application/octet-stream":
 		if len(data) < 8 || !bytes.Equal(data[:8], []byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}) {
-			return nil, "", fmt.Errorf("%w: legacy PPT candidate is not CFB", ErrUnsupported)
+			return Document{}, fmt.Errorf("%w: legacy PPT candidate is not CFB", ErrUnsupported)
 		}
 		return r.convertAndRasterize(ctx, converterapi.FormatPPT, data)
 	default:
 		image, err := renderImage(data)
 		if err != nil {
-			return nil, "", err
+			return Document{}, err
 		}
-		return [][]byte{image}, domain.PreviewContentTypeJPEG, nil
+		return Document{Pages: [][]byte{image}, ContentType: domain.PreviewContentTypeJPEG}, nil
 	}
 }
 
-func (r *Renderer) convertAndRasterize(ctx context.Context, format converterapi.Format, data []byte) ([][]byte, string, error) {
+func (r *Renderer) convertAndRasterize(ctx context.Context, format converterapi.Format, data []byte) (Document, error) {
 	if r.converter == nil {
-		return nil, "", fmt.Errorf("%w: document converter unavailable", ErrUnsupported)
+		return Document{}, fmt.Errorf("%w: document converter unavailable", ErrUnsupported)
 	}
 	pdf, err := r.converter.Convert(ctx, format, bytes.NewReader(data))
 	if err != nil {
 		switch {
 		case errors.Is(err, converterapi.ErrBlocked):
-			return nil, "", fmt.Errorf("%w: converter blocked document", ErrUnsupported)
+			return Document{}, fmt.Errorf("%w: converter blocked document", ErrUnsupported)
 		case errors.Is(err, converterapi.ErrPermanent):
-			return nil, "", fmt.Errorf("%w: converter rejected document", ErrRender)
+			return Document{}, fmt.Errorf("%w: converter rejected document", ErrRender)
 		default:
-			return nil, "", err
+			return Document{}, err
 		}
 	}
+	return renderPDFDocument(ctx, pdf)
+}
+
+// renderPDFDocument rasterises a PDF and then reads its text. The pages are the
+// preview; the text can only add to it.
+func renderPDFDocument(ctx context.Context, pdf []byte) (Document, error) {
 	pages, err := renderPDFPages(ctx, pdf)
 	if err != nil {
-		return nil, "", err
+		return Document{}, err
 	}
-	return pages, domain.PreviewContentTypeJPEG, nil
+	return Document{
+		Pages:       pages,
+		ContentType: domain.PreviewContentTypeJPEG,
+		TextLayer:   extractPDFText(ctx, pdf, len(pages)),
+	}, nil
 }
 
 // readBounded reads at most limit bytes and refuses anything longer.

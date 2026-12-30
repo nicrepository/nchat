@@ -26,6 +26,8 @@ interface DocumentViewerRailProps {
   onSelectFitWidth: () => void;
   onSelectFitPage: () => void;
   onSelectZoomPreset: (zoom: number) => void;
+  searching: boolean;
+  onSearch: () => void;
 }
 
 type OpenPopover = "none" | "jump" | "zoom";
@@ -72,6 +74,8 @@ export function DocumentViewerRail({
   onSelectFitWidth,
   onSelectFitPage,
   onSelectZoomPreset,
+  searching,
+  onSearch,
 }: DocumentViewerRailProps) {
   const [openPopover, setOpenPopover] = useState<OpenPopover>("none");
   const railRef = useRef<HTMLDivElement>(null);
@@ -112,6 +116,29 @@ export function DocumentViewerRail({
       aria-label="Controles do documento"
       aria-orientation="vertical"
     >
+      <button
+        type="button"
+        className={
+          searching
+            ? "document-viewer-rail__icon-button document-viewer-rail__button--active"
+            : "document-viewer-rail__icon-button"
+        }
+        aria-label="Pesquisar no documento"
+        title="Pesquisar no documento (Ctrl+F)"
+        aria-expanded={searching}
+        onClick={(event) => {
+          // Safari does not focus a clicked button, and closing returns the focus here.
+          event.currentTarget.focus();
+          onSearch();
+        }}
+      >
+        <span className="material-symbols-outlined" aria-hidden="true">
+          search
+        </span>
+      </button>
+
+      <span className="document-viewer-rail__divider" aria-hidden="true" />
+
       <div className="document-viewer-rail__anchor">
         <button
           ref={jumpTriggerRef}

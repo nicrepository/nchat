@@ -122,3 +122,4 @@ O endpoint legado `GET /api/files/attachments/{attachmentID}/document-preview` (
 - A migration aditiva `migrations/files/000028_attachment_preview_page_dimensions.{up,down}.sql` (issue `#1206`) adiciona `preview_width`/`preview_height` (em `files.attachments`) e `width`/`height` (em `files.attachment_preview_pages`), todas `SMALLINT` anuláveis com constraint de par positivo.
 - Compatibilidade blue/green: linhas legadas permanecem `NULL` e são omitidas na resposta; slots antigos ignoram as colunas novas.
 - Ordem de rollback: reverter os slots de `file-service` e `web` antes de executar a migration `000028` `down`.
+- A migration `000029_attachment_preview_text_layer` (issue `#1208`) amplia dois CHECKs de `files.attachment_preview_pages` para aceitar a camada de texto em `page_number = 0`. Slots antigos ignoram a linha e continuam apagando o objeto dela. O `down` põe esses objetos na fila de remoção antes de apagar as linhas; reverta os slots antes de executá-lo.

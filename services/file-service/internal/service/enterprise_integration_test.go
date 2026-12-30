@@ -393,18 +393,14 @@ func (e *enterpriseEnv) assertEndpointStatus(t *testing.T, id string, status int
 	}
 }
 
-// Simulate the existing expiry contract, then use the real regeneration route.
-// Delete only this fixture's expired derived object, never its original.
+// Expire the preview the way the worker does, which also takes the rows of its
+// other pages and of its text, then use the real regeneration route.
 func (e *enterpriseEnv) expireAndRegeneratePreview(t *testing.T, id string) {
 	t.Helper()
-	var previewID string
-	if err := e.pool.QueryRow(context.Background(), `SELECT preview_object_id::text FROM files.attachments WHERE id=$1`, id).Scan(&previewID); err != nil {
-		t.Fatal(err)
+	enterpriseExec(t, e.integrationEnv, `UPDATE files.attachments SET preview_expires_at=now() WHERE id=$1`, id)
+	if expired, err := storage.NewPGXObjectCleanupStore(e.pool).ExpireDuePreviews(context.Background(), 1); err != nil || expired != 1 {
+		t.Fatalf("expired %d previews: %v", expired, err)
 	}
-	if err := e.objects.Delete(context.Background(), domain.PreviewObjectKey(uuid.MustParse(previewID))); err != nil {
-		t.Fatal(err)
-	}
-	enterpriseExec(t, e.integrationEnv, `UPDATE files.attachments SET preview_lifecycle_status='expired' WHERE id=$1`, id)
 	r := e.request(t, http.MethodPost, "/attachments/"+id+"/document-preview/regenerate", nil, nil)
 	defer func() { _ = r.Body.Close() }()
 	if r.StatusCode != http.StatusNoContent {

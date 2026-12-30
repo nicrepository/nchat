@@ -32,6 +32,7 @@ const (
 	RoutePreviewManifest           = "/attachments/{attachmentID}/preview-manifest"
 	RouteDocumentPreview           = "/attachments/{attachmentID}/document-preview"
 	RouteDocumentPreviewPage       = "/attachments/{attachmentID}/document-preview/pages/{page}"
+	RouteDocumentPreviewText       = "/attachments/{attachmentID}/document-preview/text"
 	RouteDocumentPreviewRegenerate = "/attachments/{attachmentID}/document-preview/regenerate"
 
 	// RF-10 Open Graph preview of an external link. It is not an attachment

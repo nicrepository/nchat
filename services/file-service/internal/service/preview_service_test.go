@@ -642,6 +642,78 @@ func TestProcessDuePersistsEveryRenderedPageAndRecordsThePageCount(t *testing.T)
 	}
 }
 
+// textRenderer renders documents the way the real renderer does: pages, and the
+// text that was read from them.
+type textRenderer struct {
+	*stubRenderer
+	text []byte
+}
+
+func (r *textRenderer) RenderDocument(
+	ctx context.Context, detectedMIME, _ string, src io.Reader,
+) (preview.Document, error) {
+	pages, contentType, err := r.Render(ctx, detectedMIME, src)
+	return preview.Document{Pages: pages, ContentType: contentType, TextLayer: r.text}, err
+}
+
+func (f *previewFixture) renderText(text []byte) {
+	f.service = service.NewPreviewService(f.store, f.objects, f.keys,
+		&textRenderer{stubRenderer: f.renderer, text: text}, f.fence, f.cleanup, f.observer, discardLogger())
+}
+
+// The text of a document is published in the same write as its pages, in a slot
+// that is not a page and is not counted as one.
+func TestProcessDuePublishesTheTextLayerBesideThePages(t *testing.T) {
+	for name, pages := range map[string][][]byte{
+		"one page":  {[]byte("page one")},
+		"two pages": {[]byte("page one"), []byte("page two")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPreviewFixture(t)
+			f.renderer.pages = pages
+			f.renderText([]byte(`{"version":1}`))
+			f.store.enqueue(f.storeAttachment(t, []byte("a pdf"), "application/pdf"))
+
+			if _, err := f.service.ProcessDue(context.Background()); err != nil {
+				t.Fatalf("process: %v", err)
+			}
+			ready, _ := f.store.recorded()
+			if len(ready) != 1 || ready[0].PageCount != len(pages) || len(ready[0].ExtraPages) != len(pages) {
+				t.Fatalf("recorded %+v, want %d pages and their text", ready, len(pages))
+			}
+			for i, page := range ready[0].ExtraPages[:len(pages)-1] {
+				if page.PageNumber != i+2 || page.ContentType != domain.PreviewContentTypeJPEG {
+					t.Fatalf("page %d recorded as %+v", i+2, page)
+				}
+			}
+			text := ready[0].ExtraPages[len(pages)-1]
+			if text.PageNumber != domain.PreviewTextLayerSlot || text.ContentType != domain.PreviewContentTypeTextLayer {
+				t.Fatalf("text recorded as %+v", text)
+			}
+			if text.Width != 0 || text.Height != 0 {
+				t.Fatalf("text has dimensions %dx%d", text.Width, text.Height)
+			}
+		})
+	}
+}
+
+// An attempt that lost the job discards everything it wrote, text included: the
+// object holds the document's content.
+func TestProcessDueDiscardsTheTextLayerOfASupersededAttempt(t *testing.T) {
+	f := newPreviewFixture(t)
+	f.renderText([]byte(`{"version":1}`))
+	job := f.storeAttachment(t, []byte("a pdf"), "application/pdf")
+	f.store.enqueue(job)
+	f.renderer.duringRender = func() { f.store.reject(job.AttachmentID) }
+
+	if _, err := f.service.ProcessDue(context.Background()); err != nil {
+		t.Fatalf("process: %v", err)
+	}
+	if got := f.objects.count(); got != 1 {
+		t.Fatalf("stored objects = %d, want only the attachment", got)
+	}
+}
+
 func encodeTestJPEG(t *testing.T, width, height int) []byte {
 	t.Helper()
 	var buf bytes.Buffer
