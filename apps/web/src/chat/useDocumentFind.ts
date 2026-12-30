@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -141,7 +142,9 @@ export function useDocumentFind<Match extends DocumentMatch>({
     inputRef.current?.select();
   }, [open]);
 
-  useEffect(() => {
+  // Before the paint: a long document shows long before its effects run, and the
+  // browser's own search would take the shortcut.
+  useLayoutEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!isViewerFindShortcut(event)) return;
       event.preventDefault();
