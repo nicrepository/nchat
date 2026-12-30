@@ -41,7 +41,18 @@ async function mockAccount(page: Page) {
   );
 }
 
-test("the current look is untouched until the switch is on", async ({ page }) => {
+test.describe("a browser that never chose", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+  test("starts in the redesign", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.goto("/login");
+    await expect(page.getByRole("button", { name: "Entrar", exact: true })).toBeVisible();
+    expect(await look(page)).toEqual({ ui: "redesign", theme: "dark" });
+    expect(await background(page)).toBe(DARK);
+  });
+});
+
+test("the previous look is untouched for whoever chose it", async ({ page }) => {
   test.skip(redesign, "the switch is already on");
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/login");
@@ -87,9 +98,14 @@ test("theme choice applies at once, reaches other tabs and has a way back", asyn
   await expect(page.getByRole("radio", { name: "Escuro" })).toBeChecked();
 
   await page.getByRole("button", { name: "Voltar ao visual anterior" }).click();
-  await expect(page.getByRole("heading", { name: "Aparência" })).toBeHidden();
+  await expect(page.getByRole("radio", { name: "Escuro" })).toBeHidden();
   expect(await look(page)).toEqual({});
   await expect.poll(() => look(other)).toEqual({});
+  await page.reload();
+  expect(await look(page)).toEqual({});
+
+  await page.getByRole("button", { name: "Usar o visual novo" }).click();
+  await expect.poll(() => background(other)).toBe(DARK);
 });
 
 for (const width of [360, 834, 1440]) {

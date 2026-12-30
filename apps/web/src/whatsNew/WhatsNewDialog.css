@@ -223,6 +223,14 @@
   outline-color: var(--color-primary-soft);
 }
 
+/* A short window, as on a 768 px laptop: a smaller picture, so the buttons stay
+   in sight without scrolling. */
+@media (min-width: 601px) and (max-height: 680px) {
+  .whats-new__stage {
+    padding: 36px 96px 0;
+  }
+}
+
 /* ── Phone: a sheet rising from the bottom edge ────────────────────────── */
 
 @media (max-width: 600px) {

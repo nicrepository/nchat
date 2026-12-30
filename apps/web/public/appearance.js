@@ -6,9 +6,13 @@
  * src/redesign/appearance.ts owns every change after load; appearance.boot.test.ts
  * holds the two to the same answer.
  *
- * `?visual=novo` turns the redesign on in this browser and `?visual=atual` turns
- * it off. The parameter only picks a look, and is dropped from the address so a
- * reload does not undo a later choice.
+ * The redesign is the look of whoever never chose one (issue #1392); only a stored
+ * "off" keeps the previous one. `?visual=novo` turns it on in this browser and
+ * `?visual=atual` turns it off. The parameter only picks a look, and is dropped
+ * from the address so a reload does not undo a later choice.
+ *
+ * Browsers and the CDN keep this file for hours: a change here needs a new `v` in
+ * index.html, or the page and the bundle disagree on the first paint.
  */
 (function () {
   var root = document.documentElement;
@@ -29,7 +33,7 @@
 
   var url = new URL(window.location.href);
   var asked = url.searchParams.get("visual");
-  var redesign = read("nchat.appearance.redesign") === "on";
+  var redesign = read("nchat.appearance.redesign") !== "off";
   if (asked === "novo" || asked === "atual") {
     redesign = asked === "novo";
     try {

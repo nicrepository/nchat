@@ -1,22 +1,27 @@
 # Ativação do redesenho do nChat web
 
-Como ligar o visual novo aos poucos e como voltar atrás (issue #1392, épico #1382).
+Como o visual novo é ligado para todos e como voltar atrás (issue #1392, épico #1382).
 
 ## Como o interruptor funciona
 
 O visual é uma escolha **de cada navegador**, guardada no `localStorage`
-(`nchat.appearance.redesign`). Não existe configuração no servidor, e nenhum serviço
+(`nchat.appearance.redesign`). **Quem nunca escolheu vê o visual novo**; só o valor `off`
+mantém o anterior. Não existe configuração no servidor, e nenhum serviço
 sabe qual visual a pessoa usa. Por isso ligar e desligar **não exige mudança de
 backend, migration nem reinício**.
 
 | Ação                              | Como                                                        |
 | --------------------------------- | ----------------------------------------------------------- |
-| Ligar em um navegador             | abrir qualquer página com `?visual=novo`                    |
-| Desligar em um navegador          | `?visual=atual`, ou Perfil → Aparência → Voltar ao anterior |
+| Voltar ao anterior                | Perfil → Aparência → Voltar ao anterior, ou `?visual=atual` |
+| Usar o novo de novo               | Perfil → Aparência → Usar o visual novo, ou `?visual=novo`  |
 | Saber qual está em uso            | `<html data-ui="redesign">` presente = visual novo          |
 | Escolher claro, escuro ou sistema | Perfil → Aparência                                          |
 
 Rascunhos, conversas, sessão e avisos são os mesmos nos dois visuais.
+
+`/appearance.js` decide o visual antes da primeira pintura e fica no cache do navegador.
+Por isso o `index.html` o pede com uma versão no endereço (`?v=2`): **toda mudança nesse
+arquivo precisa de um número novo ali**, senão parte das pessoas continua com o anterior.
 
 ## Fases
 
@@ -32,6 +37,9 @@ Cada fase só começa quando a anterior cumpre a condição de saída.
 crítico ou alto em aberto.
 
 ### 2. Grupo pequeno, em produção
+
+> Pulada em 29/12/2026 por decisão do responsável pelo produto, depois do teste da equipe
+> no ambiente de desenvolvimento. Os passos ficam aqui como referência.
 
 > Exige aprovação explícita antes de publicar.
 

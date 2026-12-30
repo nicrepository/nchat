@@ -86,3 +86,17 @@
   color: var(--text-brand);
   cursor: pointer;
 }
+
+/* In the previous look, which has none of the redesign's tokens. */
+.appearance-settings--previous {
+  padding: 0;
+  color: var(--color-ink);
+}
+
+.appearance-settings--previous .appearance-settings__leave {
+  color: var(--color-primary);
+}
+
+.appearance-settings--previous .appearance-settings__leave:focus-visible {
+  outline: 2px solid var(--color-primary);
+}

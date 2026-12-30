@@ -350,6 +350,7 @@
   /* A comfortable pointer and touch target without making the menu tall. */
   min-height: 2rem;
   text-align: left;
+  text-decoration: none;
   font: inherit;
   font-size: 0.8125rem;
   color: inherit;

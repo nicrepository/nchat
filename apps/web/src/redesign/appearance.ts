@@ -4,7 +4,9 @@
  *
  * Local to the browser — no service stores a theme. The state lands on <html> as
  * `data-ui="redesign"` and `data-theme`, and every redesign rule is scoped by the
- * first one, so with the switch off the page is exactly the current one.
+ * first one, so with the switch off the page is exactly the previous one.
+ *
+ * On for whoever never chose (issue #1392): only a stored "off" turns it off.
  *
  * public/appearance.js applies the same rules before the first paint.
  */
@@ -41,7 +43,7 @@ function writeKey(key: string, value: string): void {
 function readStored(): Appearance {
   const theme = readKey(THEME_KEY);
   return {
-    redesign: readKey(REDESIGN_KEY) === "on",
+    redesign: readKey(REDESIGN_KEY) !== "off",
     theme: theme === "light" || theme === "dark" ? theme : "system",
   };
 }
