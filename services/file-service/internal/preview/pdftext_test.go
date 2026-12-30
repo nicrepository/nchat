@@ -15,8 +15,9 @@ import (
 )
 
 type textLayerRun struct {
-	Text string `json:"t"`
-	Box  [4]int `json:"b"`
+	Text   string `json:"t"`
+	Box    [4]int `json:"b"`
+	Joined bool   `json:"j"`
 }
 
 type textLayerDocument struct {
@@ -122,6 +123,25 @@ func TestTextLayerSplitsALineDrawnInPieces(t *testing.T) {
 	}
 	if line[2].Box[0] < line[1].Box[0]+line[1].Box[2]+3_000 {
 		t.Fatalf("the distant column is not where it was drawn: %v after %v", line[2].Box, line[1].Box)
+	}
+}
+
+// A word divided between two lines is two boxes and still one word.
+func TestTextLayerJoinsAHyphenatedWord(t *testing.T) {
+	_, layer := renderText(t, context.Background(), textPDF("",
+		"BT /F1 10 Tf 10 80 Td (no contra-) Tj 0 -12 Td (to guarda-chuva) Tj ET"))
+
+	line := layer.Pages[0][0]
+	if got := pageText(layer.Pages[0]); got != "no|contra|to|guarda-chuva" {
+		t.Fatalf("line = %q", got)
+	}
+	for i, want := range []bool{false, false, true, false} {
+		if line[i].Joined != want {
+			t.Fatalf("run %q joined = %v", line[i].Text, line[i].Joined)
+		}
+	}
+	if line[2].Box[1] <= line[1].Box[1]+line[1].Box[3] {
+		t.Fatalf("the two halves share a box: %v and %v", line[1].Box, line[2].Box)
 	}
 }
 

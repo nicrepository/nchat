@@ -59,7 +59,14 @@ type textRun struct {
 	Text string `json:"t"`
 	// Box is left, top, width and height in textLayerScale units.
 	Box [4]int `json:"b"`
+	// Joined marks the rest of a word that was hyphenated at the end of a line:
+	// it continues the previous run, with no space between the two.
+	Joined bool `json:"j,omitempty"`
 }
+
+// wordBreak is what PDFium leaves in place of a hyphen that only divides a word
+// between two lines.
+const wordBreak = '\u0002'
 
 // extractPDFText reads the text of the first pageCount pages. It returns nil when
 // there was no time for it or the document could not be read, a parser that
@@ -87,7 +94,7 @@ func extractPDFText(ctx context.Context, data []byte, pageCount int) (encoded []
 		layer.Pages = readTextPages(ctx, instance, document, min(total, pageCount))
 		return nil
 	})
-	if err != nil {
+	if err != nil || len(layer.Pages) == 0 {
 		return nil
 	}
 	encoded, err = json.Marshal(layer)
@@ -215,22 +222,21 @@ func (r *textPageReader) line(start, end int) (textLine, error) {
 		return nil, err
 	}
 	if boxes == 1 {
-		return r.appendRun(nil, start, end, boxes)
+		return r.appendRun(nil, start, end, false)
 	}
 	var line textLine
-	for start < end {
-		wordEnd := min(end, r.next(start, unicode.IsSpace))
-		boxes, err := r.countBoxes(start, wordEnd)
-		if err != nil {
+	for joined := false; start < end; {
+		wordEnd := min(end, r.next(start, endsWord))
+		if line, err = r.appendRun(line, start, wordEnd, joined); err != nil {
 			return nil, err
 		}
-		if line, err = r.appendRun(line, start, wordEnd, boxes); err != nil {
-			return nil, err
-		}
+		joined = wordEnd < end && r.chars[wordEnd] == wordBreak
 		start = wordEnd + 1
 	}
 	return line, nil
 }
+
+func endsWord(char rune) bool { return unicode.IsSpace(char) || char == wordBreak }
 
 // countBoxes also selects the range the following boxes are read from.
 func (r *textPageReader) countBoxes(start, end int) (int, error) {
@@ -246,10 +252,14 @@ func (r *textPageReader) countBoxes(start, end int) (int, error) {
 	return max(0, counted.Count), nil
 }
 
-func (r *textPageReader) appendRun(line textLine, start, end, boxes int) (textLine, error) {
+func (r *textPageReader) appendRun(line textLine, start, end int, joined bool) (textLine, error) {
 	text := readableText(r.chars[start:end])
-	if text == "" || boxes == 0 {
+	if text == "" {
 		return line, nil
+	}
+	boxes, err := r.countBoxes(start, end)
+	if err != nil {
+		return nil, err
 	}
 	area := emptyArea()
 	for index := range boxes {
@@ -261,7 +271,7 @@ func (r *textPageReader) appendRun(line textLine, start, end, boxes int) (textLi
 	if !visible {
 		return line, nil
 	}
-	return append(line, textRun{Text: text, Box: box}), nil
+	return append(line, textRun{Text: text, Box: box, Joined: joined}), nil
 }
 
 // extend adds one box to the area. PDFium maps both corners, which is what makes

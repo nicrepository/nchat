@@ -174,10 +174,7 @@ func rasterizePDFPages(
 	if err != nil {
 		return nil, err
 	}
-	renderCount := pageCount
-	if renderCount > domain.MaxPreviewPDFPages {
-		renderCount = domain.MaxPreviewPDFPages
-	}
+	renderCount := min(pageCount, domain.MaxPreviewPDFPages)
 
 	pages := make([][]byte, 0, renderCount)
 	for index := pdfFirstPage; index < renderCount; index++ {
