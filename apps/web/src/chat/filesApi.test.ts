@@ -14,6 +14,7 @@ import {
   fetchAttachmentPreviewManifest,
   fetchConversationAttachmentPage,
   fetchConversationAttachments,
+  fetchDocumentPreviewText,
   uploadAttachment,
 } from "./filesApi";
 
@@ -584,5 +585,31 @@ describe("fetchAttachmentPreviewManifest (issue #1198)", () => {
     await expect(fetchAttachmentPreviewManifest("a-1")).rejects.toThrow(
       "Manifesto de pré-visualização inválido.",
     );
+  });
+});
+
+describe("fetchDocumentPreviewText (issue #1208)", () => {
+  it("reads the text layer over authenticatedFetch", async () => {
+    const payload = { version: 1, sourcePages: 3, pages: [[[{ t: "Olá", b: [0, 0, 100, 100] }]]] };
+    mockAuthFetch.mockImplementationOnce(
+      (_path: string, _init: RequestInit, read: (response: Response) => unknown) =>
+        read(new Response(JSON.stringify(payload))),
+    );
+    const { signal } = new AbortController();
+
+    const text = await fetchDocumentPreviewText("a 1", signal);
+
+    expect(mockAuthFetch).toHaveBeenCalledWith(
+      "/api/files/attachments/a%201/document-preview/text",
+      { method: "GET", signal },
+      expect.any(Function),
+    );
+    expect(text.sourcePages).toBe(3);
+    expect(text.pages[0][0].text).toBe("Olá");
+  });
+
+  it("fails closed on a payload it does not know", async () => {
+    mockAuthFetch.mockResolvedValueOnce({ version: 2, sourcePages: 1, pages: [] });
+    await expect(fetchDocumentPreviewText("a-1")).rejects.toThrow("Texto do documento inválido.");
   });
 });

@@ -1,12 +1,22 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { shouldIgnoreShortcutTarget } from "../commands/shortcutManager";
 import AttachmentViewerShell from "./AttachmentViewerShell";
+import { DocumentFindBar } from "./DocumentFindBar";
 import { DocumentViewerRail } from "./DocumentViewerRail";
 import { PdfPreviewPages } from "./PdfPreviewPages";
 import { normalizeAttachmentMime } from "./attachmentKinds";
 import type { AttachmentViewerContextMeta } from "./attachmentViewerMeta";
 import type { ChannelAttachment } from "./chatTypes";
+import { matchPosition, type DocumentTextMatch } from "./documentText";
 import {
   capturePdfScrollAnchor,
   clampDocumentZoom,
@@ -32,8 +42,10 @@ import {
   computePdfRenderWindow,
   findDominantPdfPage,
   parsePdfPageDimensions,
+  scrollToReveal,
   type PdfPageDimension,
 } from "./pdfPageLayout";
+import { useDocumentFind, useDocumentText } from "./useDocumentFind";
 import "./DocumentPreviewViewer.css";
 
 interface Props {
@@ -46,9 +58,16 @@ interface CanvasMetrics {
   contentWidth: number;
   viewportHeight: number;
   paddingTop: number;
+  /** The margin around a page: `paddingTop` without the room the search takes. */
+  margin: number;
 }
 
-const EMPTY_METRICS: CanvasMetrics = { contentWidth: 0, viewportHeight: 0, paddingTop: 0 };
+const EMPTY_METRICS: CanvasMetrics = {
+  contentWidth: 0,
+  viewportHeight: 0,
+  paddingTop: 0,
+  margin: 0,
+};
 const EMPTY_DIMENSION_MAP: ReadonlyMap<number, PdfPageDimension> = new Map();
 const INITIAL_ZOOM_STATE: DocumentZoomState = { mode: "fit-width", customZoom: 1 };
 
@@ -93,6 +112,7 @@ function readCanvasMetrics(canvas: HTMLDivElement): CanvasMetrics {
     contentWidth: Math.max(0, canvas.clientWidth - paddingLeft - paddingRight),
     viewportHeight: Math.max(0, canvas.clientHeight),
     paddingTop,
+    margin: Number.parseFloat(style.scrollPaddingTop) || 0,
   };
 }
 
@@ -100,15 +120,19 @@ function useCanvasMetrics(canvas: HTMLDivElement | null): CanvasMetrics {
   const [metrics, setMetrics] = useState<CanvasMetrics>(EMPTY_METRICS);
   useEffect(() => {
     if (!canvas) return;
+    let last = EMPTY_METRICS;
     const update = () => {
       const next = readCanvasMetrics(canvas);
-      setMetrics((current) =>
-        current.contentWidth === next.contentWidth &&
-        current.viewportHeight === next.viewportHeight &&
-        current.paddingTop === next.paddingTop
-          ? current
-          : next,
-      );
+      const isSame =
+        last.contentWidth === next.contentWidth &&
+        last.viewportHeight === next.viewportHeight &&
+        last.paddingTop === next.paddingTop;
+      if (isSame) return;
+      // Room opened above the pages does not move the one being read.
+      const opened = next.paddingTop - last.paddingTop;
+      if (canvas.scrollTop > 0) canvas.scrollBy?.({ top: opened, behavior: "instant" });
+      last = next;
+      setMetrics(next);
     };
     update();
     if (typeof ResizeObserver === "undefined") return;
@@ -166,7 +190,7 @@ export default function DocumentPreviewViewer({ attachment, context, onClose }: 
         zoomState,
         metrics.contentWidth,
         effectiveViewport,
-        metrics.paddingTop,
+        metrics.margin,
         dominantDimension,
       )
     : zoomState.customZoom;
@@ -292,6 +316,30 @@ export default function DocumentPreviewViewer({ attachment, context, onClose }: 
     setScrollTop(targetTop);
   }
 
+  const documentText = useDocumentText(attachment.id, isPdf && manifest?.textLayer === true);
+
+  function revealMatch(match: DocumentTextMatch) {
+    if (!canvas || !documentText.text) return;
+    const { left, top } = matchPosition(documentText.text, match);
+    const index = match.page - 1;
+    const targetTop =
+      metrics.paddingTop + layout.offsets[index] + (layout.heights[index] * top) / 100;
+    canvas.scrollTo?.({
+      top: scrollToReveal(canvas.scrollTop, effectiveViewport, targetTop),
+      left: scrollToReveal(canvas.scrollLeft, canvas.clientWidth, (layout.pageWidth * left) / 100),
+    });
+  }
+
+  const { find, inputRef } = useDocumentFind(documentText.text, page, isPdf && ready, revealMatch);
+
+  function handlePagesKeyDown(event: ReactKeyboardEvent) {
+    if (event.key !== "Escape" || !find.open) return;
+    // The viewer closes on the same key: the search goes first.
+    event.preventDefault();
+    event.stopPropagation();
+    find.close();
+  }
+
   return (
     <AttachmentViewerShell
       titleId={`document-preview-title-${attachment.id}`}
@@ -317,7 +365,16 @@ export default function DocumentPreviewViewer({ attachment, context, onClose }: 
       onRetry={retryLoad}
     >
       {isPdf && manifest ? (
-        <div className="document-preview__pdf-shell">
+        <div className="document-preview__pdf-shell" onKeyDown={handlePagesKeyDown}>
+          {find.open && (
+            <DocumentFindBar
+              find={find}
+              inputRef={inputRef}
+              text={documentText.text}
+              status={documentText.status}
+              onRetry={documentText.retry}
+            />
+          )}
           <DocumentViewerRail
             page={page}
             pageCount={manifest.pageCount}
@@ -329,6 +386,8 @@ export default function DocumentPreviewViewer({ attachment, context, onClose }: 
             onSelectFitWidth={handleSelectFitWidth}
             onSelectFitPage={handleSelectFitPage}
             onSelectZoomPreset={handleSelectZoomPreset}
+            searching={find.open}
+            onSearch={find.show}
           />
           <div
             className="document-preview__canvas document-preview__pdf"
@@ -353,6 +412,9 @@ export default function DocumentPreviewViewer({ attachment, context, onClose }: 
                 layout={layout}
                 window={renderWindow}
                 onMeasurePage={handleMeasurePage}
+                text={documentText.text}
+                matches={find.matches}
+                currentMatch={find.matches[find.position]}
               />
             )}
           </div>

@@ -21,6 +21,7 @@ import {
   parseAudioKind,
   type ChannelAttachment,
 } from "./chatTypes";
+import { parseDocumentText, type DocumentText } from "./documentText";
 import {
   parsePreviewManifest,
   type PreviewManifest,
@@ -170,6 +171,8 @@ export interface DocumentPreviewManifest {
   pageCount: number;
   labels: string[];
   pages?: PreviewManifestPage[];
+  /** The text of the pages can be fetched, selected and searched (issue #1208). */
+  textLayer?: boolean;
 }
 
 export async function fetchDocumentPreviewManifest(
@@ -212,6 +215,24 @@ export async function fetchDocumentPreviewPage(
     { method: "GET", signal },
     (response) => response.blob(),
   );
+}
+
+/**
+ * Fetches the text of a rendered document, positioned over its pages (issue
+ * #1208). Same authorization and scan gate as the pages; fails closed.
+ */
+export async function fetchDocumentPreviewText(
+  attachmentId: string,
+  signal?: AbortSignal,
+): Promise<DocumentText> {
+  const payload = await authenticatedFetch<unknown>(
+    `${FILES_BASE}/attachments/${encodeURIComponent(attachmentId)}/document-preview/text`,
+    { method: "GET", signal },
+    (response) => response.json(),
+  );
+  const text = parseDocumentText(payload);
+  if (!text) throw new Error("Texto do documento inválido.");
+  return text;
 }
 
 export async function regenerateDocumentPreview(

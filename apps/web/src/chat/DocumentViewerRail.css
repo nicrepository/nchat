@@ -348,3 +348,14 @@
     max-width: calc(100vw - 24px);
   }
 }
+
+/* The narrowest phones: every control stays on the screen. */
+@media (max-width: 360px) {
+  .document-viewer-rail__icon-button {
+    width: 32px;
+  }
+
+  .document-viewer-rail__divider {
+    display: none;
+  }
+}

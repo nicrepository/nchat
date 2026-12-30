@@ -12,6 +12,7 @@ import {
   findDominantPdfPage,
   parsePdfPageDimensions,
   tierForPdfPage,
+  scrollToReveal,
 } from "./pdfPageLayout";
 
 describe("parsePdfPageDimensions", () => {
@@ -161,5 +162,15 @@ describe("dominant page and render window", () => {
   it("falls back to first visible page when viewport height is zero", () => {
     const page3Top = 20 + layout.offsets[2];
     expect(findDominantPdfPage(page3Top, 0, 20, layout, 1)).toBe(3);
+  });
+});
+
+describe("scrollToReveal", () => {
+  it("stays while the target is comfortably in view and otherwise brings it there", () => {
+    expect(scrollToReveal(1000, 800, 1400)).toBe(1000);
+    // Behind the search bar, below the screen and above it.
+    expect(scrollToReveal(1000, 800, 1100)).toBe(820);
+    expect(scrollToReveal(1000, 800, 5000)).toBe(4720);
+    expect(scrollToReveal(1000, 800, 100)).toBe(0);
   });
 });

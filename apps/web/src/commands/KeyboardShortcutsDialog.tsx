@@ -36,6 +36,12 @@ const shortcutGroups: readonly ShortcutGroup[] = [
       { keys: ["Alt", "→"], description: "Avançar para a conversa visitada" },
     ],
   },
+  {
+    label: "Documento aberto",
+    shortcuts: [
+      { keys: ["Ctrl", "F"], macKeys: ["⌘", "F"], description: "Pesquisar no documento" },
+    ],
+  },
 ];
 
 export default function KeyboardShortcutsDialog({ onClose }: Readonly<{ onClose: () => void }>) {

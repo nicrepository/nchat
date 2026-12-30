@@ -1,0 +1,52 @@
+/*
+ * Selectable text over the page image (issue #1208).
+ */
+
+.pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  overflow: hidden;
+  color: transparent;
+  font-family: sans-serif;
+  text-align: left;
+  white-space: pre;
+  /* The gaps between words are not the layer: a selection dragged across them
+     keeps what it has instead of jumping to the end of the page. */
+  pointer-events: none;
+}
+
+.pdf-text-layer > span {
+  position: absolute;
+  transform-origin: 0 0;
+  white-space: pre;
+  cursor: text;
+  pointer-events: auto;
+  user-select: text;
+}
+
+.pdf-text-layer ::selection {
+  background: rgb(109 40 217 / 32%);
+  color: transparent;
+}
+
+/* Light enough for the printed word under it to stay readable. The current match
+   has an outline and not only another colour, with a light edge for dark pages. */
+.pdf-text-layer__match {
+  border-radius: 2px;
+  background: rgb(250 204 21 / 36%);
+  color: transparent;
+}
+
+.pdf-text-layer__match--current {
+  outline: 2px solid #6d28d9;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px #ffffff;
+  background: rgb(249 115 22 / 36%);
+}
+
+@media (forced-colors: active) {
+  .pdf-text-layer__match {
+    forced-color-adjust: none;
+  }
+}
