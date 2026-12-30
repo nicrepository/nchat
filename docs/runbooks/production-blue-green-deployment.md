@@ -833,13 +833,32 @@ A deliberate down of 000079 and 000078 removes the ordering values, the
 activation record and the fencing. Do not use down as an application rollback
 after a consumer depends on message sequences.
 
+**Never run the downs of 000079 and 000078 while `chat.message_exposure` holds
+rows** (migration 000086, #1364). Each bit there is evidence that a reader was
+shown the message with that `message_seq`; without the numbers it is evidence of
+nothing, and nothing can rebuild it. `migrate.sh` goes down from the newest
+migration, so it stops at 000086, which refuses while there are rows and is not
+left dirty. The files of 000079 and 000078 were already applied and cannot carry a
+check of their own: run by hand with `psql`, **nothing stops them**. Check first:
+
+```sql
+SELECT EXISTS (SELECT 1 FROM chat.message_exposure);  -- must be false
+```
+
+Deleting exposures to make a down, a renumbering or a recovery possible is not a
+maintenance procedure. If an incident invalidates the sequences of a conversation
+with exposures, stop collecting and reading them and escalate to a reviewed
+recovery that keeps each bit on its message. A restore must bring messages,
+counters and exposures from one snapshot.
+
 From #1217 on, chat-service reads `message_seq` to keep a shadow read claim,
 `read_seq` and `read_seq_advanced_at` in `chat.conversation_read_state`
 (migration 000080). Unwinding down to 000078 therefore follows one order:
 
 1. Remove every incompatible consumer: no slot, idle ones included, runs #1217 or
    later (which covers #1316 and #1218), and no client depends on the values.
-2. Run the down of any chat migration newer than 000081. For 000084
+2. Run the down of any chat migration newer than 000081. For 000086
+   (`message_exposure`), it runs only while the table is empty (above). For 000084
    (`unread_seq`, #1221), every slot must first run a release before #1221, and
    the capability of section 16h must never have been opened: after that, the
    floor is #1221 and the frontier is not disposable. The down enforces it: it
@@ -865,8 +884,8 @@ runs #1217 or later (its read endpoint would fail) or while any client, #1221 or
 own review. The comment inside the down file predates #1218. A later up starts
 every claim at NULL again. A logical restore from one snapshot
 keeps `read_seq` consistent with `message_seq`, and an assignment recovery
-keeps the counters, so neither renumbers. A future procedure that renumbers a
-conversation must clear `read_seq`, `read_seq_advanced_at` and `unread_seq` for it
+keeps the counters, so neither renumbers. A conversation with exposures (#1364) is
+never renumbered. A future procedure that renumbers one without them must clear `read_seq`, `read_seq_advanced_at` and `unread_seq` for it
 in the same approved change, never remap them, and seed `unread_seq` again
 (section 16h).
 

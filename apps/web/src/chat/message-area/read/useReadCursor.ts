@@ -45,7 +45,8 @@ import {
   type ReadProgress,
 } from "../../readCursor";
 import type { ViewportCore } from "../viewport/useViewportCore";
-import { latestExposedMessage } from "./readVisibility";
+import { latestExposedMessage, pageIsAttended } from "./readVisibility";
+import { useExposureDetection, type ExposureCapability } from "./useExposureDetection";
 
 interface Params {
   core: ViewportCore;
@@ -75,6 +76,8 @@ interface Params {
   /** `${kind}:${targetId}` of the conversation this timeline was mounted for. */
   conversationKey: string;
   onReadProgress: (conversationKey: string, progress: ReadProgress) => void;
+  /** Individual exposure (#1364). No surface passes it yet: see useExposureDetection. */
+  exposure?: ExposureCapability;
 }
 
 /** A position the reader was seen to reach, and the unread epoch it was under. */
@@ -88,11 +91,6 @@ function laterObservation(current: Observation | null, seen: Observation): Obser
   if (current?.epoch !== seen.epoch) return seen;
   const position = laterReadPosition(current.position, seen.position);
   return position === current.position ? current : { ...current, position };
-}
-
-/** Whether anybody can be looking at the page right now. */
-function pageIsAttended(): boolean {
-  return document.visibilityState === "visible" && document.hasFocus();
 }
 
 export function useReadCursor(params: Params): { unreadCount: number } {
@@ -210,6 +208,13 @@ export function useReadCursor(params: Params): { unreadCount: number } {
   );
 
   useReadDetection(core, messages, currentUserId, resolved, suspended, resumeAutoRead, advance);
+  useExposureDetection({
+    core,
+    messages,
+    currentUserId,
+    enabled: resolved && !suspended,
+    exposure: params.exposure,
+  });
   usePublishProgress(
     opening.conversationKey,
     observed,

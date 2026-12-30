@@ -22,6 +22,11 @@
 import { compareTimelinePositions } from "../../messages/messageOrder";
 import type { ReadPosition } from "../../readCursor";
 
+/** Whether anybody can be looking at the page right now. */
+export function pageIsAttended(): boolean {
+  return document.visibilityState === "visible" && document.hasFocus();
+}
+
 export const READ_EXPOSURE_FRACTION = 0.5;
 
 export interface VerticalSpan {
