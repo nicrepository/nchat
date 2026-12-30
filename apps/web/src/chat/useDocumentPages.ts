@@ -14,6 +14,7 @@ import {
   restorePdfScrollTop,
   stepDocumentZoomIn,
   stepDocumentZoomOut,
+  type DocumentZoomMode,
   type DocumentZoomState,
   type PdfScrollAnchor,
 } from "./documentZoom";
@@ -26,6 +27,7 @@ import {
   findDominantPdfPage,
   parsePdfPageDimensions,
   scrollToReveal,
+  scrollTopForPage,
   type PdfPageDimension,
 } from "./pdfPageLayout";
 import { useCanvasMetrics } from "./useCanvasMetrics";
@@ -48,7 +50,7 @@ function usePageDimensions(manifest: DocumentPreviewManifest) {
  * The continuous reading of a document's pages: where each one is, which ones are
  * drawn, the zoom, and the scroll position that survives a change of any of them.
  */
-export function useDocumentPages(manifest: DocumentPreviewManifest) {
+export function useDocumentPages(manifest: DocumentPreviewManifest, initialZoom: DocumentZoomMode) {
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const [canvas, setCanvas] = useState<HTMLDivElement | null>(null);
   const attachCanvas = useCallback((el: HTMLDivElement | null) => {
@@ -57,19 +59,22 @@ export function useDocumentPages(manifest: DocumentPreviewManifest) {
   }, []);
   const [page, setPage] = useState(1);
   const [scrollTop, setScrollTop] = useState(0);
-  const [zoomState, setZoomState] = useState(FIT_WIDTH);
+  const [zoomState, setZoomState] = useState<DocumentZoomState>({
+    mode: initialZoom,
+    customZoom: 1,
+  });
   const pendingAnchor = useRef<PdfScrollAnchor | null>(null);
   const pendingScrollDelta = useRef(0);
 
   const metrics = useCanvasMetrics(canvas);
-  const { paddingTop } = metrics;
+  const { paddingTop, margin } = metrics;
   const viewport = metrics.viewportHeight || (canvas?.clientHeight ?? 0);
   const { declared, dimensions, setMeasured } = usePageDimensions(manifest);
   const effectiveZoom = resolveEffectiveDocumentZoom(
     zoomState,
     metrics.contentWidth,
     viewport,
-    metrics.margin,
+    margin,
     dimensions.get(page),
   );
   const pageWidth = computePdfPageWidth(metrics.contentWidth, effectiveZoom);
@@ -111,11 +116,14 @@ export function useDocumentPages(manifest: DocumentPreviewManifest) {
     const el = canvasRef.current;
     const anchor = pendingAnchor.current;
     if (!el || !anchor) return;
-    const nextTop = restorePdfScrollTop(anchor, paddingTop, viewport, layout);
+    const nextTop =
+      zoomState.mode === "fit-page"
+        ? scrollTopForPage(anchor.page, layout, { height: viewport, paddingTop, margin })
+        : restorePdfScrollTop(anchor, paddingTop, viewport, layout);
     el.scrollTop = nextTop;
     el.scrollTo?.({ top: nextTop });
     pendingAnchor.current = null;
-  }, [viewport, layout, paddingTop]);
+  }, [viewport, layout, paddingTop, margin, zoomState.mode]);
 
   useLayoutEffect(() => {
     const el = canvasRef.current;
@@ -144,7 +152,7 @@ export function useDocumentPages(manifest: DocumentPreviewManifest) {
   function goToPage(next: number) {
     setPage(next);
     if (!canvas) return;
-    const top = next <= 1 ? 0 : paddingTop + (layout.offsets[next - 1] ?? 0);
+    const top = scrollTopForPage(next, layout, { height: viewport, paddingTop, margin });
     canvas.scrollTo?.({ top });
     setScrollTop(top);
   }

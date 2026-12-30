@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
 import { AttachmentViewerContent } from "./AttachmentViewerShell";
+import { useDocumentPageWords } from "./documentPageWords";
 import type { DocumentText, DocumentTextMatch } from "./documentText";
 import { fetchDocumentPreviewPage } from "./filesApi";
 import { NEAR_DEBOUNCE_MS } from "./lazyAttachment";
@@ -166,6 +167,7 @@ interface PageImageProps {
 }
 
 function PageImage({ attachmentId, page, gate, onMeasurePage, onRetry }: PageImageProps) {
+  const words = useDocumentPageWords();
   const fetchPage = useCallback(
     async (id: string, signal?: AbortSignal) => {
       const blob = await fetchDocumentPreviewPage(id, page, signal);
@@ -183,13 +185,13 @@ function PageImage({ attachmentId, page, gate, onMeasurePage, onRetry }: PageIma
   return (
     <AttachmentViewerContent
       loading={!url && !failed}
-      loadingLabel={`Carregando página ${page}…`}
-      error={failed ? `Não foi possível carregar a página ${page}.` : null}
+      loadingLabel={words.loading(page)}
+      error={failed ? words.failed(page) : null}
       onRetry={onRetry}
     >
       {url && (
         <img
-          alt={`Página ${page}`}
+          alt={`${words.name} ${page}`}
           src={url}
           onError={onLoadError}
           onLoad={(event) => {

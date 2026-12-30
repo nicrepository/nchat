@@ -89,6 +89,22 @@ export function parsePdfPageDimensions(
 }
 
 /**
+ * Where to scroll to read a page: its top, or centred in the free height when it
+ * fits whole. `margin` is `paddingTop` without the room the search takes.
+ */
+export function scrollTopForPage(
+  page: number,
+  layout: PdfPageLayout,
+  viewport: { height: number; paddingTop: number; margin: number },
+): number {
+  if (page <= 1) return 0;
+  const top = viewport.paddingTop + (layout.offsets[page - 1] ?? 0);
+  const covered = viewport.paddingTop - viewport.margin;
+  const slack = viewport.height - covered - (layout.heights[page - 1] ?? 0);
+  return Math.max(0, Math.round(slack > 0 ? top - covered - slack / 2 : top));
+}
+
+/**
  * Computes the rendered width in pixels for a PDF page. Uses `floor` so a
  * narrow mobile viewport never overflows by a fractional pixel at 100% zoom.
  */

@@ -14,6 +14,8 @@ with the Archives profile alone.
 The local-formula XLSX includes a cached sum and formatted text, a UTF-8 BOM and package-root relationships.
 The formula-families XLSX covers local lookups, statistics, dates and formatting.
 The LibreOffice XLSX is a round trip of that synthetic workbook through Calc 26.8.1.
+`document-slides.pptx` was written by LibreOffice 26.8: four landscape slides, the
+third one hidden, each with a speaker note that a reader must never be shown.
 `document-rendered.pdf` was generated with Ghostscript for issue #1244 to cover
 legitimate document bytes that resemble PDF control markers.
 The corpus is test input, not an interoperability certification for SAP or Office.

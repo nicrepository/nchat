@@ -1,6 +1,6 @@
 /**
- * Floating vertical rail (desktop) / bottom pill (mobile) for continuous PDF
- * previews: dominant page counter with direct page jump, step arrows, and
+ * Floating vertical rail (desktop) / bottom pill (mobile) for continuous
+ * documents: dominant page counter with direct page jump, step arrows, and
  * accessible zoom controls with fit presets (issue #1207, epic #806).
  */
 
@@ -13,6 +13,7 @@ import {
   parsePageJumpInput,
   type DocumentZoomMode,
 } from "./documentZoom";
+import { useDocumentPageWords } from "./documentPageWords";
 import "./DocumentViewerRail.css";
 
 interface DocumentViewerRailProps {
@@ -77,6 +78,8 @@ export function DocumentViewerRail({
   searching,
   onSearch,
 }: DocumentViewerRailProps) {
+  const words = useDocumentPageWords();
+  const position = `${words.name} ${page} de ${pageCount}`;
   const [openPopover, setOpenPopover] = useState<OpenPopover>("none");
   const railRef = useRef<HTMLDivElement>(null);
   const jumpTriggerRef = useRef<HTMLButtonElement>(null);
@@ -148,8 +151,8 @@ export function DocumentViewerRail({
               ? "document-viewer-rail__counter document-viewer-rail__button--active"
               : "document-viewer-rail__counter"
           }
-          aria-label={`Página ${page} de ${pageCount}. Ir para página`}
-          title="Ir para página"
+          aria-label={`${position}. ${words.goTo}`}
+          title={words.goTo}
           aria-expanded={openPopover === "jump"}
           aria-controls={jumpPopoverId}
           onClick={() => setOpenPopover((current) => (current === "jump" ? "none" : "jump"))}
@@ -165,7 +168,7 @@ export function DocumentViewerRail({
             aria-live="polite"
             aria-atomic="true"
           >
-            {`Página ${page} de ${pageCount}`}
+            {position}
           </span>
         </button>
         {openPopover === "jump" && (
@@ -183,8 +186,8 @@ export function DocumentViewerRail({
       <button
         type="button"
         className="document-viewer-rail__icon-button"
-        aria-label="Página anterior"
-        title="Página anterior"
+        aria-label={words.previous}
+        title={words.previous}
         disabled={page <= 1}
         onClick={() => onGoToPage(page - 1)}
       >
@@ -195,8 +198,8 @@ export function DocumentViewerRail({
       <button
         type="button"
         className="document-viewer-rail__icon-button"
-        aria-label="Próxima página"
-        title="Próxima página"
+        aria-label={words.next}
+        title={words.next}
         disabled={page >= pageCount}
         onClick={() => onGoToPage(page + 1)}
       >
@@ -274,6 +277,7 @@ interface PageJumpPopoverProps {
 }
 
 function PageJumpPopover({ id, page, pageCount, onJump }: PageJumpPopoverProps) {
+  const { goTo } = useDocumentPageWords();
   const [value, setValue] = useState(String(page));
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -306,7 +310,7 @@ function PageJumpPopover({ id, page, pageCount, onJump }: PageJumpPopoverProps) 
             pattern="[0-9]*"
             maxLength={5}
             className="document-viewer-rail__jump-input"
-            aria-label="Ir para página"
+            aria-label={goTo}
             aria-invalid={error !== null}
             aria-describedby={error ? errorId : undefined}
             placeholder={String(page)}
@@ -382,6 +386,7 @@ function ZoomPresetsMenu({
   onSelectFitPage,
   onSelectPreset,
 }: ZoomPresetsMenuProps) {
+  const { fit } = useDocumentPageWords();
   return (
     <div
       id={id}
@@ -395,11 +400,7 @@ function ZoomPresetsMenu({
         checked={zoomMode === "fit-width"}
         onSelect={onSelectFitWidth}
       />
-      <ZoomPresetItem
-        label="Ajustar à página"
-        checked={zoomMode === "fit-page"}
-        onSelect={onSelectFitPage}
-      />
+      <ZoomPresetItem label={fit} checked={zoomMode === "fit-page"} onSelect={onSelectFitPage} />
       <span className="document-viewer-rail__menu-divider" aria-hidden="true" />
       {DOCUMENT_ZOOM_PRESETS.map((preset) => (
         <ZoomPresetItem

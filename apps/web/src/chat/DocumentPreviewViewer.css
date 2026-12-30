@@ -116,6 +116,25 @@
   box-shadow: 0 3px 16px rgb(0 0 0 / 28%);
 }
 
+/* After the last page, when the document goes on. */
+.document-preview__cut {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 480px;
+  margin: 24px auto 8px;
+  color: #d1d5db;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+}
+
+.document-preview__cut .material-symbols-outlined {
+  flex-shrink: 0;
+  font-size: 20px;
+}
+
 .document-preview__placeholder,
 .document-preview__page .attachment-viewer__state {
   box-sizing: border-box;
