@@ -3,7 +3,7 @@ import { useId, useMemo } from "react";
 import HighlightedText from "../search/HighlightedText";
 import { AttachmentViewerContent } from "./AttachmentViewerShell";
 import { DocumentFindBar } from "./DocumentFindBar";
-import { DocumentSheetControls } from "./DocumentSheetControls";
+import { DocumentReaderControls, DocumentReaderNotice } from "./DocumentReaderControls";
 import { DocumentSheetGrid } from "./DocumentSheetGrid";
 import { DocumentSheetTabs } from "./DocumentSheetTabs";
 import {
@@ -49,7 +49,7 @@ export function DocumentSheetReader({ manifest }: { manifest: DocumentPreviewMan
   const query = find.open ? find.query : "";
 
   return (
-    <div className="sheet-reader" onKeyDown={closeOnEscape}>
+    <div className="document-reader" onKeyDown={closeOnEscape}>
       {find.open && (
         <DocumentFindBar
           find={find}
@@ -89,7 +89,7 @@ export function DocumentSheetReader({ manifest }: { manifest: DocumentPreviewMan
       {sheet && (
         <SheetNotice sheet={sheet} tabs={tabs.length} sourceTabs={loaded[1].sourceSheets} />
       )}
-      <div className="sheet-reader__footer">
+      <div className="document-reader__bar document-reader__footer">
         {tabs.length > 1 ? (
           <DocumentSheetTabs
             names={tabs}
@@ -99,9 +99,9 @@ export function DocumentSheetReader({ manifest }: { manifest: DocumentPreviewMan
             panelId={`${id}-panel`}
           />
         ) : (
-          <span className="sheet-reader__size">{sheet && describeSheetSize(sheet)}</span>
+          <span className="document-reader__size">{sheet && describeSheetSize(sheet)}</span>
         )}
-        <DocumentSheetControls
+        <DocumentReaderControls
           zoom={zoom}
           setZoom={setZoom}
           searching={find.open}
@@ -124,13 +124,17 @@ function describeMatch(match: DocumentSheetMatch, sheet: DocumentSheet, tabs: re
 /** All of the active cell, which its column may not have room for. */
 function CellBar({ sheet, cell, query }: { sheet: DocumentSheet; cell: SheetCell; query: string }) {
   return (
-    <div className="sheet-reader__cell" role="group" aria-label="Célula selecionada">
+    <div
+      className="document-reader__bar sheet-reader__cell"
+      role="group"
+      aria-label="Célula selecionada"
+    >
       <span className="sheet-reader__address">{cellAddress(sheet, cell)}</span>
       <div className="sheet-reader__content" role="region" aria-label="Conteúdo" tabIndex={0}>
         <HighlightedText
           text={sheet.rows[cell.row][cell.column] ?? ""}
           query={query}
-          className="sheet-reader__match"
+          className="document-reader__match"
         />
       </div>
     </div>
@@ -154,19 +158,10 @@ interface NoticeProps {
   sourceTabs: number;
 }
 
-/** What is not here, and where to find it. */
 function SheetNotice({ sheet, tabs, sourceTabs }: NoticeProps) {
   const notices = [
     describeSheetCut(sheet),
     sourceTabs > tabs && `Esta visualização tem as ${tabs} primeiras abas de ${sourceTabs}.`,
   ].filter(Boolean);
-  if (notices.length === 0) return null;
-  return (
-    <p className="sheet-reader__notice">
-      <span className="material-symbols-outlined" aria-hidden="true">
-        info
-      </span>
-      <span>{`${notices.join(" ")} Baixe o arquivo para ver o restante.`}</span>
-    </p>
-  );
+  return notices.length > 0 && <DocumentReaderNotice>{notices.join(" ")}</DocumentReaderNotice>;
 }
