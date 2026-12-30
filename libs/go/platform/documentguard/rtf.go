@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -34,7 +35,15 @@ var activeRTFWords = map[string]string{
 	"file": "linked document", "nextfile": "linked document",
 	"mailmerge": "mail merge source", "mmconnectstr": "mail merge source", "mmconnectstrdata": "mail merge source",
 	"mmdatasource": "mail merge source", "mmheadersource": "mail merge source", "mmquery": "mail merge source",
-	"bin": "binary payload",
+	"bin": "binary payload", "oleclsid": "object",
+}
+
+// Word keeps the custom XML of a document in "datastore", as an object of its own
+// XML reader (version 5 or 6). It is the only object a document may carry there.
+var rtfDataStores = [...]string{rtfDataStore("5"), rtfDataStore("6")}
+
+func rtfDataStore(version string) string {
+	return hex.EncodeToString([]byte("\x01\x05\x00\x00\x02\x00\x00\x00\x18\x00\x00\x00Msxml2.SAXXMLReader." + version + ".0\x00"))
 }
 
 // rtfFormatting are the control words that may come before a field's type. They
@@ -83,40 +92,63 @@ type rtfDecoder struct {
 }
 
 // rtfCapture is a destination whose text decides whether the document is
-// passive: the type of a field, or the name of a drawing property.
+// passive.
 type rtfCapture struct {
 	instruction fieldInstruction
-	// property is a drawing property's name; otherwise it is a field.
-	property bool
+	kind        rtfCaptureKind
 }
+
+type rtfCaptureKind int
+
+const (
+	_            rtfCaptureKind = iota
+	rtfField                    // the type of a field
+	rtfProperty                 // the name of a drawing property
+	rtfStoreData                // the header of the data store
+)
+
+var rtfCaptures = map[string]rtfCaptureKind{"fldinst": rtfField, "sn": rtfProperty, "datastore": rtfStoreData}
 
 func (c *rtfCapture) pending() bool { return c != nil && !c.instruction.checked }
 
-func (c *rtfCapture) allows(word string) bool { return !c.property && rtfFormatting[word] }
+func (c *rtfCapture) allows(word string) bool { return c.kind == rtfField && rtfFormatting[word] }
 
-// add judges a field as soon as its type is complete: what follows is its
-// arguments and its formatting, which may use any control word.
+// add judges a destination as soon as it has what decides: what follows the type
+// of a field is its arguments and its formatting, which may use any control word.
 func (c *rtfCapture) add(char rune) error {
 	if c.instruction.text.Len() >= maxRTFCapture {
 		return unsafe("rtf instruction")
 	}
 	c.instruction.text.WriteRune(char)
-	if c.property || !strings.ContainsRune(" \t\"\\\u00a0", char) || strings.TrimSpace(c.instruction.text.String()) == "" {
-		return nil
+	switch c.kind {
+	case rtfField:
+		if strings.ContainsRune(" \t\"\\\u00a0", char) && strings.TrimSpace(c.instruction.text.String()) != "" {
+			return c.finish()
+		}
+	case rtfStoreData:
+		if c.instruction.text.Len() == len(rtfDataStores[0]) {
+			return c.finish()
+		}
 	}
-	return c.instruction.check()
+	return nil
 }
 
 func (c *rtfCapture) finish() error {
-	if !c.property {
+	text := strings.ToLower(strings.TrimSpace(c.instruction.text.String()))
+	switch c.kind {
+	case rtfField:
 		return c.instruction.check()
+	case rtfProperty:
+		// pibName, fillBlipName and lineFillBlipName name a picture outside the file.
+		if text == "pibname" || strings.HasSuffix(text, "blipname") {
+			return unsafe("rtf linked picture")
+		}
+	case rtfStoreData:
+		if text != rtfDataStores[0] && text != rtfDataStores[1] {
+			return unsafe("rtf object")
+		}
 	}
 	c.instruction.checked = true
-	// pibName, fillBlipName and lineFillBlipName name a picture outside the file.
-	name := strings.ToLower(strings.TrimSpace(c.instruction.text.String()))
-	if name == "pibname" || strings.HasSuffix(name, "blipname") {
-		return unsafe("rtf linked picture")
-	}
 	return nil
 }
 
@@ -239,8 +271,8 @@ func (d *rtfDecoder) word(word string) error {
 	if capture := d.capture(); capture.pending() && !capture.allows(word) {
 		return unsafe("rtf instruction")
 	}
-	if word == "fldinst" || word == "sn" {
-		d.groups[len(d.groups)-1] = &rtfCapture{property: word == "sn"}
+	if kind, decides := rtfCaptures[word]; decides {
+		d.groups[len(d.groups)-1] = &rtfCapture{kind: kind}
 	}
 	return nil
 }

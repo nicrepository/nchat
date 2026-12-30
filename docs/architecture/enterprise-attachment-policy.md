@@ -182,7 +182,8 @@ Ele lê as palavras de controle em streaming, sem montar o documento, e recusa o
 incorporados, templates, subdocumentos, mala direta, dados binários, imagens vinculadas
 e qualquer campo fora da lista passiva que DOCX já usa. Enquanto o nome de um campo está
 sendo lido, só formatação conhecida pode aparecer no meio: escapes e textos alternativos
-fariam dois leitores enxergarem nomes diferentes. Grupo aberto, conteúdo depois do fim e
+fariam dois leitores enxergarem nomes diferentes. O `datastore`, onde o Word guarda XML
+próprio como objeto OLE, só é aceito com a classe do leitor de XML do Word. Grupo aberto, conteúdo depois do fim e
 aninhamento acima de 128 níveis também são recusados.
 
 Links de um ODT seguem a regra dos hyperlinks de OPC: só `http`, `https` e `mailto`, que
