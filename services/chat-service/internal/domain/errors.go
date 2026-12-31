@@ -51,6 +51,12 @@ var (
 	// the policy they happened under is not the current one (issue #1226). It does
 	// not say which. Wraps ErrConflict like the ones above.
 	ErrExposureContextStale = fmt.Errorf("%w: exposure context is no longer current", ErrConflict)
+	// ErrAccountNotDeleted refuses to remove the exposures of an account that was
+	// not permanently deleted: suspended, soft-deleted or active (issue #1226).
+	ErrAccountNotDeleted = fmt.Errorf("%w: account is not permanently deleted", ErrConflict)
+	// ErrExposureRemovalIncomplete reports that a deleted account still has
+	// exposures, held by another transaction. Repeating the removal is safe.
+	ErrExposureRemovalIncomplete = errors.New("exposures of the deleted account remain")
 	// ErrInconsistentDirectConversation reports a chat.dm_conversations row of
 	// type 'direct' that does not resolve to exactly one other active
 	// participant. The domain says a direct conversation is a pair, so this is

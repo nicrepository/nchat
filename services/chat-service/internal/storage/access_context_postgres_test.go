@@ -486,7 +486,7 @@ func TestMessageSequencePostgreSQL_PolicyChangesFindTheExposedConversations(t *t
 		t.Fatalf("nothing exposed: %v (%v)", got, err)
 	}
 	w.expose(t, "the group", true, sequenceID(1))
-	want := []domain.ExposedConversation{{TargetType: "dm", TargetID: w.id, Type: "group"}}
+	want := []domain.ExposedConversation{{WorkspaceID: sequenceW, TargetType: "dm", TargetID: w.id, Type: "group"}}
 	if got, err := w.store.ExposedConversations(t.Context(), sequenceW); err != nil || !slices.Equal(got, want) {
 		t.Fatalf("exposed = %v (%v)", got, err)
 	}

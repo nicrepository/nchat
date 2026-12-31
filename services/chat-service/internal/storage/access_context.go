@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/nicrepository/nchat/libs/go/platform/readreceiptpolicy"
 	"github.com/nicrepository/nchat/services/chat-service/internal/domain"
 )
@@ -114,19 +116,23 @@ func (s *PGXMessageExposureStore) ReceiptPolicies(ctx context.Context) (map[stri
 // without saying whose. The EXISTS reads one entry of the conversation's index.
 func (s *PGXMessageExposureStore) ExposedConversations(ctx context.Context, workspaceID string) ([]domain.ExposedConversation, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT 'channel', c.id::text, 'channel' FROM chat.channels c
+		SELECT c.workspace_id::text, 'channel', c.id::text, 'channel' FROM chat.channels c
 		WHERE c.workspace_id = $1 AND EXISTS (SELECT 1 FROM chat.message_exposure e WHERE e.channel_id = c.id)
 		UNION ALL
-		SELECT 'dm', d.id::text, d.type FROM chat.dm_conversations d
+		SELECT d.workspace_id::text, 'dm', d.id::text, d.type FROM chat.dm_conversations d
 		WHERE d.workspace_id = $1 AND EXISTS (SELECT 1 FROM chat.message_exposure e WHERE e.dm_conversation_id = d.id)`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list exposed conversations: %w", err)
 	}
+	return scanExposedConversations(rows)
+}
+
+func scanExposedConversations(rows pgx.Rows) ([]domain.ExposedConversation, error) {
 	defer rows.Close()
 	var conversations []domain.ExposedConversation
 	for rows.Next() {
 		var c domain.ExposedConversation
-		if err := rows.Scan(&c.TargetType, &c.TargetID, &c.Type); err != nil {
+		if err := rows.Scan(&c.WorkspaceID, &c.TargetType, &c.TargetID, &c.Type); err != nil {
 			return nil, fmt.Errorf("scan exposed conversation: %w", err)
 		}
 		conversations = append(conversations, c)

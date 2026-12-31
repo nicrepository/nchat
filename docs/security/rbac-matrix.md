@@ -299,7 +299,8 @@ das duas e a outra, e nenhuma e pulada.
 A politica de confirmacao de leitura (`read-receipts`, #1226) so tem o caminho do
 admin-service: nenhum papel de workspace a altera. Configurar a politica nao
 autoriza consultar leituras. Nenhuma rota administrativa devolve recibo, contagem
-ou leitor.
+ou leitor. A autorizacao de consulta (`storage.ReceiptCTEs`) so atende o autor da
+mensagem com acesso atual, e nao le papel nem capability.
 
 Nao ha exclusao administrativa de canal e nao ha apagamento de historico.
 

@@ -109,6 +109,13 @@ writer do cursor, guarda um conjunto de ids e não uma posição, e nunca troca 
 exposição. T-9 foi calibrado. `CHAT_MESSAGE_EXPOSURE_ENABLED` segue desligada em todos os ambientes:
 faltam o gate de coleta (E7) e P3 a P6 da #1226. O cursor cumulativo não mudou.
 
+**Atualização da #1226, etapa 2 (31/12/2026): P3 a P6 implementados, inativos.** T-5 a T-8 foram
+aprovadas. A migration 000088 traz o índice por leitor, a remoção em lotes das exposições de uma conta
+excluída definitivamente e a barreira que impede uma gravação em curso de recriá-las. A autorização
+que a #1224 e a #1225 vão reutilizar existe, sem endpoint. O aviso aos usuários tem texto e
+procedimento e **não foi divulgado**. A coleta segue desligada, e a E7 continua aberta. O cursor
+cumulativo não mudou.
+
 **Como ler.** Cada afirmação pertence a uma destas categorias:
 
 - **Fato:** comportamento atual, com evidência no código (arquivo e função ou
@@ -843,7 +850,7 @@ cumpre as I-1 a I-4. Ele limita o tamanho **por bloco**, não o da tabela, que c
 blocos ocupados por leitor.
 
 **Implementados na #1226, inativos:** o mecanismo que identifica a revogação (T-1) e a policy no
-servidor (T-4). **Pendente na #1226:** a remoção por exclusão de conta. Ver [`chat-read-exposure-1364.md`](../architecture/chat-read-exposure-1364.md), §§7, 8 e 14.1. A
+servidor (T-4) e a remoção por exclusão de conta (T-5), que nenhum fluxo chama ainda. Ver [`chat-read-exposure-1364.md`](../architecture/chat-read-exposure-1364.md), §§7, 8 e 14.1. A
 remoção por exclusão definitiva de conta (A-7) é a exceção aprovada à I-1: atende à
 privacidade, não ao espaço.
 
@@ -1004,8 +1011,8 @@ O contrato está em
   a necessidade não foi demonstrada.
 - **Gatilho, desde a #1364.** D-1 escolheu exposição. O avanço do cursor não aciona mais
   o sinal; só a gravação confirmada de uma exposição nova por `POST …/exposures` o faz, e a
-  rota está desligada. A mudança de policy tem um verificador pronto e sem chamador (#1226). A
-  exclusão de conta segue pendente.
+  rota está desligada. A mudança de policy e a remoção por exclusão de conta têm a origem pronta e
+  sem chamador (#1226).
 
 **D-6 continua pendente.** Os dois eventos não levam versão de snapshot.
 `unread_epoch` e `read_seq` ordenam a posição de um leitor, não counts. Uma opção a
@@ -1116,17 +1123,17 @@ Nenhum teste ofensivo foi executado contra ambientes reais.
 
 "Responsável" é a subissue que decide, não um sinal de que a decisão foi tomada.
 
-| Id  | Decisão                                                                                                                                                                                                                   | Tipo                   | Responsável                                                            | Bloqueia               |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------- | ---------------------- |
-| D-1 | **Decidida em 30/12/2026:** exposição individual, em bitmap próprio e endpoint próprio (A-1, A-2, A-3, A-5, A-6). Mark-unread preserva. Mark-all, saltos e envio não contam. Coleta desligada                             | Produto + arquitetura  | #1364, com #1226 (atribuída em 23/12/2026, §14.3.3); detecção na #1219 | #1224, #1227, #1228    |
-| D-2 | **Decidida em 30/12/2026:** M4 sem histórico completo de períodos, exclusão, retenção e policy (A-4, A-7, A-8, A-9). Mecanismo contra pendências (T-1) e policy (T-4) implementados e inativos. Falta a exclusão de conta | Arquitetura + policy   | #1226 (com #883)                                                       | #1224, #1225           |
-| D-3 | Posição da mensagem liberada pelo Link Safety: tail (a) ou posição original (b)                                                                                                                                           | Produto                | #1221                                                                  | #1221                  |
-| D-4 | Atribuição da seq por trigger ou pela aplicação                                                                                                                                                                           | Arquitetura            | #1216                                                                  | #1216                  |
-| D-5 | **Decidida em 30/12/2026.** Leituras anteriores ao corte ficam sem receipt (sub-reporte). Mensagem antiga exposta depois dele pode gerar receipt (A-5)                                                                    | Produto                | #1216                                                                  | #1227                  |
-| D-6 | Estratégia de versão e consistência dos snapshots batch e dos sinais (§10.3)                                                                                                                                              | Arquitetura            | #1222, #1223, #1224                                                    | #1224                  |
-| D-7 | **Decidida (H2):** colunas `read_seq` e `read_seq_advanced_at` (§6.2.1), com os mesmos nomes na API (#1218)                                                                                                               | Arquitetura            | #1218                                                                  | #1227 (`Lido · 10:08`) |
-| D-8 | Política de rollback semântico com ordens divergentes (§6.5.1), seeding de `read_seq`, recuo manual recorrente (§14.3.2) e gate operacional de ativação e backfill verificado                                             | Arquitetura + operação | #1221, integralmente (atribuída em 23/12/2026, §14.3.3)                | #1221                  |
-| D-9 | Política de tokens e paginação na troca de ordem (§6.6)                                                                                                                                                                   | Arquitetura            | #1221                                                                  | #1221                  |
+| Id  | Decisão                                                                                                                                                                                                | Tipo                   | Responsável                                                            | Bloqueia               |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------- | ---------------------------------------------------------------------- | ---------------------- |
+| D-1 | **Decidida em 30/12/2026:** exposição individual, em bitmap próprio e endpoint próprio (A-1, A-2, A-3, A-5, A-6). Mark-unread preserva. Mark-all, saltos e envio não contam. Coleta desligada          | Produto + arquitetura  | #1364, com #1226 (atribuída em 23/12/2026, §14.3.3); detecção na #1219 | #1224, #1227, #1228    |
+| D-2 | **Decidida em 30/12/2026:** M4 sem histórico completo de períodos, exclusão, retenção e policy (A-4, A-7, A-8, A-9). Pendências (T-1), policy (T-4) e exclusão de conta (T-5) implementadas e inativas | Arquitetura + policy   | #1226 (com #883)                                                       | #1224, #1225           |
+| D-3 | Posição da mensagem liberada pelo Link Safety: tail (a) ou posição original (b)                                                                                                                        | Produto                | #1221                                                                  | #1221                  |
+| D-4 | Atribuição da seq por trigger ou pela aplicação                                                                                                                                                        | Arquitetura            | #1216                                                                  | #1216                  |
+| D-5 | **Decidida em 30/12/2026.** Leituras anteriores ao corte ficam sem receipt (sub-reporte). Mensagem antiga exposta depois dele pode gerar receipt (A-5)                                                 | Produto                | #1216                                                                  | #1227                  |
+| D-6 | Estratégia de versão e consistência dos snapshots batch e dos sinais (§10.3)                                                                                                                           | Arquitetura            | #1222, #1223, #1224                                                    | #1224                  |
+| D-7 | **Decidida (H2):** colunas `read_seq` e `read_seq_advanced_at` (§6.2.1), com os mesmos nomes na API (#1218)                                                                                            | Arquitetura            | #1218                                                                  | #1227 (`Lido · 10:08`) |
+| D-8 | Política de rollback semântico com ordens divergentes (§6.5.1), seeding de `read_seq`, recuo manual recorrente (§14.3.2) e gate operacional de ativação e backfill verificado                          | Arquitetura + operação | #1221, integralmente (atribuída em 23/12/2026, §14.3.3)                | #1221                  |
+| D-9 | Política de tokens e paginação na troca de ordem (§6.6)                                                                                                                                                | Arquitetura            | #1221                                                                  | #1221                  |
 
 ### 14.2 Encaminhamentos por subissue
 
@@ -1196,8 +1203,8 @@ Registrados aqui, sem alterar issues remotas:
 8. **#1224/#1225:** batch com teto; versão conforme D-6 (§10.3); índices
    conforme D-1/D-2; policy. A #1224 não consome `read_seq` como receipt
    antes de D-1, D-2 e D-5 e dos contratos da #1221 e da #1226 (H4).
-9. **#1226:** exclusão de conta, retenção, aviso e verificações reutilizáveis pela #1224 e pela
-   #1225. A policy e a identificação de revogações já existem, inativas. A coleta da #1364 não é ativada antes disso.
+9. **#1226:** policy, revogações, exclusão de conta, retenção e verificações reutilizáveis pela #1224 e
+   pela #1225 existem, inativas. Falta divulgar o aviso. A coleta da #1364 não é ativada antes disso e da E7.
 10. **#1231:** limite de taxa por réplica e os itens do §11.
 11. Fora deste épico: o `COUNT` de unread em canais enormes nunca lidos (§12).
 

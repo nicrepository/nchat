@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	pgxmock "github.com/pashagolub/pgxmock/v2"
 
 	"github.com/nicrepository/nchat/libs/go/platform/readreceiptpolicy"
@@ -67,8 +68,12 @@ func TestPGXMessageExposureStore_ListingsReportFailures(t *testing.T) {
 			got, err := s.ReceiptPolicies(t.Context())
 			return len(got), err
 		}},
-		"conversations": {`message_exposure`, []string{"kind", "id", "type"}, []any{"dm", "d-1", "group"}, func(s *storage.PGXMessageExposureStore) (int, error) {
+		"conversations": {`message_exposure`, []string{"workspace", "kind", "id", "type"}, []any{"ws-1", "dm", "d-1", "group"}, func(s *storage.PGXMessageExposureStore) (int, error) {
 			got, err := s.ExposedConversations(t.Context(), "ws-1")
+			return len(got), err
+		}},
+		"removal": {`remove_deleted_account_exposures`, []string{"workspace", "kind", "id", "type"}, []any{"ws-1", "dm", "d-1", "group"}, func(s *storage.PGXMessageExposureStore) (int, error) {
+			got, err := s.RemoveDeletedAccountExposures(t.Context(), "user-1")
 			return len(got), err
 		}},
 	} {
@@ -82,7 +87,7 @@ func TestPGXMessageExposureStore_ListingsReportFailures(t *testing.T) {
 			{"rows", func(q *pgxmock.ExpectedQuery) { q.WillReturnRows(good()) }, 1, false},
 			{"query", func(q *pgxmock.ExpectedQuery) { q.WillReturnError(failure) }, 0, true},
 			{"scan", func(q *pgxmock.ExpectedQuery) {
-				q.WillReturnRows(pgxmock.NewRows(list.columns).AddRow(1, 2, 3))
+				q.WillReturnRows(pgxmock.NewRows(list.columns).AddRow([]any{1, 2, 3, 4}[:len(list.columns)]...))
 			}, 0, true},
 			{"iteration", func(q *pgxmock.ExpectedQuery) { q.WillReturnRows(good().RowError(1, failure).AddRow(list.row...)) }, 0, true},
 		} {
@@ -94,12 +99,30 @@ func TestPGXMessageExposureStore_ListingsReportFailures(t *testing.T) {
 					query.WithArgs("ws-1", "user-1", "session-1")
 				case "conversations":
 					query.WithArgs("ws-1")
+				case "removal":
+					query.WithArgs("user-1", pgxmock.AnyArg())
 				}
 				tc.prepare(query)
 				if got, err := list.call(storage.NewPGXMessageExposureStore(mock)); got != tc.want || (err != nil) != tc.fails {
 					t.Fatalf("%d entries, err = %v", got, err)
 				}
 			})
+		}
+	}
+}
+
+func TestPGXMessageExposureStore_RemovalTellsARefusalFromAFailure(t *testing.T) {
+	failure := errors.New("connection lost")
+	for _, tc := range []struct{ got, want error }{{&pgconn.PgError{Code: "55000"}, domain.ErrAccountNotDeleted}, {failure, failure}} {
+		mock := newMock(t)
+		mock.ExpectQuery(`remove_deleted_account_exposures`).WithArgs("user-1", pgxmock.AnyArg()).WillReturnError(tc.got)
+		mock.ExpectQuery(`message_exposure`).WithArgs("user-1").WillReturnError(tc.got)
+		store := storage.NewPGXMessageExposureStore(mock)
+		if _, err := store.RemoveDeletedAccountExposures(t.Context(), "user-1"); !errors.Is(err, tc.want) {
+			t.Fatalf("%v: %v", tc.got, err)
+		}
+		if found, err := store.HasExposures(t.Context(), "user-1"); found || !errors.Is(err, tc.got) {
+			t.Fatalf("%v: found = %v (%v)", tc.got, found, err)
 		}
 	}
 }

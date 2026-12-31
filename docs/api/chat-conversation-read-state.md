@@ -539,7 +539,9 @@ conversation who has just read, and when. Closed, an instance neither publishes
 the signal nor delivers one from another instance.
 
 - **Source.** A commit that recorded a message as individually exposed for the
-  first time (#1364), so nothing sends it while exposures are off. Reading,
+  first time (#1364), so nothing sends it while exposures are off. A policy change
+  and the removal of a deleted account's exposures (#1226) are ready to send it too
+  and nothing runs them. The payload never says whose exposure it was. Reading,
   marking all as read and marking as unread never do: the cumulative cursor is not
   what read counts count.
 - **Coalescing.** Each instance gathers conversations and sends at most one signal
@@ -599,6 +601,15 @@ confirm the context. On `404` and `409` it drops what it held under that context
 fetches the sidebar once. The full rules are in §9.3 of the document above.
 
 **Mixed versions.** A pod that predates the route answers `404` and records nothing.
+
+**A permanently deleted account** (#1226) is refused with its session. A request
+already authorized when the deletion committed records nothing and gets `204`.
+
+**Who may consult them.** No endpoint does yet. #1224 and #1225 start from
+`storage.ReceiptCTEs`: only the author of an active user message, with access to the
+conversation now and a policy that allows it, whatever their role. Readers who left
+are counted and never named. The contract is §8.5 of the document above. `reader_id`
+stays in the server.
 
 `chat_message_exposure_requests_total{result}` counts requests: `recorded` (at least
 one new exposure was committed), `unchanged`, `denied`, `stale`, `invalid`,
