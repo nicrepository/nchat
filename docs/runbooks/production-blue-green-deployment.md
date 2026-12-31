@@ -857,7 +857,11 @@ From #1217 on, chat-service reads `message_seq` to keep a shadow read claim,
 
 1. Remove every incompatible consumer: no slot, idle ones included, runs #1217 or
    later (which covers #1316 and #1218), and no client depends on the values.
-2. Run the down of any chat migration newer than 000081. For 000087 (read receipt
+2. Run the down of any chat migration newer than 000081. For 000088
+   (`message_exposure_removal`), `CHAT_MESSAGE_EXPOSURE_ENABLED` must be off
+   everywhere, which the database cannot check: without its barrier, a write already
+   running can bring back what an account deletion removed. It keeps the exposures.
+   For 000087 (read receipt
    policy and access marks), it refuses while any workspace allows receipts, and
    `CHAT_MESSAGE_EXPOSURE_ENABLED` must be off everywhere, which the database
    cannot check. It removes the policy and keeps the exposures. For 000086
@@ -940,6 +944,23 @@ every environment today: the collection gate of
 [`chat-read-exposure-1364.md`](../architecture/chat-read-exposure-1364.md), §13,
 is not met. Since #1364 stage 2 it opens `POST …/exposures` as well as the contexts,
 so turning it on starts collecting in every workspace whose policy allows it.
+
+**Account deletions after a restore (migration 000088, #1226).** A restore also
+brings back the exposures of every account permanently deleted since the backup.
+Before admitting traffic, delete those accounts again and repeat the removal for each
+one, with the ids kept by whoever deleted them. As `nchat_migrator`, until it returns
+no row:
+
+```sql
+SELECT count(*) FROM chat.remove_deleted_account_exposures('<user id>', 500);
+```
+
+It refuses an account that is not permanently deleted (SQLSTATE `55000`): restore the
+deletion first, never work around it. No flow deletes accounts for good today, so the
+list is empty until one exists. The contract is §8.3 of the same document.
+
+**Before turning it on**, among the other items of the gate, the users must have been
+given notice: [`read-receipt-notice-1226.md`](read-receipt-notice-1226.md).
 
 **Turning it off** stops collection at once and keeps what was recorded. Open tabs get
 `404`, drop what they had pending and stop. A tab that got a `404` from an old slot during a

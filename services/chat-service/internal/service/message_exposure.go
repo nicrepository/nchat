@@ -24,8 +24,8 @@ type ReadCountsInvalidator interface {
 // without anything being shown and stays put when an older message is.
 //
 // POST …/exposures is its caller, only while the capability is open. A change of
-// policy is the other source, ReceiptPolicyWatcher; removing a deleted account
-// will be a third.
+// policy is another source, ReceiptPolicyWatcher, and removing a deleted account
+// a third, ExposureRemover.
 type ExposureRecorder struct {
 	store  ExposureStore
 	counts ReadCountsInvalidator

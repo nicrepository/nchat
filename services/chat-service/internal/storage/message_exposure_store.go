@@ -3,9 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
-	"strings"
 
-	"github.com/nicrepository/nchat/libs/go/platform/authsession"
 	"github.com/nicrepository/nchat/services/chat-service/internal/domain"
 )
 
@@ -56,21 +54,15 @@ func exposureMinute(instant string) string {
 // says now: COALESCE and not LEAST, so that repeating a message next to a new
 // one cannot change it, not even after the clock was set back.
 func recordExposuresQuery(target readTarget) string {
-	conversations, direct := `chat.channels`, `false`
+	direct := `false`
 	if target.kind == ConversationReadTargetDM {
-		conversations = `chat.dm_conversations`
 		direct = `EXISTS (SELECT 1 FROM chat.dm_conversations WHERE id = $3 AND type = 'direct')`
 	}
 	return `
 		WITH authorized AS (` + target.authorized + `
 		), current AS (
-			SELECT conv.id, conv.workspace_id
-			FROM authorized a
-			JOIN ` + conversations + ` conv ON conv.id = a.id
-			JOIN chat.workspaces w ON w.id = a.workspace_id
-			WHERE ` + receiptsAllowed(target) + `
+			` + receiptConversation(target) + `
 			  AND ` + accessContext(target, "$5") + ` = $6::text
-			  AND EXISTS (` + strings.Replace(authsession.ActiveSessionCTE, "$1", "$5::uuid", 1) + ` SELECT 1 FROM active_session)
 		), seen AS (
 			SELECT DISTINCT m.message_seq AS seq
 			FROM chat.messages m
