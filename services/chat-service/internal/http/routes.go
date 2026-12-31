@@ -19,6 +19,8 @@ const (
 	RouteDMRead                 = "/api/chat/dm/{conversationID}/read"
 	RouteChannelUnread          = "/api/chat/channels/{channelID}/unread"
 	RouteDMUnread               = "/api/chat/dm/{conversationID}/unread"
+	RouteChannelExposures       = "/api/chat/channels/{channelID}/exposures"
+	RouteDMExposures            = "/api/chat/dm/{conversationID}/exposures"
 	// Issue #527 mute. A per-user preference like the sidebar pin above, so it
 	// has the same shape: POST to silence, DELETE to restore, no body at all, and
 	// the workspace resolved from the session. The general channel is refused in

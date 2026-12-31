@@ -11,10 +11,10 @@
  * the cursor counts when it is shown, and nothing counts for being loaded or
  * for having been scrolled past.
  *
- * INACTIVE in every real surface: without `exposure` it registers no listener,
- * observer or timer, measures nothing and keeps no id. Nobody passes it until
- * the capability, the policy and the access context exist (#1226), and what to
- * do with the ids (queue, confirmation, requests) is E5.
+ * Without `exposure` it registers no listener, observer or timer, measures
+ * nothing and keeps no id. It comes only with an access context from the
+ * server's sidebar, which gives none while the capability or the policy is off.
+ * The queue, the requests and their confirmation are exposureWriter's.
  *
  * Only mounted rows are measured, one timer serves them all, and nothing here
  * sets React state, so detection never re-renders the timeline.
@@ -33,8 +33,11 @@ export const EXPOSURE_MS = 500;
 export interface ExposureCapability {
   /** Session and conversation. Another key forgets everything seen under this one. */
   contextKey: string;
-  /** Newly exposed messages; each id is reported once per context. */
-  onExposed: (messageIds: string[]) => void;
+  /**
+   * Newly exposed messages; each id is reported once per context. Those it gives
+   * back had no room: they count again once they have left the screen and returned.
+   */
+  onExposed: (messageIds: string[]) => string[] | void;
 }
 
 interface Input {
@@ -77,6 +80,7 @@ export function useExposureDetection({
     // unmounted and came back is another one.
     let showing = new Map<string, { element: Element; since: number }>();
     const reported = new Set<string>();
+    const turnedAway = new Set<string>();
     let timer: number | undefined;
     let frame = 0;
 
@@ -97,7 +101,11 @@ export function useExposureDetection({
       let earliest = Infinity;
       for (const [id, element] of core.messageRefs.current) {
         if (reported.has(id) || !eligible.has(id)) continue;
-        if (!isExposedEnough(element.getBoundingClientRect(), viewport)) continue;
+        if (!isExposedEnough(element.getBoundingClientRect(), viewport)) {
+          turnedAway.delete(id);
+          continue;
+        }
+        if (turnedAway.has(id)) continue;
         const row = before.get(id);
         const since = row?.element === element ? row.since : now;
         if (now - since >= EXPOSURE_MS) {
@@ -109,7 +117,12 @@ export function useExposureDetection({
         }
       }
       if (showing.size > 0) timer = window.setTimeout(look, earliest + EXPOSURE_MS - now);
-      if (exposed.length > 0) onExposed?.(exposed);
+      for (const id of turnedAway) if (!core.messageRefs.current.has(id)) turnedAway.delete(id);
+      if (exposed.length === 0) return;
+      for (const id of onExposed?.(exposed) ?? []) {
+        reported.delete(id);
+        turnedAway.add(id);
+      }
     };
     // A commit is not on screen yet: on a busy page the paint can come hundreds of
     // milliseconds later, and that wait is not exposure.

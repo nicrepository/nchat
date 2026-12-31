@@ -17,7 +17,9 @@ import { parseMessageLinks } from "./messageLinks";
 import { parseWebhookAttachments } from "./webhookAttachments";
 import { parseWebhookMentions } from "./webhookMentions";
 import { parseMessageSeq } from "./messages/messageOrder";
+import { isOpaqueToken } from "./pendingExposurePersistence";
 import { isUnreadEpoch, parseReadThrough } from "./readCursor";
+import { readTargetKey } from "./readCursorWriter";
 import { ApiRequestError, apiFetch } from "../lib/api";
 import { onAuthChange } from "../lib/authSession";
 import {
@@ -100,6 +102,8 @@ interface SidebarChannelResponse {
   unread_mention_count?: unknown;
   /** Issue #1082: the point unread_count is counted from; absent on older servers. */
   read_through?: unknown;
+  /** Issue #1364: what individual exposure is recorded under; absent while it is off. */
+  exposure_context?: unknown;
 }
 
 interface SidebarDMCounterpartResponse {
@@ -126,6 +130,8 @@ interface SidebarDMResponse {
   unread_mention_count?: unknown;
   /** Issue #1082: see SidebarChannelResponse.read_through. */
   read_through?: unknown;
+  /** Issue #1364: see SidebarChannelResponse. */
+  exposure_context?: unknown;
   /** This viewer's own notification preference (issue #527). */
   muted?: unknown;
   /** The level half of that preference (issue #136); absent on older servers. */
@@ -481,6 +487,19 @@ function placeInCategory(
   };
 }
 
+function exposureContextsOf(sidebar: SidebarResponse): ReadonlyMap<string, string> {
+  const rows = [
+    ...(sidebar.channels ?? []).map((row) => ({ kind: "channel" as const, row })),
+    ...(sidebar.dm_conversations ?? []).map((row) => ({ kind: "dm" as const, row })),
+  ];
+  const contexts = new Map<string, string>();
+  for (const { kind, row } of rows) {
+    const context = row.exposure_context;
+    if (isOpaqueToken(context)) contexts.set(readTargetKey({ kind, targetId: row.id }), context);
+  }
+  return contexts;
+}
+
 /**
  * Fetches the full sidebar in a single request and returns channels (with category context), DMs, and categories list.
  */
@@ -505,6 +524,11 @@ export async function fetchSidebarData(): Promise<{
    * unread_epoch ordering. Absent is "no".
    */
   markUnread?: boolean;
+  /**
+   * Issue #1364: the access context of each conversation (readTargetKey) whose
+   * individual exposures this server takes. Absent or missing is "none".
+   */
+  exposureContexts?: ReadonlyMap<string, string>;
   channels: Channel[];
   dms: DMConversation[];
   categories: ChannelCategory[];
@@ -571,6 +595,7 @@ export async function fetchSidebarData(): Promise<{
     preciseReadCursor: sidebar.precise_read_cursor === true,
     messageSeqUnread: sidebar.message_seq_unread === true,
     markUnread: sidebar.mark_unread === true,
+    exposureContexts: exposureContextsOf(sidebar),
     channels,
     dms,
     categories,
@@ -656,6 +681,28 @@ export async function markConversationRead(
       : {}),
   });
   return res?.data ? readStateOf(res.data) : undefined;
+}
+
+/**
+ * Records that these messages were individually shown to the caller (issue
+ * #1364), under the access context the sidebar gave for the conversation.
+ * Resolves on 204, which never says which ids counted. Goes out once per call,
+ * for the reason singleAttemptFetch gives.
+ */
+export async function recordExposures(
+  targetType: "channel" | "dm",
+  targetId: string,
+  context: string,
+  messageIds: readonly string[],
+  options: { keepalive?: boolean } = {},
+): Promise<void> {
+  const segment = targetType === "channel" ? "channels" : "dm";
+  await singleAttemptFetch(`${CHAT_BASE}/${segment}/${encodeURIComponent(targetId)}/exposures`, {
+    method: "POST",
+    ...(options.keepalive ? { keepalive: true } : {}),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ exposure_context: context, message_ids: messageIds }),
+  });
 }
 
 /**

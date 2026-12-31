@@ -55,7 +55,9 @@ type bootstrapStores struct {
 	calls                 *storage.PGXCallStore
 	webhooks              *storage.PGXWebhookStore
 	scheduled             *storage.PGXScheduledMessageStore
-	mentionCache          *storage.ValkeyMentionLabelCache
+	// exposures is present only while individual receipts are enabled (#1364).
+	exposures    *storage.PGXMessageExposureStore
+	mentionCache *storage.ValkeyMentionLabelCache
 }
 
 type bootstrapServices struct {
@@ -218,7 +220,8 @@ func (b *bootstrap) wireServices(pool storage.Pool) {
 		WithConversationNotificationLevels(cfg.ConversationNotificationLevelsEnabled).
 		WithMessageSeqUnread(cfg.MessageSeqUnreadEnabled)
 	if cfg.MessageExposureEnabled {
-		b.services.sidebar.WithExposureContexts(storage.NewPGXMessageExposureStore(pool))
+		b.stores.exposures = storage.NewPGXMessageExposureStore(pool)
+		b.services.sidebar.WithExposureContexts(b.stores.exposures)
 	}
 	b.services.message = service.NewMessageService(st.channels, st.dms, st.messages).
 		WithMessageAttachmentLimits(cfg.MaxMessageAttachments, cfg.MaxMessageAttachmentBytes)
@@ -582,6 +585,12 @@ func (b *bootstrap) attachMessageBroadcasters() {
 	// only user-triggered path that reaches a paid third party.
 	if links.Reconcile != nil && b.realtime.reactionLimiter != nil {
 		handler = handler.WithLinkReconcile(links.Reconcile, b.realtime.reactionLimiter)
+	}
+	// Individual exposure (#1364), under the same condition as the contexts the
+	// sidebar hands out: one is of no use without the other.
+	if b.stores.exposures != nil {
+		b.handlers.sidebar.WithExposures(httpapi.NewExposureHandler(b.stores.workspaces,
+			service.NewExposureRecorder(b.stores.exposures, b.broadcaster())))
 	}
 	handler = wireLinkPreviewImages(handler, b.stores.messages)
 	// Pins broadcast over the same hub (RF-05).

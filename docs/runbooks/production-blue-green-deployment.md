@@ -938,7 +938,14 @@ repeated. Clients get a new context with their next sidebar. Keep
 `CHAT_MESSAGE_EXPOSURE_ENABLED` off until it has run. That variable stays off in
 every environment today: the collection gate of
 [`chat-read-exposure-1364.md`](../architecture/chat-read-exposure-1364.md), §13,
-is not met.
+is not met. Since #1364 stage 2 it opens `POST …/exposures` as well as the contexts,
+so turning it on starts collecting in every workspace whose policy allows it.
+
+**Turning it off** stops collection at once and keeps what was recorded. Open tabs get
+`404`, drop what they had pending and stop. A tab that got a `404` from an old slot during a
+switch also stops for that conversation until it is reloaded: exposures are lost, never
+invented. Watch `chat_message_exposure_requests_total{result}`: `stale` rises after a
+restore, a policy change or a revocation, and a sustained `error` is a fault.
 
 #### 3b.7.4 Verifying a restore
 

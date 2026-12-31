@@ -102,6 +102,7 @@ func NewRouter(cfg config.Config, logger *slog.Logger, state ReadinessState, val
 	r.mux.Handle(RouteVersion, httputil.MethodNotAllowed(http.MethodGet, Version(cfg)))
 	r.mux.Handle(RouteMetrics, metrics.Handler())
 	r.registerSidebarRoutes(sidebar)
+	r.registerExposureRoutes(sidebar.exposureHandler(), metrics)
 	r.registerMessageRoutes(messages, metrics)
 	r.registerChannelRoutes(channels)
 	r.registerMeetingRoutes(meetings)

@@ -44,6 +44,7 @@ import {
   getOrCreateDirectDM,
   getMessageHistory,
   markConversationRead,
+  recordExposures,
   MessageEditError,
   fetchSidebarData,
   messagesPath,
@@ -1255,6 +1256,62 @@ describe("fetchSidebarData", () => {
     );
   });
 
+  it("posts individual exposures under their context (issue #1364)", async () => {
+    mockAuthFetch.mockResolvedValue(undefined);
+    await recordExposures("channel", "ch 1", "ctx", ["m-1", "m-2"]);
+    await recordExposures("dm", "dm-1", "ctx", ["m-3"], { keepalive: true });
+    const headers = { "Content-Type": "application/json" };
+    expect(mockAuthFetch.mock.calls.map(([url, init]) => [url, init])).toEqual([
+      [
+        "/api/chat/channels/ch%201/exposures",
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ exposure_context: "ctx", message_ids: ["m-1", "m-2"] }),
+        },
+      ],
+      [
+        "/api/chat/dm/dm-1/exposures",
+        {
+          method: "POST",
+          keepalive: true,
+          headers,
+          body: JSON.stringify({ exposure_context: "ctx", message_ids: ["m-3"] }),
+        },
+      ],
+    ]);
+    // Once per call: never again under whatever token a 401's refresh installs.
+    expect(mockAuthFetch.mock.calls[0][3]).toEqual(expect.any(Function));
+  });
+
+  it("hands on the exposure contexts that are usable, apart from the rows", async () => {
+    const channel = (id: string, exposure_context?: unknown) => ({
+      id,
+      slug: id,
+      display_name: id,
+      type: "public",
+      exposure_context,
+    });
+    mockAuthFetch.mockResolvedValue(
+      sidebarResponse({
+        channels: [
+          channel("ch-1", "ctx-1"),
+          channel("ch-2"),
+          channel("ch-3", ""),
+          channel("ch-4", 7),
+          channel("ch-5", "c".repeat(257)),
+        ],
+        dms: [{ id: "dm-1", type: "direct", name: "Ana", exposure_context: "ctx-2" }],
+      }),
+    );
+    const { exposureContexts, channels } = await fetchSidebarData();
+    expect([...exposureContexts!]).toEqual([
+      ["channel:ch-1", "ctx-1"],
+      ["dm:dm-1", "ctx-2"],
+    ]);
+    expect(JSON.stringify(channels)).not.toContain("ctx-1");
+  });
+
   it("declares message_seq order only for a position in it (issue #1221)", async () => {
     mockAuthFetch.mockResolvedValue(undefined);
     await markConversationRead("dm", "dm-1", "m-9", { sequenceOrder: true });
@@ -1472,6 +1529,7 @@ describe("partial sidebar compatibility", () => {
       preciseReadCursor: false,
       messageSeqUnread: false,
       markUnread: false,
+      exposureContexts: new Map(),
       channels: [],
       dms: [],
       categories: [],
@@ -3252,6 +3310,7 @@ describe("fetchSidebarData", () => {
         preciseReadCursor: false,
         messageSeqUnread: false,
         markUnread: false,
+        exposureContexts: new Map(),
         channels: [],
         dms: [],
         categories: [],
@@ -3273,6 +3332,7 @@ describe("fetchSidebarData", () => {
       preciseReadCursor: false,
       messageSeqUnread: false,
       markUnread: false,
+      exposureContexts: new Map(),
       channels: [],
       dms: [],
       categories: [],

@@ -14,6 +14,7 @@ import {
   leaveConversation as leaveConversationRequest,
   markConversationRead,
   markConversationUnread,
+  recordExposures,
   renameChannel as renameChannelRequest,
   renameGroup as renameGroupRequest,
   setGroupAvatarEmoji,
@@ -34,7 +35,14 @@ import {
   type ConversationReadState,
   type DMConversation,
 } from "./chatTypes";
+import {
+  createExposureWriter,
+  type ExposureBatch,
+  type ExposureContexts,
+  type ExposureWriter,
+} from "./exposureWriter";
 import { laterActivity } from "./sidebarOrder";
+import { clearPendingExposures } from "./pendingExposurePersistence";
 import { clearPendingReads, loadPendingReads, savePendingReads } from "./pendingReadPersistence";
 import { isReadThrough, readEpochOf, type ReadProgress } from "./readCursor";
 import { parseMessageSeq } from "./messages/messageOrder";
@@ -588,6 +596,8 @@ function transientReadBackoffAfter(error: unknown, failures: number): number | u
 
 type SidebarData = Awaited<ReturnType<typeof fetchSidebarData>>;
 
+const noExposureContexts: ExposureContexts = new Map();
+
 /** The "loaded" action a sidebar payload makes. */
 function loadedAction(
   data: SidebarData,
@@ -808,8 +818,13 @@ export function useChatSidebar() {
    * this is, and is what a position left by the previous page waits for.
    */
   const adoptReadContract = useCallback(
-    (data: SidebarData) => {
+    (data: SidebarData, startedAt: number) => {
       const writer = readWriterRef.current;
+      exposureWriterRef.current?.adopt({
+        owner: identityOf(data),
+        contexts: data.exposureContexts ?? noExposureContexts,
+        startedAt,
+      });
       capabilityRef.current = data.preciseReadCursor ?? false;
       markUnreadCapabilityRef.current = data.markUnread ?? false;
       sequenceCapabilityRef.current = data.messageSeqUnread ?? false;
@@ -848,7 +863,7 @@ export function useChatSidebar() {
         const { currentUserId, workspaceId } = data;
         const persistedUnread =
           currentUserId && workspaceId ? loadPersistedUnread(currentUserId, workspaceId) : [];
-        adoptReadContract(data);
+        adoptReadContract(data, startedAt);
         sessionUserRef.current = identityOf(data);
         dispatch(loadedAction(data, persistedUnread, { startedAt, receivedAt: tick() }));
       },
@@ -938,7 +953,7 @@ export function useChatSidebar() {
         current,
         (data) => {
           if (!current()) return;
-          adoptReadContract(data);
+          adoptReadContract(data, startedAt);
           // previous is always defined at this call site (refreshSidebar only
           // ever runs once the sidebar is already "ready"), so mergeUnread
           // never consults the persisted cache — never worth a localStorage
@@ -965,8 +980,9 @@ export function useChatSidebar() {
   /** The network or the socket is back: ask the server, then resume (#1220). */
   const recoverReads = useCallback(() => {
     reconnectedRef.current = true;
+    exposureWriterRef.current?.hold(tick());
     refreshSidebar();
-  }, [refreshSidebar]);
+  }, [tick, refreshSidebar]);
 
   /**
    * Holds a write that came due — a retry's timer, a flush, new reading —
@@ -1076,6 +1092,20 @@ export function useChatSidebar() {
     [tick, refreshSidebar, reconnectConfirmed],
   );
 
+  /**
+   * POST …/exposures for the exposure writer (#1364), under the same rule as a
+   * read position: never while a rotated token is unconfirmed, and never once
+   * the writer that asked is not this session's.
+   */
+  const sendExposures = useCallback(
+    async ({ target, context, messageIds, keepalive }: ExposureBatch, live: () => boolean) => {
+      while (identityCheckRef.current) await identityCheckRef.current;
+      if (!live()) throw new Error("exposure dropped: the session changed");
+      await recordExposures(target.kind, target.targetId, context, messageIds, { keepalive });
+    },
+    [],
+  );
+
   // #1082: the one writer of read cursors for this session. It outlives every
   // timeline that feeds it, so a conversation left mid-debounce still gets its
   // write, under its own target; and it lives exactly as long as the session —
@@ -1088,6 +1118,9 @@ export function useChatSidebar() {
   // token is still this session's user. Until then writes wait; a token of
   // another user, or no answer, is a session change like any other.
   const readWriterRef = useRef<ReadCursorWriter | null>(null);
+  // #1364: and, beside it and as long-lived, the one writer of exposures.
+  const exposureWriterRef = useRef<ExposureWriter | null>(null);
+  const [exposureContexts, setExposureContexts] = useState(noExposureContexts);
   useEffect(() => {
     const start = () => {
       readWriterRef.current?.dispose();
@@ -1119,11 +1152,20 @@ export function useChatSidebar() {
         },
       );
       readWriterRef.current = writer;
+      exposureWriterRef.current?.dispose();
+      const exposures: ExposureWriter = createExposureWriter({
+        send: (batch) => sendExposures(batch, () => exposureWriterRef.current === exposures),
+        onContexts: setExposureContexts,
+        requestSidebar: refreshSidebar,
+      });
+      exposureWriterRef.current = exposures;
     };
     start();
     const changeSession = () => {
       sessionRef.current += 1;
       clearPendingReads();
+      clearPendingExposures();
+      setExposureContexts(noExposureContexts);
       capabilityRef.current = false;
       markUnreadCapabilityRef.current = false;
       sequenceCapabilityRef.current = false;
@@ -1173,8 +1215,10 @@ export function useChatSidebar() {
       unsubscribe();
       readWriterRef.current?.dispose();
       readWriterRef.current = null;
+      exposureWriterRef.current?.dispose();
+      exposureWriterRef.current = null;
     };
-  }, [load, sendReadCursor, tick]);
+  }, [load, sendReadCursor, sendExposures, refreshSidebar, tick]);
 
   // #1223: a read point an event confirmed ahead of its count. The writer learns
   // it here, in the commit in which the open timeline does, and not on arrival:
@@ -1368,18 +1412,32 @@ export function useChatSidebar() {
     }
   }, []);
 
+  /** Messages individually exposed (#1364). Moves no cursor and changes no count. */
+  const reportExposure = useCallback<ExposureWriter["add"]>(
+    (target, context, messageIds) =>
+      exposureWriterRef.current?.add(target, context, messageIds) ?? [],
+    [],
+  );
+
   // A cursor read moments before the tab is hidden or closed must not wait out
   // the debounce: the page may never run another timer. A page restored from
   // the back/forward cache has been frozen for an unknown time, so it asks the
   // server again rather than trusting what it showed. A network that comes back
   // may find the socket still open, and so no reconnect to say it: `online` does.
   useEffect(() => {
-    const onPageHide = () => readWriterRef.current?.flushOnUnload();
+    const onPageHide = () => {
+      readWriterRef.current?.flushOnUnload();
+      exposureWriterRef.current?.flush();
+    };
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) refreshSidebar();
+      if (!event.persisted) return;
+      exposureWriterRef.current?.hold(tick());
+      refreshSidebar();
     };
     const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") readWriterRef.current?.flush();
+      if (document.visibilityState !== "hidden") return;
+      readWriterRef.current?.flush();
+      exposureWriterRef.current?.flush();
     };
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("pageshow", onPageShow);
@@ -1391,7 +1449,7 @@ export function useChatSidebar() {
       window.removeEventListener("online", recoverReads);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [refreshSidebar, recoverReads]);
+  }, [tick, refreshSidebar, recoverReads]);
 
   /**
    * Marks a conversation read without opening it (issue #527).
@@ -1641,6 +1699,8 @@ export function useChatSidebar() {
     markRead,
     markUnreadFromMessage,
     reportReadProgress,
+    exposureContexts,
+    reportExposure,
     renameChannel,
     renameGroup,
     setGroupAvatar,

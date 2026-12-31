@@ -159,6 +159,8 @@ function sidebarStub(overrides: Partial<ChatSidebarApi> = {}): ChatSidebarApi {
     markRead: vi.fn(),
     markUnreadFromMessage: vi.fn(async () => {}),
     reportReadProgress: vi.fn(),
+    exposureContexts: new Map(),
+    reportExposure: vi.fn(() => []),
     renameChannel: vi.fn(),
     renameGroup: vi.fn(),
     setGroupAvatar: vi.fn(),

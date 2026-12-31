@@ -308,6 +308,7 @@ type SidebarHandler struct {
 	svc                       sidebarProvider
 	maxMessageAttachments     int
 	maxMessageAttachmentBytes int64
+	exposures                 *ExposureHandler
 }
 
 // NewSidebarHandler returns a SidebarHandler backed by svc. When svc is nil,
@@ -328,6 +329,20 @@ func (h *SidebarHandler) WithMessageAttachmentLimits(count int, bytes int64) *Si
 		h.maxMessageAttachmentBytes = bytes
 	}
 	return h
+}
+
+// WithExposures opens POST …/exposures (issue #1364), the write the sidebar's
+// exposure_context is for.
+func (h *SidebarHandler) WithExposures(exposures *ExposureHandler) *SidebarHandler {
+	h.exposures = exposures
+	return h
+}
+
+func (h *SidebarHandler) exposureHandler() *ExposureHandler {
+	if h == nil {
+		return nil
+	}
+	return h.exposures
 }
 
 // conversationNotificationLevelsEnabled asks the service for the rollout gate,
@@ -765,39 +780,45 @@ func validateReadCursor(w http.ResponseWriter, cursor, messageID *string) bool {
 	return false
 }
 
-// A struct decoder accepts duplicate keys, case variants and null values.
-// Refuse them here so an ambiguous position cannot become a mark-all, nor an
-// ambiguous epoch an unguarded read.
+// decodeMarkReadFields refuses what decodeExactFields does, so an ambiguous
+// position cannot become a mark-all, nor an ambiguous epoch an unguarded read.
 func decodeMarkReadFields(raw []byte) (markReadBody, bool) {
 	var body markReadBody
-	if !json.Valid(raw) {
-		return body, false
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	opening, err := dec.Token()
-	if err != nil || opening != json.Delim('{') {
-		return body, false
-	}
-	fields := map[string]any{
+	ok := decodeExactFields(raw, map[string]any{
 		"last_read_message_id": &body.messageID,
 		"read_cursor":          &body.cursor,
 		"read_order":           &body.order,
 		"unread_epoch":         &body.unreadEpoch,
+	})
+	return body, ok
+}
+
+// decodeExactFields reads one JSON object into fields, consuming the map. A
+// struct decoder accepts duplicate keys, case variants and null values; this
+// refuses them, unknown fields and anything after the object.
+func decodeExactFields(raw []byte, fields map[string]any) bool {
+	if !json.Valid(raw) {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	opening, err := dec.Token()
+	if err != nil || opening != json.Delim('{') {
+		return false
 	}
 	for dec.More() {
 		token, err := dec.Token()
 		key, _ := token.(string)
 		field, known := fields[key]
 		if err != nil || !known {
-			return body, false
+			return false
 		}
 		delete(fields, key) // a repeated field is as unknown as any other
 		var value json.RawMessage
 		if dec.Decode(&value) != nil || string(value) == "null" || json.Unmarshal(value, field) != nil {
-			return body, false
+			return false
 		}
 	}
-	return body, true
+	return true
 }
 
 func (h *SidebarHandler) pinConversation(w http.ResponseWriter, r *http.Request, targetType, targetID, targetParam string, pinned bool) {

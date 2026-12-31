@@ -6,12 +6,15 @@ export interface ApiError {
 export class ApiRequestError extends Error {
   readonly status: number;
   readonly code: string;
+  /** The response's Retry-After, when it named one in seconds. */
+  readonly retryAfterMs?: number;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, retryAfterMs?: number) {
     super(message);
     this.name = "ApiRequestError";
     this.status = status;
     this.code = code;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -35,7 +38,12 @@ export type ResponseParser<T> = (response: Response) => Promise<T>;
  * Shared by the two transports so a 413 from the gateway and a 413 from
  * file-service are classified identically no matter which one carried it.
  */
-function requestError(status: number, statusText: string, body: string): ApiRequestError {
+function requestError(
+  status: number,
+  statusText: string,
+  body: string,
+  retryAfter?: string | null,
+): ApiRequestError {
   let code = "unknown_error";
   let message = statusText || "Request failed";
   try {
@@ -47,7 +55,9 @@ function requestError(status: number, statusText: string, body: string): ApiRequ
   } catch {
     // leave defaults
   }
-  return new ApiRequestError(status, code, message);
+  // Seconds only: the HTTP-date form is not one any service here sends.
+  const seconds = /^\d{1,6}$/.test(retryAfter ?? "") ? Number(retryAfter) : undefined;
+  return new ApiRequestError(status, code, message, seconds && seconds * 1000);
 }
 
 export async function apiFetch<T>(
@@ -88,7 +98,12 @@ export async function apiFetch<T>(
   }
 
   if (!response.ok) {
-    throw requestError(response.status, response.statusText, await response.text().catch(() => ""));
+    throw requestError(
+      response.status,
+      response.statusText,
+      await response.text().catch(() => ""),
+      response.headers.get("Retry-After"),
+    );
   }
 
   // A caller that knows how to read this response reads it. The JSON rules

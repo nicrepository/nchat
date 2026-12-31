@@ -76,7 +76,7 @@ interface Params {
   /** `${kind}:${targetId}` of the conversation this timeline was mounted for. */
   conversationKey: string;
   onReadProgress: (conversationKey: string, progress: ReadProgress) => void;
-  /** Individual exposure (#1364). No surface passes it yet: see useExposureDetection. */
+  /** Individual exposure (#1364), while the server gives a context for it. */
   exposure?: ExposureCapability;
 }
 

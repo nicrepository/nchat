@@ -103,6 +103,12 @@ por padrão, e as marcas de revogação gravadas por trigger. A gravação de ex
 policy, sessão e contexto no mesmo statement. Continuam faltando E3, E5, o gate de coleta (E7) e o
 restante da #1226: exclusão de conta, retenção, aviso e a verificação para consultas.
 
+**Atualização da #1364, etapa 2 (30/12/2026): endpoint e envio implementados, inativos.** Existem
+`POST …/exposures` (E3), o writer do web (E5) e os E2E da detecção (E4). O writer é separado do
+writer do cursor, guarda um conjunto de ids e não uma posição, e nunca troca o contexto de uma
+exposição. T-9 foi calibrado. `CHAT_MESSAGE_EXPOSURE_ENABLED` segue desligada em todos os ambientes:
+faltam o gate de coleta (E7) e P3 a P6 da #1226. O cursor cumulativo não mudou.
+
 **Como ler.** Cada afirmação pertence a uma destas categorias:
 
 - **Fato:** comportamento atual, com evidência no código (arquivo e função ou
@@ -997,8 +1003,8 @@ O contrato está em
   R sinais por janela. Um limite global pediria estado compartilhado no Valkey, e
   a necessidade não foi demonstrada.
 - **Gatilho, desde a #1364.** D-1 escolheu exposição. O avanço do cursor não aciona mais
-  o sinal; só a gravação confirmada de uma exposição nova o fará, e ela ainda não tem
-  chamador. A mudança de policy tem um verificador pronto e também sem chamador (#1226). A
+  o sinal; só a gravação confirmada de uma exposição nova por `POST …/exposures` o faz, e a
+  rota está desligada. A mudança de policy tem um verificador pronto e sem chamador (#1226). A
   exclusão de conta segue pendente.
 
 **D-6 continua pendente.** Os dois eventos não levam versão de snapshot.
@@ -1112,7 +1118,7 @@ Nenhum teste ofensivo foi executado contra ambientes reais.
 
 | Id  | Decisão                                                                                                                                                                                                                   | Tipo                   | Responsável                                                            | Bloqueia               |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------- | ---------------------- |
-| D-1 | **Decidida em 30/12/2026:** exposição individual, em bitmap próprio e endpoint próprio (A-1, A-2, A-3, A-5, A-6). Mark-unread preserva. Mark-all, saltos e envio não contam. Falta implementar                            | Produto + arquitetura  | #1364, com #1226 (atribuída em 23/12/2026, §14.3.3); detecção na #1219 | #1224, #1227, #1228    |
+| D-1 | **Decidida em 30/12/2026:** exposição individual, em bitmap próprio e endpoint próprio (A-1, A-2, A-3, A-5, A-6). Mark-unread preserva. Mark-all, saltos e envio não contam. Coleta desligada                             | Produto + arquitetura  | #1364, com #1226 (atribuída em 23/12/2026, §14.3.3); detecção na #1219 | #1224, #1227, #1228    |
 | D-2 | **Decidida em 30/12/2026:** M4 sem histórico completo de períodos, exclusão, retenção e policy (A-4, A-7, A-8, A-9). Mecanismo contra pendências (T-1) e policy (T-4) implementados e inativos. Falta a exclusão de conta | Arquitetura + policy   | #1226 (com #883)                                                       | #1224, #1225           |
 | D-3 | Posição da mensagem liberada pelo Link Safety: tail (a) ou posição original (b)                                                                                                                                           | Produto                | #1221                                                                  | #1221                  |
 | D-4 | Atribuição da seq por trigger ou pela aplicação                                                                                                                                                                           | Arquitetura            | #1216                                                                  | #1216                  |

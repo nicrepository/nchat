@@ -81,7 +81,8 @@ there only while `CHAT_MESSAGE_EXPOSURE_ENABLED` is on, which is **off by defaul
 and must stay off**, and the workspace's policy allows receipts in that type of
 conversation. It belongs to one session, reader and conversation, and is replaced
 when access is revoked or the policy changes. Without it a client collects
-nothing. No client reads it and no endpoint takes it yet.
+nothing. It goes back in
+[Individual exposures](#individual-exposures-post-exposures-issue-1364-off-by-default).
 
 and, once at the top level, `"precise_read_cursor": true` — the capability that
 says this server takes message positions (below), and `"mark_unread": true` —
@@ -532,13 +533,13 @@ It carries the route and nothing else — no reader, no count, no sequence range
 ```
 
 `CHAT_READ_COUNTS_INVALIDATION_ENABLED` opens it, and it is **off by default,
-with nothing sending or consuming it yet**. It must stay off until exposures are
+with nothing consuming it yet**. It must stay off until exposures are
 collected (#1364) under the workspace's policy (#1226): without a name it still tells the other person in a direct
 conversation who has just read, and when. Closed, an instance neither publishes
 the signal nor delivers one from another instance.
 
 - **Source.** A commit that recorded a message as individually exposed for the
-  first time (#1364). Nothing records exposures yet, so nothing sends it. Reading,
+  first time (#1364), so nothing sends it while exposures are off. Reading,
   marking all as read and marking as unread never do: the cumulative cursor is not
   what read counts count.
 - **Coalescing.** Each instance gathers conversations and sends at most one signal
@@ -551,6 +552,58 @@ the signal nor delivers one from another instance.
   again at delivery on every instance, as for `message.acknowledgement_updated`.
 - **Applying it.** Fetch the counts again; never increment. It has no version, and
   how to order the answers is D-6, still open.
+
+## Individual exposures: `POST …/exposures` (issue #1364, off by default)
+
+```http
+POST /api/chat/channels/{channelID}/exposures
+POST /api/chat/dm/{conversationID}/exposures
+
+{ "exposure_context": "<opaque>", "message_ids": ["<uuid>", "…"] }
+```
+
+Records which messages were individually shown to the caller. It is separate from
+`POST …/read`: it moves no cursor, changes no unread count and ignores
+`unread_epoch`, and reading, marking all as read or marking as unread never
+creates or erases an exposure. `CHAT_MESSAGE_EXPOSURE_ENABLED` opens the routes
+together with `exposure_context` in the sidebar. It is **off everywhere and must
+stay off** until the collection gate of
+[`chat-read-exposure-1364.md`](../architecture/chat-read-exposure-1364.md), §13,
+is met.
+
+| Status | When                                                                                                              |
+| ------ | ----------------------------------------------------------------------------------------------------------------- |
+| `204`  | Accepted, duplicates and ids that do not count included. No body                                                  |
+| `400`  | Malformed body or id, unknown field, more than 8 KiB, or not 1 to 100 ids. The whole batch is refused             |
+| `401`  | No valid session                                                                                                  |
+| `404`  | Capability off, unknown conversation, or no access to it. The same answer for all three                           |
+| `409`  | The caller has access, but the context is missing or not the current one, or the policy allows no receipts there  |
+| `429`  | More than 60 requests a minute per user and replica, with `Retry-After`. A budget of its own, not that of `/read` |
+
+- **Who and where** come from the session and the route. The body names neither.
+- **All or nothing.** Access, session, policy and context are checked by the statement
+  that writes. On `404` and `409` nothing is recorded.
+- **Ids that do not count** are ignored in silence: from another conversation, unknown,
+  the caller's own, system, deleted, or without `message_seq`. The answer never
+  says which or how many, since that would let a caller probe ids.
+- **Retries are safe.** Recording is a union, so repeating a batch changes nothing.
+- **Time.** Only a direct conversation keeps when, to the minute and by the server's
+  clock.
+
+The context must be the one the sidebar gave **when the message was on screen**. A
+client never attaches a newer one to an older exposure: that would undo the
+protection against a revocation it did not hear about. The web client sends every
+2 s, at most one request at a time per conversation, keeps what is pending in
+`sessionStorage`, and after a reload or a reconnection waits for a sidebar to
+confirm the context. On `404` and `409` it drops what it held under that context and
+fetches the sidebar once. The full rules are in §9.3 of the document above.
+
+**Mixed versions.** A pod that predates the route answers `404` and records nothing.
+
+`chat_message_exposure_requests_total{result}` counts requests: `recorded` (at least
+one new exposure was committed), `unchanged`, `denied`, `stale`, `invalid`,
+`rate_limited` or `error`. It carries no reader, conversation, message or context, and
+neither do the logs.
 
 ## Web client
 

@@ -24,6 +24,7 @@ import { presenceTargetKey } from "../../presence";
 import type { MessagesState } from "../../useMessages";
 import type { ConversationDetailsKind } from "../../useConversationDetailsPanel";
 import type { TimelinePosition } from "../../messages/messageOrder";
+import type { ExposureCapability } from "../read/useExposureDetection";
 import type { ReadProgress } from "../../readCursor";
 import { EmptyState, ErrorState, LoadingSkeleton } from "../ConversationStates";
 import {
@@ -84,6 +85,8 @@ export interface ConversationTimelineProps {
   onResumeAutoRead?: () => void;
   /** #1082: see MessageListProps. */
   onReadProgress: (conversationKey: string, progress: ReadProgress) => void;
+  /** #1364: records individual exposure; absent while the server gives no context. */
+  exposure?: ExposureCapability;
 }
 
 /**
@@ -186,6 +189,7 @@ export default function ConversationTimeline(props: ConversationTimelineProps) {
       interactionSignal={props.interactionSignal}
       onResumeAutoRead={props.onResumeAutoRead}
       onReadProgress={props.onReadProgress}
+      exposure={props.exposure}
     />
   );
 }
