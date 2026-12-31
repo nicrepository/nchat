@@ -464,10 +464,6 @@ func (b *bootstrap) broadcaster() *hubBroadcaster { return &hubBroadcaster{hub: 
 // interface parameter is a non-nil interface holding a nil pointer.
 func (b *bootstrap) buildMessageHandler() {
 	cfg, st, rt := b.cfg, b.stores, &b.realtime
-	if rt.hub != nil {
-		// Reads reach the reader's other tabs and devices (badges, notifications).
-		b.services.sidebar.WithConversationReadPublisher(b.broadcaster())
-	}
 	b.handlers.sidebar = httpapi.NewSidebarHandler(b.services.sidebar).
 		WithMessageAttachmentLimits(cfg.MaxMessageAttachments, cfg.MaxMessageAttachmentBytes)
 	handler := httpapi.NewMessageHandler(st.workspaces, b.services.message, nil)
@@ -580,6 +576,10 @@ func (b *bootstrap) runLinkWorker(run func()) {
 // hub, so they are attached after it exists.
 func (b *bootstrap) attachMessageBroadcasters() {
 	handler, links := b.handlers.message, b.services.links
+	// Reads reach the reader's other tabs and devices (badges, notifications).
+	if b.services.sidebar != nil {
+		b.services.sidebar.WithConversationReadPublisher(b.broadcaster())
+	}
 	// The reader-driven half of the issue #135 recovery. The limiter is the
 	// shared Valkey one (CQ-005); without it the route stays 503 — this is the
 	// only user-triggered path that reaches a paid third party.
