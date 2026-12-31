@@ -226,6 +226,16 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
     },
     [reportReadProgress],
   );
+  const exposureContext = ctx.exposureContexts?.get(anchors.conversationKey);
+  const reportExposure = ctx.reportExposure;
+  const exposure = useMemo(() => {
+    const exposed = readTargetFromKey(anchors.conversationKey);
+    if (!exposureContext || !exposed || !reportExposure) return undefined;
+    return {
+      contextKey: `${anchors.conversationKey}|${exposureContext}`,
+      onExposed: (ids: string[]) => reportExposure(exposed, exposureContext, ids),
+    };
+  }, [anchors.conversationKey, exposureContext, reportExposure]);
 
   const recentReactionEmojis = useMemo(
     () => quickReactionEmojis(emojiUsage, allowedReactionEmojis),
@@ -772,6 +782,7 @@ export default function ChatMessageArea({ kind }: ChatMessageAreaProps) {
           interactionSignal={interactionSignal}
           onResumeAutoRead={handleResumeAutoRead}
           onReadProgress={onReadProgress}
+          exposure={exposure}
         />
 
         <FailedMessages control={failedMessages} bodyFormat={target.bodyFormat} />

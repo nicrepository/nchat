@@ -23,8 +23,9 @@ type ReadCountsInvalidator interface {
 // are new. The cumulative cursor is not one, because it moves
 // without anything being shown and stays put when an older message is.
 //
-// Nothing builds one yet: that is the endpoint's (E3). A change of policy is the
-// other source, ReceiptPolicyWatcher; removing a deleted account will be a third.
+// POST …/exposures is its caller, only while the capability is open. A change of
+// policy is the other source, ReceiptPolicyWatcher; removing a deleted account
+// will be a third.
 type ExposureRecorder struct {
 	store  ExposureStore
 	counts ReadCountsInvalidator
@@ -36,16 +37,14 @@ func NewExposureRecorder(store ExposureStore, counts ReadCountsInvalidator) *Exp
 
 // Record stores the exposures and, only after a commit that added any, signals
 // the conversation. workspaceID, userID and sessionID come from the session;
-// accessContext is the one the sidebar issued, as the client sent it back.
-func (r *ExposureRecorder) Record(ctx context.Context, workspaceID, userID, sessionID, targetType, targetID, accessContext string, messageIDs []string) error {
+// accessContext is the one the sidebar issued, as the client sent it back. It
+// says whether anything was new, for the metrics and never for the reader.
+func (r *ExposureRecorder) Record(ctx context.Context, workspaceID, userID, sessionID, targetType, targetID, accessContext string, messageIDs []string) (bool, error) {
 	recorded, err := r.store.RecordExposures(ctx, workspaceID, userID, sessionID, targetType, targetID, accessContext, messageIDs)
-	if err != nil {
-		return err
-	}
-	if recorded {
+	if err == nil && recorded {
 		r.counts.InvalidateReadCounts(workspaceID, targetType, targetID)
 	}
-	return nil
+	return recorded, err
 }
 
 // ReceiptPolicyStore reads what ReceiptPolicyWatcher compares and signals.

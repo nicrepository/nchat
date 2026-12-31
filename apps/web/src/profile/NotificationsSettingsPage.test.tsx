@@ -126,6 +126,8 @@ function makeContext(
     markRead: vi.fn(),
     markUnreadFromMessage: vi.fn(async () => {}),
     reportReadProgress: vi.fn(),
+    exposureContexts: new Map(),
+    reportExposure: vi.fn(() => []),
     renameChannel: vi.fn(async () => {}),
     renameGroup: vi.fn(async () => {}),
     setGroupAvatar: vi.fn(async () => {}),

@@ -15,9 +15,9 @@ import (
 // neither reads nor moves a read claim, and no read claim ever becomes a row here.
 //
 // The statement that writes is the one that decides: access, the workspace's
-// policy, the session and the access context (#1226) are all checked in it. It
-// still has no production caller: the endpoint (E3), what the client sends (E5)
-// and the activation (E7) come later.
+// policy, the session and the access context (#1226) are all checked in it. Its
+// caller is POST …/exposures, which exists only while the capability is open; the
+// activation (E7) comes later.
 type PGXMessageExposureStore struct {
 	pool Pool
 }
@@ -108,7 +108,7 @@ func recordExposuresQuery(target readTarget) string {
 // current one, the session ended or the policy has no receipts there: which of
 // them is not said, because the answer is the same, to drop those exposures and
 // take a new context from the sidebar. Limits on the batch belong to the
-// endpoint (E3).
+// endpoint.
 func (s *PGXMessageExposureStore) RecordExposures(ctx context.Context, workspaceID, userID, sessionID, targetType, targetID, accessContext string, messageIDs []string) (bool, error) {
 	target, ok := readTargets[targetType]
 	if !ok {

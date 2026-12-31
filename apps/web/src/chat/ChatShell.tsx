@@ -13,6 +13,7 @@ import type { WorkspaceAttachmentLimits } from "./chatApi";
 import type { ReadProgress } from "./readCursor";
 import type { ReadTarget } from "./readCursorWriter";
 import { confirmedIdentity } from "./conversationBack";
+import type { ExposureContexts, ExposureWriter } from "./exposureWriter";
 import type { SidebarState } from "./useChatSidebar";
 import type { ConversationDraftsApi } from "./useConversationDrafts";
 
@@ -122,6 +123,9 @@ export interface ChatOutletContext {
    * fabricate one.
    */
   reportReadProgress?: (target: ReadTarget, progress: ReadProgress) => void;
+  /** Individual exposure (#1364): each conversation's context, and where ids go. */
+  exposureContexts?: ExposureContexts;
+  reportExposure?: ExposureWriter["add"];
   /** Issue #1316: rewinds the read cursor to just before messageId. */
   markUnreadFromMessage?: (target: ReadTarget, messageId: string) => Promise<void>;
   /** Issue #1316: whether the server supports POST .../unread. */
@@ -213,6 +217,8 @@ export default function ChatShell() {
     state,
     retry,
     reportReadProgress,
+    exposureContexts,
+    reportExposure,
     markUnreadFromMessage,
     drafts,
     renameChannel,
@@ -328,6 +334,8 @@ export default function ChatShell() {
     dms: ready.dms,
     attachmentLimits: ready.attachmentLimits,
     reportReadProgress,
+    exposureContexts,
+    reportExposure,
     markUnreadFromMessage,
     markUnreadEnabled: state.status === "ready" && Boolean(state.markUnreadEnabled),
     sidebarLoading: state.status === "loading",

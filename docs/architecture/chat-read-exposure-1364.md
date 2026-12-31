@@ -1,10 +1,11 @@
 # Exposição individual de mensagens: arquitetura aprovada (#1364, com #1226)
 
 **Status: ARQUITETURA APROVADA, IMPLEMENTADA EM PARTE E INATIVA.** O responsável de Produto
-aprovou as decisões A-1 a A-9 em 30/12/2026 (§14). Existem a tabela, o store, a detecção na
-tela e o novo gatilho de invalidação (E1, E2, E4 e E6, §15), além da policy por workspace e do
-contexto de acesso (P1 e P2 da #1226). **O store não tem chamador e a capability está
-desligada**: nada é coletado, enviado ou exibido, e as duas issues seguem abertas. T-1, T-2 e T-4 foram
+aprovou as decisões A-1 a A-9 em 30/12/2026 (§14). Existem a tabela, o store, o endpoint, a
+detecção na tela, o envio pelo cliente e o novo gatilho de invalidação (E1 a E6, §15), além da
+policy por workspace e do contexto de acesso (P1 e P2 da #1226). **A capability está desligada em
+todos os ambientes e o gate de coleta (E7, §13) não está cumprido**: nada é coletado, enviado ou
+exibido, e as duas issues seguem abertas. T-1, T-2 e T-4 foram
 aprovadas na mesma data; os outros detalhes técnicos em aberto estão no §14.1.
 
 Complementa o [ADR-0006](../adr/0006-read-cursor-source-of-truth.md), §§4, 7, 8 e 14.3.1.
@@ -66,9 +67,9 @@ resolvida e leitor no controle do scroll. Faltam duas coisas:
    **continuamente por 500 ms** (A-6). Perder qualquer condição, inclusive foco ou aba
    visível, zera a contagem.
 
-As duas existem em `useExposureDetection.ts` (E4), **inativas**: só rodam se a superfície
-passar o parâmetro `exposure`, e nenhuma passa. Sem ele não há listener, observer, timer nem
-coleta de ids. Com ele:
+As duas existem em `useExposureDetection.ts` (E4) e só rodam na conversa cuja linha da sidebar
+trouxe `exposure_context`, o que **não acontece com a capability desligada**. Sem o contexto não há
+listener, observer, timer nem coleta de ids. Com ele:
 
 - só as linhas montadas são medidas, um único timer serve a todas, e nenhum estado do React muda;
 - a contagem é por elemento montado: uma linha remontada ou reaproveitada recomeça;
@@ -371,7 +372,28 @@ Os contraexemplos do PoC rodam em canal privado. A E2 os repete em Go sobre o st
 canal geral, público e privado, DM direta e grupo, nas duas versões do PostgreSQL
 (`message_exposure_postgres_test.go`). A detecção na tela e os 500 ms do §2.3 têm testes com
 relógio controlado e foram conferidos à mão em Chromium, WebKit e Firefox, com a capacidade
-ligada só na página de teste. O E2E permanente do §15 (E4) espera E3 e E5.
+ligada só na página de teste. O E2E permanente está em `e2e/messaging/message-exposure.spec.ts`
+(§15).
+
+### 6.8 Custo do endpoint e calibração de T-9
+
+Medido na E3, no statement completo (autorização, contexto e gravação), com lotes de 100 ids em
+PostgreSQL 16.10 e 18.6 locais. Faixas entre versões e rodadas:
+
+| Lote de 100 ids                   | p50         | p95          |
+| --------------------------------- | ----------- | ------------ |
+| Num só bloco                      | 1,1–2,3 ms  | 2,1–4,0 ms   |
+| Em 100 blocos, o pior caso do §10 | 8,6–12,7 ms | 10,9–16,6 ms |
+
+Os valores propostos foram mantidos:
+
+- **100 ids e 8 KiB:** um lote cheio ocupa cerca de 4 KiB, metade do limite, e o pior caso continua
+  curto;
+- **60 por minuto:** a janela de 2 s gasta no máximo 30 por conversa aberta. O resto cobre troca de
+  conversa, outra aba e o flush de saída;
+- **1.000 pendentes:** saem em 10 lotes, cerca de 20 s, sem estourar a taxa.
+
+São medidas de uma máquina local, sem carga concorrente de produção. A carga realista é da #1232.
 
 ### 6.7 Custo da policy e do contexto de acesso
 
@@ -500,7 +522,7 @@ pendências do anterior; reetiquetá-las anularia a proteção.
   tinha acesso. O mesmo vale para a policy, e o caso está em T-2.
 
 Os casos acima estão em `access_context_postgres_test.go`, em PostgreSQL 16 e 18. O custo está no
-§6.7. O comportamento do cliente é da E5 e não existe ainda.
+§6.7. O comportamento do cliente está no §9.3.
 
 ## 8. Policy e privacidade (A-7, A-8, A-9)
 
@@ -606,6 +628,9 @@ independente está aprovado (A-2)** e é uma exceção registrada ao ADR §4. O 
 
 ### 9.2 Regras do servidor
 
+Implementadas na E3 (`exposure_handler.go`). Contrato completo em
+[`chat-conversation-read-state.md`](../api/chat-conversation-read-state.md#individual-exposures-post-exposures-issue-1364-off-by-default).
+
 | Tema               | Regra                                                                                                                                                     |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Entrada            | O contexto e os ids. Intervalo ou sequência é campo desconhecido: `400`. Mesmo decoder estrito da #1218                                                   |
@@ -617,19 +642,39 @@ independente está aprovado (A-2)** e é uma exceção registrada ao ADR §4. O 
 | Id não elegível    | De outra conversa, inexistente, próprio, de sistema, excluído ou sem `message_seq`: ignorado sem aviso. Uma exclusão concorrente não pode derrubar o lote |
 | Resposta           | Sem corpo. Informar quantos ids valeram serviria para sondar ids                                                                                          |
 | Retry e duplicata  | Seguros: a união é idempotente                                                                                                                            |
-| Observabilidade    | Totais de requests, bits novos e ids ignorados. Sem usuário, conversa ou mensagem em rótulos e logs                                                       |
+| Observabilidade    | `chat_message_exposure_requests_total{result}`, abaixo. Sem usuário, conversa ou mensagem em rótulos e logs                                               |
+
+`result` é `recorded` (gravou ao menos uma exposição nova), `unchanged` (nada novo: duplicata ou
+ids não elegíveis), `denied` (`404`), `stale` (`409`), `invalid` (`400`), `rate_limited` ou `error`.
+**A quantidade de bits novos e a de ids ignorados não são medidas.** O statement responde só se
+houve algo novo, que é o que a E6 precisa, e contá-los exigiria trabalho feito apenas para a métrica.
 
 ### 9.3 Regras do cliente
 
-- Coleta um conjunto por conversa e envia a cada 2 s, no máximo uma request em voo, com
-  flush em `pagehide` por `keepalive`. Receipts toleram atraso maior que o cursor.
-- Falha transitória e `429`: mantém o conjunto e repete com o backoff da #1220.
-- Pendências ficam em `sessionStorage`, por usuário, workspace e **contexto**, e só saem depois
-  que a sidebar confirma o mesmo contexto. Fim da sessão apaga tudo.
-- `404`: descarta as pendências daquela conversa. `409`: descarta as daquele contexto, relê a
-  sidebar e recomeça a observar, sem reenviar o que foi recusado. `400`: descarta o lote e conta o erro.
-- Teto de 1.000 ids pendentes por conversa. No teto, para de coletar e registra a métrica.
-  A mensagem volta a ser candidata quando for exibida de novo.
+Implementadas na E5 (`exposureWriter.ts`), num writer separado do cursor cumulativo.
+
+- Coleta um conjunto por conversa e **contexto**, sem repetidos, e envia a cada 2 s em lotes de até
+  100, com no máximo uma request em voo por conversa. Receipts toleram atraso maior que o cursor.
+- **Saída da página:** `pagehide` e aba oculta enviam o que falta por `keepalive`, em até 8 requests
+  (cerca de 32 KB, abaixo da cota de 64 KB dos navegadores). O resto fica guardado.
+- **Pendências** ficam em `sessionStorage`, por usuário, workspace, conversa e contexto. Depois de
+  recarregar, reconectar, voltar a ficar online ou sair do bfcache, nada sai até uma sidebar pedida
+  **depois** disso confirmar o mesmo contexto. Fim ou troca da sessão apaga tudo.
+- **Rede, `401`, `408` e `5xx`:** mantém o conjunto e repete com backoff, cinco vezes. Depois espera
+  um evento novo: outra sidebar ou outra exposição.
+- **`429`:** nenhuma conversa envia até o `Retry-After` passar, porque o orçamento é do usuário. Sem
+  o cabeçalho, 60 s. A espera sobrevive a um reload.
+- **`404` e `409`:** descarta as pendências daquele contexto, para de usá-lo até o fim da página e
+  relê a sidebar uma vez. Um contexto novo recomeça a observar; o que foi recusado não é reenviado.
+- **`400` e outros `4xx` permanentes:** descarta o lote, com um aviso no console sem ids.
+- **Tetos:** 1.000 ids pendentes por conversa e 5.000 na aba (cerca de 200 KB). No teto, os ids são
+  recusados de forma explícita, com um aviso no console, e a mensagem volta a ser candidata quando
+  for exibida de novo. Não há métrica disso no servidor.
+
+**Mistura de versões.** Um `404` de um pod sem a rota, ou com a capability desligada, tem o mesmo
+efeito do `404` por falta de acesso: a aba deixa de registrar sob aquele contexto até recarregar.
+Sub-reporta, não fabrica. É mais uma razão para ligar a capability só com todos os slots na release
+nova (§13).
 
 Uma exposição ainda não enviada quando o acesso termina se perde. É sub-reporte aceito: não
 há como autorizá-la depois. **Se o leitor voltar, a pendência antiga continua recusada**
@@ -642,7 +687,7 @@ há como autorizá-la depois. **Se o leitor voltar, a pendência antiga continua
 | Linha de um bloco     | Cerca de 117 bytes, ou 1,2 KB com horário | Não há o que atingir                                            |
 | Blocos por request    | 100, no pior caso de um id por bloco      | Coberto pelo limite de ids                                      |
 | Ids, corpo e taxa     | §9.2                                      | Recusa explícita                                                |
-| Pendências no cliente | §9.3                                      | Para de coletar, com métrica                                    |
+| Pendências no cliente | §9.3                                      | Recusa explícita, com aviso no console                          |
 | Tabela inteira        | **Sem teto.** Cresce como no §5.1         | Alerta operacional de tamanho. Nenhum descarte automático (I-1) |
 
 Retenção segue a privacidade, não o espaço (§8.3).
@@ -730,13 +775,14 @@ pronto. A segunda é do workspace e diz que a coleta é permitida. **As duas pre
   sequência. `CHAT_READ_COUNTS_INVALIDATION_ENABLED` só liga na fase 4.
 - **SEC-02.** O piso #1218 continua valendo para `/read`. A rota nova não o agrava.
 - **Rollback.** Desligar a capability interrompe a coleta e preserva os dados; o intervalo fica
-  sub-reportado. Voltar só a aplicação é seguro, com os triggers no lugar.
+  sub-reportado. Abas abertas recebem `404`, descartam o que tinham e param. Voltar só a aplicação é seguro, com os triggers no lugar.
 - **Downs.** O da tabela de exposição destrói receipts e deve recusar rodar com linhas, como o
   da 000084: é o que faz o da 000086. O das marcas e da policy (000087) recusa enquanto algum workspace
   permitir receipts, e a operação confere que a capability está desligada. Ele não apaga exposições. Os da 000078 e 000079 ficam proibidos (§5.4).
 
 `CHAT_MESSAGE_EXPOSURE_ENABLED` existe desde P2, desligada por padrão e em todos os ambientes.
-Hoje ela só faz a sidebar anunciar `exposure_context`. **Não deve ser ligada antes do gate.**
+Ela abre as duas metades juntas: a sidebar anuncia `exposure_context` e as rotas do §9 existem.
+**Não deve ser ligada antes do gate.**
 
 ## 14. Decisões
 
@@ -756,7 +802,8 @@ Aprovadas pelo responsável de Produto em 30/12/2026. Aprovar não significa imp
 
 ### 14.1 Detalhes técnicos em aberto
 
-T-1, T-2 e T-4 foram aprovadas em 30/12/2026 e implementadas na #1226. Os demais não estão aprovados.
+T-1, T-2 e T-4 foram aprovadas em 30/12/2026 e implementadas na #1226. T-9 foi calibrado na E3 e na
+E5. Os demais não estão aprovados.
 
 | Id  | Detalhe                                                                                                             | Proposta                                                                                         | Resolve | Bloqueia |
 | --- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------- | -------- |
@@ -768,19 +815,24 @@ T-1, T-2 e T-4 foram aprovadas em 30/12/2026 e implementadas na #1226. Os demais
 | T-6 | Aviso: texto, canal, antecedência e registro de ciência, inclusive ao ligar a lista nominal                         | §8.4                                                                                             | #1226   | Coleta   |
 | T-7 | Como apresentar ex-membros na lista nominal                                                                         | Contar sem nomear                                                                                | #1226   | #1225    |
 | T-8 | Bits de uma mensagem excluída                                                                                       | Manter até o fim da conversa, sem consulta                                                       | #1226   | Nada     |
-| T-9 | Valores operacionais: 100 ids, 60 requests por minuto, janela de 2 s, 1.000 pendências                              | §9. A calibrar na implementação                                                                  | #1364   | Nada     |
+| T-9 | **Calibrado.** 100 ids, 8 KiB, 60 requests por minuto, janela de 2 s, 1.000 pendências por conversa, 5.000 por aba  | §9, com as medidas do §6.8. Rever com a carga da #1232                                           | #1364   | Nada     |
 
 ## 15. Plano de implementação
 
 ### #1364
 
-**Situação em 30/12/2026.** E1, E2, E4 e E6 implementados e inativos, com as ressalvas abaixo.
-E3, E5 e E7 não começaram.
+**Situação em 30/12/2026.** E1 a E6 implementados e inativos, com as ressalvas abaixo. A E7 não
+começou.
 
 - **E2:** a policy, a sessão e o contexto passaram a ser conferidos no statement da gravação (P1 e P2).
-  O store continua sem chamador até a E3.
-- **E4:** faltam os E2E de salto, deep link, rolagem rápida, foco e perda de acesso. Eles precisam
-  de uma superfície com a detecção ligada, e nenhuma tem.
+- **E3:** testada com o router, a sessão e o store reais em PostgreSQL 16 e 18
+  (`message_exposure_endpoint_postgres_test.go`).
+- **E4 e E5:** `message-exposure.spec.ts` cobre abertura, rolagem rápida, salto ao fim, deep link,
+  foco, troca de conversa, dois dispositivos, offline, reload, revogação com reentrada e marcar como
+  não lida, no visual atual e no redesenho. **A API desse E2E é simulada.** O fluxo da tela até o
+  banco foi conferido à parte, uma vez, com chat-service e PostgreSQL 18 reais e isolados.
+- **Limitação anterior a esta entrega:** numa conversa longa o bastante para ser virtualizada, um deep
+  link pode não parar na mensagem pedida, com ou sem exposição. Só conta o que de fato aparece.
 - **E6:** falta a origem da exclusão de conta (P4). A da policy está preparada, sem ser executada.
 
 | Item | Entrega                                                                                                    | Depende de  |

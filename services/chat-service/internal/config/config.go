@@ -283,11 +283,11 @@ type Config struct {
 	ReadCountsInvalidationEnabled bool
 
 	// MessageExposureEnabled opens individual read receipts (issues #1364 and
-	// #1226): today, only the exposure_context of a sidebar row, which a client
-	// needs before it may collect anything.
+	// #1226): the exposure_context of a sidebar row, which a client needs before it
+	// may collect anything, and POST …/exposures, which records what it collected.
 	//
-	// Off by default, and to stay off until the endpoint, the notice to users and
-	// the approved activation exist (E3, E5 and E7). Opening it collects nothing by
+	// Off by default, and to stay off until the notice to users and the approved
+	// activation exist (E7). Opening it collects nothing by
 	// itself: each workspace's policy, also off by default, still decides.
 	MessageExposureEnabled bool
 

@@ -22,6 +22,7 @@ import { TimelineScrollRootContext } from "../../lazyAttachment";
 import type { TimelineRow } from "../../timelineVirtualization";
 import type { LastMutation } from "../../useMessages";
 import type { TimelinePosition } from "../../messages/messageOrder";
+import type { ExposureCapability } from "../read/useExposureDetection";
 import type { ReadProgress } from "../../readCursor";
 import { useConversationViewport } from "../viewport/useConversationViewport";
 import type { FocusReturn } from "../viewport/useListBoundaries";
@@ -104,6 +105,8 @@ export interface MessageListProps {
   onResumeAutoRead?: () => void;
   /** #1082: the read cursor advanced, or the unread it leaves changed. */
   onReadProgress: (conversationKey: string, progress: ReadProgress) => void;
+  /** #1364: records individual exposure; absent while the server gives no context. */
+  exposure?: ExposureCapability;
 }
 
 export default function MessageList(props: MessageListProps) {
@@ -124,6 +127,7 @@ export default function MessageList(props: MessageListProps) {
     focusRequest,
     onCaptureAnchor,
     onReadProgress,
+    exposure,
     reactionMenu,
   } = props;
 
@@ -160,6 +164,7 @@ export default function MessageList(props: MessageListProps) {
     onLoadMore,
     onCaptureAnchor,
     onReadProgress,
+    exposure,
     serverReadThrough: props.serverReadThrough,
     markedUnreadMessageId: props.markedUnreadMessageId,
     serverUnreadEpoch: props.serverUnreadEpoch,

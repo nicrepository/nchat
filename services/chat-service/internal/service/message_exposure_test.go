@@ -43,8 +43,8 @@ func TestExposureRecorder_SignalsOnlyCommittedNewExposures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			log := tc.log
-			err := service.NewExposureRecorder(&log, &log).Record(t.Context(), "ws-1", "user-1", "session-1", "dm", "dm-1", "context-1", []string{"m-1"})
-			if !errors.Is(err, tc.log.err) || !reflect.DeepEqual(log.steps, tc.want) {
+			recorded, err := service.NewExposureRecorder(&log, &log).Record(t.Context(), "ws-1", "user-1", "session-1", "dm", "dm-1", "context-1", []string{"m-1"})
+			if recorded != tc.log.recorded || !errors.Is(err, tc.log.err) || !reflect.DeepEqual(log.steps, tc.want) {
 				t.Fatalf("err = %v, steps = %v; want %v, %v", err, log.steps, tc.log.err, tc.want)
 			}
 		})

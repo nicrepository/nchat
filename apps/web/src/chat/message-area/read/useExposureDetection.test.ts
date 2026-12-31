@@ -15,7 +15,7 @@ let content: HTMLDivElement;
 let owned: boolean;
 let focused: boolean;
 let visibility: DocumentVisibilityState;
-let onExposed: ReturnType<typeof vi.fn<(ids: string[]) => void>>;
+let onExposed: ReturnType<typeof vi.fn<(ids: string[]) => string[] | void>>;
 
 function message(n: number, overrides: Partial<Message> = {}): Message {
   return {
@@ -213,6 +213,29 @@ describe("useExposureDetection (#1364)", () => {
     scroll();
     pass(200);
     expect(exposed()).toEqual(["m-1"]);
+  });
+
+  // The queue was full (E5): not lost, and not asked about twice a second either.
+  it.each([
+    ["scrolled away and back", (row: HTMLElement) => box(row, VIEWPORT + 10, 50)],
+    ["unmounted and mounted again", () => void refs.delete("m-1")],
+  ])("offers a refused row again only once it was %s", (_, leave) => {
+    const row = mount("m-1", 0);
+    mount("m-2", 60);
+    onExposed.mockReturnValueOnce(["m-1"]);
+    detect();
+    pass(EXPOSURE_MS);
+    scroll();
+    pass(5000);
+    expect(onExposed.mock.calls).toEqual([[["m-1", "m-2"]]]);
+    leave(row);
+    scroll();
+    mount("m-1", 0);
+    scroll();
+    pass(EXPOSURE_MS - 1);
+    expect(onExposed).toHaveBeenCalledTimes(1);
+    pass(1);
+    expect(onExposed.mock.calls[1]).toEqual([["m-1"]]);
   });
 
   it("restarts a remounted row and drops one that was unmounted", () => {

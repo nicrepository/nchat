@@ -27,6 +27,20 @@ describe("apiFetch", () => {
     expect(result).toEqual({ ok: true });
   });
 
+  it.each([
+    ["30", 30_000],
+    ["Wed, 21 Oct 2026 07:28:00 GMT", undefined],
+    [null, undefined],
+  ])("carries Retry-After %s on the error", async (header, retryAfterMs) => {
+    mockFetch.mockResolvedValue(
+      new Response("{}", { status: 429, headers: header ? { "Retry-After": header } : {} }),
+    );
+    await expect(apiFetch("/test", { method: "POST" })).rejects.toMatchObject({
+      status: 429,
+      retryAfterMs,
+    });
+  });
+
   it("returns undefined on 204", async () => {
     mockFetch.mockResolvedValue(new Response(null, { status: 204 }));
     const result = await apiFetch<void>("/test", { method: "POST", body: "{}" });

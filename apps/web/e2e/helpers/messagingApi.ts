@@ -308,6 +308,8 @@ export interface MessagingScenario {
      * through (null for "mark the whole conversation read").
      */
     reads: Array<{ targetId: string; lastReadMessageId: string | null }>;
+    /** Issue #1364: every POST …/exposures that reached the server, and its answer. */
+    exposures: Array<{ targetId: string; context: string; messageIds: string[]; status: number }>;
     /** Issue #1316: every POST .../unread, in order. */
     unreads: Array<{ targetId: string; messageId: string }>;
   };
@@ -325,6 +327,13 @@ export interface MessagingScenario {
    * each carries its message_seq; the count is capped, as the real one is.
    */
   messageSeqUnread: boolean;
+  /**
+   * Issue #1364: the access context the sidebar gives per "kind:targetId". Empty
+   * is the capability off: no context, and the endpoint is a 404.
+   */
+  exposureContexts: Map<string, string>;
+  /** Issue #1364: the messages recorded as exposed, per "kind:targetId". */
+  exposures: Map<string, Set<string>>;
   /** Issue #1316: manual mark-as-unread epoch per "kind:targetId". */
   unreadEpochs: Map<string, number>;
   /** Issue #1393: the server counts the mentions among the unread. */
@@ -699,9 +708,12 @@ export function createScenario(options: MessagingScenarioOptions): MessagingScen
       attachmentMP3Fetches: [],
       attachmentListings: [],
       reads: [],
+      exposures: [],
       unreads: [],
     },
     readCursors: new Map(),
+    exposureContexts: new Map(),
+    exposures: new Map(),
     messageSeqUnread: false,
     unreadEpochs: new Map(),
     forwardedByIdempotencyKey: new Map(),
@@ -2576,6 +2588,39 @@ async function installSidebarMocks(page: Page, scenario: MessagingScenario) {
   await page.route("**/api/chat/channels/*/read", markConversationRead);
   await page.route("**/api/chat/dm/*/read", markConversationRead);
 
+  // Issue #1364: POST …/exposures, as the contract has it — 404 without the
+  // capability or the conversation, 409 for a context that is not the current
+  // one, and a 204 that says nothing about which ids counted. What the real
+  // endpoint validates and stores is proven against PostgreSQL in chat-service.
+  const recordExposures = async (route: Route) => {
+    const { targetType, id } = sidebarTargetFromURL(route.request().url());
+    const key = targetKey(targetType, id);
+    const { exposure_context: context, message_ids: messageIds } = route
+      .request()
+      .postDataJSON() as { exposure_context: string; message_ids: string[] };
+    let status = 204;
+    if (messageIds.length < 1 || messageIds.length > 100) status = 400;
+    else if (scenario.exposureContexts.size === 0) status = 404;
+    else if (!sidebarRowFor(scenario, targetType, id)) status = 404;
+    else if (scenario.exposureContexts.get(key) !== context) status = 409;
+    scenario.requests.exposures.push({ targetId: id, context, messageIds, status });
+    if (status === 204) {
+      const recorded = scenario.exposures.get(key) ?? new Set<string>();
+      scenario.exposures.set(key, recorded);
+      for (const { id: messageId, sender_id } of scenario.messagesByTarget.get(key) ?? []) {
+        if (messageIds.includes(messageId) && sender_id !== CURRENT_USER_ID) {
+          recorded.add(messageId);
+        }
+      }
+    }
+    await route.fulfill({
+      status,
+      ...(status === 204 ? {} : { contentType: "application/json", body: errorBody("refused") }),
+    });
+  };
+  await page.route("**/api/chat/channels/*/exposures", recordExposures);
+  await page.route("**/api/chat/dm/*/exposures", recordExposures);
+
   const markConversationUnread = async (route: Route) => {
     const { targetType, id } = sidebarTargetFromURL(route.request().url());
     if (scenario.markUnreadStatus && scenario.markUnreadStatus >= 400) {
@@ -2941,10 +2986,13 @@ function withReadState<T extends SidebarChannelFixture | SidebarDMFixture>(
 ): T | (T & ReadStateFixture) {
   const key = targetKey(targetType, row.id);
   const cursor = scenario.readCursors.get(key);
-  if (cursor === undefined) return row;
+  const context = scenario.exposureContexts.get(key);
+  const exposure = context ? { exposure_context: context } : {};
+  if (cursor === undefined) return { ...row, ...exposure };
   const epoch = scenario.unreadEpochs.get(key) ?? 0;
   return {
     ...row,
+    ...exposure,
     ...readStateAt(scenario, scenario.messagesByTarget.get(key) ?? [], cursor, epoch),
   };
 }

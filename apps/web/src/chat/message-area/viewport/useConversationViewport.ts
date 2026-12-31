@@ -30,6 +30,7 @@ import { useNavigator, useUnreadBoundary } from "./useNavigator";
 import { useTailArrival, useTailFollow } from "./useTailFollow";
 import type { TimelinePosition } from "../../messages/messageOrder";
 import type { ReadProgress } from "../../readCursor";
+import type { ExposureCapability } from "../read/useExposureDetection";
 import { useReadCursor } from "../read/useReadCursor";
 import { useMessageJump } from "./useMessageJump";
 import {
@@ -73,6 +74,8 @@ export interface ConversationViewportInput {
   onResumeAutoRead?: () => void;
   /** #1082: the read cursor advanced, or the unread it leaves changed. */
   onReadProgress: (conversationKey: string, progress: ReadProgress) => void;
+  /** #1364: records individual exposure; absent while the server gives no context. */
+  exposure?: ExposureCapability;
 }
 
 export interface ConversationViewport {
@@ -245,6 +248,7 @@ export function useConversationViewport(input: ConversationViewportInput): Conve
     resolved,
     conversationKey: input.conversationKey,
     onReadProgress: input.onReadProgress,
+    exposure: input.exposure,
   });
 
   const boundaryAhead = useUnreadBoundary(core, effectiveFirstUnreadMessageId);
