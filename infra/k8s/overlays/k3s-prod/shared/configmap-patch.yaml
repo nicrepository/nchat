@@ -168,5 +168,9 @@ data:
   # recorded approval, once sequencing is active, the history backfilled, every
   # read state seeded and no older chat-service left. See the runbook, 16h.
   CHAT_MESSAGE_SEQ_UNREAD_ENABLED: "false"
+  # Issue #1364, E7: collecting individual read exposures. It opens with
+  # `make prod-message-exposure` alone, on a recorded approval, and does nothing
+  # while the database's own gate is closed. See the runbook, 16i.
+  CHAT_MESSAGE_EXPOSURE_ENABLED: "false"
 
   SMTP_WORKER_ENABLED: "true"

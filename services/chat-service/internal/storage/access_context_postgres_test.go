@@ -397,7 +397,9 @@ func TestMessageSequencePostgreSQL_ReceiptPolicyMigration(t *testing.T) {
 	}
 	w.expose(t, "a refused down changes nothing", false, sequenceID(1))
 
-	setReceiptMode(t, w.owner, readreceiptpolicy.Disabled)
+	sequenceExec(t, w.owner, `UPDATE chat.workspaces SET read_receipts_mode = 'disabled'`)
+	sequenceExec(t, w.owner, `SELECT chat.close_exposure_collection('test')`)
+	sequenceExec(t, w.owner, readChatMigration(t, exposureGateDown))
 	sequenceExec(t, w.owner, guard)
 	sequenceExec(t, w.owner, down)
 	sequenceScalar(t, w.owner, `SELECT NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname LIKE 'access\_mark\_%')
@@ -412,7 +414,9 @@ func TestMessageSequencePostgreSQL_ReceiptPolicyMigration(t *testing.T) {
 	}
 
 	sequenceExec(t, w.owner, up)
+	sequenceExec(t, w.owner, readChatMigration(t, strings.Replace(exposureGateDown, ".down.", ".up.", 1)))
 	sequenceExec(t, w.owner, sequenceScript(t, "grant-runtime.sql"))
+	openCollection(t, w.owner)
 	setReceiptMode(t, w.owner, readreceiptpolicy.DirectGroupsAndChannels)
 	w.requireStale(t, "from before the down", accessContext, sequenceID(2))
 	w.expose(t, "a new context", true, sequenceID(2))
@@ -436,9 +440,11 @@ func TestMessageSequencePostgreSQL_RuntimeReadsMarksAndWritesNone(t *testing.T) 
 	}
 	refused("after the grant hook")
 	// The migration alone is enough: its own revoke covers the default privileges.
-	setReceiptMode(t, w.owner, readreceiptpolicy.Disabled)
-	sequenceExec(t, w.owner, readChatMigration(t, receiptPolicyDown))
-	sequenceExec(t, w.owner, readChatMigration(t, strings.Replace(receiptPolicyDown, ".down.", ".up.", 1)))
+	sequenceExec(t, w.owner, `UPDATE chat.workspaces SET read_receipts_mode = 'disabled'`)
+	w.withoutGate(t, func() {
+		sequenceExec(t, w.owner, readChatMigration(t, receiptPolicyDown))
+		sequenceExec(t, w.owner, readChatMigration(t, strings.Replace(receiptPolicyDown, ".down.", ".up.", 1)))
+	})
 	refused("after the migration alone")
 	sequenceScalar(t, w.owner, `SELECT pg_get_userbyid(proowner)::text || ' ' || prosecdef::text || ' ' || proconfig::text FROM pg_proc WHERE proname = 'rotate_access_mark'`,
 		`nchat_migrator true {"search_path=pg_catalog, pg_temp"}`)
@@ -469,6 +475,11 @@ func TestMessageSequencePostgreSQL_RestoreNeedsTheInvalidationScript(t *testing.
 		}
 		script := sequenceScript(t, "invalidate-exposure-contexts.sql")
 		sequenceExec(t, w.owner, script)
+		// It closes the collection too (000089); opened again, the old context is still over.
+		if _, err := w.record(t, pending, sequenceID(1)); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("after the script: %v", err)
+		}
+		openCollection(t, w.owner)
 		w.requireStale(t, "after the script", pending, sequenceID(1))
 		w.expose(t, "a new context", true, sequenceID(1))
 		_, err := w.app.Exec(t.Context(), script)

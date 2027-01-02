@@ -859,11 +859,17 @@ stored `policy`.
   policy. It deletes no receipt, and turning the policy back on fills no gap.
 - Administering the policy gives no access to receipts. No administrative route
   returns one, a count or a reader.
-- **Notice first (#1226, T-6).** While nothing is collected this route accepts any
-  policy, with or without notice, and says nothing about it. It must refuse to widen
-  `mode` or to turn `reader_names` on without a valid notice before collection is
-  ever enabled, which is not implemented. See
-  [`read-receipt-notice-1226.md`](../runbooks/read-receipt-notice-1226.md).
+- **Notice first (#1226, T-6; #1364, E7).** While exposures are being collected, a
+  policy that reaches further than the stored one, by `mode` or by `reader_names`,
+  needs a notice of that scope recorded for the workspace and at least 168 hours old.
+  Without it the answer is `409` with the code `read_receipt_notice_required`, nothing
+  is stored, and the refusal is audited as `denied`. The database decides, in the
+  transaction that writes, so this service's configuration has no say. Narrowing,
+  disabling and saving the same policy again never need a notice, and names only count
+  where `mode` includes groups. Turning receipts on again is widening.
+- **While nothing is collected** any policy is accepted, as before: configuring ahead
+  stays possible, and opening the collection refuses until every stored policy is
+  covered. See [`read-receipt-notice-1226.md`](../runbooks/read-receipt-notice-1226.md).
 
 ### Upload limit (RF-32)
 
@@ -904,22 +910,23 @@ Every mutation above writes one row to `auth.admin_audit_events` through the
 existing audit service, with the actor taken from the session and the
 correlation id minted by this service — never accepted from a header.
 
-| Action                              | Written by                                            |
-| ----------------------------------- | ----------------------------------------------------- |
-| `admin.user.status.update`          | `PATCH /users/{id}/status`                            |
-| `admin.user.sessions.revoke`        | `DELETE /users/{id}/sessions`                         |
-| `admin.user.role.grant`             | `POST /users/{id}/admin-roles`                        |
-| `admin.user.role.revoke`            | `DELETE /users/{id}/admin-roles/{slug}`               |
-| `admin.channel.status.update`       | `PATCH /channels/{id}/status`                         |
-| `admin.channel.member.add`          | `POST /channels/{id}/members`                         |
-| `admin.channel.member.remove`       | `DELETE /channels/{id}/members/{userID}`              |
-| `admin.policy.antispam.update`      | `PATCH /policies/anti-spam/{workspaceID}`             |
-| `admin.policy.read_receipts.notice` | `scripts/db/record-read-receipt-notice.sql`, no route |
-| `admin.policy.read_receipts.update` | `PATCH /policies/read-receipts/{workspaceID}`         |
-| `admin.policy.upload.update`        | `PATCH /policies/upload/{workspaceID}`                |
-| `admin.config.update`               | `POST /config/apply`                                  |
-| `admin.config.rollback`             | `POST /config/versions/{versionID}/rollback`          |
-| `admin.authorization.deny`          | Any capability refusal on any guarded route           |
+| Action                                        | Written by                                                                          |
+| --------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `admin.user.status.update`                    | `PATCH /users/{id}/status`                                                          |
+| `admin.user.sessions.revoke`                  | `DELETE /users/{id}/sessions`                                                       |
+| `admin.user.role.grant`                       | `POST /users/{id}/admin-roles`                                                      |
+| `admin.user.role.revoke`                      | `DELETE /users/{id}/admin-roles/{slug}`                                             |
+| `admin.channel.status.update`                 | `PATCH /channels/{id}/status`                                                       |
+| `admin.channel.member.add`                    | `POST /channels/{id}/members`                                                       |
+| `admin.channel.member.remove`                 | `DELETE /channels/{id}/members/{userID}`                                            |
+| `admin.policy.antispam.update`                | `PATCH /policies/anti-spam/{workspaceID}`                                           |
+| `admin.policy.read_receipts.notice`           | `scripts/db/record-read-receipt-notice.sql`, no route                               |
+| `admin.policy.read_receipts.notice_delivered` | `scripts/db/record-read-receipt-notice-recipients.sql`, no route; one per recipient |
+| `admin.policy.read_receipts.update`           | `PATCH /policies/read-receipts/{workspaceID}`                                       |
+| `admin.policy.upload.update`                  | `PATCH /policies/upload/{workspaceID}`                                              |
+| `admin.config.update`                         | `POST /config/apply`                                                                |
+| `admin.config.rollback`                       | `POST /config/versions/{versionID}/rollback`                                        |
+| `admin.authorization.deny`                    | Any capability refusal on any guarded route                                         |
 
 Refusals are recorded too, and `result` distinguishes them: `denied` is the
 platform saying no, `error` is the platform breaking. Collapsing the two would

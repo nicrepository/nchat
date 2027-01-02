@@ -5,6 +5,7 @@ import {
   updateReadReceiptPolicy,
   type ReadReceiptPolicy,
 } from "../api/managementApi";
+import { AdminApiError } from "../api/client";
 import Pagination from "../components/Pagination";
 import QueryStates from "../components/QueryStates";
 import { classify, useAdminQuery } from "../lib/useAdminQuery";
@@ -44,7 +45,8 @@ export default function ReadReceiptSection({ editable }: { editable: boolean }) 
       <p className="admin-lead">
         Define em quais conversas pode existir confirmação individual de leitura. Esta versão ainda
         não registra nem mostra confirmações: a escolha fica guardada e só terá efeito quando o
-        recurso for ativado, com aviso prévio às pessoas.
+        recurso for ativado, com aviso prévio às pessoas. Depois disso, ampliar o alcance exige um
+        aviso publicado há pelo menos 7 dias; reduzir ou desativar é sempre possível.
       </p>
       <ul className="admin-fixed-list">
         <li>
@@ -100,6 +102,11 @@ interface ReadReceiptFormProps {
   editable: boolean;
 }
 
+const refusal = (error: unknown) =>
+  error instanceof AdminApiError && error.code === "read_receipt_notice_required"
+    ? "Não foi salvo: falta um aviso às pessoas, publicado e registrado há pelo menos 7 dias, que cubra este alcance."
+    : classify(error).message;
+
 /** One workspace's policy. Like AntiSpamForm, it adopts what the server stored. */
 function ReadReceiptForm({ policy, modes, editable }: ReadReceiptFormProps) {
   const [mode, setMode] = useState(policy.mode);
@@ -121,7 +128,7 @@ function ReadReceiptForm({ policy, modes, editable }: ReadReceiptFormProps) {
           text: `Política salva: ${MODE_LABELS[saved.mode] ?? saved.mode}.`,
         });
       })
-      .catch((error: unknown) => setFeedback({ tone: "error", text: classify(error).message }))
+      .catch((error: unknown) => setFeedback({ tone: "error", text: refusal(error) }))
       .finally(() => setSaving(false));
   };
 

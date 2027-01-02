@@ -37,6 +37,7 @@ func (l *signalLog) InvalidateReadCounts(workspaceID, targetType, targetID strin
 func TestMessageSequencePostgreSQL_RemovalTakesOneReaderEverywhere(t *testing.T) {
 	w := newExposureWorld(t, exposureTargets[0])
 	sequenceExec(t, w.owner, `INSERT INTO auth.users(id) VALUES($1)`, sequenceID(70))
+	sequenceExec(t, w.owner, `UPDATE chat.workspaces SET read_receipts_mode = 'direct_groups_and_channels' WHERE id = $1`, sequenceW2)
 	for _, reader := range []string{sequenceUser2, sequenceID(70)} {
 		sequenceExec(t, w.app, exposeBlocks, sequenceW, sequenceC, nil, reader, 1203)
 		sequenceExec(t, w.app, exposeBlocks, sequenceW, nil, sequenceDM, reader, 2)
@@ -284,6 +285,7 @@ func TestMessageSequencePostgreSQL_ExposuresOutliveEverythingButDeletion(t *test
 // Deleting a conversation, or its workspace, takes its receipts and no others.
 func TestMessageSequencePostgreSQL_ExposuresGoWithTheirConversation(t *testing.T) {
 	forEachExposureTarget(t, func(t *testing.T, w exposureWorld) {
+		sequenceExec(t, w.owner, `UPDATE chat.workspaces SET read_receipts_mode = 'direct_groups_and_channels' WHERE id = $1`, sequenceW2)
 		sequenceExec(t, w.app, exposeBlocks, sequenceW2, sequenceC2, nil, sequenceUser2, 1)
 		for _, target := range exposureTargets {
 			channel, dm := any(nil), any(target.id)

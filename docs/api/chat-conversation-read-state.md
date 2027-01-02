@@ -78,8 +78,9 @@ above; nothing reads it unless the capability in
 A row may also carry `exposure_context` (string, #1226): an opaque value for the
 individual exposures of #1364, to be sent back unchanged with each one. It is
 there only while `CHAT_MESSAGE_EXPOSURE_ENABLED` is on, which is **off by default
-and must stay off**, and the workspace's policy allows receipts in that type of
-conversation. It belongs to one session, reader and conversation, and is replaced
+and must stay off**, the database's collection gate is open, the reader was given
+notice of the policy's scope, and the policy allows receipts in that type of
+conversation. When any of it cannot be checked, the sidebar is served without it. It belongs to one session, reader and conversation, and is replaced
 when access is revoked or the policy changes. Without it a client collects
 nothing. It goes back in
 [Individual exposures](#individual-exposures-post-exposures-issue-1364-off-by-default).
@@ -571,16 +572,16 @@ creates or erases an exposure. `CHAT_MESSAGE_EXPOSURE_ENABLED` opens the routes
 together with `exposure_context` in the sidebar. It is **off everywhere and must
 stay off** until the collection gate of
 [`chat-read-exposure-1364.md`](../architecture/chat-read-exposure-1364.md), §13,
-is met.
+is met. On its own it collects nothing: the gate is kept in the database (E7).
 
-| Status | When                                                                                                              |
-| ------ | ----------------------------------------------------------------------------------------------------------------- |
-| `204`  | Accepted, duplicates and ids that do not count included. No body                                                  |
-| `400`  | Malformed body or id, unknown field, more than 8 KiB, or not 1 to 100 ids. The whole batch is refused             |
-| `401`  | No valid session                                                                                                  |
-| `404`  | Capability off, unknown conversation, or no access to it. The same answer for all three                           |
-| `409`  | The caller has access, but the context is missing or not the current one, or the policy allows no receipts there  |
-| `429`  | More than 60 requests a minute per user and replica, with `Retry-After`. A budget of its own, not that of `/read` |
+| Status | When                                                                                                                                                      |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `204`  | Accepted, duplicates and ids that do not count included. No body                                                                                          |
+| `400`  | Malformed body or id, unknown field, more than 8 KiB, or not 1 to 100 ids. The whole batch is refused                                                     |
+| `401`  | No valid session                                                                                                                                          |
+| `404`  | Capability off, collection gate closed, unknown conversation, or no access to it. The same answer for all                                                 |
+| `409`  | The caller has access, but the context is missing or not the current one, the policy allows no receipts there, or they were not given notice of its scope |
+| `429`  | More than 60 requests a minute per user and replica, with `Retry-After`. A budget of its own, not that of `/read`                                         |
 
 - **Who and where** come from the session and the route. The body names neither.
 - **All or nothing.** Access, session, policy and context are checked by the statement

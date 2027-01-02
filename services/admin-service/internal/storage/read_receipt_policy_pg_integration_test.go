@@ -1,6 +1,7 @@
 package storage_test
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"testing"
@@ -85,6 +86,47 @@ func TestReadReceiptPolicyPostgreSQL(t *testing.T) {
 			}
 		}
 	}
+
+	// While exposures are collected (chat/000089), no wider than people were told,
+	// whatever this service is configured with; narrowing is always possible.
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const gate = `UPDATE chat.exposure_gate SET is_open = $1, recovery_pending = false, approval_ref = '#test', writer_releases = 'test', database_oid = 1, system_identifier = 1`
+	save := func(mode readreceiptpolicy.Mode, names bool, want error) {
+		t.Helper()
+		before, marked := stored(), mark()
+		policy := readreceiptpolicy.Policy{Mode: mode, ReaderNames: names}
+		_, err := policies.UpdateReadReceipts(ctx, manager, fixture.workspaceID, policy)
+		if !errors.Is(err, want) {
+			t.Fatalf("%+v: %v, want %v", policy, err, want)
+		}
+		if want != nil && (stored() != before || mark() != marked) {
+			t.Fatalf("%+v: a refused change was stored", policy)
+		}
+	}
+	save(readreceiptpolicy.Direct, false, nil)
+	exec(gate, true)
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), gate, false) })
+	refusals := countAuditResults(t, pool, domain.AuditActionPolicyReadReceipts, "denied")
+	save(readreceiptpolicy.DirectAndGroups, false, domain.ErrReadReceiptNoticeRequired)
+	if _, err := policies.UpdateReadReceipts(ctx, auditor, fixture.workspaceID, wide); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("an auditor while the gate is open: %v", err)
+	}
+	if got := countAuditResults(t, pool, domain.AuditActionPolicyReadReceipts, "denied"); got != refusals+2 {
+		t.Fatalf("%d refusals recorded, want %d", got, refusals+2)
+	}
+	exec(`INSERT INTO auth.admin_audit_events(action,resource,result,metadata) SELECT 'admin.policy.read_receipts.notice', 'admin.workspace:' || $1, 'success',
+		jsonb_build_object('workspace_id', $1::text, 'notice_version', 'v1', 'mode', 'direct_and_groups', 'reader_names', 'false',
+		'published_at', now() - interval '8 days', 'channel', 'c', 'responsible_user_id', 'u')`, fixture.workspaceID)
+	save(readreceiptpolicy.DirectAndGroups, false, nil)
+	save(readreceiptpolicy.DirectAndGroups, true, domain.ErrReadReceiptNoticeRequired)
+	save(readreceiptpolicy.Direct, true, nil)
+	save(readreceiptpolicy.Disabled, false, nil)
+	save(readreceiptpolicy.DirectGroupsAndChannels, false, domain.ErrReadReceiptNoticeRequired)
 
 	var recorded int
 	if err := pool.QueryRow(ctx, `

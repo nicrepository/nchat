@@ -11,7 +11,10 @@
 --   psql "$MIGRATIONS_DATABASE_URL" -v workspace=<slug> -v mode=<mode> -v reader_names=<true|false> \
 --     -f scripts/db/verify-read-receipt-notice.sql
 --
--- It cannot see whether an account created after the notice was given it.
+-- The rule itself is chat.read_receipt_notice_covers (chat/000089), the one the
+-- policy guard and the opening of the collection ask. Whom the notice reached is not
+-- its subject: nothing of anybody's is collected until they are recorded
+-- (record-read-receipt-notice-recipients.sql).
 \set ON_ERROR_STOP on
 \if :{?workspace}
 \else
@@ -25,7 +28,6 @@ SELECT set_config('nchat.notice', jsonb_build_object('workspace', :'workspace', 
 DO $$
 DECLARE
     asked     jsonb := current_setting('nchat.notice')::jsonb;
-    -- From the narrowest to the widest, as libs/go/platform/readreceiptpolicy.
     modes     text[] := ARRAY['disabled', 'direct', 'direct_and_groups', 'direct_groups_and_channels'];
     uncovered text;
 BEGIN
@@ -40,13 +42,7 @@ BEGIN
     )
     SELECT string_agg(p.slug || ' (' || p.mode || CASE WHEN p.names THEN ', names' ELSE '' END || ')', '; ' ORDER BY p.slug) INTO uncovered
     FROM policies p
-    WHERE p.mode <> 'disabled' AND NOT EXISTS (
-        SELECT 1 FROM auth.admin_audit_events e
-        WHERE e.resource = 'admin.workspace:' || p.id AND e.action = 'admin.policy.read_receipts.notice' AND e.result = 'success'
-          AND array_position(modes, e.metadata->>'mode') >= array_position(modes, p.mode)
-          -- Names reach groups and channels only.
-          AND (e.metadata->>'reader_names' = 'true' OR NOT p.names OR p.mode = 'direct')
-          AND (e.metadata->>'published_at')::timestamptz <= now() - interval '168 hours');
+    WHERE NOT chat.read_receipt_notice_covers(p.id, p.mode, p.names);
     IF uncovered IS NOT NULL THEN
         RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'no notice of this scope seven days old: ' || uncovered;
     END IF;

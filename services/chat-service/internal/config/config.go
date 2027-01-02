@@ -286,9 +286,9 @@ type Config struct {
 	// #1226): the exposure_context of a sidebar row, which a client needs before it
 	// may collect anything, and POST …/exposures, which records what it collected.
 	//
-	// Off by default, and to stay off until the notice to users and the approved
-	// activation exist (E7). Opening it collects nothing by
-	// itself: each workspace's policy, also off by default, still decides.
+	// Off by default. Alone it collects nothing: the database's gate (chat/000089,
+	// E7) has to be open, which takes its own approved procedure, the workspace's
+	// policy has to allow it, and the reader has to have been given notice.
 	MessageExposureEnabled bool
 
 	linkSafetyEnabledInvalid                     bool

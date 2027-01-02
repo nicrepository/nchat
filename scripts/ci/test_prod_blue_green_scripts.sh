@@ -1720,6 +1720,134 @@ assert_all_on "$state" blue
 pass
 
 echo
+echo "--- read exposure collection (issue #1364, E7) ---"
+
+EXPOSURE_KEY=CHAT_MESSAGE_EXPOSURE_ENABLED
+# What psql answers for the three scripts; their SQL is proved on PostgreSQL by the
+# chat-service storage tests. Any other call is refused.
+EXPOSURE_BIN="$WORK/exposure-bin"
+mkdir -p "$EXPOSURE_BIN"
+cat >"$EXPOSURE_BIN/psql" <<'PSQL'
+#!/usr/bin/env bash
+[[ "$*" == *"ON_ERROR_STOP=1"* && "$*" =~ /db/(open|close|verify)-exposure-collection\.sql ]] || exit 64
+step="${BASH_REMATCH[1]}"
+[[ "$*" =~ writer_releases=([^ ]*)\ -v\ restore_ref=([^ ]*) ]] && step="$step ${BASH_REMATCH[1]} [${BASH_REMATCH[2]}]"
+printf '%s while %s\n' "$step" "$(cat "$FAKE_STATE_DIR/configmap/CHAT_MESSAGE_EXPOSURE_ENABLED")" >>"$FAKE_STATE_DIR/database"
+[[ "$step" != "${FAKE_REFUSES:-none}"* ]] || { echo 'ERROR: read exposure collection stays closed: notice' >&2; exit 3; }
+PSQL
+chmod +x "$EXPOSURE_BIN/psql"
+
+# set_exposure_state <state> <configured> <loaded> <capable slots>
+set_exposure_state() {
+  local state="$1" slot
+  mkdir -p "$state/configmap" "$state/capability-exposure" "$state/pod-capability-exposure"
+  printf '%s' "$2" >"$state/configmap/$EXPOSURE_KEY"
+  for slot in blue green; do
+    mkdir -p "$state/pod-env-$slot"
+    printf '%s' "$3" >"$state/pod-env-$slot/$EXPOSURE_KEY"
+  done
+  for slot in $4; do
+    printf 'v1' >"$state/capability-exposure/chat-service-$slot"
+    printf 'v1' >"$state/pod-capability-exposure/$(component_for chat-service)-$slot"
+  done
+}
+
+# exposure <state> <approval> <args...>
+exposure() {
+  local state="$1" approval="$2"
+  shift 2
+  PATH="$EXPOSURE_BIN:$PATH" MIGRATIONS_DATABASE_URL="${EXPOSURE_URL-postgresql://owner@db/nchat}" \
+    NCHAT_PROD_MESSAGE_EXPOSURE_APPROVAL="$approval" run "$state" "$SCRIPTS/message-exposure.sh" "$@"
+}
+
+begin "message-exposure opens the database, with every release that may serve, before any pod"
+state="$(new_state blue "blue green")"
+set_exposure_state "$state" false true "blue green"
+status=0; NCHAT_PROD_MESSAGE_EXPOSURE_RESTORE_REF='#9' exposure "$state" '#1364' --set true || status=$?
+expect_exit 0 "$status"
+assert_equals "configured value" true "$(cat "$state/configmap/$EXPOSURE_KEY")"
+assert_equals "asked of the database" "open blue=$RELEASE_A:$RELEASE_ID_A,green=$RELEASE_A:$RELEASE_ID_A [#9] while false
+verify while true" "$(cat "$state/database")"
+pass
+
+begin "message-exposure refuses without approval, with an old slot, a database that refuses or a password"
+for case in "no approval||blue green|none|" "old active slot|#1364|green|none|" "old rollback slot|#1364|blue|none|" \
+  "database|#1364|blue green|open|" "no url|#1364|blue green|none|none" "password|#1364|blue green|none|postgresql://owner:secret@db/nchat"; do
+  IFS='|' read -r name approval capable refuses url <<<"$case"
+  state="$(new_state blue "blue green")"
+  set_exposure_state "$state" false false "$capable"
+  [[ -z "$url" ]] || EXPOSURE_URL="${url/#none/}"
+  status=0; FAKE_REFUSES="$refuses" exposure "$state" "$approval" --set true || status=$?
+  unset EXPOSURE_URL
+  [[ "$status" -ne 0 ]] || fail "$name: opened"
+  [[ "$name" != old* ]] || grep -q "does not know the collection gate" "$WORK/err.txt" || fail "$name: the refusal does not explain itself"
+  assert_equals "$name: configured value" false "$(cat "$state/configmap/$EXPOSURE_KEY")"
+  [[ ! -s "$state/rollout-log" ]] || fail "$name: restarted something"
+  if grep -q secret "$WORK/out.txt" "$WORK/err.txt"; then fail "$name: printed the password"; fi
+done
+pass
+
+begin "a slot drained to zero does not stop the opening, and one that cannot be read does"
+for case in "drained|3 3 0 0 0 0 0" "unreadable|"; do
+  IFS='|' read -r name rollout <<<"$case"
+  state="$(new_state blue "blue green")"
+  set_exposure_state "$state" false true blue
+  # Without a rollout record the fake fails the read, as the API does.
+  printf '%s' "${rollout:+$rollout$'\n'}" >"$state/ready/chat-service-green"
+  : >"$state/observed/$(component_for chat-service)-green"
+  status=0; exposure "$state" '#1364' --set true || status=$?
+  if [[ "$name" == drained ]]; then
+    expect_exit 0 "$status"
+    assert_equals "releases" "open blue=$RELEASE_A:$RELEASE_ID_A [] while false" "$(sed -n 1p "$state/database")"
+  else
+    [[ "$status" -ne 0 ]] || fail "opened"
+    grep -q "could not read the chat-service of slot green" "$WORK/err.txt" || fail "the refusal does not explain itself"
+    [[ ! -e "$state/database" ]] || fail "the database was asked"
+  fi
+done
+pass
+
+begin "message-exposure closes the database first, and the configuration whatever the database says"
+for refuses in none close; do
+  state="$(new_state blue "blue green")"
+  set_exposure_state "$state" true false ""
+  status=0; FAKE_REFUSES="$refuses" exposure "$state" '' --set false || status=$?
+  if [[ "$refuses" == none ]]; then expect_exit 0 "$status"; else [[ "$status" -ne 0 ]] || fail "reported a database left open as success"; fi
+  assert_equals "$refuses: configured value" false "$(cat "$state/configmap/$EXPOSURE_KEY")"
+  assert_equals "$refuses: first step" "close while true" "$(sed -n 1p "$state/database")"
+done
+pass
+
+begin "while exposures are collected, a slot from before the gate is not a promotion target"
+for case in "true|green|refused" "true|blue green|moved" "false|green|moved"; do
+  IFS='|' read -r configured capable want <<<"$case"
+  state="$(new_state green "blue green")"
+  set_exposure_state "$state" "$configured" "$configured" "$capable"
+  status=0; run "$state" "$SCRIPTS/rollback.sh" --target blue "5xx after cutover" || status=$?
+  if [[ "$want" == refused ]]; then
+    [[ "$status" -ne 0 ]] || fail "rolled back onto a build that does not know the gate"
+    grep -q "Close the collection first" "$WORK/err.txt" || fail "the refusal does not explain itself"
+    assert_all_on "$state" green
+  else
+    expect_exit 0 "$status"
+    assert_all_on "$state" blue
+  fi
+done
+state="$(new_state blue "blue green")"
+set_exposure_state "$state" true true blue
+SMOKE="$(evidence green "$RELEASE_A" "$RELEASE_ID_A")" MANIFEST_DIR="$MANIFEST_A" \
+  run "$state" "$SCRIPTS/cutover.sh" --target green && fail "promoted a build that does not know the gate"
+assert_all_on "$state" blue
+pass
+
+begin "nothing opens the collection but its own command, and every shared environment has it off"
+assert_equals "callers" "scripts/deploy/nchat-prod/message-exposure.sh" \
+  "$(cd "$ROOT_DIR" && grep -rlE 'open-exposure-collection|open_exposure_collection' .github scripts/deploy infra | sort)"
+if grep -rqE 'message-exposure\.sh|prod[:-]message-exposure' "$ROOT_DIR/.github"; then fail "a workflow runs it"; fi
+if grep -rhE "^ *$EXPOSURE_KEY:" "$ROOT_DIR/infra" | grep -vq '"false"'; then fail "an environment has it on"; fi
+pass
+
+echo
 echo "--- manual presence (issue #798) ---"
 
 # The same capability machinery as the notification levels, on its own key: a

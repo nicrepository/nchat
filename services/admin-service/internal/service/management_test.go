@@ -509,6 +509,7 @@ func TestPolicyService_UpdateReadReceipts_RefusalsAreRecordedWithoutADiff(t *tes
 		"malformed workspace": {"not-a-uuid", readreceiptpolicy.Direct, nil, domain.ErrInvalidInput, domain.AuditResultDenied},
 		"database down":       {targetID, readreceiptpolicy.Direct, domain.ErrUnavailable, domain.ErrUnavailable, domain.AuditResultError},
 		"revoked meanwhile":   {targetID, readreceiptpolicy.Direct, domain.ErrForbidden, domain.ErrForbidden, domain.AuditResultDenied},
+		"nobody was told":     {targetID, readreceiptpolicy.Direct, domain.ErrReadReceiptNoticeRequired, domain.ErrReadReceiptNoticeRequired, domain.AuditResultDenied},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store, audit := &policyStore{err: tc.stored}, &recordingAudit{}

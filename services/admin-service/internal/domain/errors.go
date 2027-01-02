@@ -1,6 +1,9 @@
 package domain
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 var (
 	// ErrUnauthorized means the caller proved no usable identity: no
@@ -37,3 +40,8 @@ var (
 )
 
 var ErrConversationOwnershipConflict = errors.New("conversation ownership conflict")
+
+// ErrReadReceiptNoticeRequired means a read receipt policy would reach further than
+// what the people of the workspace were told of, seven days ago or more, while
+// exposures are being collected (issue #1364, E7).
+var ErrReadReceiptNoticeRequired = fmt.Errorf("read receipt notice required: %w", ErrConflict)

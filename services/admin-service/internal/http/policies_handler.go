@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/nicrepository/nchat/libs/go/platform/antispampolicy"
@@ -324,7 +325,9 @@ type readReceiptRequest struct {
 
 // UpdateReadReceiptPolicy writes one workspace's read receipt policy.
 //
-// Requires admin.security.manage, proved again in the transaction that writes.
+// Requires admin.security.manage, proved again in the transaction that writes. A
+// policy wider than the notice people were given is a 409 of its own code while
+// exposures are being collected.
 func UpdateReadReceiptPolicy(policies PolicyAdmin) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if policies == nil {
@@ -345,6 +348,10 @@ func UpdateReadReceiptPolicy(policies PolicyAdmin) http.Handler {
 		}
 		policy, err := policies.UpdateReadReceipts(r.Context(), actor, r.PathValue("workspaceID"),
 			readreceiptpolicy.Policy{Mode: *body.Mode, ReaderNames: *body.ReaderNames})
+		if errors.Is(err, domain.ErrReadReceiptNoticeRequired) {
+			httputil.WriteError(w, http.StatusConflict, "read_receipt_notice_required", "no notice of this scope was given seven days ago or more")
+			return
+		}
 		if err != nil {
 			writeDomainError(w, err)
 			return

@@ -116,6 +116,14 @@ que a #1224 e a #1225 vão reutilizar existe, sem endpoint. O aviso aos usuário
 procedimento e **não foi divulgado**. A coleta segue desligada, e a E7 continua aberta. O cursor
 cumulativo não mudou.
 
+**Atualização da #1364, etapa 3 (31/12/2026): gate de coleta implementado e fechado.** A migration 000089
+põe a autorização de coletar no banco, e não na configuração. `CHAT_MESSAGE_EXPOSURE_ENABLED` sozinha não
+coleta nada. Abrir exige um ato aprovado que confere migrations, triggers, sequência (pela verificação
+oficial), avisos e o que já foi guardado. Com o gate aberto, ampliar uma policy exige aviso de 7 dias, e
+quem não foi avisado não é coletado. Um restore lógico volta fechado; um físico depende do procedimento
+([runbook](../runbooks/read-exposure-rollout-1364.md)). **O aviso não foi divulgado, ninguém autorizou a
+ativação e nada foi ativado.** D-6 segue pendente, e o cursor cumulativo não mudou.
+
 **Como ler.** Cada afirmação pertence a uma destas categorias:
 
 - **Fato:** comportamento atual, com evidência no código (arquivo e função ou

@@ -857,7 +857,10 @@ From #1217 on, chat-service reads `message_seq` to keep a shadow read claim,
 
 1. Remove every incompatible consumer: no slot, idle ones included, runs #1217 or
    later (which covers #1316 and #1218), and no client depends on the values.
-2. Run the down of any chat migration newer than 000081. For 000088
+2. Run the down of any chat migration newer than 000081. For 000089 (the collection
+   gate, #1364 E7), it refuses while the gate is open, and
+   `CHAT_MESSAGE_EXPOSURE_ENABLED` must be off everywhere. It keeps the exposures and
+   forgets who was given notice. For 000088
    (`message_exposure_removal`), `CHAT_MESSAGE_EXPOSURE_ENABLED` must be off
    everywhere, which the database cannot check: without its barrier, a write already
    running can bring back what an account deletion removed. It keeps the exposures.
@@ -938,12 +941,13 @@ psql -v ON_ERROR_STOP=1 -f scripts/db/invalidate-exposure-contexts.sql "$MIGRATI
 ```
 
 It gives each workspace a new mark, changes no receipt or policy, and can be
-repeated. Clients get a new context with their next sidebar. Keep
-`CHAT_MESSAGE_EXPOSURE_ENABLED` off until it has run. That variable stays off in
-every environment today: the collection gate of
-[`chat-read-exposure-1364.md`](../architecture/chat-read-exposure-1364.md), §13,
-is not met. Since #1364 stage 2 it opens `POST …/exposures` as well as the contexts,
-so turning it on starts collecting in every workspace whose policy allows it.
+repeated. Clients get a new context with their next sidebar. From 000089 on it also
+**closes the collection gate**, and opening it again needs the reference of this
+recovery. A logical restore is closed even before that, because the gate only holds
+for the database it was opened in. A snapshot or a point-in-time recovery keeps that
+identity: there, fencing and this script are the only protection. The whole order,
+with the notices and the policies, is §5 of
+[`read-exposure-rollout-1364.md`](read-exposure-rollout-1364.md).
 
 **Account deletions after a restore (migration 000088, #1226).** A restore also
 brings back the exposures of every account permanently deleted since the backup.
@@ -962,7 +966,7 @@ list is empty until one exists. The contract is §8.3 of the same document.
 **Before turning it on**, among the other items of the gate, the users must have been
 given notice: [`read-receipt-notice-1226.md`](read-receipt-notice-1226.md).
 
-**Turning it off** stops collection at once and keeps what was recorded. Open tabs get
+**Turning it off** (section 16i) stops collection at once and keeps what was recorded. Open tabs get
 `404`, drop what they had pending and stop. A tab that got a `404` from an old slot during a
 switch also stops for that conversation until it is reloaded: exposures are lost, never
 invented. Watch `chat_message_exposure_requests_total{result}`: `stale` rises after a
@@ -3317,6 +3321,42 @@ database still records the capability as open and the seeding stays refused.
 Opening again needs a new approval, the seeding of
 step 3 once more and the same gate. Messages read while it was open may then count
 as unread again.
+
+## 16i. Read exposure collection (issue #1364, E7)
+
+`CHAT_MESSAGE_EXPOSURE_ENABLED` lets chat-service collect which messages each person
+was shown. It ships **off**, a deploy never opens it, and alone it collects nothing:
+the database has a gate of its own (`chat/000089`), and a reader who was not given
+notice is never collected from.
+
+**Opening it in production is not approved.** What has to be true, and who has to
+approve it, is in [`read-exposure-rollout-1364.md`](read-exposure-rollout-1364.md).
+
+```bash
+make prod-message-exposure ARGS="--status"
+NCHAT_PROD_MESSAGE_EXPOSURE_APPROVAL='#<issue>' make prod-message-exposure ARGS="--set true"
+make prod-message-exposure ARGS="--set false"
+```
+
+The operation is the one of section 16b on its own key, with `MIGRATIONS_DATABASE_URL`
+as in section 16h.
+
+- **Opening** needs the approval and one settled release in every slot that has pods,
+  the rollback target included, whose chat-service carries
+  `nchat.io/capability-read-exposure-gate: v1`. A slot that cannot be read stops it. A
+  slot drained to zero is not a rollback target and is left out. Then the database
+  opens its gate, or refuses with every reason, and only then the key changes. After a
+  restore, also set `NCHAT_PROD_MESSAGE_EXPOSURE_RESTORE_REF`.
+- **Closing** needs no approval. The database goes first, which stops both slots at
+  once, and the key follows even when the database cannot be reached. If the command
+  says that the database is still open, run it again.
+- **While it is open**, `cutover.sh` and `rollback.sh` refuse a slot from before the
+  gate. Close the collection, which erases nothing, and run them again.
+- **If opening stops after the database opened**, nothing is collected while the key
+  is `false`. Run it again, or close it.
+
+Change the key only with this command: re-applying the shared overlay sets it back to
+`"false"` and leaves the gate open.
 
 ## 17. Troubleshooting
 

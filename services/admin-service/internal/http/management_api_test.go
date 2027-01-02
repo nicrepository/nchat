@@ -1011,6 +1011,16 @@ func TestReadReceipts_AnswerOnlyTheConfiguration(t *testing.T) {
 	}
 }
 
+// Its own code: the console has to say what is missing, not that "something changed".
+func TestReadReceipts_SaysWhenTheNoticeIsMissing(t *testing.T) {
+	harness := managed(t, &managementStub{err: domain.ErrReadReceiptNoticeRequired}, domain.CapabilitySecurityManage)
+	cookie, csrf := harness.establish(t)
+	response := harness.do(harness.request(t, http.MethodPatch, "/policies/read-receipts/"+testWorkspaceID, cookie, csrf, `{"mode":"direct","reader_names":true}`))
+	if got := response.Body.String(); response.Code != http.StatusConflict || !strings.Contains(got, `"read_receipt_notice_required"`) {
+		t.Fatalf("update = %d %s", response.Code, got)
+	}
+}
+
 func TestUpdateUpload_AcceptsAWholeMiBValue(t *testing.T) {
 	stub := &managementStub{}
 	harness := managed(t, stub, domain.CapabilityInfrastructureManage)

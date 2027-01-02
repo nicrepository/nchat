@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runs apps/web/e2e/messaging/message-exposure-backend.spec.ts (issue #1226, P3)
-# against a disposable PostgreSQL, migrated by the real runner, and a local
-# chat-service with the capability open. Both are created here, listen on the
+# Runs apps/web/e2e/messaging/message-exposure-backend.spec.ts (issues #1226, P3,
+# and #1364, E7) against a disposable PostgreSQL, migrated by the real runner, and a
+# local chat-service with the capability open; the spec opens the collection gate
+# itself, with the operator's scripts. Both are created here, listen on the
 # loopback alone and are gone at the end; no shared environment is touched.
 #
 #   scripts/testing/message-exposure-e2e.sh [playwright arguments]

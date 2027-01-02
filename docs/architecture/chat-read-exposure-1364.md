@@ -5,8 +5,8 @@ aprovou as decisões A-1 a A-9 em 30/12/2026 (§14). Existem a tabela, o store, 
 detecção na tela, o envio pelo cliente e o novo gatilho de invalidação (E1 a E6, §15), além da
 policy por workspace, do contexto de acesso, da remoção por exclusão de conta e da autorização
 reutilizável para consultas (P1 a P6 da #1226; o aviso da P5 é texto, procedimento e scripts, e
-**não foi divulgado**). **A capability está desligada em todos os ambientes e o gate de coleta (E7,
-§13) não está cumprido**: nada é coletado, enviado ou exibido, e as duas issues seguem abertas. Os
+**não foi divulgado**). O gate de coleta (E7, §13) está implementado e **fechado**. **A capability está
+desligada em todos os ambientes e as condições do gate não estão cumpridas**: nada é coletado, enviado ou exibido, e as duas issues seguem abertas. Os
 detalhes técnicos T-1 a T-9 estão no §14.1.
 
 Complementa o [ADR-0006](../adr/0006-read-cursor-source-of-truth.md), §§4, 7, 8 e 14.3.1.
@@ -497,8 +497,9 @@ desligados, é obrigatório rodar `scripts/db/invalidate-exposure-contexts.sql` 
 tráfego. O script troca a marca de todos os workspaces e não toca em receipts (runbook, §3b.7.3).
 
 **Quem emite.** Só uma resposta que acabou de autorizar o leitor: a linha da sidebar, no campo
-`exposure_context`. Ele falta quando a capability está desligada ou a policy não permite
-receipts ali. Sem o campo, o cliente não coleta.
+`exposure_context`. Ele falta quando a capability está desligada, o gate está fechado, a pessoa não
+consta como avisada ou a policy não permite receipts ali (§13). Se isso não puder ser conferido, a
+sidebar é servida sem ele. Sem o campo, o cliente não coleta.
 
 | Situação                                          | Resultado                                                                      |
 | ------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -604,7 +605,8 @@ sem rota pública ou administrativa, para o fluxo futuro chamar.
    operação continua de onde parou. O fluxo não pode dar a exclusão por concluída antes do `nil`.
 4. **Depois de um restore,** repetir a remoção de cada conta excluída desde o backup e invalidar os
    contextos (runbook, §3b.7.3). Backups têm prazo próprio e não são reescritos. O registro de quais
-   contas foram excluídas precisa sobreviver ao restore, e isso cabe àquele fluxo.
+   contas foram excluídas precisa sobreviver ao restore, e isso cabe àquele fluxo. A abertura do gate
+   recusa exposições de contas que o banco sabe excluídas, e não enxerga as que o restore esqueceu.
 
 O fluxo deve ficar no auth-service, que não importa pacotes internos do chat-service. A remoção em si é
 a função `chat.remove_deleted_account_exposures(user_id, limite)`, com as mesmas garantias para
@@ -666,9 +668,18 @@ registro e a verificação estão em
   canal e responsável. Sem tabela nem tela novas.
 - **Verificação:** `scripts/db/verify-read-receipt-notice.sql` falha se algum workspace tem policy sem
   aviso com aquele escopo há 7 dias, **inclusive policies gravadas antes** de a coleta existir.
-- **O que falta para a E7,** e hoje a bloqueia: rodar o verificador no processo de ativação; recusar no
-  `PATCH` da policy a ampliação sem aviso; e garantir o aviso a contas novas antes da primeira coleta.
-  Nada disso existe no produto.
+- **Uma regra só:** `chat.read_receipt_notice_covers` (000089) decide se há aviso válido. O verificador,
+  a mudança de policy e a abertura do gate perguntam a ela. Um registro malformado não vale como aviso.
+- **Ampliar com a coleta ligada:** um trigger recusa, na transação que grava, aumentar o alcance ou ligar
+  nomes sem aviso válido. Vale para o `PATCH`, que responde `409`, e para SQL. Reduzir e desligar sempre
+  passam. A mudança e a abertura do gate disputam o mesmo lock, então nenhuma ignora a outra. Com o gate
+  fechado, configurar com antecedência continua permitido, e quem julga é a abertura.
+- **Quem foi avisado:** só é coletado quem consta em `chat.read_receipt_informed`, com um escopo que
+  cubra a policy **atual**. A única entrada é um registro administrativo que nomeia os destinatários de
+  uma versão já registrada naquele workspace. O registro do aviso não marca ninguém, porque ser membro
+  quando ele é feito não prova que a pessoa foi alcançada: ela podia estar suspensa, ou nem existir. Criar
+  ou reativar a conta, entrar por SSO, ser convidado ou abrir o NChat também não prova, e ninguém precisa
+  confirmar nada. Quem não consta usa o NChat normalmente e não gera exposição.
 
 ### 8.5 Autorização das consultas (P6)
 
@@ -861,30 +872,42 @@ ordena duas respostas entre si. Essa ordem é o que D-6 precisa decidir.
 - contexto de acesso (T-1) aprovado, implementado e testado nos casos do §7.2;
 - aviso divulgado há 7 dias ou mais em cada workspace com policy, registrado e conferido pelo
   verificador (§8.4). **Não feito**;
-- ampliação da policy e lista nominal recusadas sem aviso válido, e aviso garantido a contas novas
-  (§8.4). **Não implementado**;
+- ampliação da policy e lista nominal recusadas sem aviso válido, e contas novas fora da coleta até
+  serem avisadas (§8.4). Implementado;
 - 000088 aplicada, e o fluxo de exclusão definitiva, se existir, chamando a remoção (§8.3);
 - sequência ativa e zero `message_seq` nula;
 - nenhum slot anterior à release nova.
 
-A capability e a policy são chaves diferentes. A primeira é da operação e diz que o código está
-pronto. A segunda é do workspace e diz que a coleta é permitida. **As duas precisam permitir.**
+**O gate fica no banco (E7, migration 000089).** `chat.exposure_gate` nasce fechado e só abre por
+`scripts/db/open-exposure-collection.sql`, com a referência da aprovação e as releases provadas, se
+nenhuma condição faltar. Assim ele vale para todos os slots, releases e serviços ao mesmo tempo, e nem
+uma configuração nem um deploy o contornam. A sequência é conferida pela verificação oficial da #1216, e
+não por outra. O banco não vê os Deployments: quem prova os slots é `message-exposure.sh`, em produção,
+ou o operador. Procedimento, parada e restore: [runbook da
+E7](../runbooks/read-exposure-rollout-1364.md).
+
+A capability, o gate e a policy são chaves diferentes. A primeira diz que o processo pode tentar. O
+segundo, também da operação, diz que as condições foram cumpridas. A terceira é do workspace e diz que a
+coleta é permitida. **As três precisam permitir**, e a pessoa precisa ter sido avisada.
+
+- **Custo.** Duas consultas por requisição, avaliadas uma vez, e não por conversa: cerca de 17 µs e 15 µs
+  em PostgreSQL 18, na máquina de desenvolvimento.
 
 - **Mistura de versões.** Um pod antigo não conhece a tabela, não grava nela e responde `404` à
   rota. Uma revogação feita por ele troca a marca, porque o trigger está no banco.
 - **#1221 e #1222.** O gate exige `message_seq` completa, mas não que o unread já use a
   sequência. `CHAT_READ_COUNTS_INVALIDATION_ENABLED` só liga na fase 4.
 - **SEC-02.** O piso #1218 continua valendo para `/read`. A rota nova não o agrava.
-- **Rollback.** Desligar a capability interrompe a coleta e preserva os dados; o intervalo fica
-  sub-reportado. Abas abertas recebem `404`, descartam o que tinham e param. Voltar só a aplicação é seguro, com os triggers no lugar.
+- **Rollback.** Fechar o gate interrompe a coleta na hora, sem reiniciar, e desligar a capability a
+  completa. Os dados são preservados; o intervalo fica sub-reportado. Abas abertas recebem `404`, descartam o que tinham e param. Voltar só a aplicação é seguro, com os triggers no lugar.
 - **Downs.** O da tabela de exposição destrói receipts e deve recusar rodar com linhas, como o
   da 000084: é o que faz o da 000086. O das marcas e da policy (000087) recusa enquanto algum workspace
   permitir receipts, e a operação confere que a capability está desligada. Ele não apaga exposições. O da 000088 retira o índice, a
-  remoção e a barreira, sem tocar em exposições, e exige a capability desligada. Os da 000078 e 000079 ficam proibidos (§5.4).
+  remoção e a barreira, sem tocar em exposições, e exige a capability desligada. O da 000089 recusa com o gate aberto. Os da 000078 e 000079 ficam proibidos (§5.4).
 
 `CHAT_MESSAGE_EXPOSURE_ENABLED` existe desde P2, desligada por padrão e em todos os ambientes.
 Ela abre as duas metades juntas: a sidebar anuncia `exposure_context` e as rotas do §9 existem.
-**Não deve ser ligada antes do gate.**
+**Não deve ser ligada antes do gate.** Ligada sozinha, não coleta nada.
 
 ## 14. Decisões
 
@@ -914,7 +937,7 @@ na E3 e na E5. Só T-3 (D-6) segue sem proposta.
 | T-3 | **D-6:** ordem entre snapshots de contagem                                                                                 | Sem proposta                                                                                     | #1224   | Consulta |
 | T-4 | **Aprovado.** Onde guardar a policy e quem a administra                                                                    | Colunas em `chat.workspaces`, como as policies atuais. Administrada pelo admin-service           | #1226   | Coleta   |
 | T-5 | **Aprovado e implementado (P4).** Remoção por conta: índice por `user_id`, lotes e barreira por leitor                     | §8.3, com o custo medido. Depende de um fluxo de exclusão que ainda não existe                   | #1226   | Nada     |
-| T-6 | **Aprovado; divulgação não feita.** Aviso: texto, canal, 7 dias corridos e registro administrativo, sem ciência individual | §8.4. Faltam a divulgação e os bloqueios da E7                                                   | #1226   | Coleta   |
+| T-6 | **Aprovado; divulgação não feita.** Aviso: texto, canal, 7 dias corridos e registro administrativo, sem ciência individual | §8.4. Falta a divulgação. Os bloqueios da E7 existem                                             | #1226   | Coleta   |
 | T-7 | **Aprovado e implementado (P6).** Ex-membros na lista nominal                                                              | Contar sem nomear. §8.5                                                                          | #1226   | Nada     |
 | T-8 | **Aprovado; já era o comportamento.** Bits de uma mensagem excluída                                                        | Manter até o fim da conversa, sem consulta                                                       | #1226   | Nada     |
 | T-9 | **Calibrado.** 100 ids, 8 KiB, 60 requests por minuto, janela de 2 s, 1.000 pendências por conversa, 5.000 por aba         | §9, com as medidas do §6.8. Rever com a carga da #1232                                           | #1364   | Nada     |
@@ -923,8 +946,9 @@ na E3 e na E5. Só T-3 (D-6) segue sem proposta.
 
 ### #1364
 
-**Situação em 30/12/2026.** E1 a E6 implementados e inativos, com as ressalvas abaixo. A E7 não
-começou.
+**Situação em 31/12/2026.** E1 a E7 implementados e inativos, com as ressalvas abaixo. **Implementar a E7
+não cumpre o gate:** faltam a divulgação do aviso, os 7 dias, a autorização e a própria ativação, que
+são atos humanos.
 
 - **E2:** a policy, a sessão e o contexto passaram a ser conferidos no statement da gravação (P1 e P2).
 - **E3:** testada com o router, a sessão e o store reais em PostgreSQL 16 e 18
@@ -935,6 +959,10 @@ começou.
   banco foi conferido à parte, uma vez, com chat-service e PostgreSQL 18 reais e isolados.
 - **Limitação anterior a esta entrega:** numa conversa longa o bastante para ser virtualizada, um deep
   link pode não parar na mensagem pedida, com ou sem exposição. Só conta o que de fato aparece.
+- **E7:** §13 e §8.4. `exposure_gate_postgres_test.go` cobre a abertura e cada recusa, o aviso e os seus
+  limites, a concorrência entre policy e abertura, quem não foi avisado, o restore e o down.
+  `message-exposure-backend.spec.ts` abre o gate com os scripts reais e repete o caso não avisado, a
+  ampliação recusada e a parada sem reinício. `postgres-restore-test.sh` restaura um gate aberto.
 - **E6:** as origens da policy e da exclusão de conta (P4) estão preparadas, sem ser executadas.
 
 | Item | Entrega                                                                                                    | Depende de  |
@@ -950,7 +978,7 @@ começou.
 ### #1226
 
 **Situação em 31/12/2026.** P1 a P6 implementados e inativos, exceto a **divulgação do aviso** (P5),
-que é ato humano, e os bloqueios que a E7 precisa construir (§8.4).
+que é ato humano (§8.4).
 
 - **P3:** `exposure_eligibility_postgres_test.go` percorre sidebar, endpoint e banco em cada revogação,
   com as remoções e a readmissão por menção feitas pelo código do serviço.

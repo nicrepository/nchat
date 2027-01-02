@@ -105,6 +105,25 @@ describe("ReadReceiptSection", () => {
     expect(screen.getByRole("combobox")).toHaveValue("direct");
   });
 
+  it("says that a notice is missing, not that something failed", async () => {
+    show(
+      vi
+        .fn()
+        .mockResolvedValueOnce(listResponse())
+        .mockResolvedValue(
+          jsonResponse(
+            { error: { code: "read_receipt_notice_required", message: "no notice" } },
+            409,
+          ),
+        ),
+    );
+    await userEvent.selectOptions(await screen.findByRole("combobox"), "direct");
+    await userEvent.click(screen.getByRole("button", { name: "Salvar política" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "publicado e registrado há pelo menos 7 dias",
+    );
+  });
+
   it("pages forwards and back", async () => {
     const fetchMock = show(
       vi.fn().mockImplementation(async () => listResponse(undefined, "second")),

@@ -11,6 +11,9 @@ import { expect, test, type Page } from "@playwright/test";
  * Only who is signed in is answered here: auth-service is not part of this. The
  * realtime channel is left down on purpose, so every revocation below is one whose
  * event the client never got.
+ *
+ * The collection gate (#1364, E7) is the real one too: the notice, who was told and
+ * the opening are recorded by the operator's own scripts, in this throwaway database.
  */
 
 const backend = process.env.E2E_EXPOSURE_BACKEND ?? "";
@@ -45,6 +48,32 @@ function sql(statement: string): string {
   ).trim();
 }
 
+/** One of scripts/db, as the operator runs it: the owner of the schema, by psql. */
+function script(name: string, variables: Record<string, string>): void {
+  const bound = Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]);
+  execFileSync(
+    "docker",
+    [
+      "exec",
+      postgres,
+      ...["psql", "-qX", "-U", "nchat_migrator", "-d", "nchat", ...bound],
+      ...["-f", `/nchat/scripts/db/${name}`],
+    ],
+    { encoding: "utf8", stdio: "pipe" },
+  );
+}
+
+const RELEASE = `${"a".repeat(40)}:${"c".repeat(64)}`;
+const VERSION = "e2e-v1";
+const RESPONSIBLE = "responsavel@example.test";
+const openCollection = () =>
+  script("open-exposure-collection.sql", {
+    approval_ref: "#1364-e2e",
+    writer_releases: `dev=${RELEASE}`,
+  });
+const closeCollection = () => script("close-exposure-collection.sql", { reason: "e2e" });
+const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+
 const base64url = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
 
 function accessToken(user: string, session: string): string {
@@ -69,8 +98,11 @@ interface World {
   token: string;
 }
 
-/** A reader of their own, in a conversation of 60 messages of somebody else's. */
-function createWorld(kind: World["kind"]): World {
+/**
+ * A reader of their own, in a conversation of 60 messages of somebody else's. They
+ * joined after the notice, so they are told on their own, or not at all.
+ */
+function createWorld(kind: World["kind"], informed = true): World {
   const [target, reader, author, session] = Array.from({ length: 4 }, () => randomUUID());
   const column = kind === "channel" ? "channel_id" : "dm_conversation_id";
   sql(`
@@ -94,6 +126,16 @@ function createWorld(kind: World["kind"]): World {
       SELECT '${WORKSPACE}','${target}','${author}','Mensagem ' || i, now() - (100 - i) * interval '1 minute'
       FROM generate_series(1, ${MESSAGES}) i ORDER BY i;
     COMMIT;`);
+  if (informed) {
+    script("record-read-receipt-notice-recipients.sql", {
+      workspace: "default",
+      notice_version: VERSION,
+      recipients: `${reader}@example.test`,
+      delivered_at: ago(0),
+      channel: "e2e",
+      responsible_email: RESPONSIBLE,
+    });
+  }
   return { kind, target, reader, token: accessToken(reader, session) };
 }
 
@@ -192,6 +234,22 @@ test.describe("historical eligibility against the real backend (#1226)", () => {
   // One workspace, whose policy some of them change.
   test.describe.configure({ mode: "serial", timeout: 90_000 });
   test.skip(!backend, "needs scripts/testing/message-exposure-e2e.sh");
+  test.beforeAll(() => {
+    if (!backend) return;
+    sql(
+      `INSERT INTO auth.users(id,email,display_name) VALUES('${randomUUID()}','${RESPONSIBLE}','Responsável')`,
+    );
+    script("record-read-receipt-notice.sql", {
+      workspace: "default",
+      notice_version: VERSION,
+      mode: "direct_groups_and_channels",
+      reader_names: "false",
+      published_at: ago(8),
+      channel: "e2e",
+      responsible_email: RESPONSIBLE,
+    });
+    openCollection();
+  });
   // A request still being answered when a test ends is no failure of it.
   test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
 
@@ -249,4 +307,57 @@ test.describe("historical eligibility against the real backend (#1226)", () => {
       expect(recorded(world)).toEqual(before);
     });
   }
+
+  /** Reads to the end on a fresh page, waits for whatever was due, and says what was sent. */
+  async function readAll(page: Page, world: World) {
+    const state = await open(page, world);
+    await showLast(page);
+    await page.waitForTimeout(SETTLED);
+    return state;
+  }
+
+  test("somebody who was not told reads as ever and nothing is collected (#1364, E7)", async ({
+    page,
+  }) => {
+    const world = createWorld("channel", false);
+    const state = await readAll(page, world);
+    expect(state.statuses).toEqual([]);
+    expect(recorded(world)).toEqual([]);
+  });
+
+  test("the policy goes no wider than the notice while the gate is open (#1364, E7)", () => {
+    createWorld("channel");
+    const names = (on: boolean) =>
+      sql(
+        `UPDATE chat.workspaces SET read_receipts_reader_names = ${on} WHERE id = '${WORKSPACE}'`,
+      );
+    expect(() => names(true)).toThrow(/no notice of this read receipt scope/);
+    names(false);
+  });
+
+  test("closing stops the collection at once, without a restart, and erases nothing (#1364, E7)", async ({
+    page,
+  }) => {
+    const world = createWorld("dm");
+    await open(page, world);
+    await expect.poll(() => recorded(world).length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await page.waitForTimeout(SETTLED);
+    const before = recorded(world);
+    const last = messageId(world, "DESC");
+    expect(before).not.toContain(last);
+    closeCollection();
+    try {
+      await showLast(page);
+      await page.waitForTimeout(SETTLED);
+      expect(recorded(world)).toEqual(before);
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      expect((await readAll(page, world)).statuses).toEqual([]);
+      expect(recorded(world)).toEqual(before);
+    } finally {
+      openCollection();
+    }
+    await page.goto(`/chat/${world.kind}/${world.target}`);
+    await showLast(page);
+    await expect.poll(() => recorded(world), { timeout: 15_000 }).toContain(last);
+  });
 });

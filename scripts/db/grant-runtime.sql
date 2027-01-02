@@ -79,6 +79,13 @@ DO $$ BEGIN
   GRANT SELECT ON chat.access_marks TO nchat_app;
  END IF;
 END $$;
+-- The collection gate and who was informed (chat/000089): the owner's scripts alone.
+DO $$ BEGIN
+ IF to_regclass('chat.exposure_gate') IS NOT NULL THEN
+  REVOKE ALL ON chat.exposure_gate, chat.read_receipt_informed FROM nchat_app;
+  GRANT SELECT ON chat.exposure_gate, chat.read_receipt_informed TO nchat_app;
+ END IF;
+END $$;
 DO $$ BEGIN
  IF to_regnamespace('message_sequence_private') IS NOT NULL THEN
   PERFORM message_sequence_private.restrict_runtime();

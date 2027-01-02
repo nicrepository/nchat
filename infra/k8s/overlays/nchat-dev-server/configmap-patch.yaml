@@ -65,6 +65,10 @@ data:
   CHAT_MEETING_TIMELINE_CARDS_ENABLED: "true"
   # Issue #1060: one release runs here, chat and media together.
   CHAT_MEETING_CALLS_ENABLED: "true"
+  # Issue #1364, E7: collecting individual read exposures. Off until the notice,
+  # its seven days and the approval exist; true alone collects nothing while the
+  # database's gate is closed. docs/runbooks/read-exposure-rollout-1364.md.
+  CHAT_MESSAGE_EXPOSURE_ENABLED: "false"
   # RF-21 capacity. Stated explicitly per environment rather than left to the
   # application default, because the right numbers depend on the Cloudflare plan
   # this cluster is billed under and no code may assume one.
