@@ -171,6 +171,9 @@ func sequenceSetup(t *testing.T) (string, *pgx.Conn) {
 		CREATE TABLE auth.user_sessions(
 		  id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
 		  revoked_at timestamptz,idle_expires_at timestamptz NOT NULL DEFAULT 'infinity',absolute_expires_at timestamptz);
+		CREATE TABLE auth.admin_audit_events(
+		  id bigserial PRIMARY KEY,occurred_at timestamptz NOT NULL DEFAULT now(),actor_user_id uuid,
+		  action text NOT NULL,resource text,result text NOT NULL,metadata jsonb NOT NULL DEFAULT '{}');
 	`)
 	// The baseline is every chat migration before 000078; sequenceMigrateUp
 	// applies 000078, 000079 and everything after them, in deployment order.
@@ -717,7 +720,8 @@ func TestMessageSequencePostgreSQL_GrantsAndDown(t *testing.T) {
 	sequenceExec(t, owner, sequenceScript(t, "grant-runtime.sql"))
 	sequenceExec(t, app, "UPDATE chat.messages SET status='deleted',body_text='edited'")
 	sequenceScalar(t, app, "SELECT message_seq FROM chat.messages", int64(1))
-	// The runbook's order: newer chat migrations (000088, 000087, 000086, 000085, 000084, 000083, 000082, 000081, 000080) go down first.
+	// The runbook's order: newer chat migrations (000089, 000088, 000087, 000086, 000085, 000084, 000083, 000082, 000081, 000080) go down first.
+	sequenceExec(t, owner, readChatMigration(t, exposureGateDown))
 	sequenceExec(t, owner, readChatMigration(t, "000088_message_exposure_removal.down.sql"))
 	sequenceExec(t, owner, readChatMigration(t, "000087_read_receipt_policy.down.sql"))
 	sequenceExec(t, owner, readChatMigration(t, "000086_message_exposure.down.sql"))

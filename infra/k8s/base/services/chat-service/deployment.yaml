@@ -46,6 +46,10 @@ spec:
         # #1221). Unread by message_seq is not opened while, and no slot is
         # promoted after it was opened where, chat-service lacks it.
         nchat.io/capability-message-seq-unread: "v1"
+        # This build asks the database's gate before it collects a read exposure
+        # (issue #1364, E7). Collection is not opened while, and no slot is
+        # promoted during it where, chat-service lacks it.
+        nchat.io/capability-read-exposure-gate: "v1"
     spec:
       serviceAccountName: nchat-chat-service
       automountServiceAccountToken: false

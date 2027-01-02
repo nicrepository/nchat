@@ -62,10 +62,15 @@ func receiptsAllowed(target readTarget) string {
 // ExposureContexts returns the reader's access context for every conversation
 // they may read now and whose type the policy allows receipts in, keyed like
 // ReadStates. One statement for the whole sidebar, which writes nothing.
+//
+// There is none at all while the collection gate is closed or the reader was not
+// given notice of the policy's scope (chat/000089). Both are subqueries of their
+// own, so they are asked once and not once per conversation.
 func (s *PGXMessageExposureStore) ExposureContexts(ctx context.Context, workspaceID, userID, sessionID string) (map[string]string, error) {
 	list := func(kind string) string {
 		target := readTargets[kind]
-		return `SELECT '` + kind + `', conv.id::text, ` + accessContext(target, "$3") + target.visible + ` AND ` + receiptsAllowed(target)
+		return `SELECT '` + kind + `', conv.id::text, ` + accessContext(target, "$3") + target.visible + ` AND ` + receiptsAllowed(target) +
+			` AND (SELECT chat.exposure_collection_open()) AND (SELECT chat.reader_was_informed($1::uuid, $2::uuid))`
 	}
 	rows, err := s.pool.Query(ctx,
 		list(ConversationReadTargetChannel)+` UNION ALL `+list(ConversationReadTargetDM), workspaceID, userID, sessionID)

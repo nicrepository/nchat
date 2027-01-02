@@ -12,6 +12,11 @@
 -- mode and reader_names are the widest scope the text described. It changes no
 -- policy, no capability and no receipt. A missing variable is a syntax error and
 -- records nothing.
+--
+-- It tells the seven days and the scope, and nobody's name: it marks no one as given
+-- notice. Who is a member when this runs does not say whom the notice reached. Those
+-- it did reach are named with record-read-receipt-notice-recipients.sql, and nothing
+-- is collected from the others.
 \set ON_ERROR_STOP on
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -42,7 +47,7 @@ BEGIN
     INSERT INTO auth.admin_audit_events (actor_user_id, action, resource, result, metadata)
     VALUES (v_user, 'admin.policy.read_receipts.notice', 'admin.workspace:' || v_workspace, 'success', jsonb_build_object(
         'workspace_id', v_workspace::text, 'notice_version', notice->>'version', 'mode', notice->>'mode',
-        'reader_names', notice->>'reader_names', 'published_at', to_char(v_published AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+        'reader_names', notice->>'reader_names', 'published_at', to_char(v_published AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
         'channel', notice->>'channel', 'responsible_user_id', v_user::text));
 END;
 $$;

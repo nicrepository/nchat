@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -416,23 +417,23 @@ func (h *SidebarHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if body.DMConvs == nil {
 		body.DMConvs = []sidebarDMJSON{}
 	}
-	if err := h.addExposureContexts(r, data.Workspace.ID, userID, &body); err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "internal error")
-		return
-	}
+	h.addExposureContexts(r, data.Workspace.ID, userID, &body)
 
 	httputil.WriteJSON(w, http.StatusOK, body)
 }
 
-// addExposureContexts fills the rows the policy allows receipts in, if any.
-func (h *SidebarHandler) addExposureContexts(r *http.Request, workspaceID, userID string, body *sidebarResponseBody) error {
+// addExposureContexts fills the rows receipts are collected in, if any. When that
+// cannot be known there are none, so nothing is collected, and the sidebar is
+// served as ever: receipts never cost anybody their conversations (#1364, E7).
+func (h *SidebarHandler) addExposureContexts(r *http.Request, workspaceID, userID string, body *sidebarResponseBody) {
 	provider, ok := h.svc.(sidebarExposureProvider)
 	if !ok {
-		return nil
+		return
 	}
 	contexts, err := provider.ExposureContexts(r.Context(), workspaceID, userID, GetContextSessionID(r))
 	if err != nil {
-		return err
+		slog.ErrorContext(r.Context(), "exposure contexts unavailable; the sidebar goes without", slog.Any("error", err))
+		return
 	}
 	for i := range body.Channels {
 		body.Channels[i].ExposureContext = contexts[service.ReadTargetChannel+"\x00"+body.Channels[i].ID]
@@ -440,7 +441,6 @@ func (h *SidebarHandler) addExposureContexts(r *http.Request, workspaceID, userI
 	for i := range body.DMConvs {
 		body.DMConvs[i].ExposureContext = contexts[service.ReadTargetDM+"\x00"+body.DMConvs[i].ID]
 	}
-	return nil
 }
 
 func mapChannels(channels []service.SidebarChannel) []sidebarChannelJSON {

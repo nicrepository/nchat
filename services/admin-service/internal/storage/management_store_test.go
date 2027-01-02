@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	pgxmock "github.com/pashagolub/pgxmock/v2"
 
 	"github.com/nicrepository/nchat/libs/go/platform/channelmembership"
@@ -1454,6 +1455,13 @@ func TestUpdateReadReceiptPolicy_WritesOnlyWhatItCouldAuthorize(t *testing.T) {
 			m.ExpectQuery(`UPDATE chat.workspaces`).WithArgs(anyArgs(3)...).WillReturnError(boom)
 			m.ExpectRollback()
 		}, boom},
+		"no notice while exposures are collected": {func(m pgxmock.PgxPoolIface) {
+			m.ExpectBegin()
+			expectAuthorized(m, string(domain.CapabilitySecurityManage))
+			m.ExpectQuery(`UPDATE chat.workspaces`).WithArgs(anyArgs(3)...).
+				WillReturnError(&pgconn.PgError{Code: "55000", ConstraintName: "read_receipt_notice_required"})
+			m.ExpectRollback()
+		}, domain.ErrReadReceiptNoticeRequired},
 		"commit failed": {func(m pgxmock.PgxPoolIface) {
 			m.ExpectBegin()
 			expectAuthorized(m, string(domain.CapabilitySecurityManage))

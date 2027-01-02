@@ -38,6 +38,7 @@ ADMIN_PASSWORD=test-admin-password
 MIGRATOR_PASSWORD=test-migrator-password
 APP_PASSWORD=test-app-password
 SCHEMAS=(auth chat files)
+GATE_RELEASE="blue=$(printf '%040d' 0):$(printf '%064d' 0)"
 
 ERRORS=0
 fail() { echo "  [FAIL] $*" >&2; ERRORS=$((ERRORS + 1)); }
@@ -253,6 +254,21 @@ check_restored_sequences() {
     fail "the restore did not keep history below the publications"
 }
 
+# The read exposure gate (chat/000089) comes back saying it is open, and is not: it
+# opens for this database again only with a reference of what was done after the
+# restore. The controls it sealed have to survive the dump's own rewriting.
+check_restored_exposure_gate() {
+  [[ "$(scalar "SELECT is_open || ' ' || chat.exposure_collection_open() FROM chat.exposure_gate")" == 'true false' ]] ||
+    fail "a restored exposure gate is not closed"
+  expect_refusal "opening the restored exposure gate without accounting for the restore" 55000 \
+    "read exposure collection stays closed: recovery: this database was restored" \
+    as_migrator -v approval_ref='#1364-restore-test' -v writer_releases="$GATE_RELEASE" -f /tmp/open-exposure-collection.sql
+  as_migrator -v approval_ref='#1364-restore-test' -v writer_releases="$GATE_RELEASE" -v restore_ref='#1364-restored' \
+    -f /tmp/open-exposure-collection.sql >/dev/null ||
+    fail "the restored exposure gate cannot be opened with its restore reference"
+  [[ "$(scalar "SELECT chat.exposure_collection_open()")" == t ]] || fail "the exposure gate did not open after the restore"
+}
+
 # The disaster recovery the database OID alone cannot tell apart: a fresh cluster
 # initialized like the source gives its database the source OID.
 check_restore_into_another_cluster() {
@@ -274,6 +290,7 @@ check_restore_into_another_cluster() {
   run_bootstrap
   docker cp "$GRANTS" "$CONTAINER:/tmp/grant-runtime.sql" >/dev/null
   docker cp "$ROOT_DIR/scripts/db/recover-message-seq-restore.sql" "$CONTAINER:/tmp/recover-message-seq-restore.sql" >/dev/null
+  docker cp "$ROOT_DIR/scripts/db/open-exposure-collection.sql" "$CONTAINER:/tmp/open-exposure-collection.sql" >/dev/null
   docker exec "$source" cat /tmp/nchat.dump | docker exec -i "$CONTAINER" sh -c 'cat > /tmp/nchat.dump' ||
     { fail "could not copy the dump to the second cluster"; return; }
   restore_as_migrator || return
@@ -286,6 +303,7 @@ check_restore_into_another_cluster() {
          AND source_system_identifier = $SOURCE_SYSTEM AND restored_system_identifier <> $SOURCE_SYSTEM")" == 1 ]] ||
     fail "the cross-cluster restore did not audit both clusters"
   check_restored_sequences
+  check_restored_exposure_gate
   ok "restored into another cluster under the same OID with the source proof, sequences continuing"
 }
 
@@ -303,6 +321,7 @@ main() {
   docker cp "$GRANTS" "$CONTAINER:/tmp/grant-runtime.sql" >/dev/null
   docker cp "$ROOT_DIR/scripts/db/activate-message-seq.sql" "$CONTAINER:/tmp/activate-message-seq.sql" >/dev/null
   docker cp "$ROOT_DIR/scripts/db/recover-message-seq-restore.sql" "$CONTAINER:/tmp/recover-message-seq-restore.sql" >/dev/null
+  docker cp "$ROOT_DIR/scripts/db/open-exposure-collection.sql" "$CONTAINER:/tmp/open-exposure-collection.sql" >/dev/null
   docker cp "$ROOT_DIR/scripts/db/backfill-message-seq.sh" "$CONTAINER:/tmp/backfill-message-seq.sh" >/dev/null
   apply_migrations
   as_migrator -f /tmp/grant-runtime.sql >/dev/null
@@ -336,6 +355,11 @@ main() {
   [[ "$(scalar "SELECT string_agg(message_seq::text, ',' ORDER BY created_at) FROM chat.messages")" == '1,-1' ]] ||
     fail "backfill did not distinguish history from the backdated publication"
   ok "backfill-message-seq.sh numbered only history under the activation barrier"
+  # This test applies the files itself, so it writes the runner's record the gate reads.
+  as_migrator -c "CREATE TABLE public.schema_migrations(domain text, filename text, dirty boolean, in_progress boolean)" \
+    -c "INSERT INTO public.schema_migrations SELECT 'chat', '0000' || n || '_applied', false, false FROM generate_series(86, 89) n" \
+    -v approval_ref='#1364-restore-test' -v writer_releases="$GATE_RELEASE" -f /tmp/open-exposure-collection.sql >/dev/null ||
+    fail "the exposure gate did not open"
   BASELINE="$(owned_tables nchat_migrator)" || exit 1
   [[ "$BASELINE" -gt 0 ]] || fail "migrations created no tables owned by nchat_migrator"
   ok "migrations applied as nchat_migrator; it owns $BASELINE tables"
@@ -395,6 +419,7 @@ main() {
          AND restored_system_identifier = $SOURCE_SYSTEM AND restored_database <> $SOURCE_OID")" == 1 ]] ||
     fail "verified restore did not audit the migration identity, its origin and its destination"
   check_restored_sequences
+  check_restored_exposure_gate
   ok "restored as nchat_migrator and re-applied the runtime grants"
   echo
 

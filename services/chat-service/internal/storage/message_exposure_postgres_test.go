@@ -59,9 +59,12 @@ func newExposureWorld(t *testing.T, target exposureTarget) exposureWorld {
 	return exposureWorld{target, dsn, owner, app, storage.NewPGXMessageExposureStore(sequencePool(t, dsn))}
 }
 
-// openReceipts gives the reader a session and the workspace its widest policy.
+// openReceipts gives the reader a session and the workspace its widest policy, with
+// the collection gate open and everybody told: what these tests are about begins
+// there. The gate itself is exposure_gate_postgres_test.go's.
 func openReceipts(t *testing.T, conn *pgx.Conn) {
 	t.Helper()
+	openCollection(t, conn)
 	sequenceExec(t, conn, `INSERT INTO auth.user_sessions(id,user_id) VALUES($1,$2)`, exposureSession, sequenceUser2)
 	sequenceExec(t, conn, `UPDATE chat.workspaces SET read_receipts_mode = 'direct_groups_and_channels' WHERE id = $1`, sequenceW)
 }
@@ -460,6 +463,8 @@ func TestMessageSequencePostgreSQL_ExposureTableRefusesInconsistentRows(t *testi
 	channel, direct, foreignChannel := ptr(sequenceC), ptr(exposureDirect), ptr(sequenceC2)
 	const maxBlock = int64(1)<<55 - 1
 	bit := ptr(1)
+	// It would leave most of these out in silence before a constraint saw them.
+	sequenceExec(t, w.owner, `ALTER TABLE chat.message_exposure DISABLE TRIGGER message_exposure_collection_gate`)
 	for _, tc := range []struct {
 		name        string
 		channel, dm *string
@@ -514,11 +519,15 @@ func TestMessageSequencePostgreSQL_ExposureMigrationKeepsReceipts(t *testing.T) 
 	if !found {
 		t.Fatal("the down of 000086 lost its guard markers: a refusal would leave it dirty")
 	}
-	sequenceExec(t, w.owner, guard)
-	sequenceExec(t, w.owner, down)
-	sequenceScalar(t, w.owner, `SELECT to_regclass('chat.message_exposure') IS NULL AND NOT EXISTS (
-		SELECT 1 FROM pg_proc WHERE proname = 'message_exposure_minutes_match')`, true)
-	sequenceExec(t, w.owner, up)
+	w.withoutGate(t, func() {
+		sequenceExec(t, w.owner, readChatMigration(t, exposureRemovalDown))
+		sequenceExec(t, w.owner, guard)
+		sequenceExec(t, w.owner, down)
+		sequenceScalar(t, w.owner, `SELECT to_regclass('chat.message_exposure') IS NULL AND NOT EXISTS (
+			SELECT 1 FROM pg_proc WHERE proname = 'message_exposure_minutes_match')`, true)
+		sequenceExec(t, w.owner, up)
+		sequenceExec(t, w.owner, readChatMigration(t, strings.Replace(exposureRemovalDown, ".down.", ".up.", 1)))
+	})
 	sequenceExec(t, w.owner, sequenceScript(t, "grant-runtime.sql"))
 	sequenceScalar(t, w.app, `SELECT count(*) FROM chat.message_exposure`, int64(0))
 	sequenceScalar(t, w.app, `SELECT read_seq FROM chat.conversation_read_state`, int64(9))

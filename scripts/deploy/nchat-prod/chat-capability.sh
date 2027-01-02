@@ -242,11 +242,13 @@ verify_slots() {
 # activation before the first write is possible (before_enable), and proves it
 # again once both slots restarted (after_enable). Closing a gate needs none, but
 # message-seq-unread.sh measures what it costs before it is confirmed
-# (before_disable) and records it once no slot has the value (after_disable).
+# (before_disable) and records it once no slot has the value (after_disable), and
+# message-exposure.sh stops the database before the pods (at_disable, confirmed).
 capability_precheck() { :; }
 capability_before_enable() { :; }
 capability_after_enable() { :; }
 capability_before_disable() { :; }
+capability_at_disable() { :; }
 capability_after_disable() { :; }
 
 capability_main() {
@@ -273,7 +275,7 @@ capability_main() {
     capability_before_disable
   fi
   confirm "Set $NCHAT_PROD_CAPABILITY_KEY=$value in production"
-  [[ "$value" != "true" ]] || capability_before_enable
+  if [[ "$value" == "true" ]]; then capability_before_enable; else capability_at_disable; fi
   apply_value "$value"
   restart_slots
   verify_slots "$value"

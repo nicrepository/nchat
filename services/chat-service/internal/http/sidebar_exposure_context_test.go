@@ -60,7 +60,8 @@ func TestSidebarHandler_CarriesAnExposureContextOnlyWhereGiven(t *testing.T) {
 	}
 
 	failing := &exposingSidebarProvider{stubSidebarProvider: stubSidebarProvider{data: data}, failure: errors.New("secret detail")}
-	if got := get(failing); got.Code != http.StatusInternalServerError || strings.Contains(got.Body.String(), "secret") {
-		t.Fatalf("failing: %d %s", got.Code, got.Body)
+	// Not knowing is not collecting, and it takes nothing else down with it.
+	if got := get(failing); got.Code != http.StatusOK || got.Body.String() != before.Body.String() {
+		t.Fatalf("failing: %d %s\nwant %s", got.Code, got.Body, before.Body)
 	}
 }

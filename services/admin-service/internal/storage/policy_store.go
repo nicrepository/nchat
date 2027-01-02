@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/nicrepository/nchat/libs/go/platform/readreceiptpolicy"
 	"github.com/nicrepository/nchat/services/admin-service/internal/domain"
@@ -246,6 +247,10 @@ const updateReadReceiptsStatement = `
 // returns the one it replaced. The authority to do it is re-proved first, in the
 // same transaction. Replacing the workspace's access mark is the database's job:
 // a trigger does it for every writer (chat/000087), in this transaction too.
+//
+// So is refusing to reach further than the notice people were given, while exposures
+// are being collected (chat/000089): the database knows whether they are, and this
+// service's configuration does not. Narrowing is never refused.
 func (s *PGXPolicyStore) UpdateReadReceiptPolicy(ctx context.Context, authorization domain.MutationAuthorization, workspaceID string, policy readreceiptpolicy.Policy) (domain.ReadReceiptPolicy, readreceiptpolicy.Policy, error) {
 	var updated domain.ReadReceiptPolicy
 	var previous readreceiptpolicy.Policy
@@ -266,6 +271,10 @@ func (s *PGXPolicyStore) UpdateReadReceiptPolicy(ctx context.Context, authorizat
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ReadReceiptPolicy{}, previous, domain.ErrNotFound
+		}
+		var refused *pgconn.PgError
+		if errors.As(err, &refused) && refused.ConstraintName == "read_receipt_notice_required" {
+			return domain.ReadReceiptPolicy{}, previous, domain.ErrReadReceiptNoticeRequired
 		}
 		return domain.ReadReceiptPolicy{}, previous, fmt.Errorf("update read receipt policy: %w", err)
 	}

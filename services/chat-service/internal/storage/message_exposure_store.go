@@ -14,8 +14,9 @@ import (
 //
 // The statement that writes is the one that decides: access, the workspace's
 // policy, the session and the access context (#1226) are all checked in it. Its
-// caller is POST …/exposures, which exists only while the capability is open; the
-// activation (E7) comes later.
+// caller is POST …/exposures, which exists only while the capability is open. The
+// capability is not enough: the database's own gate (chat/000089, E7) has to be
+// open and the reader informed, here and again in a trigger no writer can skip.
 type PGXMessageExposureStore struct {
 	pool Pool
 }
@@ -39,6 +40,10 @@ func exposureMinute(instant string) string {
 // be given now. It is one snapshot (decision T-2): a write that started before a
 // revocation committed may finish, and none that starts after it is accepted.
 //
+// authorized is empty while the collection gate is closed: the same 404 as a server
+// without the capability. A reader who was not given notice of the policy's scope
+// has no current context, whatever they send.
+//
 // The sequences are the messages' own, never the caller's. An id that is not an
 // active user message of this conversation, written by somebody else and already
 // numbered, is ignored without saying which. >> and & round towards minus
@@ -60,9 +65,11 @@ func recordExposuresQuery(target readTarget) string {
 	}
 	return `
 		WITH authorized AS (` + target.authorized + `
+			  AND (SELECT chat.exposure_collection_open())
 		), current AS (
 			` + receiptConversation(target) + `
 			  AND ` + accessContext(target, "$5") + ` = $6::text
+			  AND (SELECT chat.reader_was_informed($1::uuid, $2::uuid))
 		), seen AS (
 			SELECT DISTINCT m.message_seq AS seq
 			FROM chat.messages m
@@ -95,9 +102,10 @@ func recordExposuresQuery(target readTarget) string {
 // true the new bits are committed; that is what a read counts invalidation may
 // start from.
 //
-// A conversation the caller may not read, or that does not exist, is ErrNotFound.
-// One they may read is ErrExposureContextStale when accessContext is not the
-// current one, the session ended or the policy has no receipts there: which of
+// A conversation the caller may not read, or that does not exist, is ErrNotFound,
+// and so is any while nothing is collected here. One they may read is
+// ErrExposureContextStale when accessContext is not the current one, the session
+// ended, the policy has no receipts there or they were not given notice: which of
 // them is not said, because the answer is the same, to drop those exposures and
 // take a new context from the sidebar. Limits on the batch belong to the
 // endpoint.

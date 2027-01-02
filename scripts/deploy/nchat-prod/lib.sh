@@ -53,6 +53,11 @@ NCHAT_PROD_PRESENCE_ACTIVATED_ANNOTATION='nchat.io/manual-presence-activated'
 # frontier carries, and when, and on whose approval, the capability was opened.
 NCHAT_PROD_SEQ_UNREAD_CAPABILITY_ANNOTATION='nchat.io/capability-message-seq-unread'
 NCHAT_PROD_SEQ_UNREAD_ACTIVATED_ANNOTATION='nchat.io/message-seq-unread-activated'
+
+# Read exposures (issue #1364, E7): the key that lets chat-service collect them, and
+# what a chat-service that asks the database's gate first carries.
+NCHAT_PROD_EXPOSURE_KEY=CHAT_MESSAGE_EXPOSURE_ENABLED
+NCHAT_PROD_EXPOSURE_CAPABILITY_ANNOTATION='nchat.io/capability-read-exposure-gate'
 # The slot the first production release is established in. Blue is the baseline
 # by definition; bootstrap.sh and the baseline smoke both read it from here so
 # the two cannot disagree about which slot that is.
@@ -826,19 +831,24 @@ require_presence_capable_target() {
 
 # ── unread by message_seq (issue #1221) ─────────────────────────────────────
 
-# One line per way a slot's chat-service could run without writing the unread
-# frontier. The modes are slot_presence_gaps'.
-slot_seq_unread_gaps() {
-  local slot="$1" mode="$2" deployment="chat-service-$1" component capability replicas pods
+# chat_capability_gaps <slot> <mode> <annotation> <what a pod without it does>
+# One line per way a slot's chat-service could run without the annotation. The
+# modes are slot_presence_gaps'.
+chat_capability_gaps() {
+  local slot="$1" mode="$2" annotation="$3" without="$4" deployment="chat-service-$1" component capability replicas pods
   component="$(deployment_component "$deployment")" || return 1
   [[ -n "$component" ]] || return 0
-  capability="$(deployment_template_annotation "$deployment" "$NCHAT_PROD_SEQ_UNREAD_CAPABILITY_ANNOTATION")" || return 1
+  capability="$(deployment_template_annotation "$deployment" "$annotation")" || return 1
   replicas="$(deployment_replicas "$deployment")" || return 1
   if [[ "$capability" != v1 && ("$mode" == promotable || "${replicas:-0}" != 0) ]]; then
-    echo "deployment $deployment: its pod template does not carry $NCHAT_PROD_SEQ_UNREAD_CAPABILITY_ANNOTATION=v1"
+    echo "deployment $deployment: its pod template does not carry $annotation=v1"
   fi
-  pods="$(pods_lacking_annotation "$component" "$slot" "$NCHAT_PROD_SEQ_UNREAD_CAPABILITY_ANNOTATION" v1)" || return 1
-  sed -n 's/^\(..*\)$/pod \1 ('"$deployment"'): does not write the unread frontier/p' <<<"$pods"
+  pods="$(pods_lacking_annotation "$component" "$slot" "$annotation" v1)" || return 1
+  sed -n 's/^\(..*\)$/pod \1 ('"$deployment"'): '"$without"'/p' <<<"$pods"
+}
+
+slot_seq_unread_gaps() {
+  chat_capability_gaps "$1" "$2" "$NCHAT_PROD_SEQ_UNREAD_CAPABILITY_ANNOTATION" 'does not write the unread frontier'
 }
 
 require_seq_unread_capable_cluster() {
@@ -882,6 +892,27 @@ require_seq_unread_capable_target() {
   [[ -n "$gaps" ]] || return 0
   echo "$gaps" >&2
   prod_fail "unread by message_seq has been opened in production ($activated) and slot $target runs a build from before issue #1221: it does not write the unread frontier, so a message marked as unread there would stay hidden. Promote a release from #1221 on. Closing the capability does not make this safe. Runbook, section 16h."
+}
+
+# ── read exposures (issue #1364, E7) ────────────────────────────────────────
+
+slot_exposure_gaps() {
+  chat_capability_gaps "$1" "$2" "$NCHAT_PROD_EXPOSURE_CAPABILITY_ANNOTATION" 'does not know the collection gate'
+}
+
+# The promotion guard, for cutover and rollback, while exposures are collected.
+# Closing the collection is what lifts it: the database keeps out what an older
+# release would still write.
+require_exposure_capable_target() {
+  local target="$1" enabled gaps
+  enabled="$(kubectl get configmap "$NCHAT_PROD_CONFIGMAP" -n "$NCHAT_PROD_NAMESPACE" -o "jsonpath={.data.$NCHAT_PROD_EXPOSURE_KEY}")" ||
+    prod_fail "could not read whether read exposures are collected ($NCHAT_PROD_CONFIGMAP); slot $target is not promoted without knowing"
+  [[ "$enabled" == true ]] || return 0
+  gaps="$(slot_exposure_gaps "$target" promotable)" ||
+    prod_fail "could not read the chat-service of slot $target; it is not promoted without knowing"
+  [[ -n "$gaps" ]] || return 0
+  echo "$gaps" >&2
+  prod_fail "read exposures are being collected and slot $target runs a build from before the collection gate (issue #1364, E7). Close the collection first (make prod-message-exposure ARGS=\"--set false\"), which is immediate and erases nothing, and run this again. Runbook, section 16i."
 }
 
 # The manual presence readers a rendered release would start without the

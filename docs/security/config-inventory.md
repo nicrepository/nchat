@@ -135,7 +135,7 @@ inventario e do NChat, nao do console.
 | `CHAT_MEETING_CALLS_ENABLED`                                                                       | chat-service         | #1060; gate da entrada na chamada da reunião                                           |
 | `CHAT_MESSAGE_SEQ_UNREAD_ENABLED`                                                                  | chat-service         | #1221; gate do não lido por message_seq                                                |
 | `CHAT_READ_COUNTS_INVALIDATION_ENABLED`                                                            | chat-service         | #1222; gate do sinal read_counts.invalidated                                           |
-| `CHAT_MESSAGE_EXPOSURE_ENABLED`                                                                    | chat-service         | #1226/#1364; contexto e rota de exposições. Deve ficar desligado até o gate de coleta. |
+| `CHAT_MESSAGE_EXPOSURE_ENABLED`                                                                    | chat-service         | #1226/#1364; exposições. Desligado até o gate de coleta; sozinha, ela não coleta nada. |
 | `CHAT_LINK_SAFETY_ENABLED`                                                                         | chat-service         | RF-21; sem credencial o servico nao sobe                                               |
 | `CHAT_LINK_SAFETY_GOOGLE_WEBRISK_API_KEY`                                                          | chat-service         | Segredo. Provider primario (Google Web Risk)                                           |
 | `CHAT_LINK_SAFETY_CLOUDFLARE_ACCOUNT_ID`                                                           | chat-service         | Segredo. Provider secundario (fallback)                                                |

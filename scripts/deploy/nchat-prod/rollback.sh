@@ -105,6 +105,8 @@ main() {
   require_presence_capable_target "$target"
   # The same for a release that does not write the unread frontier (issue #1221).
   require_seq_unread_capable_target "$target"
+  # And, while read exposures are collected, for one that does not know their gate (#1364).
+  require_exposure_capable_target "$target"
   confirm "Move production traffic back to slot $target"
   # The reverse of a promotion, and so is the order: the browser is served
   # the older bundle before the backends go back to it. See

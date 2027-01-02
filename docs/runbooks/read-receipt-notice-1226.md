@@ -67,16 +67,40 @@ Reaproveita os canais que já existem. Não há plataforma nova.
 3. "Novidades" (What's New) pode complementar e **não serve sozinha**: mostra só a edição mais
    recente, uma vez por pessoa, para todos os workspaces, e não sabe quando alguém a viu.
 4. A data que conta é a do **último** canal usado, quando todos já tinham o texto à disposição.
+5. **No momento da divulgação, guarde a lista de quem ela alcançou,** por workspace: os destinatários do
+   e-mail e os membros que tinham acesso ao canal. É a evidência do registro abaixo. Montá-la depois,
+   pelos membros atuais, incluiria quem estava suspenso ou ainda não era membro.
 
-### Quem entra depois
+### Destinatários
 
-O aviso precisa chegar **antes** da primeira coleta daquela pessoa. O texto em vigor acompanha o
-convite ou as instruções de primeiro acesso, enviado por quem cria a conta.
+**Enquanto a entrega a uma pessoa não for registrada, nada dela é coletado.** O registro do aviso (§4)
+não marca ninguém: ser membro, em qualquer data, não prova que a pessoa recebeu o texto. Criar a conta,
+reativá-la ou entrar também não. Ninguém precisa confirmar nada.
 
-**BLOQUEIO PARA A E7: isso hoje é só um procedimento.** Nenhum mecanismo do NChat garante que a conta
-nova recebeu o texto nem segura a coleta até lá, e o verificador do §5 não consegue enxergar o caso. A
-E7 precisa entregar esse mecanismo, ou registrar a decisão de Produto que aceita o procedimento, antes
-de ligar a coleta.
+| Quem                                                                                      | De onde vem o registro                                                        | `delivered_at`                 |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------ |
+| Alcançado pela divulgação                                                                 | A lista guardada no passo 5                                                   | O `published_at` do aviso (§4) |
+| Conta nova, convidado, conta criada por SSO, membro admitido em outro workspace ou depois | O texto em vigor, que acompanha o convite ou as instruções de primeiro acesso | Quando o texto foi entregue    |
+| Suspenso durante a divulgação e reativado depois                                          | O texto em vigor, entregue na reativação                                      | Quando o texto foi entregue    |
+
+Os dois últimos não têm 7 dias a esperar, mas o aviso precisa chegar **antes** da primeira coleta. Depois
+do registro do §4, e só para quem **já é membro ativo**:
+
+```bash
+psql "$MIGRATIONS_DATABASE_URL" -v workspace=<slug> -v notice_version=<versão em vigor> \
+  -v recipients='<e-mail>,<e-mail>' -v delivered_at='<data com fuso>' -v channel='<como foi entregue>' \
+  -v responsible_email=<conta de quem entregou> \
+  -f scripts/db/record-read-receipt-notice-recipients.sql
+```
+
+Com uma lista longa, um e-mail por linha, use `-v recipients="$(paste -sd, lista.txt)"`, em lotes de até
+mil. Quem saiu ou está suspenso faz o lote inteiro ser recusado: retire-o da lista. Se ele voltar, registre-o
+então, com a data em que recebeu o texto. Repetir um registro não muda a cobertura, só acrescenta à trilha.
+
+A versão precisa ter sido registrada pelo §4 naquele workspace, e o escopo é o dela. Se um dos e-mails não
+for de membro ativo, nada é gravado. A trilha recebe um evento
+`admin.policy.read_receipts.notice_delivered` por pessoa, com o id e sem o e-mail. Se depois a policy for
+ampliada além do que a pessoa soube, a coleta dela para até um novo aviso.
 
 ## 4. Registro
 
@@ -92,6 +116,9 @@ psql "$MIGRATIONS_DATABASE_URL" -v workspace=<slug> -v notice_version=<versão> 
   -v responsible_email=<conta de quem divulgou> \
   -f scripts/db/record-read-receipt-notice.sql
 ```
+
+**Ele não marca ninguém como avisado.** Vale para as 168 horas e para o escopo. Em seguida, registre os
+destinatários (§3), ou nada será coletado.
 
 `mode` e `reader_names` são o escopo mais amplo que **o texto** descreveu. O script recusa data futura,
 workspace ou responsável desconhecido e campo vazio. Ele não muda policy, capability nem receipt, e
@@ -120,13 +147,18 @@ psql "$MIGRATIONS_DATABASE_URL" -v workspace=<slug> -v mode=<modo> -v reader_nam
 Sai com `0` se há aviso com aquele escopo e 7 dias completos, e com `3` se não há, dizendo quais
 workspaces faltam. Ele confere o que foi declarado; não prova que as pessoas receberam o texto.
 
-## 6. O que a E7 precisa fazer
+## 6. O que o sistema impede
 
-| Momento                               | Hoje                                                              | Na E7                                                                                                              |
-| ------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Ligar `CHAT_MESSAGE_EXPOSURE_ENABLED` | Nada liga. Rodar o verificador é passo manual do gate             | O processo de ativação roda o verificador e para se ele falhar. Pega as policies configuradas antes                |
-| Ampliar a policy ou ligar nomes       | A API administrativa aceita: sem coleta, a mudança não tem efeito | Com a coleta ligada, `PATCH /policies/read-receipts/{workspaceID}` recusa a mudança sem aviso válido, na transação |
-| Conta nova                            | Procedimento do §3                                                | Mecanismo ou decisão registrada (§3)                                                                               |
+| Momento                                 | O que acontece                                                                                                                                  |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Abrir o gate de coleta                  | Recusa se algum workspace tem policy sem aviso válido, inclusive as configuradas antes                                                          |
+| Ampliar a policy ou ligar nomes         | Com o gate aberto, `PATCH /policies/read-receipts/{workspaceID}` responde `409`, na transação. Com ele fechado, aceita: a abertura julga depois |
+| Reduzir ou desativar                    | Sempre aceito                                                                                                                                   |
+| Coletar de quem não consta como avisado | Não coleta, e o NChat funciona normalmente                                                                                                      |
 
-Enquanto a recusa no `PATCH` não existir, **a coleta não pode ser ligada**: um administrador poderia
-ampliar o modo no dia seguinte, sem aviso.
+A regra das 168 horas e do escopo está num lugar só, `chat.read_receipt_notice_covers` (migration
+`chat/000089`), e o verificador do §5 pergunta a ela. Ativar, parar e recuperar:
+[`read-exposure-rollout-1364.md`](read-exposure-rollout-1364.md).
+
+O banco confere o que foi **declarado**. Um registro falso libera a coleta indevidamente, e só quem
+registra pode evitar isso.
